@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 
 /**
  * Converts the JSON report of OWASP dependency-check into docs/owasp_dc.md.
- * Run: java scripts/OwaspReport.java [report.json] [out.md]  (JDK 21 source launcher, no dependencies).
+ * Run: java scripts/OwaspReport.java [report.json] [out.md]  (source launcher, JDK 11 or newer, no dependencies).
  */
 public class OwaspReport {
 
@@ -32,15 +32,15 @@ public class OwaspReport {
     @SuppressWarnings("unchecked")
     static String render(Object root) {
         Map<String, Object> r = (Map<String, Object>) root;
-        Map<String, Object> info = r.get("scanInfo") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
-        Map<String, Object> proj = r.get("projectInfo") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
-        List<Object> deps = r.get("dependencies") instanceof List<?> l ? (List<Object>) l : List.of();
+        Map<String, Object> info = map(r.get("scanInfo"));
+        Map<String, Object> proj = map(r.get("projectInfo"));
+        List<Object> deps = list(r.get("dependencies"));
 
         List<String[]> rows = new ArrayList<>(); // score, id, severity, dependency, description
         int vulnerable = 0;
         for (Object d : deps) {
             Map<String, Object> dep = (Map<String, Object>) d;
-            List<Object> vulns = dep.get("vulnerabilities") instanceof List<?> l ? (List<Object>) l : List.of();
+            List<Object> vulns = list(dep.get("vulnerabilities"));
             if (!vulns.isEmpty()) vulnerable++;
             for (Object v : vulns) {
                 Map<String, Object> vu = (Map<String, Object>) v;
@@ -73,14 +73,24 @@ public class OwaspReport {
     }
 
     /** Highest base score among cvssv2 (score), cvssv3 and cvssv4 (baseScore). */
+    /** The value as a map or list, or an empty one (Java 11 syntax: the Maven JVM may be older than the project's). */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> map(Object o) {
+        return o instanceof Map ? (Map<String, Object>) o : Map.of();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Object> list(Object o) {
+        return o instanceof List ? (List<Object>) o : List.of();
+    }
+
     @SuppressWarnings("unchecked")
     private static String score(Map<String, Object> v) {
         double best = 0;
         for (String k : new String[]{"cvssv2", "cvssv3", "cvssv4"}) {
-            if (!(v.get(k) instanceof Map<?, ?> m)) continue;
-            Map<String, Object> cv = (Map<String, Object>) m;
+            Map<String, Object> cv = map(v.get(k));
             Object n = cv.get("baseScore") != null ? cv.get("baseScore") : cv.get("score");
-            if (n instanceof Number num) best = Math.max(best, num.doubleValue());
+            if (n instanceof Number) best = Math.max(best, ((Number) n).doubleValue());
         }
         return Double.toString(best);
     }
@@ -191,16 +201,16 @@ public class OwaspReport {
                 }
                 char e = s.charAt(i++);
                 switch (e) {
-                    case 'n' -> b.append('\n');
-                    case 't' -> b.append('\t');
-                    case 'r' -> b.append('\r');
-                    case 'b' -> b.append('\b');
-                    case 'f' -> b.append('\f');
-                    case 'u' -> {
+                    case 'n': b.append('\n'); break;
+                    case 't': b.append('\t'); break;
+                    case 'r': b.append('\r'); break;
+                    case 'b': b.append('\b'); break;
+                    case 'f': b.append('\f'); break;
+                    case 'u':
                         b.append((char) Integer.parseInt(s.substring(i, i + 4), 16));
                         i += 4;
-                    }
-                    default -> b.append(e);
+                        break;
+                    default: b.append(e);
                 }
             }
         }

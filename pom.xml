@@ -182,6 +182,19 @@
                 <version>3.5.0</version>
                 <executions>
                     <execution>
+                        <id>jdk-version</id>
+                        <phase>validate</phase>
+                        <goals><goal>enforce</goal></goals>
+                        <configuration>
+                            <rules>
+                                <requireJavaVersion>
+                                    <version>[21,)</version>
+                                    <message>Maven runs on Java ${java.version} (${java.home}) but jllm needs JDK 21 or newer. Set JAVA_HOME to a JDK 21+ (Maven starts java.exe/java from JAVA_HOME, not a version-manager shim such as jenv's java.bat) and check with: mvn -v</message>
+                                </requireJavaVersion>
+                            </rules>
+                        </configuration>
+                    </execution>
+                    <execution>
                         <id>graal-set-present</id>
                         <phase>validate</phase>
                         <goals><goal>enforce</goal></goals>

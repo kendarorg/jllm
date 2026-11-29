@@ -36,6 +36,17 @@ refactor(harness)!: remove the compatibility overloads of the tool providers
 See the [README](README.md). Tests that need a model or Docker are separate from the default build; the evaluation
 module only builds with the `eval` Maven profile ([jllm-eval](eval/jllm-eval/README.md)).
 
+## Building: JDK
+
+The build needs JDK 21 or newer, and Maven must run on it (`mvn -v` shows the Java it uses; the build stops at once with a
+message otherwise). Maven starts the `java` of `JAVA_HOME`, or `java.exe` from the `PATH`, so a version manager that only
+shims `java` (jenv's `java.bat`) is not seen: set `JAVA_HOME` instead.
+
+```
+export JAVA_HOME=<path of a JDK 21+>       # PowerShell: $env:JAVA_HOME = "<path of a JDK 21+>"
+# jenv (PowerShell): $env:JAVA_HOME = (jenv getjava).Trim()
+```
+
 ## Dependency scan (OWASP dependency-check)
 
 The Maven profile `owasp` is not active by default and there is no CI for it: run it locally.
