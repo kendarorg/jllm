@@ -355,17 +355,37 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
      * @param verify re-entry after a STOP hook vetoed the stop
      * @param innerCallsPerTurn tool calls made by {@code run_js} scripts that cost one model turn of the budget; zero
      *                          or less: inner calls are not counted
+     * @param planFirst the main agent must call {@code todo_write} before the first tool that changes things
+     *                  (default false; needs the todo tools)
+     * @param completion structured completion result of the main agent
      */
-    public record Loop(Stuck stuck, Verify verify, int innerCallsPerTurn) {
+    public record Loop(Stuck stuck, Verify verify, int innerCallsPerTurn, boolean planFirst, Completion completion) {
         public static final int DEFAULT_INNER_CALLS_PER_TURN = 10;
 
         public Loop {
             if (stuck == null) stuck = Stuck.defaults();
             if (verify == null) verify = Verify.defaults();
+            if (completion == null) completion = Completion.defaults();
         }
 
         public static Loop defaults() {
-            return new Loop(Stuck.defaults(), Verify.defaults(), DEFAULT_INNER_CALLS_PER_TURN);
+            return new Loop(Stuck.defaults(), Verify.defaults(), DEFAULT_INNER_CALLS_PER_TURN, false,
+                    Completion.defaults());
+        }
+    }
+
+    /**
+     * @param structured the main agent ends with a JSON result ({@code status} done, needs_input or error, and a
+     *                   {@code summary}); a malformed one is refused (default false)
+     * @param maxRetries times a malformed result is sent back before the run fails
+     */
+    public record Completion(boolean structured, int maxRetries) {
+        public Completion {
+            maxRetries = Math.max(0, maxRetries);
+        }
+
+        public static Completion defaults() {
+            return new Completion(false, 2);
         }
     }
 

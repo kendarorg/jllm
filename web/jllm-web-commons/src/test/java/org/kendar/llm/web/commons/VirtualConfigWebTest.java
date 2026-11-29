@@ -166,7 +166,7 @@ class VirtualConfigWebTest {
 
     private AgentHarness build(JllmProperties p, ConfigProvider provider, ModelClient model) {
         return HarnessFactory.harness(p, model, new HarnessPricing(0, 0, 0, 0), MAPPER, HarnessIdentity.NONE, provider,
-                null, null, null, null, null, new ServiceRegistry());
+                null, null, null, null, null, java.util.List.of(), new ServiceRegistry());
     }
 
     private static void write(Path file, String text) throws IOException {

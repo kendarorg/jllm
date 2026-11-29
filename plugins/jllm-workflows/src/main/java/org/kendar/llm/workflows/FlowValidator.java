@@ -11,7 +11,7 @@ import java.util.Set;
 
 /** The checks done when a flow is saved, so problems are found before a run, not during one. */
 public final class FlowValidator {
-    private static final Set<String> TYPES = Set.of("task", "action", "decide", "ask", "call", "finish");
+    private static final Set<String> TYPES = Set.of("task", "action", "decide", "ask", "call", "checklist", "finish");
     private static final Set<String> SHAPE_TYPES = Set.of("string", "number", "boolean", "array", "object");
 
     private FlowValidator() {
@@ -34,6 +34,9 @@ public final class FlowValidator {
             if (!ok) errs.add("'roles' must be a list of role names");
         }
         if (doc.has("unattended") && !doc.get("unattended").isBoolean()) errs.add("'unattended' must be true or false");
+        if (doc.has("onSettingsDrift") && !Set.of("warn", "fail").contains(doc.get("onSettingsDrift").asText())) {
+            errs.add("'onSettingsDrift' must be warn or fail");
+        }
         checkTasks(flow, registry, errs);
         checkAccepts("", doc.path("accepts"), flow, errs);
         if (doc.has("helper") && registry != null && registry.action(doc.get("helper").asText()) == null) {
@@ -152,6 +155,10 @@ public final class FlowValidator {
                     }
                     needNext(steps, s, id, errs);
                 }
+                case "checklist" -> {
+                    checkChecklist(id, s, flow, errs);
+                    needNext(steps, s, id, errs);
+                }
                 case "action" -> {
                     if (reg != null && reg.action(s.path("action").asText("")) == null) {
                         errs.add(id + "action '" + s.path("action").asText() + "' is not registered");
@@ -251,8 +258,79 @@ public final class FlowValidator {
         }
     }
 
+    private static void checkChecklist(String id, JsonNode s, FlowDef flow, List<String> errs) {
+        JsonNode t = flow.tasks().path(s.path("task").asText(""));
+        if (!t.isObject()) {
+            errs.add(id + "unknown task '" + s.path("task").asText() + "'");
+        } else {
+            for (String role : new String[]{"before", "after", "instead"}) {
+                if (t.has(role)) errs.add(id + "a checklist task cannot use '" + role + "'");
+            }
+            if (!t.path("agent").isTextual()) errs.add(id + "the checklist task needs an agent");
+        }
+        boolean list = s.path("items").isArray() && !s.path("items").isEmpty();
+        int sources = (list ? 1 : 0) + (s.has("itemsFrom") ? 1 : 0) + (s.has("file") ? 1 : 0);
+        if (sources != 1) errs.add(id + "a checklist needs exactly one of a non-empty 'items' list, 'itemsFrom' or 'file'");
+        if (s.has("itemsFrom") && !s.get("itemsFrom").isTextual()) errs.add(id + "'itemsFrom' must be a path such as input.tasks");
+        if (s.has("file") && !(s.get("file").isTextual() && !s.get("file").asText().isBlank())) {
+            errs.add(id + "'file' must be the path of a markdown checklist");
+        }
+        boolean allOwnChecks = list;
+        if (list) {
+            for (JsonNode n : s.get("items")) {
+                if (!(n.isTextual() || n.isObject() && n.path("title").isTextual())) {
+                    errs.add(id + "an item is a text or an object with a 'title'");
+                    break;
+                }
+                allOwnChecks &= n.path("checks").isArray() && !n.get("checks").isEmpty();
+                if (n.has("checks")) checkChecks(id + "item: ", n.get("checks"), errs);
+            }
+        }
+        JsonNode ma = s.path("maxAttempts");
+        if (!ma.isMissingNode() && !(ma.isInt() && ma.asInt() >= 1)) errs.add(id + "maxAttempts must be a whole number >= 1");
+        if (s.has("onFailure") && !Set.of("stop", "skip", "retry").contains(s.get("onFailure").asText())) {
+            errs.add(id + "onFailure must be stop, skip or retry");
+        }
+        if (s.has("tick") && !Set.of("journal", "file").contains(s.get("tick").asText())) {
+            errs.add(id + "tick must be journal or file");
+        }
+        if ("file".equals(s.path("tick").asText()) && !s.has("file")) errs.add(id + "tick 'file' needs a 'file' source");
+        if (s.has("freshContext") && !s.get("freshContext").isBoolean()) errs.add(id + "freshContext must be true or false");
+        if (s.has("checks") || !allOwnChecks) {
+            JsonNode checks = s.path("checks");
+            if (!checks.isArray() || checks.isEmpty()) {
+                errs.add(id + "a checklist needs 'checks' (or its own checks on every item): commands the harness runs; "
+                        + "the model's word is not a check");
+            } else {
+                checkChecks(id, checks, errs);
+            }
+        }
+        JsonNode commit = s.path("commit");
+        if (!commit.isMissingNode()) {
+            if (!commit.isObject() || !commit.path("enabled").isBoolean()) {
+                errs.add(id + "'commit' must be an object with 'enabled' true or false (off when absent)");
+            } else if (commit.get("enabled").asBoolean()) {
+                checkCommand(id + "commit: ", commit, errs);
+            }
+        }
+    }
+
+    private static void checkChecks(String id, JsonNode checks, List<String> errs) {
+        if (!checks.isArray() || checks.isEmpty()) {
+            errs.add(id + "'checks' must be a non-empty list");
+            return;
+        }
+        for (JsonNode c : checks) {
+            if (!c.isObject()) errs.add(id + "a check is an object with a 'command'");
+            else checkCommand(id + "check: ", c, errs);
+        }
+    }
+
     private static void checkRunCommand(String id, JsonNode s, List<String> errs) {
-        JsonNode with = s.path("with");
+        checkCommand(id, s.path("with"), errs);
+    }
+
+    private static void checkCommand(String id, JsonNode with, List<String> errs) {
         if (!with.path("command").isTextual() || with.path("command").asText().isBlank()) {
             errs.add(id + "run-command needs a 'command' in 'with'");
         }

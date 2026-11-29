@@ -200,6 +200,20 @@ public final class AgentHarnessBuilder {
     }
 
     private org.kendar.llm.harness.agent.RunPolicy runPolicy = org.kendar.llm.harness.agent.RunPolicy.NORMAL;
+    private java.util.function.Supplier<String> verificationDigest;
+
+    /**
+     * Watches the stored settings that drive the stop check ({@code hooks.stop}, {@code loop.verify}): they are read
+     * at the start of every run and again when it wants to stop, and a run during which they changed ends
+     * {@code UNVERIFIED} with a {@code verification_drift} event. The agent can reach the settings files with a shell
+     * command, and the hooks in memory would not notice. Pass the source the settings were loaded from; default: not
+     * watched.
+     */
+    public AgentHarnessBuilder verificationSource(org.kendar.llm.harness.settings.SettingsSource source) {
+        this.verificationDigest = source == null ? null
+                : () -> org.kendar.llm.harness.settings.HarnessSettingsLoader.verificationDigest(source);
+        return this;
+    }
 
     /**
      * Nobody can answer a permission question of any chat of this harness (the command line with {@code --prompt},
@@ -445,7 +459,8 @@ public final class AgentHarnessBuilder {
                     plugins.hooks, fastClient, subAgentRunLog, approvalPolicy, contentWarnings, plugins.services,
                     stateStore, contextStrategy, mnemonicStore, scopeOptions, systemPrompt, systemPromptReplace,
                     smallModel, inputValidators, defaultInputValidator, models, box, sessions, tools,
-                    auth.identity(), scopedInstructionFiles, runPolicy, plugins.documentReaders::extensions));
+                    auth.identity(), scopedInstructionFiles, runPolicy, plugins.documentReaders::extensions,
+                    verificationDigest));
             sessions.policies(auth.identity()::policyOf);
             HarnessAuth facade = new HarnessAuth(auth.tokenStore(), auth.oauth(), auth.multiUser(),
                     AuthAssembler.logins(auth.oauth()), sources, wired.service());

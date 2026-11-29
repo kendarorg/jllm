@@ -90,8 +90,32 @@ public final class FlowEngine {
         rec.maxDepth = flow.limit("depth", null, FlowDef.DEFAULT_DEPTH); // the started flow decides for the chain
         rec.chain.add(flow.scope() + "/" + flow.name());
         recorded.forEach(rec.decisions::put);
+        rec.pinned = currentSettings();
         store.save(rec);
         return rec;
+    }
+
+    private ObjectNode currentSettings() {
+        ObjectNode o = Json.M.createObjectNode();
+        new java.util.TreeMap<>(registry.settings()).forEach(o::put);
+        return o;
+    }
+
+    /** Differences of the pinned settings from the current ones, {pinned, current} by name; null when none. */
+    private ObjectNode driftOf(ObjectNode pinned, ObjectNode current) {
+        ObjectNode d = Json.M.createObjectNode();
+        java.util.TreeSet<String> names = new java.util.TreeSet<>();
+        pinned.fieldNames().forEachRemaining(names::add);
+        current.fieldNames().forEachRemaining(names::add);
+        for (String n : names) {
+            String p = pinned.has(n) ? pinned.get(n).asText() : null;
+            String c = current.has(n) ? current.get(n).asText() : null;
+            if (java.util.Objects.equals(p, c)) continue;
+            ObjectNode e = d.putObject(n);
+            if (p == null) e.putNull("pinned"); else e.put("pinned", p);
+            if (c == null) e.putNull("current"); else e.put("current", c);
+        }
+        return d.isEmpty() ? null : d;
     }
 
     /**
@@ -221,6 +245,19 @@ public final class FlowEngine {
             int handlerRetries = 0;
             int handlerRetryLimit = flow.handler().path("retryLimit").asInt(FlowDef.DEFAULT_RETRIES);
             log("", "start", flow.name(), ctx.input());
+            ObjectNode current = currentSettings();
+            if (rec.pinned == null) rec.pinned = current; // a run stored before settings were pinned
+            rec.drift = driftOf(rec.pinned, current);
+            if (rec.drift != null) {
+                log("", "settings-drift", "settings differ from those the run started with", rec.drift);
+                if ("fail".equals(flow.doc().path("onSettingsDrift").asText("warn"))) {
+                    ObjectNode err = Json.M.createObjectNode();
+                    err.put("step", "").put("kind", FlowException.Kind.LIMIT.name())
+                            .put("message", "The settings changed since the run started (onSettingsDrift: fail)");
+                    err.set("drift", rec.drift);
+                    return done(Status.FAILED, null, err);
+                }
+            }
             for (JsonNode q : rec.requests) log("", "request", q.path("kind").asText() + " " + q.path("outcome").asText(), q);
             while (true) {
                 try {

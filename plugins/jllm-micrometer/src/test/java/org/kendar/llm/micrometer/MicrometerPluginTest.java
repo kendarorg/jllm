@@ -1,0 +1,73 @@
+package org.kendar.llm.micrometer;
+
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.Test;
+import org.kendar.llm.harness.hooks.Hook;
+import org.kendar.llm.harness.hooks.HookContext;
+import org.kendar.llm.harness.hooks.HookEvent;
+import org.kendar.llm.harness.llm.Usage;
+import org.kendar.llm.harness.plugin.HarnessPlugin;
+import org.kendar.llm.harness.plugin.PluginRegistrar;
+
+import java.lang.reflect.Proxy;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.ServiceLoader;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class MicrometerPluginTest {
+
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+    private final Map<HookEvent, Hook> hooks = new EnumMap<>(HookEvent.class);
+
+    private void install(MicrometerPlugin plugin) {
+        PluginRegistrar r = (PluginRegistrar) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{PluginRegistrar.class}, (proxy, m, a) -> {
+                    if (m.getName().equals("hook")) hooks.put((HookEvent) a[0], (Hook) a[1]);
+                    return proxy;
+                });
+        plugin.install(r);
+    }
+
+    private void fire(HookContext c) throws Exception {
+        hooks.get(c.event()).run(c);
+    }
+
+    @Test
+    void recordsTimersAndCounters() throws Exception {
+        install(new MicrometerPlugin(registry));
+        fire(HookContext.afterLlm("c", "main", "t", false, 250, new Usage(100, 20, 5, 0)));
+        fire(HookContext.afterLlm("c", "main", "", true, 10, null));
+        fire(HookContext.postTool("c", "shell", null, "o", false, 40));
+        fire(HookContext.postTool("c", "shell", null, "o", true, 60));
+        fire(HookContext.after(HookEvent.POST_AGENT, "c", "main", "a", true));
+
+        var llmOk = registry.get("jllm.llm.duration").tags("agent", "main", "outcome", "ok").timer();
+        assertEquals(1, llmOk.count());
+        assertEquals(250.0, llmOk.totalTime(TimeUnit.MILLISECONDS), 0.5);
+        assertEquals(1, registry.get("jllm.llm.duration").tags("outcome", "error").timer().count());
+        assertEquals(100.0, registry.get("jllm.llm.tokens").tags("type", "input").counter().count());
+        assertEquals(20.0, registry.get("jllm.llm.tokens").tags("type", "output").counter().count());
+        assertEquals(5.0, registry.get("jllm.llm.tokens").tags("type", "cache_read").counter().count());
+        assertNull(registry.find("jllm.llm.tokens").tags("type", "cache_creation").counter());
+        assertEquals(1.0, registry.get("jllm.llm.errors").counter().count());
+        assertEquals(2, registry.get("jllm.tool.duration").tags("tool", "shell").timers().stream()
+                .mapToLong(t -> t.count()).sum());
+        assertEquals(1.0, registry.get("jllm.tool.errors").tags("tool", "shell").counter().count());
+        assertEquals(1.0, registry.get("jllm.agent.runs").tags("outcome", "error").counter().count());
+        assertEquals(1.0, registry.get("jllm.agent.errors").counter().count());
+    }
+
+    @Test
+    void defaultsToTheGlobalRegistry() throws Exception {
+        install(new MicrometerPlugin());
+        fire(HookContext.postTool("c", "shell", null, "o", false, 1));
+    }
+
+    @Test
+    void discoverableByServiceLoader() {
+        assertTrue(ServiceLoader.load(HarnessPlugin.class).stream().anyMatch(p -> p.type() == MicrometerPlugin.class));
+    }
+}

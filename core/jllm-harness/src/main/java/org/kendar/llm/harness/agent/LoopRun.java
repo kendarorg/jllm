@@ -33,6 +33,8 @@ final class LoopRun {
     boolean thinkingOff;
     /** The agent is stuck and gets its last turn with tool use off; the run then ends as STUCK. */
     boolean wrapUp;
+    /** Times a final answer that is not a valid completion result was sent back. */
+    int completionRetries;
 
     LoopRun(LoopRequest request, String contextKey, LoopRunScope scope, ToolContext toolContext, String turnExtra,
             CancelToken token, StuckDetector stuck, String agentName, RunBudget budget) {

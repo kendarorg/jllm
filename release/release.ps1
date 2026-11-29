@@ -55,7 +55,7 @@ New-Item -ItemType Directory -Force (Join-Path $stage 'plugins') | Out-Null
 Copy-Item "jllm-cli\target\jllm-cli-$version.jar" (Join-Path $stage 'jllm-cli.jar')
 Copy-Item "jllm-web\target\jllm-web-$version.jar" (Join-Path $stage 'jllm-web.jar')
 $plugins = @(Get-ChildItem target\plugins\*.jar)
-if ($plugins.Count -lt 5) { throw "expected 5 plugin jars in target\plugins, found $($plugins.Count)" }
+if ($plugins.Count -lt 8) { throw "expected 8 plugin jars in target\plugins, found $($plugins.Count)" }
 Copy-Item $plugins.FullName (Join-Path $stage 'plugins')
 Copy-Item release\template\* $stage -Recurse -Force
 # safe configurations: the same folders the runners use (runConfigs), without tmp; unsafe comes from the template

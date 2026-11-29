@@ -48,6 +48,7 @@ public final class WorkflowsPlugin implements HarnessPlugin {
                 throw new Registry.ApprovalNeededException(e.getMessage(), e.tools());
             }
         });
+        registry.settings(() -> services.lookup(OneShotModel.class).map(OneShotModel::settings).orElse(java.util.Map.of()));
         registry.classifier((sys, question) -> services.lookup(OneShotModel.class)
                 .orElseThrow(() -> new IllegalStateException("The host offers no model for flows")).classify(sys, question));
         // the web application publishes its plugin storage; without it flows live in files

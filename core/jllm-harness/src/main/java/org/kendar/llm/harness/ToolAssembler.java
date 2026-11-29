@@ -35,7 +35,8 @@ final class ToolAssembler {
                     settings.filesMaxReadBytes()).tools());
             all.addAll(fileTools);
             AddressPolicy addresses = new AddressPolicy(settings.webBlockLocalHost(), settings.webBlockExtraAddresses());
-            all.addAll(new ShellAgentTools(box, config, addresses).tools());
+            all.addAll(new ShellAgentTools(box, config, addresses, checkpoints,
+                    settings.undoShellChanges()).tools());
             all.addAll(new WebAgentTools(config, mapper, quota, settings.webFetchMaxBytes(), addresses).tools());
         }
         all.removeIf(t -> plugins.removedTools.contains(t.name()));

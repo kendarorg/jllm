@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.HarnessConfig;
 import org.kendar.llm.harness.HarnessMetrics;
+import org.kendar.llm.harness.Prompts;
 import org.kendar.llm.harness.auth.Identity;
 import org.kendar.llm.harness.context.CompactResult;
 import org.kendar.llm.harness.context.ContextStrategy;
@@ -79,6 +80,9 @@ public class AgentLoop {
      * @param noisePruner       removes no-information shell commands from the context after each main-agent run
      * @param runPolicy         process level switches (unattended, skip permissions); null = {@link RunPolicy#NORMAL}
      * @param documentExtensions extensions of the files a document reader turns into text; null = none
+     * @param verificationDigest fingerprint of the stored settings that drive the stop check, read at the start of a
+     *                          run and again when it ends: a difference makes the run {@code UNVERIFIED}; null = not
+     *                          watched
      */
     public record Deps(HarnessConfig config, ModelClient model, ContextStrategy context, ToolSelector toolSelector,
                        PermissionGate gate, ApprovalService approvals, ChatSessionService sessions,
@@ -88,7 +92,8 @@ public class AgentLoop {
                        Identity identity, Collection<HarnessTool> harnessTools,
                        Collection<HarnessTool> builtinFileTools, ScopedInstructions scopedInstructions,
                        ToolInputValidator inputValidator, NoiseCommandPruner noisePruner, StuckJudge stuckJudge,
-                       RunPolicy runPolicy, java.util.function.Supplier<List<String>> documentExtensions) {
+                       RunPolicy runPolicy, java.util.function.Supplier<List<String>> documentExtensions,
+                       java.util.function.Supplier<String> verificationDigest) {
         public Deps {
             systemPrompt = systemPrompt == null ? "" : systemPrompt;
             hooks = hooks == null ? Hooks.NONE : hooks;
@@ -157,7 +162,7 @@ public class AgentLoop {
         this.toolExecutor = new ToolExecutor(deps, offer, guards, taint);
         this.injections = new TurnInjections(deps);
         this.modeNote = new ModeNote(deps.sandbox());
-        this.modelTurn = new ModelTurn(deps, guards, injections);
+        this.modelTurn = new ModelTurn(deps, guards, injections, taint);
         this.toolRound = new ToolRound(deps, toolExecutor, guards, injections);
         this.subAgents = new SubAgentRunner(deps, offer, taint, modeNote, this::loop);
     }
@@ -296,18 +301,23 @@ public class AgentLoop {
                         cancelled, req.attendance().asks(), req.label()));
         // the mode goes after the cached system prefix, so switching modes does not invalidate the prompt cache
         String turnExtra = req.frame() != null ? req.frame().turnExtra() : req.extra() + modeNote.of(req.mode(), tctx);
+        if (deps.config().loop().completion().structured() && req.label() == null && req.frame() == null
+                && req.mode() != PermissionMode.PLAN) {
+            turnExtra += "\n\n" + Prompts.load("completion-format.md");
+        }
         String agentName = req.label() == null ? HookContext.MAIN : req.label();
         LoopRun run = new LoopRun(req, contextKey, scope, tctx, turnExtra,
                 cancelled instanceof CancelToken ct ? ct : CancelToken.NONE,
                 new StuckDetector(deps.config().loop().stuck()), agentName, budget);
-        guards.clear(chatId, agentName);
+        guards.begin(chatId, agentName);
         while (!budget.exhausted() || guards.continueAfterLimit(budget, chatId, req.attendance().asks(), sink, cancelled,
                 req.label())) {
-            budget.startTurn();
+            // a cancel before the turn starts is not a turn of the budget
             if (cancelled.getAsBoolean()) {
                 sink.emit("cancelled", deps.mapper().createObjectNode());
                 return new LoopResult(run.finalText, Outcome.CANCELLED);
             }
+            budget.startTurn();
             List<HarnessTool> tools = req.toolSource().get();
             Map<String, HarnessTool> byName = new LinkedHashMap<>();
             Set<String> refused = new LinkedHashSet<>();

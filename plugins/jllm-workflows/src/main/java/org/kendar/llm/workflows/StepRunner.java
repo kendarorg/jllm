@@ -77,7 +77,7 @@ final class StepRunner {
         this.childRunner = childRunner;
     }
 
-    private void log(String step, String kind, String detail, JsonNode data) {
+    void log(String step, String kind, String detail, JsonNode data) {
         logger.log(step, kind, detail, data);
     }
 
@@ -159,6 +159,7 @@ final class StepRunner {
             case "action" -> callAction(step.path("action").asText(), id, key, step, null);
             case "call" -> callChild(id, key, step, key + "@" + attempt);
             case "task" -> runTask(id, key, step, flow.tasks().path(step.path("task").asText()));
+            case "checklist" -> new Checklist(this, registry, rec, flow, ctx).run(id, key, step);
             default -> throw new FlowException(FlowException.Kind.INVALID_FLOW, "Cannot execute " + id);
         };
     }
@@ -229,6 +230,7 @@ final class StepRunner {
             child.parentRunId = rec.runId;
             child.parentStep = key;
             child.depth = depth;
+            child.pinned = rec.pinned == null ? null : rec.pinned.deepCopy(); // a child keeps the settings of its parent
             // a child may lower the depth limit for what it starts, never raise it
             child.maxDepth = Math.min(rec.maxDepth, cf.limit("depth", null, rec.maxDepth));
             child.chain.addAll(rec.chain);
@@ -295,7 +297,7 @@ final class StepRunner {
             if (rec.results.has(rawKey)) {
                 raw = rec.results.get(rawKey).asText();
             } else {
-                raw = runModel(id, key, step, task, prompt, gw);
+                raw = runModel(id, key, step, task, prompt, gw, null);
                 rec.results.put(rawKey, raw);
             }
             if (!clarify || round >= MAX_CLARIFY) break;
@@ -360,8 +362,11 @@ final class StepRunner {
                 || low.contains("please confirm") || low.contains("please provide") || low.contains("let me know");
     }
 
-    String runModel(String id, String key, JsonNode step, JsonNode task, String prompt, Registry.ModelGateway gw) {
-        String title = "flow: " + flow.name() + " " + rec.runId.substring(0, Math.min(8, rec.runId.length()));
+    /** @param titleSuffix names a separate chat (a fresh context) for this call; null shares the run's chat */
+    String runModel(String id, String key, JsonNode step, JsonNode task, String prompt, Registry.ModelGateway gw,
+                    String titleSuffix) {
+        String title = "flow: " + flow.name() + " " + rec.runId.substring(0, Math.min(8, rec.runId.length()))
+                + (titleSuffix == null ? "" : " " + titleSuffix);
         Set<String> approved = approvedTools(key);
         while (true) {
             try {

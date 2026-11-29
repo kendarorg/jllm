@@ -233,6 +233,7 @@ public final class Main {
                 .mnemonicStore(new FileMnemonicStore(cwdSandbox.historyRoot()))
                 .stateStore(new org.kendar.llm.harness.state.FileStateStore(cwdSandbox.historyRoot()))
                 .settings(settings)
+                .verificationSource(provider.settings())
                 .pricing(new org.kendar.llm.harness.HarnessPricing(CliArgs.num(a, "pricing.input-per-million"),
                         CliArgs.num(a, "pricing.output-per-million"), CliArgs.num(a, "pricing.cache-read-per-million"),
                         CliArgs.num(a, "pricing.cache-write-per-million")))

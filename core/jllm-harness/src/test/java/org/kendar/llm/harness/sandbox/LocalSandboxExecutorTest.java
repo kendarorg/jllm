@@ -101,7 +101,7 @@ class LocalSandboxExecutorTest {
 
     @Test
     void bashToolFormatsResultAndTimeout() throws Exception {
-        ShellAgentTools shell = new ShellAgentTools(sandbox, config(base), org.kendar.llm.harness.tools.AddressPolicy.OPEN);
+        ShellAgentTools shell = new ShellAgentTools(sandbox, config(base), org.kendar.llm.harness.tools.AddressPolicy.OPEN, new org.kendar.llm.harness.tools.Checkpoints(), false);
         var bash = shell.tools().get(0);
         ToolContext ctx = new ToolContext("c1", sandbox.workDir("c1"));
 

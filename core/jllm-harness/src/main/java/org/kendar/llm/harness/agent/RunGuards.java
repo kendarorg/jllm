@@ -27,6 +27,10 @@ public final class RunGuards {
     private final Map<String, Set<String>> rejectedCalls = new ConcurrentHashMap<>();
     /** Agents (chat + agent name) in which a tool that changes things ran during the current run. */
     private final Set<String> changed = ConcurrentHashMap.newKeySet();
+    /** Agents (chat + agent name) that called the plan tool in the current run ({@code loop.planFirst}). */
+    private final Set<String> planned = ConcurrentHashMap.newKeySet();
+    /** The verification settings as they were when the run of the agent started (chat + agent name). */
+    private final Map<String, String> frozen = new ConcurrentHashMap<>();
 
     RunGuards(AgentLoop.Deps deps) {
         this.deps = deps;
@@ -40,7 +44,37 @@ public final class RunGuards {
     void clear(String chatId, String agent) {
         String key = key(chatId, agent);
         changed.remove(key);
+        planned.remove(key);
+        frozen.remove(key);
         rejectedCalls.remove(key);
+    }
+
+    /** A run starts: forgets the last one and snapshots the verification settings ({@link #drifted}). */
+    void begin(String chatId, String agent) {
+        clear(chatId, agent);
+        var digest = deps.verificationDigest();
+        if (digest != null) frozen.put(key(chatId, agent), digest.get());
+    }
+
+    void markPlanned(String chatId, String agent) {
+        planned.add(key(chatId, agent));
+    }
+
+    /** Whether the agent called the plan tool in the current run. */
+    boolean planned(String chatId, String agent) {
+        return planned.contains(key(chatId, agent));
+    }
+
+    /**
+     * Whether the settings that drive the stop check (hooks.stop, loop.verify, in every layer) differ from the
+     * snapshot taken when the run started: the agent, or something it ran, edited them. The hooks in memory still
+     * are the old ones, but the next start would use the new ones, and the run cannot claim a check the user did not
+     * configure.
+     */
+    boolean drifted(String chatId, String agent) {
+        String before = frozen.get(key(chatId, agent));
+        var digest = deps.verificationDigest();
+        return before != null && digest != null && !before.equals(digest.get());
     }
 
     void markChanged(String chatId, String agent) {
@@ -76,10 +110,28 @@ public final class RunGuards {
                                 EventSink sink, BooleanSupplier cancelled, boolean persist, int[] attempts,
                                 StuckDetector stuck) {
         var mapper = deps.mapper();
-        // plan mode changed nothing to verify; a cancelled run is not checked
-        if (mode == PermissionMode.PLAN || cancelled.getAsBoolean()) return AgentLoop.Outcome.COMPLETED;
+        // plan mode changed nothing to verify
+        if (mode == PermissionMode.PLAN) return AgentLoop.Outcome.COMPLETED;
+        // a cancelled run is not checked, and a cancel is not a failed attempt
+        if (cancelled.getAsBoolean()) {
+            sink.emit("cancelled", mapper.createObjectNode());
+            return AgentLoop.Outcome.CANCELLED;
+        }
+        if (drifted(chatId, agent)) {
+            sink.emit("verification_drift", mapper.createObjectNode().put("agent", agent).put("message",
+                    "The verification settings (hooks.stop, loop.verify) changed during the run"));
+            sink.emit("warning", mapper.createObjectNode().put("message", "The verification settings (hooks.stop, "
+                    + "loop.verify) changed during the run: the result is not verified."));
+            return AgentLoop.Outcome.UNVERIFIED;
+        }
         int attempt = ++attempts[0];
         HookResult r = deps.hooks().run(HookContext.stop(chatId, agent, answer, attempt));
+        if (cancelled.getAsBoolean()) {
+            // cancelled while the check ran: what it printed is the kill, not evidence; the attempt does not count
+            attempts[0]--;
+            sink.emit("cancelled", mapper.createObjectNode());
+            return AgentLoop.Outcome.CANCELLED;
+        }
         if (!r.continues()) return AgentLoop.Outcome.COMPLETED;
         String message = r.continueWith();
         int max = deps.config().loop().verify().maxReentries();

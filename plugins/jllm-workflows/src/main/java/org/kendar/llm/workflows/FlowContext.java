@@ -15,6 +15,7 @@ public final class FlowContext {
     private final List<Decision> decisions = new ArrayList<>();
     private JsonNode error;
     private JsonNode requests = Json.M.createObjectNode();
+    private JsonNode item = Json.M.missingNode();
 
     public record Decision(String stepId, String question, String outcome, String decidedBy, JsonNode inputs) {
     }
@@ -66,6 +67,11 @@ public final class FlowContext {
         this.requests = r;
     }
 
+    /** The checklist item being worked on ({@code item.*} slots); missing outside a checklist step. */
+    void item(JsonNode i) {
+        this.item = i == null ? Json.M.missingNode() : i;
+    }
+
     /** Only set while an error handler runs. */
     public JsonNode error() {
         return error == null ? Json.M.missingNode() : error;
@@ -83,6 +89,7 @@ public final class FlowContext {
             case "steps" -> results;
             case "error" -> error();
             case "requests" -> requests;
+            case "item" -> item;
             case "user" -> Json.M.getNodeFactory().textNode(user);
             case "runId" -> Json.M.getNodeFactory().textNode(runId);
             default -> Json.M.missingNode();

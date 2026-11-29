@@ -158,6 +158,11 @@ public record HarnessSettings(List<McpServerSettings> mcpServers, List<RestApiSe
         return files == null || files.externalLinks() == null ? ExternalLinks.DEFAULT : files.externalLinks();
     }
 
+    /** {@code files.undoShellChanges}: {@code /undo} also restores the files a shell command changed (default false). */
+    public boolean undoShellChanges() {
+        return files != null && Boolean.TRUE.equals(files.undoShellChanges());
+    }
+
     /** {@code files.maxReadBytes}, or its default. */
     public long filesMaxReadBytes() {
         return files == null || files.maxReadBytes() == null || files.maxReadBytes() <= 0

@@ -89,6 +89,7 @@ result: {"summary":"..."}
 | `accepts` | customer request kinds accepted at every stage (see 8) |
 | `helper` | name of a registered action that answers refused requests (see 8) |
 | `onError` | the error handler (see 9); a default one is added when missing |
+| `onSettingsDrift` | `warn` (default) or `fail`: what a resume does when the host settings differ from those the run started with (see 12) |
 
 Every flow is checked when saved: unknown step ids, unregistered actions, tasks without prompt or agent, bad limits,
 loops between flows and similar problems are refused then, not found during a run.
@@ -120,6 +121,7 @@ Every step has a `type`.
 | `decide` | turning point: picks one declared outcome | `by`, `outcomes`, `default`, `question` |
 | `ask` | pauses and asks a person | `kind`, `text`, `options`, `next`, `onTimeout` |
 | `call` | starts another flow, explicitly | `flow`, `scope`, `input`, `next` |
+| `checklist` | works a list of items one by one, each in a fresh context, ticked by checks the harness runs | `task`, `items` or `itemsFrom`, `checks`, `maxAttempts`, `commit`, `next` |
 | `finish` | ends the flow | `result` |
 
 Any step can also set `retries`, `retryWaitMs`, `questions` and `waitMs`.
@@ -265,6 +267,60 @@ user's rights are checked when the child starts.
 
 A flow cannot call itself, directly or through a chain; a global flow can call only global flows; a personal flow can
 call global flows and the user's own.
+
+### Task loop (`checklist`)
+
+A `checklist` step is a task loop: the items are worked one at a time, the harness (not the model) decides when an
+item is done, and an interrupted run continues at the first item not yet ticked.
+
+```json
+"tasks": { "impl": { "agent": "developer", "tools": "*", "prompt": "Implement: {{item.title}}" } },
+"steps": {
+  "work": {
+    "type": "checklist", "task": "impl", "itemsFrom": "input.todo", "maxAttempts": 3,
+    "checks": [ { "command": "mvn -q test", "cwd": "{{input.projectDir}}", "timeoutSeconds": 1800 } ],
+    "next": "end"
+  }
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `task` | required | a task of the flow; its `agent`, `system`, `tools` and `prompt` are used (`before`, `after` and `instead` are refused) |
+| `items` / `itemsFrom` / `file` | exactly one | the checklist: a non-empty list (each item a text or `{title, text?, checks?}`), a path such as `input.todo`, or the path of a markdown file whose `- [ ] item` / `* [ ] item` lines are the items (lines already `[x]` count as done; slots work in the path) |
+| `checks` | required, unless every listed item has its own | commands run in order after every attempt, each with the `run-command` fields (`command`, `cwd`, `timeoutSeconds`, `tailLines`, `shell`). An item's own `checks` replace these for that item |
+| `maxAttempts` | 3 | attempts per item, at least 1 |
+| `freshContext` | `true` | `true`: every attempt is a model call with a chat of its own; `false`: all calls of the step share one chat |
+| `onFailure` | `stop` | what happens when an item used all its attempts: `stop` fails the step (`LIMIT` error), `skip` marks the item skipped and goes on (the result counts them), `retry` fails the step with a temporary error so the engine retries it (the step's `retries`), the item starting afresh |
+| `tick` | `journal` | where a passed item is recorded: `journal` (the run record only) or `file` (also rewrites its line of the `file` source to `[x]`; needs `file`) |
+| `commit` | off | optional `{enabled, command, cwd, ...}`; see below |
+
+How it works:
+
+- With `freshContext` (the default) every attempt is a separate model call with a chat of its own (title `flow: NAME RUN task 2/5 try 1`), so no context
+  carries over. The prompt gets the task prompt, the checklist with the finished items marked and the current one
+  pointed out, and the item's `text`. Slots `{{item.title}}`, `{{item.text}}`, `{{item.number}}`, `{{item.total}}` and
+  `{{item.attempt}}` work in the task prompt, the checks and the commit.
+- The checks decide: an item is ticked only when every check ends with exit code 0 inside its time. The model's reply is
+  not read. A failed attempt hands the failing command, exit code and output tail to the next attempt of the same item.
+- After `maxAttempts` failed attempts the step fails with a `LIMIT` error (it goes to the error handler).
+- The item list, the attempts used, the last failing output and the ticks are journaled in the run and saved at every
+  change. A resume (after a question, a tool approval, or a restart) walks the step again, skips the ticked items and
+  continues at the first one that is not. The tool approvals asked by the task count for the whole step, not per item.
+- The step result is `{total, done, items:[{title, status, attempts, commit?}]}`; the history has `checklist-attempt`,
+  `checklist-failed`, `checklist-checked` and `checklist-tick` events.
+- Commit: off unless `commit` is present with `"enabled": true` and a `command` of your own, for example
+  `git add -A && git commit -m "{{item.title}}"` with `cwd` the repository. Nothing is ever committed, and no default
+  command exists, unless the flow says so. It runs after the checks passed and before the tick; if it fails the step
+  fails and the item is not redone on a resume of the same step.
+
+The commands run as the user of the jllm process, with no sandbox (see `run-command`).
+
+The task loop is opt-in: a flow is a loop only where it has a `checklist` step, and flows without one behave as before.
+The same fields are written in the flow file, edited in the web designer (add a Checklist step: task, item source,
+checks with a shared directory and time limit, attempts, failure policy, tick, fresh context and the commit box, off by
+default), and checked on save by the API (`POST /flows/validate` and `PUT /flows/{scope}` refuse a checklist without
+checks, with two item sources, a bad `onFailure` or `tick`, an enabled commit without a command, and so on).
 
 ### Finishing
 
@@ -660,6 +716,13 @@ A run stores its snapshot, input, status, position, and for every step the input
 `pending`, `running`, `waiting`, `completed`, `failed`, `cancelled`. A waiting run survives restarts and resumes without
 repeating finished steps. Saving a result does not guarantee a side effect happened exactly once; use
 `idempotencyKey()` in actions with side effects.
+
+A run records the settings of the host it started with (the active model, when the host reports it) in `pinned`, and
+child runs get the parent's. On every start or resume the current settings are compared with them: a difference is put
+in the run as `drift` (`{name: {pinned, current}}`), written to the history as a `settings-drift` event, and shown by the
+API and the web view. By default the run goes on with the current settings; a flow with `"onSettingsDrift": "fail"` fails
+instead (`LIMIT` error with the `drift`). The model itself is chosen by the host, so the engine reports a change rather
+than switching back to the old one.
 
 The history shows every step, decision (with who decided: model, Java rule or person), retry, request, answer, timeout
 and the limit that was hit.

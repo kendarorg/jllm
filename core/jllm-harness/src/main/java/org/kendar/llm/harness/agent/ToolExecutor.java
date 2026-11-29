@@ -15,6 +15,7 @@ import org.kendar.llm.harness.permission.ToolClassifier;
 import org.kendar.llm.harness.permission.ToolPermission;
 import org.kendar.llm.harness.safety.ToolOutputSanitizer;
 import org.kendar.llm.harness.sandbox.SandboxUnavailableException;
+import org.kendar.llm.harness.todo.TodoTools;
 import org.kendar.llm.harness.sandbox.ShellPaths;
 import org.kendar.llm.harness.tools.HarnessTool;
 import org.kendar.llm.harness.tools.ToolContext;
@@ -45,11 +46,17 @@ public final class ToolExecutor {
     private static final Set<String> INTERNAL_GROUPS = Set.of("Agents", "Skills", "Memory");
     private static final Set<String> LOCAL_GROUPS = Set.of("Files", "Shell", "Js");
 
+    /** Result of a call that changes things before the plan was written ({@code loop.planFirst}). */
+    public static final String PLAN_FIRST_DENIAL = "Plan first: this run must start with a plan. Call todo_write with "
+            + "the steps you will take, then repeat this {tool} call. Nothing was changed.";
+
     final AgentLoop.Deps deps;
     final ToolOffer offer;
     final RunGuards guards;
     private final TaintTracker taint;
     private final ToolOutputSanitizer sanitizer;
+    /** {@code loop.planFirst} is on and the agent has a plan tool to satisfy it. */
+    private final boolean planFirst;
     /** Per-chat override of {@code output.validation}, set by {@code /validation}. */
     private final Map<String, ValidationMode> validationModes = new ConcurrentHashMap<>();
     /** Sources already reported as needing a login, per run (its event sink): one event per run and source. */
@@ -60,6 +67,9 @@ public final class ToolExecutor {
         this.offer = offer;
         this.guards = guards;
         this.taint = taint;
+        this.planFirst = deps.config().loop().planFirst() && (deps.harnessTools().stream()
+                .anyMatch(t -> TodoTools.WRITE.equals(t.name()))
+                || deps.context().tools().stream().anyMatch(t -> TodoTools.WRITE.equals(t.name())));
         this.sanitizer = new ToolOutputSanitizer(ToolOutputSanitizer.Mode.parse(deps.config().output().sanitize()),
                 deps.config().output().extraPatterns());
     }
@@ -124,6 +134,9 @@ public final class ToolExecutor {
                                 new Attend(ctx.chatId(), attendance, sink, cancelled, label));
                     } catch (SandboxUnavailableException e) {
                         result = sandboxUnavailable(e, tool, input, ctx, id, sink, cancelled, attendance, label);
+                    }
+                    if (TodoTools.WRITE.equals(name) && !result.path("is_error").asBoolean(false)) {
+                        guards.markPlanned(ctx.chatId(), label);
                     }
                     result = withHookContext(result, az.pre().addedContext(),
                             deps.hooks().run(HookContext.postTool(ctx.chatId(), name, input,
@@ -199,6 +212,11 @@ public final class ToolExecutor {
         }
         if (!sessions.chatAllowsTool(ctx.chatId(), name)) {
             return new Authz("Tool disabled for this chat: " + name, pre, input);
+        }
+        if (planFirst && label == null && mode != PermissionMode.PLAN && tool.kind() != ToolKind.READ_ONLY
+                && !TodoTools.WRITE.equals(name) && !INTERNAL_GROUPS.contains(tool.group())
+                && !guards.planned(ctx.chatId(), label)) {
+            return new Authz(PLAN_FIRST_DENIAL.replace("{tool}", name), pre, input);
         }
         // the administrator's decision for this tool and role: deny never runs; allow runs unattended, whatever the
         // mode, the taint and the approval policy (hooks, deny rules and plan confinement still apply)

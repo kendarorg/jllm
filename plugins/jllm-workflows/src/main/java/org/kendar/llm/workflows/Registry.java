@@ -116,6 +116,17 @@ public final class Registry {
     private final Map<String, java.util.Set<String>> actionRoles = new ConcurrentHashMap<>();
     private volatile ModelGateway model;
     private volatile Classifier classifier;
+    private volatile java.util.function.Supplier<Map<String, String>> settings = Map::of;
+
+    /** The host settings a run pins when it starts (model and similar), looked up when a run is made or resumed. */
+    public Registry settings(java.util.function.Supplier<Map<String, String>> s) {
+        this.settings = s;
+        return this;
+    }
+
+    public Map<String, String> settings() {
+        return settings.get();
+    }
 
     /** Limits an action to the given roles; an action never restricted is allowed for everyone. */
     public Registry restrict(String action, String... roles) {

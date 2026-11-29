@@ -202,6 +202,7 @@ Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`, `GROK_API_KEY`, `QWEN_API_KEY`) fi
 |---|---|
 | [jllm-harness](../../core/jllm-harness/README.md) | embedding, settings file, hooks, plugins, modes, context strategies, fast model |
 | [jllm-cli](../../jllm-cli/README.md) | flags, directories, interactive session, slash commands, local models |
+| [jllm-trace / jllm-otel / jllm-micrometer](../guides/extending.md#tracing) | optional tracing plugins: per-run JSONL trace file with `/trace`, OpenTelemetry spans, Micrometer metrics (Spring starters: `web/jllm-otel-spring-starter`, `web/jllm-micrometer-spring-starter`) |
 | [jllm-pdf](../guides/tools.md#document-readers) / [jllm-docs](../guides/tools.md#document-readers) | optional `read_file` readers for pdf and docx (plugins: jar in the plugin directory, enabled under `plugins` in the settings) |
 | [jllm-js](../guides/js.md) | optional `run_js` tool: JavaScript (GraalJS, regex supported, synchronous `tools.*` calls without `await`) in a sandbox whose only view of the world is the harness tools; `bash` stays available to the roles that list it (plugin: jar in the plugin directory, enabled under `plugins`) |
 | [jllm-web](../../jllm-web/README.md) | `jllm.*` properties, REST and SSE API, frontend structure |

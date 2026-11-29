@@ -77,7 +77,7 @@ class JsTurnBudgetAndTaintTest {
         HarnessTool ping = tool("ping", "G", ToolKind.READ_ONLY, (c, i) -> "pong");
         // two turns, one inner call worth a turn: the first call fits, the second is refused
         HarnessConfig cfg = config(base).withMaxTurns(2)
-                .withLoop(new HarnessConfig.Loop(null, null, 1));
+                .withLoop(new HarnessConfig.Loop(null, null, 1, false, null));
         String js = "let ok = 0, msg = '';"
                 + "for (let i = 0; i < 4; i++) { try { tools.ping({}); ok++; } catch (e) { msg = e.message; } }"
                 + "return {ok, msg};";
@@ -94,7 +94,7 @@ class JsTurnBudgetAndTaintTest {
     @Test
     void whenTheBudgetIsUsedTheLoopAsksToContinueAndReportsBothCounts() throws Exception {
         HarnessTool ping = tool("ping", "G", ToolKind.READ_ONLY, (c, i) -> "pong");
-        HarnessConfig cfg = config(base).withMaxTurns(2).withLoop(new HarnessConfig.Loop(null, null, 1));
+        HarnessConfig cfg = config(base).withMaxTurns(2).withLoop(new HarnessConfig.Loop(null, null, 1, false, null));
         String js = "try { tools.ping({}); tools.ping({}); } catch (e) {} return 1;";
         ScriptedModel model = new ScriptedModel().enqueue(jsUse("t1", js), text("done"));
 
@@ -109,7 +109,7 @@ class JsTurnBudgetAndTaintTest {
     @Test
     void zeroInnerCallsPerTurnDisablesTheCounting() throws Exception {
         HarnessTool ping = tool("ping", "G", ToolKind.READ_ONLY, (c, i) -> "pong");
-        HarnessConfig cfg = config(base).withMaxTurns(2).withLoop(new HarnessConfig.Loop(null, null, 0));
+        HarnessConfig cfg = config(base).withMaxTurns(2).withLoop(new HarnessConfig.Loop(null, null, 0, false, null));
         String js = "let ok = 0; for (let i = 0; i < 30; i++) { tools.ping({}); ok++; } return ok;";
         ScriptedModel model = new ScriptedModel().enqueue(jsUse("t1", js), text("done"));
 

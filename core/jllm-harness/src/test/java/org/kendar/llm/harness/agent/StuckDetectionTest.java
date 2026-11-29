@@ -198,7 +198,7 @@ class StuckDetectionTest {
     @Test
     void withoutWrapUpTheRunStopsAtOnce() {
         rig.configure(c -> c.withLoop(new HarnessConfig.Loop(
-                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of(), false, false), null, 10)));
+                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of(), false, false), null, 10, false, null)));
         for (int i = 0; i < 6; i++) rig.model.enqueue(call("t", "{}"));
         rig.model.enqueue(text("never reached"));
         Events ev = answering(false);
@@ -211,7 +211,7 @@ class StuckDetectionTest {
     @Test
     void successfulPollingCallsAreNotCounted() {
         rig.configure(c -> c.withLoop(new HarnessConfig.Loop(
-                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of("t"), true, false), null, 10)));
+                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of("t"), true, false), null, 10, false, null)));
         // the same status check six times, then a work step and the check again: no loop
         for (int i = 0; i < 6; i++) rig.model.enqueue(call("t", "{}"));
         for (int i = 0; i < 3; i++) rig.model.enqueue(call("u", "{}"), call("t", "{}"));
@@ -229,7 +229,7 @@ class StuckDetectionTest {
     void aFailingPollingCallStillCounts() {
         rig.register(tool("poll", "G", ToolKind.READ_ONLY, (c, in) -> { throw new IllegalStateException("down"); }));
         rig.configure(c -> c.withLoop(new HarnessConfig.Loop(
-                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of("poll"), true, false), null, 10)));
+                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of("poll"), true, false), null, 10, false, null)));
         for (int i = 0; i < 3; i++) rig.model.enqueue(call("poll", "{}"));
         rig.model.enqueue(text("ok"));
         Events ev = answering(false);
@@ -243,7 +243,7 @@ class StuckDetectionTest {
         fast.simpleReplies.add("{\"verdict\":\"progress\",\"reason\":\"waiting on a build\"}");
         fast.simpleReplies.add("{\"verdict\":\"stuck\",\"reason\":\"same thing\"}");
         rig.configure(c -> c.withLoop(new HarnessConfig.Loop(
-                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of(), true, true), null, 10)));
+                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of(), true, true), null, 10, false, null)));
         rig.stuckJudge(new StuckJudge(fast, MAPPER));
         for (int i = 0; i < 6; i++) rig.model.enqueue(call("t", "{}"));
         rig.model.enqueue(text("ok"));
@@ -261,7 +261,7 @@ class StuckDetectionTest {
         HarnessTestSupport.ScriptedModel fast = new HarnessTestSupport.ScriptedModel();
         fast.simpleReplies.add("I think it is fine");
         rig.configure(c -> c.withLoop(new HarnessConfig.Loop(
-                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of(), true, true), null, 10)));
+                new HarnessConfig.Stuck(true, 3, 3, 3, Set.of(), true, true), null, 10, false, null)));
         rig.stuckJudge(new StuckJudge(fast, MAPPER));
         for (int i = 0; i < 3; i++) rig.model.enqueue(call("t", "{}"));
         rig.model.enqueue(text("ok"));
@@ -273,7 +273,7 @@ class StuckDetectionTest {
     @Test
     void disabledDetectionKeepsTodaysBehaviour() {
         rig.configure(c -> c.withLoop(new HarnessConfig.Loop(
-                new HarnessConfig.Stuck(false, 3, 3, 3, Set.of(), true, false), null, 10)));
+                new HarnessConfig.Stuck(false, 3, 3, 3, Set.of(), true, false), null, 10, false, null)));
         for (int i = 0; i < 7; i++) rig.model.enqueue(call("t", "{}"));
         rig.model.enqueue(text("ok"));
         Events ev = answering(false);

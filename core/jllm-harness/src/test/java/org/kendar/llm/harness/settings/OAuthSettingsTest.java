@@ -117,10 +117,10 @@ class OAuthSettingsTest {
     @Test
     void perUserIsRefusedOnAStdioServer() {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new McpServerSettings("s",
-                null, null, null, null, null, "cmd", null, null, true, null, null, true));
+                null, null, null, null, null, "cmd", null, null, true, null, null, true, null));
         assertTrue(e.getMessage().contains("perUser"));
         McpServerSettings http = new McpServerSettings("s", "http://x", null, null, null, null, null, null, null,
-                true, null, null, null);
+                true, null, null, null, null);
         assertTrue(http.perUserOAuth(true));
         assertFalse(http.perUserOAuth(false)); // a single user keeps one shared login, as before
     }

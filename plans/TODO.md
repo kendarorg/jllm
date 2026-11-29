@@ -52,8 +52,6 @@ Plan: [sandbox_hard](sandbox_hard.md), on top of the role settings and the setti
 - [ ] P1.10 Admin UI for the above (plan task 10).
 - [ ] P1.11 `run_js` and the remote storage: verify the `fileJail` root against `Layout` (plan task 11).
 - [ ] P1.12 Tests and docs, including the single-node limit in the sandbox guide (plan tasks 12 and 13).
-- [ ] P1.13 Sandbox stdio MCP servers (CLI): run them inside the Docker sandbox or as a separate user, instead of the
-  JVM user. (The web already ignores stdio servers.)
 
 ### Phase 2: model access
 Plan: [litellm](litellm.md). Task 1 (per-user credentials) has no dependency and may start earlier; the key delete on
@@ -102,7 +100,6 @@ No dependencies on each other.
 - [ ] P5.3 Importer of an existing `webauth/` folder into the SQL store.
 - [ ] P5.4 Rate limiting beyond the sign-in lockout (per user/address request limits).
 - [ ] P5.5 TLS termination story for the reference front end (documented proxy recipe at minimum).
-- [ ] P5.6 Observability: Micrometer/OpenTelemetry module (recipes only today).
 - [ ] P5.7 Per-user tool-call counts / sandbox time (revisit on abuse).
 
 ### In parallel, any time
@@ -117,7 +114,6 @@ No dependencies on each other.
 
 ### Phase 6: features (not scheduled)
 Taken from `docs/enterprise/roadmap-and-limits.md` and the harness comparison.
-- [ ] P6.1 Harness Spring Boot starter and Micrometer/OTel module.
 - [ ] P6.2 **Messaging gateway** (Telegram, Discord, Slack, WhatsApp) as a separate module, e.g. `jllm-gateway`: map a
   chat to a `chatId`, relay approvals, allow-listed users only, split long answers, `steer` / `followUp` during a run.
 - [ ] P6.3 **Browser automation** tool set (Playwright) inside the sandbox; output through the sanitizer and taint
@@ -137,6 +133,10 @@ external security audit; SCIM not planned. See `docs/enterprise/roadmap-and-limi
 
 Completed steps, newest first, with the date. Completed plans are deleted from this folder.
 
+- 2026-11-29: tracing (`jllm-trace`, `jllm-otel`, `jllm-micrometer` plugins and their Spring starters), resume pins
+  the recorded settings, `checklist` task-loop step in the workflows.
+- 2026-11-29: security fixes (folder trust, `ConfigProvider` virtual web config, `shared-local` sandbox, env stripping,
+  unattended runs, auth hardening, OWASP profile, `SECURITY.md`). Plan removed.
 - 2026-11-27: decisions D1-D12 answered and written into the steps and plans.
 - 2026-11-27: DNS pinning for the SSRF guard; role settings map and versioned SQL schema migration; writable settings
   sink (`SettingsSink`); IdP group-to-role mapping (docs `docs/enterprise/idp-role-mapping.md`). Their plans are removed.

@@ -4,14 +4,14 @@
  * document itself for the main flow, `doc.onError` for the error handler.
  */
 
-export const STEP_TYPES = ['task', 'action', 'decide', 'ask', 'call', 'finish'];
+export const STEP_TYPES = ['task', 'action', 'decide', 'ask', 'call', 'checklist', 'finish'];
 
 export const TYPE_LABEL = {
-  task: 'Task', action: 'Action', decide: 'Decide', ask: 'Ask', call: 'Call', finish: 'Finish',
+  task: 'Task', action: 'Action', decide: 'Decide', ask: 'Ask', call: 'Call', checklist: 'Checklist', finish: 'Finish',
 };
 
 /** Single letter shown next to the shape so the type never relies on colour alone. */
-export const TYPE_MARK = {task: 'T', action: 'A', decide: '?', ask: 'Q', call: 'C', finish: '■'};
+export const TYPE_MARK = {task: 'T', action: 'A', decide: '?', ask: 'Q', call: 'C', checklist: 'L', finish: '■'};
 
 export function newFlow() {
   return {name: '', start: 'end', steps: {end: {type: 'finish'}}};
@@ -90,6 +90,7 @@ export function newStep(type, handler = false) {
     case 'decide': return {type, by: 'user', question: '', outcomes: {}};
     case 'ask': return {type, kind: 'text', text: '', next: ''};
     case 'call': return {type, flow: '', next: ''};
+    case 'checklist': return {type, task: '', items: [], checks: [], next: ''};
     default: return handler ? {type: 'finish', outcome: 'recovered'} : {type: 'finish'};
   }
 }
@@ -107,7 +108,7 @@ export function insertStep(part, type, afterId, handler = false) {
   if (after && after.type !== 'finish' && after.type !== 'decide' && 'next' in after) {
     if (type !== 'finish' && type !== 'decide') step.next = after.next || '';
     after.next = id;
-  } else if (after && (after.type === 'task' || after.type === 'action' || after.type === 'call' || after.type === 'ask')) {
+  } else if (after && (after.type === 'task' || after.type === 'action' || after.type === 'call' || after.type === 'ask' || after.type === 'checklist')) {
     after.next = id;
   }
   steps[id] = step;
