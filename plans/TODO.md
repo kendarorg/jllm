@@ -124,8 +124,6 @@ Taken from `docs/enterprise/roadmap-and-limits.md` and the harness comparison.
 - [ ] P6.6 `run_js` limits tuned with eval data.
 - [ ] P6.7 Web host: call `AgentHarnessBuilder.verificationSource` in `HarnessFactory` (drift watching is CLI-only today).
 - [ ] P6.8 Shell-change undo inside the Docker sandbox (host work dirs only today).
-- [ ] P6.9 `WildcardTest.whitelistFiltersAnEnvironmentMap` fails: the test expects `TOKEN_TEST` to survive the env whitelist,
-  the secret stripping removes it. Decide which one is right.
 - [ ] P6.10 Run the workflow editor JS (checklist step form) in a browser; pin agent-level model overrides on resume.
 
 ## Known limits (accepted, tracked in the docs)
