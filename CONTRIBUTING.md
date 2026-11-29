@@ -35,3 +35,34 @@ refactor(harness)!: remove the compatibility overloads of the tool providers
 
 See the [README](README.md). Tests that need a model or Docker are separate from the default build; the evaluation
 module only builds with the `eval` Maven profile ([jllm-eval](eval/jllm-eval/README.md)).
+
+## Building: JDK
+
+The build needs JDK 21 or newer, and Maven must run on it (`mvn -v` shows the Java it uses; the build stops at once with a
+message otherwise). Maven starts the `java` of `JAVA_HOME`, or `java.exe` from the `PATH`, so a version manager that only
+shims `java` (jenv's `java.bat`) is not seen: set `JAVA_HOME` instead.
+
+```
+export JAVA_HOME=<path of a JDK 21+>       # PowerShell: $env:JAVA_HOME = "<path of a JDK 21+>"
+# jenv (PowerShell): $env:JAVA_HOME = (jenv getjava).Trim()
+```
+
+## Dependency scan (OWASP dependency-check)
+
+The Maven profile `owasp` is not active by default and there is no CI for it: run it locally.
+
+```
+export NVD_API_KEY=<your key>     # PowerShell: $env:NVD_API_KEY = "<your key>"
+mvn -Powasp verify -DskipTests
+```
+
+- The key comes from the environment variable `NVD_API_KEY` (free, request one at https://nvd.nist.gov/developers/request-an-api-key).
+  Without it the first database download is very slow and can be rate limited.
+- The scan always writes `target/dependency-check-report.json`; `scripts/OwaspReport.java` (JDK 21 source launcher, run
+  by `exec-maven-plugin`) converts it to [docs/owasp_dc.md](docs/owasp_dc.md), which is committed.
+- The build fails when a vulnerability has CVSS 7.0 or higher. The Markdown file is written before that check, so it is
+  up to date even when the build fails.
+- False positives go in [owasp-suppressions.xml](owasp-suppressions.xml): one entry per package and CVE, with the
+  review notes and an expiry date. Review it at every release.
+- Run the profile on the build server for every release.
+- Convert a report by hand: `java scripts/OwaspReport.java target/dependency-check-report.json docs/owasp_dc.md`.
