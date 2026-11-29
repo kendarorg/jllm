@@ -240,7 +240,9 @@ Own formats: `builder.documentReader(reader)` or `registrar.documentReader(reade
 
 The first time a user turn writes a file with `write_file` or `edit_file`, the old content is copied to
 `<workdir>/.jllm/checkpoints/<chatId>/<turn>/` (files that did not exist are recorded and deleted on undo).
-`/undo [n]` restores the last n turns that edited files. Files changed by `bash` are not recorded and not restored.
+`/undo [n]` restores the last n turns that edited files. Files changed by `bash` are not recorded and not restored,
+unless `files.undoShellChanges` is on (a scan of the work dir around each shell command; limits and exclusions in
+[USAGE](../reference/usage.md#undo-of-shell-changes)).
 
 ## Per-host web approval
 

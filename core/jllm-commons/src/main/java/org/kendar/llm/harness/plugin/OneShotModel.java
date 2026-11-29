@@ -11,6 +11,14 @@ public interface OneShotModel {
     String classify(String system, String user) throws Exception;
 
     /**
+     * The settings that decide how a call behaves (for example the active model), by name, as text. A flow run records
+     * them when it starts and reports a difference when it resumes. Empty when the host has nothing to report.
+     */
+    default java.util.Map<String, String> settings() {
+        return java.util.Map.of();
+    }
+
+    /**
      * @param principal the user the work is done for; the task chat belongs to them and shows in their chat list
      * @param title     names the task chat; calls with the same principal and title share one chat
      * @param approved  tools the user already allowed for this chat, so a call to them needs no question

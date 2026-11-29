@@ -65,6 +65,8 @@ public final class HarnessFactory {
      * @param settingsSink   the settings an administrator stored at runtime: their sections join the layers last, so a
      *                       stored value wins (null: none). Read when the harness is built
      * @param sessionStore   the chats (null: files under each chat's history root)
+     * @param plugins        plugins supplied by the application (the tracing starters): installed like plugins passed in
+     *                       code, so no entry under {@code plugins} is needed unless it says {@code enabled: false}
      */
     public static AgentHarness harness(JllmProperties p, ModelClient modelClient, HarnessPricing pricing,
                                        ObjectMapper mapper, HarnessIdentity identity,
@@ -74,6 +76,7 @@ public final class HarnessFactory {
                                        SubAgentRunLog subAgentRunLog,
                                        MnemonicStore mnemonicStore,
                                        StateStore stateStore,
+                                       java.util.List<org.kendar.llm.harness.plugin.HarnessPlugin> plugins,
                                        org.kendar.llm.harness.plugin.ServiceRegistry services) {
         if (!(provider instanceof VirtualConfigProvider virtual)) {
             throw new IllegalStateException("The web host needs a virtual configuration: a SqlConfigProvider (jllm.store=sql) "
@@ -148,6 +151,7 @@ public final class HarnessFactory {
         services.publish(org.kendar.llm.harness.workflows.UnattendedRoles.class, identity::mayRunUnattended);
         AgentHarnessBuilder builder = new AgentHarnessBuilder().services(services)
                 .scopedInstructionFiles(HarnessSettings.DEFAULT_INSTRUCTION_FILES);
+        plugins.forEach(builder::plugin);
         if (JllmProperties.blankToNull(p.pluginDir()) != null) builder.pluginDir(Path.of(p.pluginDir()));
         else if (java.nio.file.Files.isDirectory(Path.of("plugins"))) builder.pluginDir(Path.of("plugins"));
         // the sandbox is built before the harness: it asks the chat store, later, whose chat a container belongs to

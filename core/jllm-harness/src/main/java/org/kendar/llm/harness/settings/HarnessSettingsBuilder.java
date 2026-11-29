@@ -103,7 +103,7 @@ public final class HarnessSettingsBuilder {
     public HarnessSettingsBuilder externalLinks(ExternalLinks v) {
         FileLimits f = files;
         files = new FileLimits(f == null ? null : f.maxReadBytes(), f == null ? null : f.scopedInstructions(),
-                f == null ? null : f.scopedInstructionsDepth(), v);
+                f == null ? null : f.scopedInstructionsDepth(), v, f == null ? null : f.undoShellChanges());
         return this;
     }
 

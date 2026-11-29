@@ -73,7 +73,7 @@ public final class SlashCommands {
             new Info("/new", "Start a new chat, keeping this one"),
             new Info("/compact", "Summarize older context to free space (optional focus text)"),
             new Info("/mode", "Menu: choose the mode (plan|edit|auto); /mode <name> sets it directly"),
-            new Info("/undo", "Restore files changed by write_file/edit_file: /undo [turns] (not shell changes)"),
+            new Info("/undo", "Restore files changed by write_file/edit_file (and bash with files.undoShellChanges): /undo [turns]"),
             new Info("/model", "Menu: choose the model for new runs; /model <provider> sets it directly"),
             new Info("/default", "Mode: ask before flagged tools"),
             new Info("/plan", "Mode: working directory read-only, scratch directory writable"),

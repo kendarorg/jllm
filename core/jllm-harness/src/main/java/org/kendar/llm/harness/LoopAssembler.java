@@ -58,7 +58,8 @@ final class LoopAssembler {
                 ModelAssembler.Models models, SandboxExecutor box, ChatSessionService sessions,
                 ToolAssembler.Tools tools, Identity identity, List<String> scopedInstructionFiles,
                 org.kendar.llm.harness.agent.RunPolicy runPolicy,
-                java.util.function.Supplier<List<String>> documentExtensions) {
+                java.util.function.Supplier<List<String>> documentExtensions,
+                java.util.function.Supplier<String> verificationDigest) {
     }
 
     record Wired(AgentLoop loop, AgentService service, ContextStrategy context) {
@@ -120,7 +121,8 @@ final class LoopAssembler {
                 registry, subAgentTool, requestToolGroup, s.subAgentRunLog(), mapper, s.metrics(), prompt, s.hooks(),
                 fast == null ? null : new ToolClassifier(fast, mapper), s.identity(), todoTools,
                 s.tools().fileTools(), scopedInstructions, inputValidator(s), noisePruner,
-                fast == null ? null : new StuckJudge(fast, mapper), s.runPolicy(), s.documentExtensions()));
+                fast == null ? null : new StuckJudge(fast, mapper), s.runPolicy(), s.documentExtensions(),
+                s.verificationDigest()));
         ref[0] = loop;
         stopHooks(s, loop);
         AgentService service = new AgentService(loop, sessions, approvals, mapper, config, maxParallel);

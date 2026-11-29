@@ -196,6 +196,8 @@ public final class WorkflowApiImpl implements WorkflowApi {
         if (rec.result != null) o.set("result", rec.result);
         if (rec.error != null) o.set("error", rec.error);
         if (rec.parentRunId != null) o.put("parentRunId", rec.parentRunId);
+        if (rec.pinned != null) o.set("pinned", rec.pinned);
+        if (rec.drift != null) o.set("drift", rec.drift);
         return o;
     }
 }

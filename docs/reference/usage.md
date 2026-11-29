@@ -187,6 +187,9 @@ ignored.
 | `output.validation` | check of tool-call arguments against the tool schema: `off`, `lenient` (default, repairs `"5"` for 5 and `null` for optional fields) or `strict`; `/validation` overrides it per chat, see [TOOLS §5](../guides/tools.md#5-one-tool-call) |
 | `loop.stuck.*` | stuck detection, see [Stuck detection](#stuck-detection). `enabled` (default `true`), `repeat` (3: the same calls with the same results, or the same failing call, in a row), `alternationCycles` (3: A-B-A-B), `malformed` (3: responses whose calls cannot run: unknown tool, invalid arguments, cut off), `polling` (tools whose successful calls are not counted), `wrapUp` (default `true`: a stuck run gets a last turn without tools), `confirm` (default `false`: the fast model confirms a detection first) |
 | `loop.verify.maxReentries` | default `3`: how many times a `STOP` hook may send the agent back to work before the run ends `unverified` |
+| `loop.planFirst` | default `false`: the main agent must call `todo_write` before the first tool that changes things (edits, shell, scripts); until then such a call is refused with "Plan first: ... Call todo_write ..." and nothing runs. Needs the todo tools (`todos`). Once per run; sub-agents and plan mode are exempt |
+| `loop.completion.*` | structured completion, see [Structured completion](#structured-completion). `structured` (default `false`), `maxRetries` (default `2`) |
+| `files.undoShellChanges` | default `false`: `/undo` also restores the files `bash` created, changed or deleted, see [Undo of shell changes](#undo-of-shell-changes) |
 | `loop.innerCallsPerTurn` | default `10`: how many tool calls made from inside a `run_js` script count as one model turn against `maxTurns`; zero or less turns the counting off. See [JS limits](../guides/js.md#limits) |
 | `plugins.js.*` | `run_js` plugin: `enabled` and `settings` (`engine`, `policy`, `statementLimit`, `maxTimeoutSeconds`, `maxWallSeconds`, `gracefulSeconds`, `maxInnerCalls` (default `200`), `maxConcurrentRuns`, `maxHeapMemory`, `maxIsolateMemory`, `maxStackFrames`); defaults and meaning in [the JS guide](../guides/js.md#limits) |
 | `hooks.stop` | command hooks run when an agent is about to finish, see [Verify on stop](#verify-on-stop). Only from the user settings or `--settings`; one from the project file runs only once trusted, like a project stdio MCP server |
@@ -410,7 +413,16 @@ Without a fast model `confirm` has no effect.
 A `STOP` hook can refuse to let an agent finish: it returns `HookResult.continueWith(message)`, the agent gets
 "The stop check failed. Fix the problem and finish again. If it cannot be fixed with what you have, stop and say what is missing; do not invent files or content." plus the message, and goes on. After
 `loop.verify.maxReentries` (default 3) re-entries, or when the same message comes back twice in a row, the run ends
-`unverified` (a sub-agent reports status `unverified` with its answer). Not run in plan mode or after a cancel.
+`unverified` (a sub-agent reports status `unverified` with its answer). Not run in plan mode or after a cancel. A cancel
+is not a failed attempt: a cancel while the check runs does not count against `maxReentries`, its output is not given
+to the agent, and a cancelled turn does not count against `maxTurns`.
+
+**Frozen verification settings.** The agent can reach the settings files with a shell command (the file tools ask
+before touching `.jllm/`, `bash` is not stopped by name), and the stop hooks in memory would not notice. The CLI
+fingerprints `hooks.stop` and `loop.verify` of every settings layer at the start of each run and again when the run
+wants to stop; a difference ends the run `unverified` without running the check, with a `verification_drift` event and a
+warning. An embedder opts in with `builder.verificationSource(settingsSource)` (the source the settings were loaded
+from); without it nothing is watched.
 
 The common case needs no code: `hooks.stop` in the settings runs a command through the sandbox, in the work
 directory, with the same environment rules as `bash`:
@@ -429,6 +441,29 @@ directory, with the same environment rules as `bash`:
 - A hook from the project's `.jllm/settings.json` runs only after the user trusted it (asked once by the CLI,
   remembered per project and definition in `~/.jllm/trusted.json`; the web front end cannot ask and uses only
   an answer given earlier).
+
+### Structured completion
+
+`loop.completion.structured: true` makes the main agent end with one JSON object:
+`{"status": "done" | "needs_input" | "error", "summary": "..."}` (told to it with the mode note). A final message that is
+not such an object (extra text around it, wrong status, empty summary) is refused: the agent gets
+"[harness: invalid result] ..." and answers again, at most `loop.completion.maxRetries` (default 2) times, then the run
+ends `FAILED`. `done` goes through the stop check as usual; `needs_input` ends `COMPLETED` and `error` ends `FAILED`,
+neither is checked. The `completion` event carries `status`, `summary`, `outcome`, `verified` (always `false`: only a
+stop check verifies, and `outcome` says whether it let the run stand) and `tainted` (true when untrusted tool output was
+still in the context, see [taint](#permissions-taint-and-unattended-runs)). The summary is the model's claim, not a fact. Not
+used in plan mode or by sub-agents.
+
+### Undo of shell changes
+
+`/undo` restores what `write_file` and `edit_file` changed. With `files.undoShellChanges: true` it also restores what
+`bash` changed in a work dir on this machine: before the first shell command of a turn the work dir is scanned and files
+up to 2 MB (32 MB per turn) are copied aside under `.jllm/checkpoints/<chat>/shell-base`; after every command the
+work dir is scanned again, and files created, changed or deleted become the same records as an edit (the copy is the old
+content). Not entered: `.git`, `.jllm`, `node_modules`, `target`, `build`, `dist`, `out`, `.gradle`, `.idea`,
+`__pycache__`, `.venv`, `venv`, `.cache`, the scratch dir, and links. A changed file larger than the limit, or a work dir
+with more than 20 000 files, is listed by `/undo` as `not tracked`. File modes are not restored. Off by default: the
+scans cost time on a large work dir. Docker daemon mode and plan mode are not covered. Nothing is committed to git.
 
 ### Folder trust (CLI)
 

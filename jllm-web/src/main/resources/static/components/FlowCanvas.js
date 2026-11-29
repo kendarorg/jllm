@@ -97,7 +97,7 @@ export default {
     const sub = s => s.type === 'task' ? s.task : s.type === 'action' ? s.action
       : s.type === 'decide' ? 'by ' + (s.by || '?') + (s.chooser ? ': ' + s.chooser : '')
         : s.type === 'ask' ? s.kind + (s.who ? ' · ' + s.who : '')
-          : s.type === 'call' ? (s.flow || s.chooser || '') : s.outcome || '';
+          : s.type === 'call' ? (s.flow || s.chooser || '') : s.type === 'checklist' ? s.task : s.outcome || '';
     const tr = computed(() => 'translate(' + px.value + ',' + py.value + ') scale(' + z.value + ')');
     const diamond = n => (n.x + NODE_W / 2) + ',' + n.y + ' ' + (n.x + NODE_W) + ',' + (n.y + NODE_H / 2) + ' '
       + (n.x + NODE_W / 2) + ',' + (n.y + NODE_H) + ' ' + n.x + ',' + (n.y + NODE_H / 2);

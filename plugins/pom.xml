@@ -14,7 +14,7 @@
     <artifactId>jllm-plugins</artifactId>
     <packaging>pom</packaging>
     <name>jllm-plugins</name>
-    <description>Plugins for jllm-harness: PDF, docx, JavaScript sandbox and workflows.</description>
+    <description>Plugins for jllm-harness: PDF, docx, JavaScript sandbox, workflows, tracing (file, OpenTelemetry, Micrometer).</description>
 
     <url>https://github.com/kendarorg/jllm</url>
 
@@ -27,6 +27,9 @@
 
     <modules>
         <module>jllm-pdf</module>
+        <module>jllm-trace</module>
+        <module>jllm-otel</module>
+        <module>jllm-micrometer</module>
         <module>jllm-js</module>
         <module>jllm-docs</module>
         <module>jllm-workflows</module>

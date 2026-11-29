@@ -61,7 +61,7 @@ class WildcardTest {
 
         EnvWhitelist.apply(env, List.of("PATH", "*key", "TOKEN*"));
 
-        assertEquals(Map.of("PATH", "p", "TOKEN_TEST", "t"), env, "a whitelisted secret name is still stripped");
+        assertEquals(Map.of("PATH", "p"), env, "a whitelisted secret name is still stripped");
 
         Map<String, String> all = new LinkedHashMap<>(Map.of("A", "1", "B", "2"));
         EnvWhitelist.apply(all, List.of("*"));

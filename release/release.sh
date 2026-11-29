@@ -55,7 +55,7 @@ cp "jllm-cli/target/jllm-cli-$version.jar" "$stage/jllm-cli.jar"
 cp "jllm-web/target/jllm-web-$version.jar" "$stage/jllm-web.jar"
 shopt -s nullglob
 plugins=(target/plugins/*.jar)
-[ ${#plugins[@]} -ge 5 ] || { echo "expected 5 plugin jars in target/plugins, found ${#plugins[@]}" >&2; exit 1; }
+[ ${#plugins[@]} -ge 8 ] || { echo "expected 8 plugin jars in target/plugins, found ${#plugins[@]}" >&2; exit 1; }
 cp "${plugins[@]}" "$stage/plugins/"
 cp -r release/template/. "$stage/"
 # safe configurations: the same folders the runners use (runConfigs), without tmp; unsafe comes from the template

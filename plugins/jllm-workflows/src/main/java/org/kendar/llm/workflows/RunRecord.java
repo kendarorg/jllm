@@ -48,6 +48,11 @@ public final class RunRecord {
     public long startedAt = System.currentTimeMillis();
     public long endedAt;
 
+    /** The host settings (model and similar) the run started with; a resume reports how the current ones differ. */
+    public ObjectNode pinned;
+    /** Differences between {@link #pinned} and the settings at the last (re)start, by name; null when none. */
+    public ObjectNode drift;
+
     public RunRecord(String runId, String user, JsonNode flow, JsonNode input) {
         this.runId = runId;
         this.user = user;
@@ -80,6 +85,8 @@ public final class RunRecord {
         o.put("epoch", epoch);
         o.put("startedAt", startedAt).put("endedAt", endedAt);
         if (redirectTo != null) o.put("redirectTo", redirectTo);
+        if (pinned != null) o.set("pinned", pinned);
+        if (drift != null) o.set("drift", drift);
         return o;
     }
 
@@ -112,6 +119,8 @@ public final class RunRecord {
         r.startedAt = o.path("startedAt").asLong(0);
         r.endedAt = o.path("endedAt").asLong(0);
         if (o.has("redirectTo")) r.redirectTo = o.get("redirectTo").asText();
+        if (o.path("pinned").isObject()) r.pinned = (ObjectNode) o.get("pinned");
+        if (o.path("drift").isObject()) r.drift = (ObjectNode) o.get("drift");
         return r;
     }
 }

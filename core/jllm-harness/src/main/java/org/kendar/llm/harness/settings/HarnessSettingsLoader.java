@@ -59,6 +59,35 @@ public final class HarnessSettingsLoader {
     }
 
     /**
+     * A fingerprint of what drives the stop check in every layer of {@code source}: {@code hooks.stop} and
+     * {@code loop.verify}, with the kind of each layer. The same settings give the same text whatever the order of
+     * the keys; a layer that appears, disappears or changes either section gives another one. A source that cannot
+     * be read gives {@code "unreadable"}.
+     */
+    public static String verificationDigest(SettingsSource source) {
+        try {
+            ObjectMapper m = new ObjectMapper()
+                    .configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+            StringBuilder sb = new StringBuilder();
+            for (SettingsLayer layer : source.layers()) {
+                JsonNode tree = layer.tree();
+                sb.append(layer.kind()).append('\n');
+                if (tree == null) continue;
+                sb.append(m.writeValueAsString(m.treeToValue(tree.path("hooks").path("stop"), Object.class)))
+                        .append('\n')
+                        .append(m.writeValueAsString(m.treeToValue(tree.path("loop").path("verify"), Object.class)))
+                        .append('\n');
+            }
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(hash);
+        } catch (IOException | RuntimeException | java.security.NoSuchAlgorithmException e) {
+            LOG.warn("Cannot read the verification settings: {}", e.toString());
+            return "unreadable";
+        }
+    }
+
+    /**
      * The layers of {@code source} merged: global, then project, then explicit, then stored ({@link SettingsSink}); later wins, objects merged per key,
      * other values (including arrays) replaced, except {@code permissions.deny}: the union of every layer (a later
      * layer can only add denials). A layer whose root is not a JSON object is ignored with a warning. Stdio MCP

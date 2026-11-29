@@ -13,12 +13,21 @@ public class ShellAgentTools implements HarnessToolSet {
     private final SandboxExecutor sandbox;
     private final HarnessConfig config;
     private final AddressPolicy addresses;
+    private final Checkpoints checkpoints;
+    private final boolean trackChanges;
 
-    /** @param addresses the SSRF guard ({@code web.blockLocalHost}, {@code web.blockExtraAddresses}), applied to the command lines of a sandbox with network access */
-    public ShellAgentTools(SandboxExecutor sandbox, HarnessConfig config, AddressPolicy addresses) {
+    /**
+     * @param addresses    the SSRF guard ({@code web.blockLocalHost}, {@code web.blockExtraAddresses}), applied to the command lines of a sandbox with network access
+     * @param checkpoints  where the files a command changed are recorded for {@code /undo}
+     * @param trackChanges record them ({@code files.undoShellChanges}); only for a work dir on this machine
+     */
+    public ShellAgentTools(SandboxExecutor sandbox, HarnessConfig config, AddressPolicy addresses,
+                           Checkpoints checkpoints, boolean trackChanges) {
         this.sandbox = sandbox;
         this.config = config;
         this.addresses = addresses;
+        this.checkpoints = checkpoints;
+        this.trackChanges = trackChanges;
     }
 
     /** The shell syntax lives here, not in the system prompt: a chat without the tool hears nothing about a shell. */
@@ -36,6 +45,18 @@ public class ShellAgentTools implements HarnessToolSet {
                         "command", "Command line to execute",
                         "timeout_seconds:integer?", "Timeout in seconds (default from config)"),
                 "Shell", ToolKind.OTHER, (ctx, in) -> {
+            boolean track = trackChanges && ctx.files() == null && !ctx.readOnlyWork();
+            if (track) checkpoints.beforeShell(ctx);
+            try {
+                return run(ctx, in);
+            } finally {
+                if (track) checkpoints.afterShell(ctx);
+            }
+        }, null, TruncationMode.TAIL));
+    }
+
+    private String run(ToolContext ctx, com.fasterxml.jackson.databind.JsonNode in) throws Exception {
+        {
             int secs = in.path("timeout_seconds").asInt(config.sandbox().timeoutSeconds());
             Duration timeout = Duration.ofSeconds(Math.clamp(secs, 1, 600));
             String command = in.path("command").asText();
@@ -57,7 +78,7 @@ public class ShellAgentTools implements HarnessToolSet {
             if (!r.stdout().isBlank()) sb.append("\n[stdout]\n").append(r.stdout());
             if (!r.stderr().isBlank()) sb.append("\n[stderr]\n").append(r.stderr());
             return sb.toString();
-        }, null, TruncationMode.TAIL));
+        }
     }
 
     private static final java.util.concurrent.atomic.AtomicInteger LOGS = new java.util.concurrent.atomic.AtomicInteger();

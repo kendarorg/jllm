@@ -13,8 +13,15 @@ import java.util.Set;
  * @param verify {@code maxReentries} (3): times a STOP hook may send the agent back to work
  * @param innerCallsPerTurn (10) tool calls made by {@code run_js} scripts that cost one model turn of the turn budget;
  *                          zero or less turns the counting off
+ * @param planFirst         (false) the main agent must call {@code todo_write} before the first tool that changes things
+ * @param completion        {@code structured} (false): the main agent ends with a JSON result; {@code maxRetries} (2):
+ *                          times a malformed one is sent back
  */
-public record LoopSettings(Stuck stuck, Verify verify, Integer innerCallsPerTurn) {
+public record LoopSettings(Stuck stuck, Verify verify, Integer innerCallsPerTurn, Boolean planFirst,
+                           Completion completion) {
+    public record Completion(Boolean structured, Integer maxRetries) {
+    }
+
     public record Stuck(Boolean enabled, Integer repeat, Integer alternationCycles, Integer malformed,
                         List<String> polling, Boolean wrapUp, Boolean confirm) {
     }
@@ -34,6 +41,10 @@ public record LoopSettings(Stuck stuck, Verify verify, Integer innerCallsPerTurn
                 stuck.confirm() != null ? stuck.confirm() : s.confirm());
         HarnessConfig.Verify v = verify == null || verify.maxReentries() == null ? d.verify()
                 : new HarnessConfig.Verify(verify.maxReentries());
-        return new HarnessConfig.Loop(st, v, innerCallsPerTurn != null ? innerCallsPerTurn : d.innerCallsPerTurn());
+        HarnessConfig.Completion c = completion == null ? d.completion() : new HarnessConfig.Completion(
+                completion.structured() != null ? completion.structured() : d.completion().structured(),
+                completion.maxRetries() != null ? completion.maxRetries() : d.completion().maxRetries());
+        return new HarnessConfig.Loop(st, v, innerCallsPerTurn != null ? innerCallsPerTurn : d.innerCallsPerTurn(),
+                planFirst != null ? planFirst : d.planFirst(), c);
     }
 }
