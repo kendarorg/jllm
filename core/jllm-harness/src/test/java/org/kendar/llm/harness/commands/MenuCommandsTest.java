@@ -61,7 +61,7 @@ class MenuCommandsTest {
         url = "http://127.0.0.1:" + server.getAddress().getPort();
 
         HarnessSettings settings = HarnessSettings.builder()
-                .mcpServers(List.of(new McpServerSettings("srv", url + "/mcp", null, null, null, null, null, null, null, null, null, null, null, null)))
+                .mcpServers(List.of(new McpServerSettings("srv", url + "/mcp", null, null, null, null, null, null, null, null, null, null, null)))
                 .restApis(List.of(new RestApiSettings("pets", url + "/api", url + "/spec.yaml", null, null, null,
                         List.of("/ping"), false, null, null))).build();
         harness = new AgentHarnessBuilder().modelClient(new ScriptedModel()).config(config(base))

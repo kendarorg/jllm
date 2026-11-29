@@ -122,6 +122,11 @@ Taken from `docs/enterprise/roadmap-and-limits.md` and the harness comparison.
   level, same clash rules as skills and plugin commands.
 - [ ] P6.5 Image input in model clients.
 - [ ] P6.6 `run_js` limits tuned with eval data.
+- [ ] P6.7 Web host: call `AgentHarnessBuilder.verificationSource` in `HarnessFactory` (drift watching is CLI-only today).
+- [ ] P6.8 Shell-change undo inside the Docker sandbox (host work dirs only today).
+- [ ] P6.9 `WildcardTest.whitelistFiltersAnEnvironmentMap` fails: the test expects `TOKEN_TEST` to survive the env whitelist,
+  the secret stripping removes it. Decide which one is right.
+- [ ] P6.10 Run the workflow editor JS (checklist step form) in a browser; pin agent-level model overrides on resume.
 
 ## Known limits (accepted, tracked in the docs)
 
@@ -133,8 +138,10 @@ external security audit; SCIM not planned. See `docs/enterprise/roadmap-and-limi
 
 Completed steps, newest first, with the date. Completed plans are deleted from this folder.
 
-- 2026-11-29: tracing (`jllm-trace`, `jllm-otel`, `jllm-micrometer` plugins and their Spring starters), resume pins
-  the recorded settings, `checklist` task-loop step in the workflows.
+- 2026-11-30: agent loop hardening: frozen verification config with drift report, opt-in structured completion
+  result, cancel is not failure, shell-change undo (opt-in), plan-first mode (opt-in); tracing (`jllm-trace`,
+  `jllm-otel`, `jllm-micrometer` plugins and their Spring starters); workflows: resume pins the recorded settings and
+  the `checklist` task-loop step.
 - 2026-11-29: security fixes (folder trust, `ConfigProvider` virtual web config, `shared-local` sandbox, env stripping,
   unattended runs, auth hardening, OWASP profile, `SECURITY.md`). Plan removed.
 - 2026-11-27: decisions D1-D12 answered and written into the steps and plans.
