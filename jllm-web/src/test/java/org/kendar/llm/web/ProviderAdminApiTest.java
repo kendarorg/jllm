@@ -71,7 +71,8 @@ class ProviderAdminApiTest {
                     }
                 }).sessionStore(new InMemoryChatSessionStore()).objectMapper(MAPPER).withoutStandardTools()
                 .settings(HarnessSettings.builder().providers(List.of(live)).build()).tokenStore(store).build();
-        api = new ProviderAdminApi(config, harness, users, List.of("PATH", "WORK_KEY", "JLLM_*"));
+        config.envAllow(List.of("PATH", "WORK_KEY", "JLLM_*"));
+        api = new ProviderAdminApi(config, harness, users);
     }
 
     private static int status(Runnable r) {

@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.context.compaction;
 
+import org.kendar.llm.harness.context.TokenEstimator;
+import org.kendar.llm.harness.context.SummaryBuilder;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import org.junit.jupiter.api.Test;
 import org.kendar.llm.harness.HarnessConfig;

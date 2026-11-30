@@ -88,7 +88,7 @@ class ProviderClientAuthTest {
     }
 
     private OAuthSources sources(ProviderSettings... providers) {
-        return OAuthSources.from(HarnessSettings.builder().providers(List.of(providers)).build(), store,
+        return OAuthSources.from(List.of(), List.of(), List.of(providers), store,
                 HttpClient.newHttpClient(), MAPPER, true);
     }
 

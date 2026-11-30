@@ -76,3 +76,7 @@ runConfigs/*/tmp/*
 !runConfigs/*/tmp/.gitignore
 !runConfigs/*/tmp/.gitkeep
 **/.jllm/plugin-data/
+
+### Crash dumps ###
+grep.exe.stackdump
+*.stackdump

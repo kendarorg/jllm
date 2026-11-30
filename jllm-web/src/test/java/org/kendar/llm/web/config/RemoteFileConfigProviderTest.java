@@ -93,4 +93,19 @@ class RemoteFileConfigProviderTest {
             fail(e);
         }
     }
+
+    @Test
+    void everyWriterIsHeldToTheEnvironmentAllowlist() throws Exception {
+        var p = provider();
+        for (String doc : java.util.List.of(
+                "{\"providers\":[{\"name\":\"p\",\"apiKey\":\"${DB_PASSWORD}\"}]}",
+                "{\"restApis\":[{\"name\":\"a\",\"headers\":{\"h\":\"${DB_PASSWORD}\"}}]}",
+                "{\"mcpServers\":[{\"name\":\"m\",\"url\":\"https://x/${DB_PASSWORD}\"}]}")) {
+            assertThrows(IllegalArgumentException.class, () -> p.putSettings(MAPPER.readTree(doc)), doc);
+        }
+        assertTrue(p.settingsDocument().isEmpty(), "a refused document changes nothing");
+        p.putSettings(MAPPER.readTree("{\"providers\":[{\"name\":\"p\",\"apiKey\":\"${JLLM_PROVIDER_K}\"}]}"));
+        p.envAllow(java.util.List.of("DB_*"));
+        p.putSettings(MAPPER.readTree("{\"providers\":[{\"name\":\"p\",\"apiKey\":\"${DB_PASSWORD}\"}]}"));
+    }
 }

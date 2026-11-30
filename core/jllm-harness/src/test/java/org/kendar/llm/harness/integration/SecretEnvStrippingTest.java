@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.HarnessTestSupport;
+import org.kendar.llm.harness.integration.testing.StdioFakeMcpServer;
 import org.kendar.llm.harness.sandbox.LocalSandboxExecutor;
 
 import java.io.IOException;
@@ -37,7 +38,7 @@ class SecretEnvStrippingTest {
         public static void main(String[] args) throws Exception {
             Set<String> names = new TreeSet<>(System.getenv().keySet());
             Files.writeString(Path.of(args[0]), String.join("\n", names));
-            McpStdioClientTest.FakeMcpServer.main(new String[0]);
+            StdioFakeMcpServer.main(new String[0]);
         }
     }
 

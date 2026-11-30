@@ -49,29 +49,12 @@ public class ProviderAdminApi {
     private final VirtualConfigProvider config;
     private final AgentHarness harness;
     private final UserRepository users;
-    private final List<Pattern> envAllow;
 
-    /**
-     * @param envAllow the environment variable names an admin may reference as {@code ${NAME}} anywhere in a provider
-     *                 (key, URL, headers, OAuth block): exact names, or with {@code *} as wildcard. The server's other
-     *                 variables (database password, signing keys) cannot be sent to an admin-chosen URL this way.
-     */
-    public ProviderAdminApi(VirtualConfigProvider config, AgentHarness harness, UserRepository users,
-                            List<String> envAllow) {
+    /** The environment variables an admin may reference are those {@code config.envAllow()} lists. */
+    public ProviderAdminApi(VirtualConfigProvider config, AgentHarness harness, UserRepository users) {
         this.config = config;
         this.harness = harness;
         this.users = users;
-        List<Pattern> p = new ArrayList<>();
-        for (String a : envAllow == null ? List.<String>of() : envAllow) {
-            if (a == null || a.isBlank()) continue;
-            StringBuilder re = new StringBuilder();
-            for (String part : a.trim().split("\\*", -1)) {
-                if (re.length() > 0) re.append(".*");
-                re.append(Pattern.quote(part));
-            }
-            p.add(Pattern.compile(re.toString()));
-        }
-        this.envAllow = List.copyOf(p);
     }
 
     // ---- read
@@ -284,7 +267,7 @@ public class ProviderAdminApi {
             var m = ENV_REF.matcher(node.asText());
             while (m.find()) {
                 String name = m.group(1);
-                if (envAllow.stream().noneMatch(a -> a.matcher(name).matches())) {
+                if (!org.kendar.llm.harness.util.Wildcard.matchesAny(config.envAllow(), name)) {
                     throw new ApiException(400, "The environment variable " + name + " may not be referenced here: "
                             + "only the names allowed by jllm.admin.provider-env-allow");
                 }

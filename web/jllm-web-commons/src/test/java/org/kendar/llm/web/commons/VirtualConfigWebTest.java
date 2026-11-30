@@ -49,6 +49,7 @@ class VirtualConfigWebTest {
     /** A virtual provider in memory. */
     static class MemoryProvider implements VirtualConfigProvider {
         JsonNode settings = JsonNodeFactory.instance.objectNode();
+        List<String> envAllow = org.kendar.llm.harness.settings.EnvReferences.DEFAULT_ALLOW;
         final List<InstructionRepository.Instruction> instructions = new ArrayList<>();
         final List<AgentSettings> agents = new ArrayList<>();
         List<Path> serverPaths = List.of();
@@ -59,8 +60,18 @@ class VirtualConfigWebTest {
         }
 
         @Override
-        public void putSettings(JsonNode tree) {
+        public void storeSettings(JsonNode tree) {
             settings = tree;
+        }
+
+        @Override
+        public List<String> envAllow() {
+            return envAllow;
+        }
+
+        @Override
+        public void envAllow(List<String> patterns) {
+            envAllow = List.copyOf(patterns);
         }
 
         @Override

@@ -322,7 +322,7 @@ class RestOAuthTest {
                 Map.of(), null, null, null, null, oauth(null, null, null, null));
         var settings = org.kendar.llm.harness.settings.HarnessSettings.builder().restApis(List.of(none)).build();
         IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> OAuthSources.from(settings, store(), http, MAPPER, false));
+                () -> OAuthSources.from(settings.restApis(), settings.mcpServers(), settings.providers(), store(), http, MAPPER, false));
         assertTrue(e.getMessage().contains("REST API 'crm'"), e.getMessage());
     }
 

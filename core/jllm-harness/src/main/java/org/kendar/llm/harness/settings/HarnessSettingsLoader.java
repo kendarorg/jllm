@@ -142,6 +142,8 @@ public final class HarnessSettingsLoader {
             if (projectTree != null) {
                 ProjectTrustFilter.apply((ObjectNode) merged, projectTree, otherTrees, projectDir,
                         prompt == null ? FolderTrust.Prompt.NONE : prompt, trust, warn);
+                ProjectTrustFilter.dropUntrustedProjectEnvironment((ObjectNode) merged, projectTree, otherTrees,
+                        projectDir, prompt == null ? FolderTrust.Prompt.NONE : prompt, trust, env, warn);
             }
             return mapper.treeToValue(expand(merged, env), HarnessSettings.class);
         } catch (IOException e) {

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.llm.ProviderSettings;
-import org.kendar.llm.harness.settings.HarnessSettings;
 import org.kendar.llm.harness.settings.OAuthSettings;
 
 import java.net.http.HttpClient;
@@ -31,7 +30,7 @@ class ProviderAuthTest {
     }
 
     private OAuthSources sources(TokenStore store, ProviderSettings... providers) {
-        return OAuthSources.from(HarnessSettings.builder().providers(List.of(providers)).build(), store, http, MAPPER,
+        return OAuthSources.from(List.of(), List.of(), List.of(providers), store, http, MAPPER,
                 true);
     }
 

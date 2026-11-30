@@ -144,6 +144,15 @@ in the key, URL, headers and OAuth block. Other variables of the server (databas
 whether or not they exist. Headers that carry a credential (`authorization`, `cookie`, names containing `key`, `token`,
 `secret`, `auth`) must be `${ENV}` references, and anything else is shown as `***`.
 
+The same allowlist holds for every writer of the settings document, not only the provider screen: `PUT /api/admin/config/settings`
+and `--import-config` refuse a `${NAME}` that does not match, anywhere in the document (providers, `restApis` and `mcpServers`
+headers and URLs, agent prompts). The check is in `VirtualConfigProvider.putSettings`, so a new provider implementation
+gets it by implementing `storeSettings`.
+
+The default (`*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*`) also matches keys that belong to something else on the same host,
+for instance `STRIPE_API_KEY`: an admin could send them to a URL of their choosing. **On a shared host set
+`jllm.admin.provider-env-allow=JLLM_PROVIDER_*` (recommended)** and name the provider variables `JLLM_PROVIDER_<NAME>_KEY`.
+
 **No caller.** In the CLI a model call with no user (no scope) uses the provider's global key. In a multi-user host (the
 web) the same call is refused with the "connect your account" error: a thread hop that lost the caller fails instead of
 using the shared key. A test (`CallerScopeHopsRuleTest`) fails when the harness adds a `submit`, `supplyAsync` or

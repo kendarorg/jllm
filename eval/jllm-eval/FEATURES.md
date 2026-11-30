@@ -1,6 +1,6 @@
 # jllm-eval: feature inventory
 
-Step 1 of the eval plan. Scope: harness core (jllm-harness, jllm-fs, jllm-apimcp, jllm-webbrowse), plugins pdf, docs, js, workflows, the three context strategies and the prompt-cache layout. Out of scope: web app, CLI, `jllm-workflow-web`.
+Step 1 of the eval plan. Scope: harness core (jllm-harness, jllm-fs, jllm-mcp*, jllm-restapi, jllm-webbrowse), plugins pdf, docs, js, workflows, the three context strategies and the prompt-cache layout. Out of scope: web app, CLI, `jllm-workflow-web`.
 
 Sources: README, `docs/reference/{internals,flow,usage,caches}.md`, `docs/guides/{tools,mcp,skills,extending,workflow,js,sandbox}.md`, module READMEs, and the code (class and event names verified against `src/main`). "Failure modes" are hypotheses about real models, to be confirmed by the first full run.
 
@@ -134,13 +134,13 @@ Every event has a per-chat `seq` (deltas: 0). Buffer: 2000 events, cleared at ea
 - **Signals**: first detection appends a note after the tool results and emits `stuck{action:"nudge"}`; second in the run asks (`approval_request{type:"stuck"}`; `stuck{action:"continue"}`); declined, or headless, the agent gets one turn with `tool_choice: none` and the wrap-up note (`stuck{action:"wrap_up"}`; `stop` when `wrapUp` is off), then the run ends; a sub-agent ends with task status `stuck` and its wrap-up answer; with `confirm` a detection the fast model judges progress emits `stuck{action:"dismissed", reason}` and does not count; successful calls of `polling` tools are not counted; `run_finished.outcome=stuck`; patterns `repeat`, `same_error`, `alternation`, `malformed` (unknown tool, invalid arguments, cut off); comparison ignores key order and parallel order; edit then test is not a loop.
 - **Failure modes**: (1) identical failing call repeated after the nudge; (2) A-B-A-B read/edit oscillation; (3) a small model keeps emitting calls to a tool that is hidden or does not exist (`malformed`).
 
-### 1.14 MCP servers (jllm-apimcp)
+### 1.14 MCP servers (jllm-mcp*)
 - **Entry**: settings `mcpServers[]`; `ExternalSources`, `McpToolProvider`, `McpHttpClient` (protocol `2025-03-26`, JSON or SSE), `McpStdioClient`; `/mcp [enable|disable|check <name>]`; tool names `mcp__<server>__<tool>`; group `Mcp/<server>`.
 - **Config**: `name`, `url` or `command`+`args`+`env`, `headers` (`${ENV}`), `group`, `readOnly`, `enabled`, `allowList`, `denyList`, `oauth`, `perUser`.
 - **Signals**: outbound JSON-RPC `initialize`, `notifications/initialized`, `tools/list` (cursor), `tools/call`, header `Mcp-Session-Id`; discovery at `build()` and on enable, failure keeps startup going and marks the source disabled with the error; hidden tools never reach the model (`allowList` absent = all, `[]` = none, deny wins); result rendering (text joined, `isError` -> `Error: ` prefix, `structuredContent` fallback); kind READ_ONLY only with `readOnly: true`, else OTHER (asks); enable/disable changes the tool block (one cache miss); name clash disables the source; resources, prompts, sampling not supported.
 - **Failure modes**: (1) server down: model retries the tool or invents data instead of reporting it; (2) calls a denied or hidden tool name from memory (`Unknown tool`); (3) misuses a tool with a large schema (wrong argument names).
 
-### 1.15 REST APIs from OpenAPI (jllm-apimcp)
+### 1.15 REST APIs from OpenAPI (jllm-restapi)
 - **Entry**: settings `restApis[]`; `RestApiToolProvider`; `/apis [enable|disable|check <name>]`; tool names `<api>__<operationId>` (or `METHOD_path`); group `Rest/<api>`.
 - **Config**: `openApiUrl` or `openApiFile`, `baseUrl`, `headers`, `allowedPaths` (`[]` = no tools), `denyPaths`, `group`, `enabled`, `oauth{flow, issuer, clientId, clientSecret, scopes, perUser, ...}`.
 - **Signals**: operations outside `allowedPaths` or in `denyPaths` are never created; GET/HEAD READ_ONLY, others OTHER; call substitutes path params (URL-encoded), query, header params, JSON `body`; result `HTTP <status>\n<body>` cut at 20000 chars, non-2xx returned not raised; outbound request log of the fake server; 401 refresh and one retry; no login -> tool result `Error: Not connected to api:<n>. Ask the user to connect it (/login api:<n>), then retry.` plus `login_required{source}` once per run and source; tool list never changes with login state.

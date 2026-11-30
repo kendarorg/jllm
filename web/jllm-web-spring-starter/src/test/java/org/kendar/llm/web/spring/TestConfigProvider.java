@@ -16,7 +16,16 @@ import java.util.List;
 final class TestConfigProvider implements VirtualConfigProvider {
 
     @Override
-    public void putSettings(JsonNode tree) {
+    public void storeSettings(JsonNode tree) {
+    }
+
+    @Override
+    public List<String> envAllow() {
+        return org.kendar.llm.harness.settings.EnvReferences.DEFAULT_ALLOW;
+    }
+
+    @Override
+    public void envAllow(List<String> patterns) {
     }
 
     @Override

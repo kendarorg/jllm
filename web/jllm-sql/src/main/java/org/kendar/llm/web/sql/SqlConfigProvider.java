@@ -20,6 +20,8 @@ import java.util.List;
  */
 public final class SqlConfigProvider implements VirtualConfigProvider {
 
+    private volatile List<String> envAllow = org.kendar.llm.harness.settings.EnvReferences.DEFAULT_ALLOW;
+
     private final SqlSettingsSource settings;
     private final SqlInstructionRepository instructions;
     private final SqlAgentRepository agents;
@@ -63,7 +65,17 @@ public final class SqlConfigProvider implements VirtualConfigProvider {
     }
 
     @Override
-    public void putSettings(JsonNode tree) {
+    public List<String> envAllow() {
+        return envAllow;
+    }
+
+    @Override
+    public void envAllow(List<String> patterns) {
+        this.envAllow = List.copyOf(patterns);
+    }
+
+    @Override
+    public void storeSettings(JsonNode tree) {
         PathSettings.check(tree, "sql:global");
         settings.put(SettingsLayer.Kind.GLOBAL, "sql:global", tree);
     }

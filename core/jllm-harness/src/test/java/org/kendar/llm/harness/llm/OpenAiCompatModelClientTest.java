@@ -290,12 +290,12 @@ class OpenAiCompatModelClientTest {
         assertInstanceOf(OpenAiCompatModelClient.class, ModelClients.from(settings("openai"), mapper));
         assertInstanceOf(OpenAiCompatModelClient.class, ModelClients.from(settings("qwen"), mapper));
         assertInstanceOf(OpenAiCompatModelClient.class, ModelClients.from(settings("llamacpp"), mapper));
-        assertInstanceOf(OpenAiCompatModelClient.class, ModelClients.ollama("qwen3:8b", mapper));
+        assertInstanceOf(OpenAiCompatModelClient.class, OpenAiCompatModelClient.ollama("qwen3:8b", mapper));
     }
 
     @Test
     void ollamaPresetNeedsNoKeyAndUsesTheLocalEndpoint() {
-        LlmSettings s = ModelClients.ollamaSettings(ModelClients.OLLAMA_URL, "qwen3:8b");
+        LlmSettings s = ModelClients.ollamaSettings(ProviderNames.OLLAMA_URL, "qwen3:8b");
 
         assertEquals("http://localhost:11434/v1", s.baseUrl());
         assertEquals("qwen3:8b", s.model());
