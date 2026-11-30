@@ -26,8 +26,11 @@ shaped a step is written in the step as **Decided**, and in the owning plan.
 
 ### Phase 0: security follow-ups
 From the review of main at 0924ae3 (provider authentication). Each is re-checked against the code before work starts.
-- [ ] S0.9 Before tagging a release: re-run `mvn -Powasp verify` (report predates `opentelemetry-api` 1.68.0 and
-  `micrometer-core` 1.15.12); keep or tag the per-issue branches, since the squash merges dropped their history.
+- [ ] S0.9 Before tagging a release: keep or tag the per-issue branches (the squash merges dropped their history); act on
+  the OWASP report of 2026-11-30 (`docs/owasp_dc.md`): `spring-core` 6.2.19 has 5 CVEs (affected range 6.2.0 - 6.2.19, so
+  move to the next Spring Boot patch once a fixed version exists; check which apply: UrlHandlerFilter, UrlFileNameViewController,
+  Errors rendering, FreeMarker, Content-Disposition); `opentelemetry-api` CVE-2026-54285 is about opentelemetry-js
+  (wrong CPE match): suppress in `owasp-suppressions.xml` after checking.
 
 ### Phase 1: sandbox and pilot blockers
 Plan: [sandbox_hard](sandbox_hard.md), on top of the role settings and the settings sink (both exist).
