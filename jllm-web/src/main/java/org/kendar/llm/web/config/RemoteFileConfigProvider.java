@@ -46,6 +46,8 @@ public final class RemoteFileConfigProvider implements VirtualConfigProvider {
     private static final ObjectMapper AGENTS = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
+    private volatile List<String> envAllow = org.kendar.llm.harness.settings.EnvReferences.DEFAULT_ALLOW;
+
     private final Path dir;
     private final ObjectMapper mapper;
     private final SkillRepository skills;
@@ -98,7 +100,17 @@ public final class RemoteFileConfigProvider implements VirtualConfigProvider {
     }
 
     @Override
-    public void putSettings(JsonNode tree) {
+    public List<String> envAllow() {
+        return envAllow;
+    }
+
+    @Override
+    public void envAllow(List<String> patterns) {
+        this.envAllow = List.copyOf(patterns);
+    }
+
+    @Override
+    public void storeSettings(JsonNode tree) {
         PathSettings.check(tree, "settings.json");
         try {
             JsonFiles.writeString(dir.resolve("settings.json"), mapper.writerWithDefaultPrettyPrinter().writeValueAsString(tree));

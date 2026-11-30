@@ -59,11 +59,14 @@ public class WebAuthConfiguration {
 
     /** The administration of the virtual configuration (settings, instructions, agents); only with such a provider. */
     @Bean
-    public ConfigAdminApi configAdminApi(ObjectProvider<ConfigProvider> config) {
+    public ConfigAdminApi configAdminApi(ObjectProvider<ConfigProvider> config,
+            @Value("${jllm.admin.provider-env-allow:*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*}") String envAllow) {
         ConfigProvider c = config.getIfAvailable();
         if (!(c instanceof VirtualConfigProvider v)) {
             throw new IllegalStateException("The web host needs a virtual configuration provider (SQL or server-only files)");
         }
+        // every writer of the settings document (the admin API, the import) is held to the same allowlist
+        v.envAllow(java.util.Arrays.stream(envAllow.split(",")).map(String::trim).filter(x -> !x.isEmpty()).toList());
         return new ConfigAdminApi(v);
     }
 
