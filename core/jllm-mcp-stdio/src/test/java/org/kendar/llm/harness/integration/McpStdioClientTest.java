@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.kendar.llm.harness.integration.testing.StdioFakeMcpServer;
 import org.kendar.llm.harness.settings.McpServerSettings;
 
 import java.io.BufferedReader;
@@ -23,63 +24,12 @@ class McpStdioClientTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** Portable fake server: the current JVM running {@link FakeMcpServer} (no dependency on sh). */
-    private static final String JAVA = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-    private static final List<String> FAKE_ARGS = List.of("-cp", System.getProperty("java.class.path"),
-            FakeMcpServer.class.getName());
-    private static final List<String> EXIT_ARGS = List.of("-cp", System.getProperty("java.class.path"),
-            FakeMcpServer.class.getName(), "exit");
-
-    /** Answers initialize (id 1), skips the notification, then tools/list (id 2) and tools/call (id 3). */
-    public static final class FakeMcpServer {
-        public static void main(String[] args) throws Exception {
-            if (args.length > 0) return;
-            BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-            in.readLine();
-            reply("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{}}}");
-            in.readLine();
-            in.readLine();
-            reply("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"Echo\",\"inputSchema\":{\"type\":\"object\"}}]}}");
-            in.readLine();
-            reply("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}");
-        }
-
-        private static void reply(String json) {
-            System.out.println(json);
-            System.out.flush();
-        }
-    }
-
-    /**
-     * Answers initialize and tools/list in a loop. Modes: {@code crash} exits on tools/call; {@code once <marker>}
-     * does the same but, when the marker file exists, exits at once (every restart fails); {@code hang} never answers.
-     */
-    public static final class LoopServer {
-        public static void main(String[] args) throws Exception {
-            String mode = args[0];
-            if (mode.equals("once")) {
-                java.nio.file.Path marker = java.nio.file.Path.of(args[1]);
-                if (java.nio.file.Files.exists(marker)) System.exit(3);
-                java.nio.file.Files.createFile(marker);
-            }
-            BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-            for (String line; (line = in.readLine()) != null; ) {
-                if (mode.equals("hang")) continue;
-                java.util.regex.Matcher id = java.util.regex.Pattern.compile("\"id\":(\\d+)").matcher(line);
-                if (!id.find()) continue;
-                if (line.contains("\"tools/call\"")) System.exit(1);
-                String result = line.contains("\"tools/list\"") ? "{\"tools\":[{\"name\":\"echo\"}]}" : "{}";
-                System.out.println("{\"jsonrpc\":\"2.0\",\"id\":" + id.group(1) + ",\"result\":" + result + "}");
-                System.out.flush();
-            }
-        }
-    }
+    private static final String JAVA = StdioFakeMcpServer.java();
+    private static final List<String> FAKE_ARGS = StdioFakeMcpServer.args();
+    private static final List<String> EXIT_ARGS = StdioFakeMcpServer.args("exit");
 
     private static List<String> loop(String... args) {
-        List<String> out = new java.util.ArrayList<>(List.of("-cp", System.getProperty("java.class.path"),
-                LoopServer.class.getName()));
-        out.addAll(List.of(args));
-        return out;
+        return StdioFakeMcpServer.args(args);
     }
 
     @Test

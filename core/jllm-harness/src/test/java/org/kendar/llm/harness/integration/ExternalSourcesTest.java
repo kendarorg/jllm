@@ -165,7 +165,7 @@ class ExternalSourcesTest {
         String marker = tmp.resolve("started").toString();
         McpServerSettings once = new McpServerSettings("once", null, null, null, null, null, JAVA,
                 List.of("-cp", System.getProperty("java.class.path"),
-                        McpStdioClientTest.LoopServer.class.getName(), "once", marker), null, null, null, null, null);
+                        org.kendar.llm.harness.integration.testing.StdioFakeMcpServer.class.getName(), "once", marker), null, null, null, null, null);
         HarnessToolRegistry registry = registry();
         try (ExternalSources sources = new ExternalSources(registry, settings(once), HttpClient.newHttpClient(),
                 MAPPER)) {
