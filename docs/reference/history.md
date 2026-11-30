@@ -419,9 +419,32 @@ on the server. An administrator now chooses it per role. No backward compatibili
 - **Not done:** a list of allowed container images per role with their mode (isolated or exposed); a persisted
   per-user docker host and per-role clean-up policy; tarball download; migration of workspaces on a scope change.
 
+## 24. Harness split into domain modules
+`core/jllm-harness` was split into 22 shaded modules plus 3 test-only ones, with compile-time boundaries and the
+same single artifact: `jllm-harness` stays the assembly jar, the package names (`org.kendar.llm.harness.*`) and the
+public API are unchanged, and `jllm-cli`, `jllm-web`, plugins and eval needed no source changes.
+- **Modules:** `jllm-harness-spi`, `-auth`, `-llm` (+ `-llm-anthropic`, `-llm-openai`, `-llm-openai-responses`),
+  `-sandbox` (+ `-sandbox-local`, `-sandbox-docker`), `-governance`, `-session`, `-tools`, `-context` (+
+  `-context-compaction`, `-context-mnemonic`, `-context-noise`, `-context-scope`), `-agent`, `jllm-mcp` (+
+  `jllm-mcp-http`, `jllm-mcp-stdio`) and `jllm-restapi`. `jllm-apimcp` was removed. Test-only modules
+  (`jllm-harness-llm-test`, `jllm-harness-sandbox-test`, `jllm-mcp-test`) hold fakes and contract tests that each
+  implementation module extends; they are not shaded.
+- **Cycles cut first:** `ProviderNames` and `ModelClientProvider` (ServiceLoader, OpenAI-compatible tried last) replace
+  the clients' mutual references; `McpTransport` does the same for MCP; `ToolResultPruner` lets the agent use the
+  noise pruner without importing it; `OAuthSources.from` takes the settings lists instead of `HarnessSettings`;
+  `CutPlanner`, `TokenEstimator` and `SummaryBuilder` moved to the context package; `CommandStopHook` stays with the
+  assembly; skills live with the tools.
+- **Commons already held the contracts:** most of the types the design planned for the spi module were already in
+  `jllm-commons`, so the spi module is small. Governance and context depend on `llm`, and auth on `restapi`, which
+  deviates from the first layering.
+- **Packaging:** the shade plugin merges `META-INF/services` (`ServicesResourceTransformer`) and builds the sources
+  jar; the Docker module depends on the local sandbox for its fallback. A layering test keeps the modules from
+  importing the assembly, and the source-scanning tests read all modules.
+- **Tests:** about 50 tests moved with the code they test; the cross-domain ones stay in `jllm-harness`.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
-  plugin host with workflows and pluggable storage.
+  plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar.
 - **Model target:** Anthropic, then local llama.cpp/Qwen, then small models, then OpenAI's Responses API (GPT-6.2).
 - **Context management:** three-tier compaction, then opencode-style compaction, then a second strategy that never
   rewrites the log, then a budgeted one with offloading and a task list.
