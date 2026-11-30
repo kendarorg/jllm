@@ -48,7 +48,112 @@
         </dependency>
         <dependency>
             <groupId>org.kendar.llm</groupId>
-            <artifactId>jllm-apimcp</artifactId>
+            <artifactId>jllm-harness-spi</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-auth</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-llm</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-llm-anthropic</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-llm-openai</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-llm-openai-responses</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-sandbox</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-sandbox-local</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-sandbox-docker</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-governance</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-session</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-tools</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-context</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-context-compaction</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-context-mnemonic</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-context-noise</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-context-scope</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-agent</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-mcp</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-mcp-http</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-mcp-stdio</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-restapi</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
@@ -59,23 +164,8 @@
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
         </dependency>
-        <dependency>
-            <groupId>org.jsoup</groupId>
-            <artifactId>jsoup</artifactId>
-            <version>1.18.3</version>
-        </dependency>
 
-        <dependency>
-            <groupId>com.networknt</groupId>
-            <artifactId>json-schema-validator</artifactId>
-            <version>2.0.8</version>
-        </dependency>
 
-        <dependency>
-            <groupId>io.swagger.parser.v3</groupId>
-            <artifactId>swagger-parser</artifactId>
-            <version>2.1.22</version>
-        </dependency>
 
         <!-- Test -->
         <dependency>
@@ -91,6 +181,12 @@
         <dependency>
             <groupId>org.mockito</groupId>
             <artifactId>mockito-junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <version>1.3.0</version>
             <scope>test</scope>
         </dependency>
         <!-- captures the log warnings in tests; src/test/resources/logback-test.xml keeps everything else silent -->
@@ -110,7 +206,7 @@
                     <parameters>true</parameters>
                 </configuration>
             </plugin>
-            <!-- jllm-commons, jllm-fs, jllm-webbrowse and jllm-apimcp are bundled directly inside the harness jar -->
+            <!-- jllm-commons, jllm-fs, jllm-webbrowse and the jllm-harness-*, jllm-mcp* and jllm-restapi modules are bundled directly inside the harness jar -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
@@ -124,14 +220,39 @@
                         <configuration>
                             <createDependencyReducedPom>false</createDependencyReducedPom>
                             <shadedArtifactAttached>false</shadedArtifactAttached>
+                            <createSourcesJar>true</createSourcesJar>
                             <artifactSet>
                                 <includes>
                                     <include>org.kendar.llm:jllm-commons</include>
+                                    <include>org.kendar.llm:jllm-harness-spi</include>
+                                    <include>org.kendar.llm:jllm-harness-auth</include>
+                                    <include>org.kendar.llm:jllm-harness-llm</include>
+                                    <include>org.kendar.llm:jllm-harness-llm-anthropic</include>
+                                    <include>org.kendar.llm:jllm-harness-llm-openai</include>
+                                    <include>org.kendar.llm:jllm-harness-llm-openai-responses</include>
+                                    <include>org.kendar.llm:jllm-harness-sandbox</include>
+                                    <include>org.kendar.llm:jllm-harness-sandbox-local</include>
+                                    <include>org.kendar.llm:jllm-harness-sandbox-docker</include>
+                                    <include>org.kendar.llm:jllm-harness-governance</include>
+                                    <include>org.kendar.llm:jllm-harness-session</include>
+                                    <include>org.kendar.llm:jllm-harness-tools</include>
+                                    <include>org.kendar.llm:jllm-harness-context</include>
+                                    <include>org.kendar.llm:jllm-harness-context-compaction</include>
+                                    <include>org.kendar.llm:jllm-harness-context-mnemonic</include>
+                                    <include>org.kendar.llm:jllm-harness-context-noise</include>
+                                    <include>org.kendar.llm:jllm-harness-context-scope</include>
+                                    <include>org.kendar.llm:jllm-harness-agent</include>
+                                    <include>org.kendar.llm:jllm-mcp</include>
+                                    <include>org.kendar.llm:jllm-mcp-http</include>
+                                    <include>org.kendar.llm:jllm-mcp-stdio</include>
+                                    <include>org.kendar.llm:jllm-restapi</include>
                                     <include>org.kendar.llm:jllm-fs</include>
                                     <include>org.kendar.llm:jllm-webbrowse</include>
-                                    <include>org.kendar.llm:jllm-apimcp</include>
                                 </includes>
                             </artifactSet>
+                            <transformers>
+                                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                            </transformers>
                         </configuration>
                     </execution>
                 </executions>

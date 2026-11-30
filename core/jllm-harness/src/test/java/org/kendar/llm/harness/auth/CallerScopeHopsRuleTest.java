@@ -1,6 +1,7 @@
 package org.kendar.llm.harness.auth;
 
 import org.junit.jupiter.api.Test;
+import org.kendar.llm.harness.ModuleSources;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,9 +23,8 @@ class CallerScopeHopsRuleTest {
 
     @Test
     void everyThreadHopCarriesTheCaller() throws Exception {
-        Path root = Path.of("src", "main", "java");
         List<String> bad = new ArrayList<>();
-        try (Stream<Path> files = Files.walk(root)) {
+        try (Stream<Path> files = ModuleSources.roots().stream().flatMap(ModuleSources::walk)) {
             for (Path f : files.filter(p -> p.toString().endsWith(".java")).toList()) {
                 String unix = f.toString().replace('\\', '/');
                 if (unix.contains("/sandbox/")) continue; // output readers and daemons: no model call

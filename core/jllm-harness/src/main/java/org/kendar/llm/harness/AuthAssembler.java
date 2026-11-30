@@ -42,7 +42,7 @@ final class AuthAssembler {
         TokenStore tokenStore = explicitStore != null ? explicitStore
                 : TokenStores.create(settings.tokenStore(), multiUser, tokenStoreDir, System::getenv);
         HttpClient http = HttpClient.newHttpClient();
-        return new Sources(tokenStore, http, OAuthSources.from(settings, tokenStore, http, mapper, multiUser),
+        return new Sources(tokenStore, http, OAuthSources.from(settings.restApis(), settings.mcpServers(), settings.providers(), tokenStore, http, mapper, multiUser),
                 multiUser);
     }
 

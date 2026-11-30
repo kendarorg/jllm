@@ -48,7 +48,7 @@ class OpenAiResponsesModelClientTest {
     }
 
     private OpenAiResponsesModelClient client() {
-        return new OpenAiResponsesModelClient(new LlmSettings(OpenAiResponsesModelClient.PROVIDER,
+        return new OpenAiResponsesModelClient(new LlmSettings(ProviderNames.OPENAI_RESPONSES,
                 "http://127.0.0.1:" + server.getAddress().getPort() + "/v1", "k", "gpt-6.2-sol", 777, 0, 10,
                 true, true), mapper, 1);
     }
@@ -131,7 +131,7 @@ class OpenAiResponsesModelClientTest {
         assertEquals("tool_use", r.stopReason());
         assertEquals("thinking", r.content().path(0).path("type").asText());
         assertEquals("look at the file", r.content().path(0).path("thinking").asText());
-        assertEquals("ENC", r.content().path(0).path(OpenAiResponsesModelClient.REASONING_FIELD)
+        assertEquals("ENC", r.content().path(0).path(ProviderNames.REASONING_FIELD)
                 .path("encrypted_content").asText());
         assertEquals("ok", r.content().path(1).path("text").asText());
         assertEquals("call_9", r.content().path(2).path("id").asText());
@@ -176,7 +176,7 @@ class OpenAiResponsesModelClientTest {
                 ModelClientFactory.create("openaiGpt62", "k", null, null, 1000, mapper));
         LlmSettings s = new ProviderSettings("gpt", "openaiGpt62", null, "k", null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null).toLlmSettings();
-        assertEquals(OpenAiResponsesModelClient.PROVIDER, s.name());
+        assertEquals(ProviderNames.OPENAI_RESPONSES, s.name());
         assertEquals("https://api.openai.com/v1", s.baseUrl());
         assertEquals("gpt-6.2-sol", s.model());
         assertInstanceOf(OpenAiResponsesModelClient.class, ModelClients.from(s, mapper));
@@ -193,6 +193,6 @@ class OpenAiResponsesModelClientTest {
         JsonNode content = out.path(1).path("content");
         assertEquals(1, content.size());
         assertEquals("text", content.path(0).path("type").asText());
-        assertTrue(msgs.path(1).path("content").path(0).has(OpenAiResponsesModelClient.REASONING_FIELD));
+        assertTrue(msgs.path(1).path("content").path(0).has(ProviderNames.REASONING_FIELD));
     }
 }

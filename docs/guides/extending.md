@@ -43,10 +43,10 @@ repository; JDK 21).
 | Artifact | Contains | Import when |
 |---|---|---|
 | `jllm-commons` | `HarnessTool`, `ToolContext`, `ToolKind`, `HarnessPlugin`, hooks, shared records | writing a plugin (scope `provided`: the host supplies it) |
-| `jllm-harness` | `AgentHarness`, `AgentLoop`, model clients, sessions, settings, context, sandbox | embedding the harness (brings `jllm-commons`, `jllm-fs`, `jllm-webbrowse`, `jllm-apimcp`) |
+| `jllm-harness` | `AgentHarness`, `AgentLoop`, model clients, sessions, settings, context, sandbox | embedding the harness (brings `jllm-commons`, `jllm-fs`, `jllm-webbrowse` and the `jllm-harness-*`, `jllm-mcp*`, `jllm-restapi` modules, all shaded into its jar) |
 | `jllm-fs` | file tools (read, write, edit, grep, remote files) | only with the tools and no harness |
 | `jllm-webbrowse` | web search and fetch tools | only with the tools and no harness |
-| `jllm-apimcp` | REST API and MCP tool providers | only with the tools and no harness |
+| `jllm-mcp`, `jllm-mcp-http`, `jllm-mcp-stdio`, `jllm-restapi` | MCP and REST API tool providers | only with the tools and no harness |
 | `jllm-test-support` | `HarnessTestSupport`: `ScriptedModel`, `text`, `json`, `tool`, `config` ([12](#12-testing)) | tests (scope `test`) |
 | `jllm-web-commons` | the web API handlers (chat, files, sign-in, users) and the `Gate`, no Spring; its storage interfaces are in jllm-harness ([13](#13-web-storage)) | mounting the API on another web framework |
 | `jllm-web-spring-starter` | Spring Boot controllers, interceptors and auto-configuration over `jllm-web-commons` | building a web front end with its own sign-in and storage |

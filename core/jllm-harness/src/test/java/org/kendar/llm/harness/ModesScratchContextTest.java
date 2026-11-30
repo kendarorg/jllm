@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.context.compaction.ContextManager;
-import org.kendar.llm.harness.context.compaction.CutPlanner;
+import org.kendar.llm.harness.context.CutPlanner;
 import org.kendar.llm.harness.llm.ModelException;
 import org.kendar.llm.harness.permission.ApprovalService;
 import org.kendar.llm.harness.permission.PermissionMode;

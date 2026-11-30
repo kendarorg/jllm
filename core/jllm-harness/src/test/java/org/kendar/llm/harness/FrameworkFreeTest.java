@@ -18,9 +18,9 @@ class FrameworkFreeTest {
 
     @Test
     void mainSourcesImportNothingBanned() throws IOException {
-        Path root = Path.of("src/main/java");
-        assertTrue(Files.isDirectory(root), "run from the module directory");
-        try (Stream<Path> files = Files.walk(root)) {
+        List<Path> roots = ModuleSources.roots();
+        assertTrue(!roots.isEmpty(), "run from the module directory");
+        try (Stream<Path> files = roots.stream().flatMap(ModuleSources::walk)) {
             List<String> offenders = files.filter(p -> p.toString().endsWith(".java")).flatMap(p -> {
                 try {
                     return Files.readAllLines(p).stream().filter(l -> BANNED.stream().anyMatch(l::contains))

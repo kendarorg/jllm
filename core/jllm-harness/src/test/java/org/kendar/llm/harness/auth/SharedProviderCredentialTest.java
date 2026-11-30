@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.llm.ProviderAuth;
 import org.kendar.llm.harness.llm.ProviderSettings;
-import org.kendar.llm.harness.settings.HarnessSettings;
 import org.kendar.llm.harness.settings.OAuthSettings;
 
 import java.net.http.HttpClient;
@@ -43,7 +42,7 @@ class SharedProviderCredentialTest {
     }
 
     private OAuthSources sources(TokenStore store, ProviderSettings p) {
-        return OAuthSources.from(HarnessSettings.builder().providers(List.of(p)).build(), store, http, MAPPER, true);
+        return OAuthSources.from(List.of(), List.of(), List.of(p), store, http, MAPPER, true);
     }
 
     private TokenStore store() {

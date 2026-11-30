@@ -6,6 +6,7 @@ import org.kendar.llm.harness.auth.Identity;
 import org.kendar.llm.harness.context.ContextStrategy;
 import org.kendar.llm.harness.context.ContextStrategyFactory;
 import org.kendar.llm.harness.context.mnemonic.MnemonicStore;
+import org.kendar.llm.harness.context.ToolResultPruner;
 import org.kendar.llm.harness.context.noise.NoiseCommandPruner;
 import org.kendar.llm.harness.context.noise.NoiseQualifier;
 import org.kendar.llm.harness.context.scope.ScopeStrategy;
@@ -106,7 +107,7 @@ final class LoopAssembler {
         s.contentWarnings().check("system prompt addition", s.systemPrompt());
         String prompt = SystemPromptComposer.compose(s.systemPromptReplace(), s.smallModel() || settings.isSmallModel(),
                 s.systemPrompt(), context.kind(), !todoTools.isEmpty(), InstructionLoader.render(instructionFiles));
-        NoiseCommandPruner noisePruner = null;
+        ToolResultPruner noisePruner = null;
         if (settings.noiseCommands() && NoiseCommandPruner.appliesTo(context.kind())) {
             noisePruner = new NoiseCommandPruner(sessions, new NoiseQualifier(summary), mapper);
         }
