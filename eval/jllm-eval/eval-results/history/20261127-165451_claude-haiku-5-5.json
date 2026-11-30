@@ -11,7 +11,7 @@
     "dirty" : false,
     "dirtyFileCount" : 0,
     "dirtyTree" : "warn",
-    "version" : "1.4.0-jllm",
+    "version" : "2.0.0-jllm",
     "settingsHash" : "1bdc8c3cca67a2176e6823428a7cf9cc85c39291758b2f4e5ef508ee5ef17fb8",
     "promptsHash" : "e2255f5271369dc81419ac030621063e0b59dbd9eb7820bae9f96f9d91c58771",
     "startTime" : "2026-11-27T16:54:51.042565700Z",

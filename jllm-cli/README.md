@@ -9,7 +9,7 @@ standard tools. Entry point `org.kendar.llm.cli.Main`, packaged as a shaded runn
 
 ```sh
 mvn -pl jllm-cli -am package
-java -jar jllm-cli/target/jllm-cli-1.4.0-jllm.jar --provider anthropic --mode edit
+java -jar jllm-cli/target/jllm-cli-2.0.0-jllm.jar --provider anthropic --mode edit
 ```
 
 The API key comes from `--api-key` or the `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GROK_API_KEY` / `QWEN_API_KEY` environment variable.
