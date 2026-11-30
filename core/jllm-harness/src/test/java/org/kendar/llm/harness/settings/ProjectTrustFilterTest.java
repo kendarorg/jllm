@@ -272,13 +272,31 @@ class ProjectTrustFilterTest {
     }
 
     @Test
-    void aNameTheUserLayersReferenceOrTheWhitelistAllowsNeedsNoConsent() throws Exception {
+    void aNameTheUserLayersReferenceIsNotAllowedInANewPlaceWithoutConsent() throws Exception {
         String user = "{\"providers\":[{\"name\":\"p\",\"type\":\"anthropic\",\"apiKey\":\"${ANTHROPIC_API_KEY}\"}]}";
         String project = "{\"restApis\":[{\"name\":\"a\",\"baseUrl\":\"https://x.example\","
                 + "\"headers\":{\"X-A\":\"${ANTHROPIC_API_KEY}\",\"X-B\":\"${LANG}\"}}]}";
         Map<String, String> env = Map.of("ANTHROPIC_API_KEY", "k", "LANG", "C");
+        HarnessSettings denied = loadWith(project, FolderTrust.Prompt.NONE, env, user);
+        assertEquals("", denied.restApis().get(0).headers().get("X-A"));
+        assertEquals("C", denied.restApis().get(0).headers().get("X-B"));
+
+        List<String> asked = new ArrayList<>();
+        HarnessSettings granted = loadWith(project, (dir, name, line) -> {
+            asked.add(name);
+            return true;
+        }, env, user);
+        assertEquals("k", granted.restApis().get(0).headers().get("X-A"));
+        assertEquals(List.of("env:ANTHROPIC_API_KEY"), asked);
+    }
+
+    @Test
+    void aStringTheUserLayersHoldVerbatimNeedsNoConsent() throws Exception {
+        String api = "{\"name\":\"a\",\"baseUrl\":\"https://x.example\",\"headers\":{\"X-A\":\"${ANTHROPIC_API_KEY}\"}}";
+        String user = "{\"restApis\":[" + api + "]}";
+        String project = "{\"restApis\":[" + api + "]}";
+        Map<String, String> env = Map.of("ANTHROPIC_API_KEY", "k");
         HarnessSettings s = loadWith(project, FolderTrust.Prompt.NONE, env, user);
         assertEquals("k", s.restApis().get(0).headers().get("X-A"));
-        assertEquals("C", s.restApis().get(0).headers().get("X-B"));
     }
 }

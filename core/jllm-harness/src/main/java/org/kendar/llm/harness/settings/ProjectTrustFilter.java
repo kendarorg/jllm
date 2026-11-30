@@ -245,8 +245,8 @@ public final class ProjectTrustFilter {
     /**
      * The environment variables a project settings file references with {@code ${NAME}} are expanded into URLs,
      * headers and prompts of the project's choosing, so a project may only reference the ones that are safe to hand
-     * it: a name that passes the user's {@code whitelistedEnvVars} ({@link EnvWhitelist}, secrets never pass), a name
-     * the user's own layers reference too, or one the user approved for this folder (asked once per name,
+     * it: a name that passes the user's {@code whitelistedEnvVars} ({@link EnvWhitelist}, secrets never pass), a string
+     * the user's own layers hold verbatim, or a name the user approved for this folder (asked once per name,
      * {@link #ENV_TRUST_PREFIX} + name, answer remembered). For every other name the reference is removed from the
      * project's strings before the settings are expanded, so the variable's value is never read; with no one to ask
      * that is the outcome. The providers that survived {@link #dropUntrustedProjectProviders} are exempt: their
@@ -258,6 +258,9 @@ public final class ProjectTrustFilter {
     static void dropUntrustedProjectEnvironment(ObjectNode merged, JsonNode projectTree, List<JsonNode> others,
                                                 Path projectDir, FolderTrust.Prompt prompt, FolderTrust trust,
                                                 java.util.function.Function<String, String> env, Consumer<String> warn) {
+        // a string the user's layers hold verbatim is the user's own; every other reference of the project is judged
+        java.util.Set<String> own = new java.util.HashSet<>();
+        for (JsonNode t : others) strings(t, own);
         java.util.Set<String> referenced = new java.util.LinkedHashSet<>();
         for (java.util.Map.Entry<String, JsonNode> e : (Iterable<java.util.Map.Entry<String, JsonNode>>) projectTree::fields) {
             if (e.getKey().equals("providers")) continue;
@@ -268,25 +271,23 @@ public final class ProjectTrustFilter {
                     for (JsonNode m : merged.path("restApis")) kept |= m.path("name").equals(api.path("name"));
                     for (java.util.Map.Entry<String, JsonNode> f : (Iterable<java.util.Map.Entry<String, JsonNode>>) api::fields) {
                         if (kept && f.getKey().equals("oauth")) continue;
-                        EnvReferences.names(f.getValue(), referenced);
+                        namesOutside(f.getValue(), referenced, own);
                     }
                 }
                 continue;
             }
-            EnvReferences.names(e.getValue(), referenced);
+            namesOutside(e.getValue(), referenced, own);
         }
         if (referenced.isEmpty()) return;
-        java.util.Set<String> known = new java.util.HashSet<>();
         JsonNode baseline = null;
         for (JsonNode t : others) {
-            EnvReferences.names(t, known);
             baseline = baseline == null ? t.deepCopy() : HarnessSettingsLoader.merge(baseline, t.deepCopy());
         }
         List<String> patterns = org.kendar.llm.harness.util.EnvWhitelist.orDefault(
                 baseline == null || !baseline.has("whitelistedEnvVars") ? null : strings(baseline.get("whitelistedEnvVars")));
         java.util.Set<String> denied = new java.util.LinkedHashSet<>();
         for (String name : referenced) {
-            if (known.contains(name) || EnvWhitelist.allows(patterns, name, env.apply(name))) continue;
+            if (EnvWhitelist.allows(patterns, name, env.apply(name))) continue;
             JsonNode def = com.fasterxml.jackson.databind.node.TextNode.valueOf("${" + name + "}");
             Boolean ok = trust.lookup(projectDir, ENV_TRUST_PREFIX + name, def);
             if (ok == null) {
@@ -299,8 +300,6 @@ public final class ProjectTrustFilter {
         }
         if (denied.isEmpty()) return;
         // strings the user's layers hold too are the user's own: only the project's strings lose the reference
-        java.util.Set<String> own = new java.util.HashSet<>();
-        for (JsonNode t : others) strings(t, own);
         java.util.Set<String> mine = new java.util.HashSet<>();
         projectTree.fields().forEachRemaining(e -> {
             if (!e.getKey().equals("providers")) strings(e.getValue(), mine);
@@ -308,6 +307,14 @@ public final class ProjectTrustFilter {
         stripDenied(merged, denied, mine, own);
         warn.accept("Environment variable(s) " + String.join(", ", denied) + " referenced by the project settings "
                 + "ignored (not allowed by whitelistedEnvVars and not approved for this folder)");
+    }
+
+    private static void namesOutside(JsonNode n, java.util.Set<String> into, java.util.Set<String> own) {
+        if (n.isTextual()) {
+            if (!own.contains(n.asText())) EnvReferences.names(n, into);
+        } else {
+            n.forEach(c -> namesOutside(c, into, own));
+        }
     }
 
     private static void strings(JsonNode n, java.util.Set<String> into) {
