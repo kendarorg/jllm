@@ -50,6 +50,9 @@ public final class EnvWhitelist {
         if (name == null) return false;
         String n = name.toUpperCase(Locale.ROOT);
         if (n.startsWith("JLLM_")) return true;
+        // git's identity variables are not credentials: GIT_AUTHOR_ contains "AUTH"
+        if (n.startsWith("GIT_AUTHOR_")) n = n.substring("GIT_AUTHOR_".length());
+        else if (n.startsWith("GIT_COMMITTER_")) n = n.substring("GIT_COMMITTER_".length());
         for (String f : SECRET_FRAGMENTS) if (n.contains(f)) return true;
         return false;
     }

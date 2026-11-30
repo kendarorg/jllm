@@ -129,6 +129,16 @@ class ProviderTokenApiTest {
     }
 
     @Test
+    void theTestSaysWhichCredentialServedItAndIsLimitedPerUser() {
+        OAuthApi api = api(id -> true);
+        User gus = new User("gus", false);
+        assertEquals("shared", api.test("provider:work", gus).get("credential"));
+        for (int i = 1; i < OAuthApi.TEST_PER_MINUTE; i++) api.test("provider:work", gus);
+        assertEquals(429, assertThrows(ApiException.class, () -> api.test("provider:work", gus)).status());
+        assertEquals(true, api.test("provider:work", new User("ann", false)).get("ok"), "the limit is per user");
+    }
+
+    @Test
     void aRoleThatMayNotOwnAKeyIsRefusedButTheAdminIsNot() {
         OAuthApi api = api(id -> false);
         ApiException e = assertThrows(ApiException.class,

@@ -35,11 +35,19 @@ final class Responses {
         return ResponseEntity.noContent().build();
     }
 
+    /** The last path segment of the name, without control characters; {@code download} when nothing is left. */
+    static String safeFilename(String name) {
+        String n = name.replace('\\', '/');
+        n = n.substring(n.lastIndexOf('/') + 1);
+        n = n.replaceAll("\\p{Cntrl}", "").strip();
+        return n.isEmpty() || n.equals(".") || n.equals("..") ? "download" : n;
+    }
+
     static ResponseEntity<StreamingResponseBody> download(ByteStream stream) {
         ResponseEntity.BodyBuilder b = ResponseEntity.ok().contentType(MediaType.parseMediaType(stream.contentType()));
         if (stream.filename() != null) {
             b.header(HttpHeaders.CONTENT_DISPOSITION,
-                    ContentDisposition.attachment().filename(stream.filename(), StandardCharsets.UTF_8).build().toString());
+                    ContentDisposition.attachment().filename(safeFilename(stream.filename()), StandardCharsets.UTF_8).build().toString());
         }
         if (stream.length() != null) b.contentLength(stream.length());
         return b.body(stream.writer()::writeTo);

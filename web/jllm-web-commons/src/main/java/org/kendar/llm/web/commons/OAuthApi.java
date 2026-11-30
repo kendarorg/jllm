@@ -354,13 +354,27 @@ public class OAuthApi {
 
     /**
      * {@code POST /api/oauth/provider:<name>/test}: one minimal call to the provider with the credential of the user.
-     * Reports only whether it worked, never the key nor what the provider answered.
+     * Reports only whether it worked and which credential served it ({@code user}: their own, {@code shared}: the
+     * shared login or key, {@code global}: the provider has no per-user authentication), never the key nor what the
+     * provider answered. At most {@link #TEST_PER_MINUTE} calls per user and minute (429): the call costs tokens, and
+     * with a shared credential it spends the shared budget.
      */
     public Map<String, Object> test(String source, Principal user) {
         if (user == null) throw new ApiException(401, "Sign in first");
         String name = harness.auth().oauth().providerName(source);
         if (name == null) throw new ApiException(404, "Unknown provider source " + source);
+        throttleTest(user.id());
         Map<String, Object> out = new LinkedHashMap<>();
+        var settings = harness.providers().find(name);
+        if (settings != null) {
+            var state = harness.providers().stateOf(settings, HarnessPrincipal.of(user.id()));
+            out.put("credential", switch (state) {
+                case CONNECTED -> "user";
+                case SHARED_KEY -> "shared";
+                case GLOBAL_KEY -> "global";
+                case NOT_CONNECTED -> "none";
+            });
+        }
         try {
             CallerScope.run(HarnessPrincipal.of(user.id()),
                     () -> harness.providers().client(name).simpleComplete("Reply with OK.", "ping", 8));
@@ -377,6 +391,24 @@ public class OAuthApi {
             out.put("message", "The provider did not accept the call (" + e.getClass().getSimpleName() + ")");
         }
         return out;
+    }
+
+    public static final int TEST_PER_MINUTE = 5;
+    private final Map<String, java.util.ArrayDeque<Long>> testCalls = new ConcurrentHashMap<>();
+
+    private void throttleTest(String userId) {
+        long now = System.currentTimeMillis();
+        if (testCalls.size() > 10_000) testCalls.values().removeIf(q -> {
+                synchronized (q) {
+                    return q.isEmpty() || now - q.peekLast() > 60_000;
+                }
+            });
+        var q = testCalls.computeIfAbsent(userId, k -> new java.util.ArrayDeque<>());
+        synchronized (q) {
+            while (!q.isEmpty() && now - q.peekFirst() > 60_000) q.pollFirst();
+            if (q.size() >= TEST_PER_MINUTE) throw new ApiException(429, "Too many test calls; try again in a minute");
+            q.addLast(now);
+        }
     }
 
     public void logout(String source, Boolean shared, Principal user) {

@@ -70,4 +70,15 @@ class EnvWhitelistTest {
         EnvWhitelist.apply(env, List.of("*"));
         assertEquals(List.of("PATH", "LANG"), List.copyOf(env.keySet()));
     }
+
+    @Test
+    void gitIdentityIsStrippedByDefaultAndPassesWhenListed() {
+        var env = new java.util.HashMap<>(java.util.Map.of("GIT_AUTHOR_NAME", "n", "GIT_COMMITTER_EMAIL", "e", "PATH", "p"));
+        EnvWhitelist.apply(env, EnvWhitelist.DEFAULT);
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Set.of("PATH"), env.keySet());
+
+        var listed = new java.util.HashMap<>(java.util.Map.of("GIT_AUTHOR_NAME", "n", "GIT_COMMITTER_EMAIL", "e", "PATH", "p"));
+        EnvWhitelist.apply(listed, java.util.List.of("PATH", "GIT_AUTHOR_*", "GIT_COMMITTER_*"));
+        org.junit.jupiter.api.Assertions.assertEquals(3, listed.size());
+    }
 }
