@@ -50,6 +50,10 @@ public class SubAgentRunner {
     private final Function<LoopRequest, AgentLoop.LoopResult> loop;
     private final AtomicInteger seq = new AtomicInteger();
     private final Map<String, ActiveSubAgent> active = new ConcurrentHashMap<>();
+    /** Steering messages waiting for each running sub-agent, by label; applied at its next turn boundary. */
+    private final Map<String, java.util.concurrent.ConcurrentLinkedQueue<String>> steering = new ConcurrentHashMap<>();
+    /** Where the events of each running sub-agent go (its parent's sink), by label. */
+    private final Map<String, EventSink> parentSinks = new ConcurrentHashMap<>();
 
     SubAgentRunner(AgentLoop.Deps deps, ToolOffer offer, TaintTracker taint, ModeNote modeNote,
                    Function<LoopRequest, AgentLoop.LoopResult> loop) {
@@ -64,6 +68,48 @@ public class SubAgentRunner {
     public List<ActiveSubAgent> activeSubAgents(String chatId) {
         return active.values().stream().filter(a -> a.chatId().equals(chatId))
                 .sorted(Comparator.comparingLong(ActiveSubAgent::startedAtMillis)).toList();
+    }
+
+    /**
+     * Queues a steering message for a running sub-agent of the chat, applied after its current round of tool calls.
+     *
+     * @param agent its label as listed by {@link #activeSubAgents} ({@code explore #2}; case and spaces are ignored), or
+     *              just its type ({@code explore}) when only one of that type is running
+     * @return the label of the sub-agent that got the message
+     * @throws IllegalArgumentException when no running sub-agent matches, or several do
+     */
+    public String steer(String chatId, String agent, String text) {
+        String key = squash(agent);
+        List<ActiveSubAgent> running = activeSubAgents(chatId);
+        List<ActiveSubAgent> hits = running.stream().filter(a -> squash(a.label()).equals(key)).toList();
+        if (hits.isEmpty()) {
+            hits = running.stream().filter(a -> squash(a.label()).replaceAll("#\\d+$", "").equals(key)).toList();
+        }
+        if (hits.isEmpty()) {
+            throw new IllegalArgumentException("No running sub-agent '" + agent + "'" + (running.isEmpty()
+                    ? " (none is running)" : " (running: " + labels(running) + ")"));
+        }
+        if (hits.size() > 1) {
+            throw new IllegalArgumentException("'" + agent + "' is ambiguous (running: " + labels(hits) + ")");
+        }
+        String label = hits.get(0).label();
+        var queue = steering.get(label);
+        EventSink sink = parentSinks.get(label);
+        if (queue == null || sink == null) { // it finished between the lookup and now
+            throw new IllegalArgumentException("Sub-agent '" + label + "' has just finished");
+        }
+        queue.add(text);
+        sink.emit("steer_queued", deps.mapper().createObjectNode().put("text", text).put("kind", "steer")
+                .put("agentId", label));
+        return label;
+    }
+
+    private static String squash(String s) {
+        return s.replaceAll("\\s+", "").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String labels(List<ActiveSubAgent> agents) {
+        return agents.stream().map(ActiveSubAgent::label).collect(java.util.stream.Collectors.joining(", "));
     }
 
     /**
@@ -85,6 +131,11 @@ public class SubAgentRunner {
      */
     public String runAgentTask(String chatId, String prompt, AgentDefinition agentType, boolean unattended,
                                Set<String> approved, java.util.function.Consumer<String> onDenied) {
+        return deps.inChatScope(chatId, () -> runAgentTaskInScope(chatId, prompt, agentType, unattended, approved, onDenied));
+    }
+
+    private String runAgentTaskInScope(String chatId, String prompt, AgentDefinition agentType, boolean unattended,
+                                       Set<String> approved, java.util.function.Consumer<String> onDenied) {
         approved.forEach(t -> deps.approvals().grant(chatId, t));
         List<String> denied = new ArrayList<>();
         String answer;
@@ -181,6 +232,7 @@ public class SubAgentRunner {
         String[] failure = {null};
         String[] warning = {null};
         Usage[] used = {Usage.ZERO};
+        String[] agentLabel = {""};
         EventSink parentSink = run == null ? EventSink.NOOP : run.sink();
         BooleanSupplier cancelled = run == null ? () -> false : run.cancelled();
         EventSink errors = (type, data) -> {
@@ -191,7 +243,22 @@ public class SubAgentRunner {
                 parentSink.emit(type, data);
             } else if ("approval_request".equals(type) || "login_required".equals(type)
                     || ContentWarnings.EVENT.equals(type)) parentSink.emit(type, data);
-            else if ("error".equals(type)) failure[0] = data.path("message").asText("sub-agent failed");
+            else if ("tool_call".equals(type)) {
+                // the panel of running agents shows what each one is doing now
+                parentSink.emit("subagent_activity", deps.mapper().createObjectNode()
+                        .put("agentId", agentLabel[0]).put("kind", "tool").put("tool", data.path("name").asText(""))
+                        .put("text", brief(data.path("input").toString())));
+            } else if ("text".equals(type)) {
+                parentSink.emit("subagent_activity", deps.mapper().createObjectNode()
+                        .put("agentId", agentLabel[0]).put("kind", "text").put("text", brief(data.path("text").asText(""))));
+            } else if ("tool_result".equals(type)) {
+                parentSink.emit("subagent_activity", deps.mapper().createObjectNode()
+                        .put("agentId", agentLabel[0]).put("kind", "result").put("tool", data.path("name").asText(""))
+                        .put("isError", data.path("isError").asBoolean()).put("text", brief(data.path("output").asText(""))));
+            } else if ("steer_applied".equals(type)) {
+                // the user's message reached this sub-agent: shown on the parent's stream, tagged with the agent
+                parentSink.emit(type, ((ObjectNode) data.deepCopy()).put("agentId", agentLabel[0]));
+            } else if ("error".equals(type)) failure[0] = data.path("message").asText("sub-agent failed");
             else if ("warning".equals(type)) warning[0] = data.path("message").asText(null);
             else if ("usage".equals(type)) {
                 used[0] = used[0].plus(new Usage(data.path("inputTokens").asLong(), data.path("outputTokens").asLong(),
@@ -204,16 +271,37 @@ public class SubAgentRunner {
         String label = agentName + " #" + seq.incrementAndGet();
         HookResult entering = deps.hooks().run(HookContext.before(HookEvent.PRE_AGENT, chatId, agentName, prompt));
         if (entering.denied()) throw new IllegalStateException("Sub-agent blocked by a hook: " + entering.denyReason());
+        agentLabel[0] = label;
+        var queue = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        AgentLoop.Inbox inbox = new AgentLoop.Inbox() {
+            @Override
+            public String pollSteering() {
+                return queue.poll();
+            }
+
+            @Override
+            public String pollFollowUp() {
+                return null;
+            }
+        };
+        steering.put(label, queue);
+        parentSinks.put(label, parentSink);
         active.put(label, new ActiveSubAgent(label, chatId, prompt, System.currentTimeMillis()));
+        parentSink.emit("subagent_started", deps.mapper().createObjectNode().put("agentId", label)
+                .put("agent", agentName).put("prompt", prompt));
         try {
             result = loop.apply(new LoopRequest(chatId, messages, () -> subTools, pinned, extra, mode, errors,
-                    cancelled, false, attendance, agentName, client, inherited, label, null, frame));
+                    cancelled, false, attendance, agentName, client, inherited, label, inbox, frame));
             if (failure[0] == null) incomplete = incomplete(result, warning[0]);
         } catch (RuntimeException e) { // boundary: sub-agent boundary: remember the failure, rethrown unchanged
             if (failure[0] == null) failure[0] = String.valueOf(e.getMessage());
             throw e;
         } finally {
             active.remove(label);
+            steering.remove(label);
+            parentSinks.remove(label);
+            parentSink.emit("subagent_finished", deps.mapper().createObjectNode().put("agentId", label)
+                    .put("ok", failure[0] == null && incomplete == null));
             // untrusted output the sub-agent read reaches the parent through the result of its task call
             taint.passToParent(chatId, ToolPairingRepair.toolUseIds(messages), toolUseId);
             String answer = result.text();
@@ -231,6 +319,12 @@ public class SubAgentRunner {
     }
 
     /** The exception that reports a sub-agent run that ended without a final answer; null when it completed. */
+    /** A one-line, bounded excerpt for the activity view of a running sub-agent. */
+    private static String brief(String s) {
+        String one = s == null ? "" : s.replaceAll("\\s+", " ").strip();
+        return one.length() > 300 ? one.substring(0, 299) + "…" : one;
+    }
+
     private static SubAgentIncompleteException incomplete(AgentLoop.LoopResult r, String warning) {
         String why = warning != null ? warning : switch (r.outcome()) {
             case TRUNCATED -> "The response was cut off";

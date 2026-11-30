@@ -122,7 +122,12 @@ class DockerWslIntegrationTest {
     @AfterEach
     void tearDown() throws Exception {
         if (wslDocker != null) {
-            for (String n : created) wslDocker.run(List.of("docker", "rm", "-f", "-v", n), Duration.ofSeconds(60));
+            for (String n : created) {
+                wslDocker.run(List.of("docker", "rm", "-f", "-v", n), Duration.ofSeconds(60));
+                wslDocker.run(List.of("docker", "network", "rm", n), Duration.ofSeconds(60)); // one network per container
+            }
+            // containers made behind the test's back (restores, sweeps) have networks too: drop every unused jllm one
+            wslDocker.run(List.of("docker", "network", "prune", "-f", "--filter", "label=jllm=1"), Duration.ofSeconds(60));
             for (String v : createdVolumes) wslDocker.run(List.of("docker", "volume", "rm", "-f", v), Duration.ofSeconds(60));
             for (String i : createdImages) wslDocker.run(List.of("docker", "rmi", "-f", i), Duration.ofSeconds(60));
         }

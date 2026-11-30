@@ -58,7 +58,7 @@ public record ModelEndpoint(Role role, String name, String protocol, String base
         String kind = isAnthropic() ? ANTHROPIC : "ollama".equals(name) ? "ollama" : "llamacpp";
         return new ProviderSettings(name, kind, baseUrl, keyed ? apiKey : "", model,
                 null, 1, timeoutSeconds, isAnthropic() || keyed, false, contextTokens, smallModel, null, null, thinking,
-                null);
+                null, null, null, null, null, null);
     }
 
     @Override

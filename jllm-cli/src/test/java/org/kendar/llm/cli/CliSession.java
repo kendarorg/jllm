@@ -6,6 +6,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
@@ -30,7 +31,7 @@ final class CliSession implements AutoCloseable {
     private final PrintStream savedErr = System.err;
     private final String savedHome = System.getProperty("jllm.home");
     private final Consumer<Runnable> savedAtExit = Main.atExit;
-    private final java.util.function.BiFunction<List<String>, Path, Term> savedTerminal = Main.terminal;
+    private final java.util.function.BiFunction<Map<String, String>, Path, Term> savedTerminal = Main.terminal;
     private final java.util.function.Function<String, String> savedEnv = Attendance.env;
     private Path home;
     private Path trusted;

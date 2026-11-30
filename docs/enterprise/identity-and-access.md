@@ -45,7 +45,7 @@ A chat a user may not see answers 404, as if it did not exist.
 
 - One OIDC provider. Group to role mapping is evaluated at sign-in only: a group removed at the provider applies at
   the next sign-in (bound it with `role-mapping.max-age`); no SCIM, no back-channel logout ([limits](roadmap-and-limits.md)).
-- Model credentials are global today; per-user model keys and OAuth are [in development](roadmap-and-limits.md#planned-per-user-model-credentials).
+- Model credentials are a global key, or each user's own key or OAuth login, per provider: [Provider authentication](../guides/provider-auth.md).
 - No SAML or SCIM. Put an OIDC bridge (Keycloak, Entra, Okta) in front of a SAML provider; its groups reach the
   [role mapping](idp-role-mapping.md) when the bridge puts them in the ID token.
 - Users, roles, skills and sessions are stored in SQL (`jllm-sql-spring-starter`: SQLite, MySQL, PostgreSQL), as files

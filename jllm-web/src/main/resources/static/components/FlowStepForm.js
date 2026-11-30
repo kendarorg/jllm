@@ -36,6 +36,7 @@ export default {
       const old = step.value;
       const ns = newStep(t, props.which === 'handler');
       if ('next' in ns && old.next) ns.next = old.next;
+      if ('task' in ns && old.task) ns.task = old.task;
       part.value.steps[props.id] = ns;
     }
     function createFor(setter) {
@@ -87,14 +88,38 @@ export default {
           else if (!before.has(p[1])) out.push('{{' + m[1] + '}}: step ' + p[1] + ' does not run before this step');
         } else if (p[0] === 'error') {
           if (props.which !== 'handler') out.push('{{' + m[1] + '}}: only available in the error handler');
-        } else if (!['input', 'requests', 'user', 'runId'].includes(p[0])) out.push('{{' + m[1] + '}}: unknown slot');
+        } else if (!['input', 'requests', 'user', 'runId', 'item'].includes(p[0])) out.push('{{' + m[1] + '}}: unknown slot');
       }
       return out;
     });
+    // checklist: one source of items, checks as command lines (sharing a directory and a time limit), optional commit
+    const srcMode = computed(() => step.value.file !== undefined ? 'file' : step.value.itemsFrom !== undefined ? 'itemsFrom' : 'items');
+    const setSrcMode = m => {
+      for (const k of ['items', 'itemsFrom', 'file']) delete step.value[k];
+      if (m === 'items') step.value.items = []; else step.value[m] = '';
+      if (m !== 'file' && step.value.tick === 'file') delete step.value.tick;
+    };
+    const itemsText = computed(() => (step.value.items || []).map(i => typeof i === 'string' ? i : (i && i.title) || '').join('\n'));
+    const setItems = t => { step.value.items = t.split('\n').map(x => x.trim()).filter(Boolean); };
+    const checksText = computed(() => (step.value.checks || []).map(c => c.command || '').join('\n'));
+    const checkField = k => ((step.value.checks || [])[0] || {})[k] ?? '';
+    const setChecks = t => {
+      const old = step.value.checks || [];
+      step.value.checks = t.split('\n').map(x => x.trim()).filter(Boolean).map((command, i) => ({...(old[i] || {}), command}));
+    };
+    const setCheckField = (k, v, number) => {
+      for (const c of step.value.checks || []) { if (v === '') delete c[k]; else c[k] = number && !isNaN(Number(v)) ? Number(v) : v; }
+    };
+    const commit = computed(() => step.value.commit || {});
+    const setCommit = (k, v) => {
+      const c = {...(step.value.commit || {enabled: false})};
+      if (v === '' || v === undefined) delete c[k]; else c[k] = v;
+      if (!c.enabled && !c.command) delete step.value.commit; else step.value.commit = c;
+    };
     const dis = computed(() => props.readOnly);
     const num = (k, e) => setNum(step.value, k, e.target.value.trim());
     return {part, step, steps, mainSteps, slots, taskNames, changeType, createFor, appendSlot, actionLabel, chooserLabel,
-      callValue, setCall, setRequired, setCScope, callMode, setCallMode, allowedText, setAllowed, slotWarnings, dis, num, emit, setOpt, STEP_TYPES,
+      callValue, setCall, setRequired, setCScope, callMode, setCallMode, allowedText, setAllowed, slotWarnings, srcMode, setSrcMode, itemsText, setItems, checksText, checkField, setChecks, setCheckField, commit, setCommit, dis, num, emit, setOpt, STEP_TYPES,
       TYPE_LABEL, WHO, isWarning, global};
   },
   template: `
@@ -128,6 +153,62 @@ export default {
           <StepPicker v-model="step.next" :steps="steps" :exclude="id" :read-only="dis" label="Next step"
                       @create="createFor(v => step.next = v)" /></div>
       </div>
+    </template>
+
+    <template v-if="step.type === 'checklist'">
+      <div class="sf-row">
+        <div class="field"><label for="sf-ctask">Task (run once per item)</label>
+          <select id="sf-ctask" v-model="step.task" :disabled="dis">
+            <option value="">—</option>
+            <option v-if="step.task && !taskNames.includes(step.task)" :value="step.task">{{ step.task }} (missing)</option>
+            <option v-for="t in taskNames" :key="t" :value="t">{{ t }}</option>
+          </select><small class="muted">Use {{ '{{item.title}}' }} in the task prompt.</small></div>
+        <div class="field"><label>Next</label>
+          <StepPicker v-model="step.next" :steps="steps" :exclude="id" :read-only="dis" label="Next step"
+                      @create="createFor(v => step.next = v)" /></div>
+      </div>
+      <div class="sf-row">
+        <div class="field"><label for="sf-csrc">Items come from</label>
+          <select id="sf-csrc" :value="srcMode" :disabled="dis" @change="setSrcMode($event.target.value)">
+            <option value="items">a list written here</option><option value="itemsFrom">an input path</option>
+            <option value="file">a markdown checklist file</option></select></div>
+        <div v-if="srcMode === 'itemsFrom'" class="field"><label for="sf-cfrom">Input path</label>
+          <input id="sf-cfrom" type="text" :value="step.itemsFrom" :readonly="dis" placeholder="input.todo" @change="step.itemsFrom = $event.target.value.trim()" /></div>
+        <div v-if="srcMode === 'file'" class="field"><label for="sf-cfile">File</label>
+          <input id="sf-cfile" type="text" :value="step.file" :readonly="dis" placeholder="{{input.projectDir}}/TODO.md" @change="step.file = $event.target.value.trim()" /></div>
+      </div>
+      <div v-if="srcMode === 'items'" class="field"><label for="sf-citems">Items (one per line)</label>
+        <textarea id="sf-citems" rows="4" :value="itemsText" :readonly="dis" @change="setItems($event.target.value)"></textarea></div>
+      <div class="field"><label for="sf-cchecks">Checks run by the harness (one command per line; all must exit 0)</label>
+        <textarea id="sf-cchecks" rows="3" :value="checksText" :readonly="dis" @change="setChecks($event.target.value)"></textarea></div>
+      <div class="sf-row">
+        <div class="field"><label for="sf-ccwd">Checks directory</label>
+          <input id="sf-ccwd" type="text" :value="checkField('cwd')" :readonly="dis" @change="setCheckField('cwd', $event.target.value.trim())" /></div>
+        <div class="field"><label for="sf-ctimeout">Check timeout (s)</label>
+          <input id="sf-ctimeout" type="number" min="1" :value="checkField('timeoutSeconds')" :readonly="dis" @change="setCheckField('timeoutSeconds', $event.target.value.trim(), true)" /></div>
+      </div>
+      <div class="sf-row">
+        <div class="field"><label for="sf-cmax">Attempts per item</label>
+          <input id="sf-cmax" type="number" min="1" :value="step.maxAttempts ?? ''" placeholder="3" :readonly="dis" @change="num('maxAttempts', $event)" /></div>
+        <div class="field"><label for="sf-cfail">When an item keeps failing</label>
+          <select id="sf-cfail" :value="step.onFailure || 'stop'" :disabled="dis" @change="setOpt(step, 'onFailure', $event.target.value === 'stop' ? '' : $event.target.value)">
+            <option value="stop">stop the step</option><option value="skip">skip the item</option><option value="retry">retry the step</option></select></div>
+        <div class="field"><label for="sf-ctick">Tick</label>
+          <select id="sf-ctick" :value="step.tick || 'journal'" :disabled="dis" @change="setOpt(step, 'tick', $event.target.value === 'journal' ? '' : $event.target.value)">
+            <option value="journal">in the run only</option><option value="file" :disabled="srcMode !== 'file'">also in the file</option></select></div>
+        <div class="field"><label for="sf-cfresh">Fresh context</label>
+          <select id="sf-cfresh" :value="step.freshContext === false ? 'no' : 'yes'" :disabled="dis" @change="setOpt(step, 'freshContext', $event.target.value === 'no' ? false : '')">
+            <option value="yes">one chat per attempt</option><option value="no">one chat for the step</option></select></div>
+      </div>
+      <fieldset class="field"><legend>Commit after each ticked item (off by default)</legend>
+        <label><input type="checkbox" :checked="commit.enabled === true" :disabled="dis" @change="setCommit('enabled', $event.target.checked)" /> Run a commit command</label>
+        <div class="sf-row">
+          <div class="field"><label for="sf-ccmd">Command</label>
+            <input id="sf-ccmd" type="text" :value="commit.command || ''" :readonly="dis" placeholder='git add -A &amp;&amp; git commit -m "{{item.title}}"' @change="setCommit('command', $event.target.value.trim())" /></div>
+          <div class="field"><label for="sf-ccommitcwd">Directory</label>
+            <input id="sf-ccommitcwd" type="text" :value="commit.cwd || ''" :readonly="dis" @change="setCommit('cwd', $event.target.value.trim())" /></div>
+        </div>
+      </fieldset>
     </template>
 
     <template v-if="step.type === 'action'">

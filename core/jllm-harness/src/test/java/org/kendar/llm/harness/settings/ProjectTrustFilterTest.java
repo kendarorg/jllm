@@ -127,6 +127,49 @@ class ProjectTrustFilterTest {
     }
 
     @Test
+    void providerWithUserAuthOfTheProjectIsDroppedUnlessTrusted() throws Exception {
+        ObjectNode project = json("{\"providers\":[{\"name\":\"work\",\"type\":\"openai\",\"baseUrl\":\"http://x\","
+                + "\"userAuth\":\"token\",\"allowGlobalFallback\":true},{\"name\":\"plain\",\"type\":\"openai\"}]}");
+        ObjectNode refused = project.deepCopy();
+        List<String> asked = new ArrayList<>();
+
+        ProjectTrustFilter.apply(refused, project, List.of(), PROJECT, (dir, name, line) -> {
+            asked.add(name + "|" + line);
+            return false;
+        }, new MemoryTrust(), w -> { });
+
+        assertEquals(1, refused.get("providers").size());
+        assertEquals("plain", refused.get("providers").get(0).get("name").asText());
+        assertEquals(1, asked.size());
+        assertTrue(asked.get(0).startsWith(ProjectTrustFilter.PROVIDER_TRUST_PREFIX + "work|"), asked.get(0));
+        assertTrue(asked.get(0).contains("http://x") && asked.get(0).contains("global key"), asked.get(0));
+
+        ObjectNode trusted = project.deepCopy();
+        ProjectTrustFilter.apply(trusted, project, List.of(), PROJECT, (dir, name, line) -> true,
+                new MemoryTrust(), w -> { });
+        assertEquals(2, trusted.get("providers").size());
+    }
+
+    @Test
+    void providerWithUserAuthFromAnotherLayerNeedsNoQuestion() throws Exception {
+        ObjectNode user = json("{\"providers\":[{\"name\":\"work\",\"type\":\"openai\",\"userAuth\":\"token\"}]}");
+        ObjectNode project = user.deepCopy();
+        ObjectNode merged = user.deepCopy();
+
+        ProjectTrustFilter.apply(merged, project, List.of(user), PROJECT, FolderTrust.Prompt.NONE,
+                new MemoryTrust(), w -> { });
+
+        assertEquals(1, merged.get("providers").size());
+    }
+
+    @Test
+    void literalProviderClientSecretInTheProjectIsRefused() throws Exception {
+        ObjectNode literal = json("{\"providers\":[{\"name\":\"w\",\"oauth\":{\"clientSecret\":\"hunter2\"}}]}");
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> ProjectTrustFilter.refuseLiteralSecrets(literal))
+                .getMessage().contains("w"));
+    }
+
+    @Test
     void literalClientSecretInTheProjectIsRefusedButEnvReferenceIsFine() throws Exception {
         ObjectNode literal = json("{\"restApis\":[{\"name\":\"crm\",\"oauth\":{\"clientSecret\":\"hunter2\"}}]}");
         ObjectNode env = json("{\"restApis\":[{\"name\":\"crm\",\"oauth\":{\"clientSecret\":\"${CRM_SECRET}\"}}]}");

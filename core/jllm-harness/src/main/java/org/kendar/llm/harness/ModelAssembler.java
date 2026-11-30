@@ -1,6 +1,7 @@
 package org.kendar.llm.harness;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.kendar.llm.harness.auth.OAuthCredentialResolver;
 import org.kendar.llm.harness.llm.LimitedModelClient;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.ModelSwitch;
@@ -8,23 +9,43 @@ import org.kendar.llm.harness.llm.ProviderCatalog;
 import org.kendar.llm.harness.llm.ProviderSettings;
 import org.kendar.llm.harness.settings.HarnessSettings;
 
-/** Resolves the main model: the provider catalog, the switchable client and the parallelism limit around it. */
+/**
+ * Resolves the models: the provider catalog (built with the credential resolver, so every provider authenticates the
+ * user of each call), the switchable main client with the parallelism limit around it, and the fast client.
+ */
 final class ModelAssembler {
 
-    /** @param client the client the loop uses: switchable, and limited when {@code maxParallel} is above zero */
-    record Models(ModelClient client, ProviderCatalog providers, ModelSwitch modelSwitch, int maxParallel) {
+    /**
+     * @param client the client the loop uses: switchable, and limited when {@code maxParallel} is above zero
+     * @param fast   the client of the helper calls: the one injected, else the provider marked {@code fast}; null
+     *               when there is none (the main model then does them)
+     */
+    record Models(ModelClient client, ModelClient fast, ProviderCatalog providers, ModelSwitch modelSwitch,
+                  ModelSwitch fastSwitch, int maxParallel) {
     }
 
     private ModelAssembler() {
     }
 
+    /**
+     * @param injected         a client built by the host; null: the active provider, else the default provider, is built
+     *                         by the catalog
+     * @param injectedProvider the provider {@code injected} comes from, or the one to build when none is injected
+     * @param injectedFast     a helper client built by the host; null: the provider marked {@code fast}, if any
+     * @throws IllegalArgumentException when two providers are marked {@code fast} or a provider is unknown
+     */
     static Models assemble(HarnessSettings settings, HarnessConfig config, ObjectMapper mapper,
-                           ModelClient injected, String injectedProvider, ProviderSettings sessionProvider) {
-        ProviderCatalog providers = new ProviderCatalog(settings.providers(), mapper, config.maxTokens());
+                           ModelClient injected, ModelClient injectedFast, String injectedProvider,
+                           ProviderSettings sessionProvider, OAuthCredentialResolver credentials,
+                           org.kendar.llm.harness.HarnessMetrics metrics) {
+        ProviderCatalog providers = new ProviderCatalog(settings.providers(), mapper, config.maxTokens(), credentials);
+        providers.onCredentialUse(metrics::credential);
         if (sessionProvider != null) providers.setCustom(sessionProvider);
         ModelClient client = injected;
         String activeProvider = injectedProvider;
-        if (client == null && settings.defaultProvider() != null) {
+        if (client == null && activeProvider != null) {
+            client = providers.client(activeProvider);
+        } else if (client == null && settings.defaultProvider() != null) {
             client = providers.client(settings.defaultProvider());
             activeProvider = settings.defaultProvider();
         }
@@ -34,6 +55,11 @@ final class ModelAssembler {
         client = modelSwitch;
         int maxParallel = settings.maxParallel();
         if (maxParallel > 0) client = new LimitedModelClient(client, maxParallel);
-        return new Models(client, providers, modelSwitch, maxParallel);
+        ProviderSettings fastProvider = providers.fastProvider();
+        // the client of a fast provider is switchable, so a reload of the providers can replace it
+        ModelSwitch fastSwitch = injectedFast != null || fastProvider == null ? null
+                : new ModelSwitch(providers.client(fastProvider), fastProvider.name(), fastProvider.contextTokens());
+        ModelClient fast = injectedFast != null ? injectedFast : fastSwitch;
+        return new Models(client, fast, providers, modelSwitch, fastSwitch, maxParallel);
     }
 }

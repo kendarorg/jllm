@@ -19,6 +19,12 @@ public class LoginRequiredException extends RuntimeException {
         this.source = source;
     }
 
+    /** For subclasses with their own message. */
+    protected LoginRequiredException(String source, String message, Throwable cause) {
+        super(message, cause);
+        this.source = source;
+    }
+
     public String source() {
         return source;
     }

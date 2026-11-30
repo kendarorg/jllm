@@ -168,10 +168,10 @@ public final class HarnessTestSupport {
             return tokens.getOrDefault(type, 0L);
         }
 
-        @Override public void modelCall(Duration d, String outcome) { }
+        @Override public void modelCall(String user, Duration d, String outcome) { }
 
         @Override
-        public void tokens(Usage u) {
+        public void tokens(String user, Usage u) {
             if (u == null) return;
             tokens.merge("input", u.inputTokens(), Long::sum);
             tokens.merge("output", u.outputTokens(), Long::sum);
@@ -211,6 +211,8 @@ public final class HarnessTestSupport {
         private org.kendar.llm.harness.agent.StuckJudge stuckJudge;
         private List<String> documentExtensions = List.of();
         private org.kendar.llm.harness.agent.RunPolicy runPolicy = org.kendar.llm.harness.agent.RunPolicy.NORMAL;
+        private java.util.function.Supplier<String> verificationDigest;
+        private List<HarnessTool> harnessTools;
         private boolean unconfined;
         private LocalSandboxExecutor customSandbox;
 
@@ -292,12 +294,27 @@ public final class HarnessTestSupport {
             when(registry.all()).thenAnswer(i -> new ArrayList<>(registered));
             return new AgentLoop(new AgentLoop.Deps(config, client, context, selector, gate, approvals, sessions,
                     sandbox, registry, subAgentTool, null, runLog, MAPPER, metrics, "", hooks, classifier, identity,
-                    null, builtinFileTools, scopedInstructions, null, null, stuckJudge, runPolicy, () -> documentExtensions));
+                    harnessTools, builtinFileTools, scopedInstructions, null, null, stuckJudge, runPolicy, () -> documentExtensions,
+                    verificationDigest));
         }
 
         /** The extensions a document reader handles (for {@code output.taintDocuments}); rebuilds the loop. */
         public Rig documentExtensions(List<String> extensions) {
             documentExtensions = extensions;
+            wire();
+            return this;
+        }
+
+        /** Tools offered in every request next to the registered ones (the todo tools); rebuilds the loop. */
+        public Rig harnessTools(List<HarnessTool> tools) {
+            harnessTools = tools;
+            wire();
+            return this;
+        }
+
+        /** The fingerprint of the settings that drive the stop check; rebuilds the loop. */
+        public Rig verificationDigest(java.util.function.Supplier<String> digest) {
+            verificationDigest = digest;
             wire();
             return this;
         }

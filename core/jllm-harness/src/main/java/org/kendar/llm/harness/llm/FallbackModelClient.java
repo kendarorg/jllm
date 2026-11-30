@@ -1,47 +1,61 @@
 package org.kendar.llm.harness.llm;
 
+import org.kendar.llm.harness.auth.CallerScope;
+import org.kendar.llm.harness.auth.HarnessPrincipal;
+import org.kendar.llm.harness.auth.LoginRequiredException;
+
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
  * Tries the providers of a chain in order: when one fails (after its own retries) with a {@link ModelException}, the
- * next is tried. Cancellations and context overflows are never retried on another provider.
+ * next is tried and {@link FallbackNotice} told. Cancellations and context overflows are never retried on another provider.
  */
 public final class FallbackModelClient implements ModelClient {
 
-    /** A provider of the chain; the client is created on first use. */
-    public record Candidate(String name, Supplier<ModelClient> client) {
+    /**
+     * A provider of the chain; the client is created on first use.
+     *
+     * @param authenticates whether the user of a call (null: none) has a credential for it; a provider that does not
+     *                      is skipped
+     */
+    public record Candidate(String name, Supplier<ModelClient> client, Predicate<HarnessPrincipal> authenticates) {
     }
 
     private final List<Candidate> chain;
-    private volatile Consumer<String> onFallback = n -> {
-    };
 
     public FallbackModelClient(List<Candidate> chain) {
         if (chain.isEmpty()) throw new IllegalArgumentException("Empty provider chain");
         this.chain = List.copyOf(chain);
     }
 
-    /** Called with the name of the provider that is about to be tried after a failure. */
-    public FallbackModelClient onFallback(Consumer<String> listener) {
-        this.onFallback = listener == null ? n -> {
-        } : listener;
-        return this;
-    }
-
     private interface Call<T> {
         T run(ModelClient c);
     }
 
+    /**
+     * The caller is read once per call, as the clients do. A provider the caller cannot authenticate is skipped; when
+     * none can, the connect prompt of the first one is surfaced, never an error of the others.
+     */
     private <T> T run(Call<T> call) {
         RuntimeException last = null;
+        LoginRequiredException prompt = null;
+        HarnessPrincipal caller = CallerScope.current();
         for (int i = 0; i < chain.size(); i++) {
+            Candidate candidate = chain.get(i);
+            if (!candidate.authenticates().test(caller)) {
+                if (prompt == null) prompt = new LoginRequiredException("provider:" + candidate.name());
+                continue;
+            }
             try {
-                if (i > 0) onFallback.accept(chain.get(i).name());
-                return call.run(chain.get(i).client().get());
+                if (i > 0) FallbackNotice.moved(candidate.name());
+                return call.run(candidate.client().get());
             } catch (ModelCancelledException | StreamingCall.AfterFirstDelta e) {
                 throw e;
+            } catch (LoginRequiredException e) { // the credential was revoked meanwhile: the next provider may do
+                if (prompt == null) prompt = e;
             } catch (ModelException e) {
                 if (ModelException.isContextOverflow(e)) throw e;
                 last = e;
@@ -50,7 +64,7 @@ public final class FallbackModelClient implements ModelClient {
                 last = e;
             }
         }
-        throw last;
+        throw last != null ? last : prompt;
     }
 
     @Override

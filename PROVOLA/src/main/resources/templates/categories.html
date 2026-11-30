@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('Categories')}"></head>
+<body>
+<nav th:replace="~{fragments :: nav(${active})}"></nav>
+<main>
+    <h1>Categories</h1>
+    <p class="msg err" th:if="${error}" th:text="${error}">Error</p>
+
+    <section class="panel">
+        <h2>New top-level category</h2>
+        <form th:action="@{/categories}" method="post" class="filters">
+            <label>Name <input type="text" name="name" maxlength="60" required></label>
+            <label>Type
+                <select name="type">
+                    <option value="EXPENSE">Expense</option>
+                    <option value="INCOME">Income</option>
+                </select>
+            </label>
+            <button type="submit">Add</button>
+        </form>
+    </section>
+
+    <section class="panel">
+        <h2>Expense categories</h2>
+        <p class="empty" th:if="${expenseTree.isEmpty()}">None yet.</p>
+        <ul class="tree editable" th:unless="${expenseTree.isEmpty()}">
+            <th:block th:each="n : ${expenseTree}">
+                <li th:replace="~{fragments :: editNode(${n})}"></li>
+            </th:block>
+        </ul>
+    </section>
+
+    <section class="panel">
+        <h2>Income categories</h2>
+        <p class="empty" th:if="${incomeTree.isEmpty()}">None yet.</p>
+        <ul class="tree editable" th:unless="${incomeTree.isEmpty()}">
+            <th:block th:each="n : ${incomeTree}">
+                <li th:replace="~{fragments :: editNode(${n})}"></li>
+            </th:block>
+        </ul>
+    </section>
+
+    <p class="hint">Amounts shown are all-time totals including sub-categories. A category can only be deleted
+        when neither it nor its sub-categories have transactions.</p>
+</main>
+</body>
+</html>

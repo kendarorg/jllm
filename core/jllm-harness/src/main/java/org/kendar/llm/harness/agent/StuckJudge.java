@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.agent;
 
+import org.kendar.llm.harness.auth.CallerScope;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.Prompts;
@@ -48,7 +49,7 @@ public final class StuckJudge {
     Verdict judge(String what, JsonNode messages) {
         String prompt = "Detector: " + what + "\n\nLast steps:\n" + transcript(messages);
         try {
-            String answer = CompletableFuture.supplyAsync(() -> model.simpleComplete(SYSTEM, prompt, 120))
+            String answer = CompletableFuture.supplyAsync(CallerScope.wrap(() -> model.simpleComplete(SYSTEM, prompt, 120)))
                     .get(timeoutSeconds, TimeUnit.SECONDS);
             return parse(answer);
         } catch (InterruptedException e) {

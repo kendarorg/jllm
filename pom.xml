@@ -73,6 +73,9 @@
         <log4j2.version>2.26.1</log4j2.version>
         <sqlite-jdbc.version>3.54.1.0</sqlite-jdbc.version>
         <httpcore5.version>5.4.4</httpcore5.version>
+        <!-- tracing plugins: pinned here (opentelemetry-api 1.68.0 of 2026-11-06; micrometer = the version Spring Boot 3.5.16 manages) -->
+        <opentelemetry-api.version>1.68.0</opentelemetry-api.version>
+        <micrometer-core.version>1.15.12</micrometer-core.version>
         <plugins.location>${maven.multiModuleProjectDirectory}/target/plugins</plugins.location>
     </properties>
 

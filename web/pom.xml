@@ -30,5 +30,7 @@
         <module>jllm-web-spring-starter</module>
         <module>jllm-sql</module>
         <module>jllm-sql-spring-starter</module>
+        <module>jllm-otel-spring-starter</module>
+        <module>jllm-micrometer-spring-starter</module>
     </modules>
 </project>

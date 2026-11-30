@@ -77,7 +77,7 @@ final class StepRunner {
         this.childRunner = childRunner;
     }
 
-    private void log(String step, String kind, String detail, JsonNode data) {
+    void log(String step, String kind, String detail, JsonNode data) {
         logger.log(step, kind, detail, data);
     }
 
@@ -159,6 +159,7 @@ final class StepRunner {
             case "action" -> callAction(step.path("action").asText(), id, key, step, null);
             case "call" -> callChild(id, key, step, key + "@" + attempt);
             case "task" -> runTask(id, key, step, flow.tasks().path(step.path("task").asText()));
+            case "checklist" -> new Checklist(this, registry, rec, flow, ctx).run(id, key, step);
             default -> throw new FlowException(FlowException.Kind.INVALID_FLOW, "Cannot execute " + id);
         };
     }
@@ -229,6 +230,7 @@ final class StepRunner {
             child.parentRunId = rec.runId;
             child.parentStep = key;
             child.depth = depth;
+            child.pinned = rec.pinned == null ? null : rec.pinned.deepCopy(); // a child keeps the settings of its parent
             // a child may lower the depth limit for what it starts, never raise it
             child.maxDepth = Math.min(rec.maxDepth, cf.limit("depth", null, rec.maxDepth));
             child.chain.addAll(rec.chain);
@@ -295,7 +297,7 @@ final class StepRunner {
             if (rec.results.has(rawKey)) {
                 raw = rec.results.get(rawKey).asText();
             } else {
-                raw = runModel(id, key, step, task, prompt, gw);
+                raw = runModel(id, key, step, task, prompt, gw, null);
                 rec.results.put(rawKey, raw);
             }
             if (!clarify || round >= MAX_CLARIFY) break;
@@ -339,8 +341,11 @@ final class StepRunner {
         String v = "none";
         if (looksLikeQuestion(raw)) {
             try {
-                String r = registry.classifier().classify(CLASSIFY_SYSTEM, "Reply:\n" + (raw.length() > 1500 ? raw.substring(raw.length() - 1500) : raw)).strip().toLowerCase();
+                String r = registry.classifier().classify(rec.user, CLASSIFY_SYSTEM, "Reply:\n" + (raw.length() > 1500 ? raw.substring(raw.length() - 1500) : raw)).strip().toLowerCase();
                 v = r.startsWith("ask") ? "ask" : r.startsWith("proceed") ? "proceed" : "none";
+            } catch (org.kendar.llm.harness.auth.LoginRequiredException e) {
+                // a missing login is not a classifier failure: it stops the step so the user sees it and connects
+                throw new FlowException(FlowException.Kind.PERMISSION, e.getMessage(), e);
             } catch (Exception e) { // boundary: a failing classifier never blocks the flow
                 v = "none"; // a failing classifier never blocks the flow
             }
@@ -360,8 +365,11 @@ final class StepRunner {
                 || low.contains("please confirm") || low.contains("please provide") || low.contains("let me know");
     }
 
-    String runModel(String id, String key, JsonNode step, JsonNode task, String prompt, Registry.ModelGateway gw) {
-        String title = "flow: " + flow.name() + " " + rec.runId.substring(0, Math.min(8, rec.runId.length()));
+    /** @param titleSuffix names a separate chat (a fresh context) for this call; null shares the run's chat */
+    String runModel(String id, String key, JsonNode step, JsonNode task, String prompt, Registry.ModelGateway gw,
+                    String titleSuffix) {
+        String title = "flow: " + flow.name() + " " + rec.runId.substring(0, Math.min(8, rec.runId.length()))
+                + (titleSuffix == null ? "" : " " + titleSuffix);
         Set<String> approved = approvedTools(key);
         while (true) {
             try {
@@ -372,6 +380,9 @@ final class StepRunner {
                 approve(id, key, step, e, approved);
             } catch (FlowException | WaitSignal e) {
                 throw e; // e.g. a refused approval, already classified
+            } catch (org.kendar.llm.harness.auth.LoginRequiredException e) {
+                // the user of the run has no credential: retrying cannot help, the user connects and resumes
+                throw new FlowException(FlowException.Kind.PERMISSION, e.getMessage(), e);
             } catch (Exception e) { // boundary: model boundary: any failure is a FlowException
                 throw new FlowException(FlowException.Kind.ACTION, "Model call failed: " + e.getMessage(), e);
             }

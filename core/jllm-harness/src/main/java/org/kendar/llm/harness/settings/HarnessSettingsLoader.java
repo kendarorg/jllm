@@ -42,6 +42,7 @@ public final class HarnessSettingsLoader {
         ObjectMapper mapper = mapper(LOG::warn);
         try {
             JsonNode tree = expand(mapper.readTree(file.toFile()), env);
+            rejectRemovedKeys(tree, file.toString());
             return mapper.treeToValue(tree, HarnessSettings.class);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read settings " + file, e);
@@ -56,6 +57,35 @@ public final class HarnessSettingsLoader {
     /** The project settings file {@code <projectDir>/.jllm/settings.json}. */
     public static Path projectFile(Path projectDir) {
         return projectDir.resolve(".jllm").resolve("settings.json");
+    }
+
+    /**
+     * A fingerprint of what drives the stop check in every layer of {@code source}: {@code hooks.stop} and
+     * {@code loop.verify}, with the kind of each layer. The same settings give the same text whatever the order of
+     * the keys; a layer that appears, disappears or changes either section gives another one. A source that cannot
+     * be read gives {@code "unreadable"}.
+     */
+    public static String verificationDigest(SettingsSource source) {
+        try {
+            ObjectMapper m = new ObjectMapper()
+                    .configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+            StringBuilder sb = new StringBuilder();
+            for (SettingsLayer layer : source.layers()) {
+                JsonNode tree = layer.tree();
+                sb.append(layer.kind()).append('\n');
+                if (tree == null) continue;
+                sb.append(m.writeValueAsString(m.treeToValue(tree.path("hooks").path("stop"), Object.class)))
+                        .append('\n')
+                        .append(m.writeValueAsString(m.treeToValue(tree.path("loop").path("verify"), Object.class)))
+                        .append('\n');
+            }
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(hash);
+        } catch (IOException | RuntimeException | java.security.NoSuchAlgorithmException e) {
+            LOG.warn("Cannot read the verification settings: {}", e.toString());
+            return "unreadable";
+        }
     }
 
     /**
@@ -89,6 +119,7 @@ public final class HarnessSettingsLoader {
                             + (tree == null || tree.isMissingNode() ? "empty" : tree.getNodeType().name().toLowerCase()));
                     continue;
                 }
+                rejectRemovedKeys(tree, layer.origin());
                 contents.report(layer.origin(), ContentScanner.scanSettings(layer.origin(), tree));
                 tree = tree.deepCopy();
                 for (JsonNode d : tree.path("permissions").path("deny")) {
@@ -115,6 +146,29 @@ public final class HarnessSettingsLoader {
             return mapper.treeToValue(expand(merged, env), HarnessSettings.class);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read settings", e);
+        }
+    }
+
+    /**
+     * {@code fastModel} and the inline {@code model} of an agent were replaced by a provider marked {@code fast} and
+     * the agent's {@code provider}. The lenient mapper would ignore them with a warning, and the helper model would
+     * silently become the main model: refuse them, naming the replacement.
+     *
+     * @throws IllegalArgumentException when the tree still has one of them
+     */
+    static void rejectRemovedKeys(JsonNode tree, String origin) {
+        if (tree == null) return;
+        if (tree.has("fastModel")) {
+            throw new IllegalArgumentException("Settings " + origin + ": 'fastModel' is no longer supported. Add the "
+                    + "model to 'providers' with \"fast\": true instead (the helper calls then use that provider)");
+        }
+        JsonNode agents = tree.path("agents");
+        for (int i = 0; i < agents.size(); i++) {
+            if (agents.get(i).has("model")) {
+                throw new IllegalArgumentException("Settings " + origin + ": 'model' of agent '"
+                        + agents.get(i).path("name").asText("#" + i) + "' is no longer supported. Add the model to "
+                        + "'providers' and set the agent's 'provider' to its name instead");
+            }
         }
     }
 

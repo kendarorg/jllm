@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('Transactions')}"></head>
+<body>
+<nav th:replace="~{fragments :: nav(${active})}"></nav>
+<main>
+    <div class="titlebar">
+        <h1>Transactions</h1>
+        <a class="btn" th:href="@{/transactions/new}">+ Add</a>
+    </div>
+
+    <form method="get" th:action="@{/transactions}" class="filters">
+        <label>From <input type="date" name="from" th:value="${period.from}"></label>
+        <label>To <input type="date" name="to" th:value="${period.to}"></label>
+        <label>Type
+            <select name="type">
+                <option value="">All</option>
+                <option value="EXPENSE" th:selected="${type == 'EXPENSE'}">Expenses</option>
+                <option value="INCOME" th:selected="${type == 'INCOME'}">Income</option>
+            </select>
+        </label>
+        <label>Category
+            <select name="categoryId">
+                <option value="">All</option>
+                <option th:each="c : ${categoryList}" th:value="${c.id}" th:selected="${c.id == categoryId}"
+                        th:text="${@fmt.indent(c.depth) + c.name + ' (' + c.type.toLowerCase() + ')'}">Cat</option>
+            </select>
+        </label>
+        <button type="submit">Filter</button>
+        <span class="presets">
+            <a th:each="p : ${presets}" th:href="@{/transactions(from=${p.from},to=${p.to})}"
+               th:text="${p.label}">Preset</a>
+        </span>
+    </form>
+
+    <p class="totals">
+        Income <strong class="inc" th:text="${@fmt.money(income)}">0.00</strong>
+        &middot; Expenses <strong class="exp" th:text="${@fmt.money(expense)}">0.00</strong>
+        &middot; Balance <strong th:classappend="${income - expense >= 0} ? 'inc' : 'exp'"
+                                 th:text="${@fmt.money(income - expense)}">0.00</strong>
+    </p>
+
+    <p class="empty" th:if="${transactions.isEmpty()}">No transactions match the filter.</p>
+    <table class="table" th:unless="${transactions.isEmpty()}">
+        <thead>
+        <tr><th>Date</th><th>Category</th><th>Description</th><th class="r">Amount</th><th></th></tr>
+        </thead>
+        <tbody>
+        <tr th:each="t : ${transactions}">
+            <td th:text="${t.date}">2024-01-01</td>
+            <td th:text="${t.categoryPath}">Food &gt; Groceries</td>
+            <td th:text="${t.description}">desc</td>
+            <td class="r amount" th:classappend="${t.type == 'INCOME' ? 'inc' : 'exp'}"
+                th:text="${(t.type == 'INCOME' ? '+' : '-') + @fmt.money(t.amountCents)}">-0.00</td>
+            <td class="actions">
+                <a th:href="@{/transactions/{id}/edit(id=${t.id})}">Edit</a>
+                <form th:action="@{/transactions/{id}/delete(id=${t.id})}" method="post" class="inline"
+                      onsubmit="return confirm('Delete this transaction?');">
+                    <button type="submit" class="link danger">Delete</button>
+                </form>
+            </td>
+        </tr>
+        </tbody>
+    </table>
+</main>
+</body>
+</html>

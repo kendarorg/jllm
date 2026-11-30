@@ -49,6 +49,14 @@ class ChatApiTest {
     }
 
     @Test
+    void steerNeedsTextAndAKnownRunningSubAgent() {
+        String id = create(ALICE);
+        assertEquals(400, assertThrows(ApiException.class, () -> chat.steer(id, Map.of("text", " "))).status());
+        assertEquals(400, assertThrows(ApiException.class,
+                () -> chat.steer(id, Map.of("text", "go left", "agentId", "explore #1"))).status());
+    }
+
+    @Test
     void listShowsOnlyTheChatsOfTheUserAndEverythingToTheAdmin() {
         String a = create(ALICE);
         String b = create(BOB);

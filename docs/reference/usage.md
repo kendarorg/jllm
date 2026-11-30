@@ -126,12 +126,10 @@ ignored.
   "instructionFiles": ["KENDAR.md", "~/KENDAR.md"],
   "agents":     [{"name": "scout", "description": "Looks around", "tools": ["read_file", "grep"],
                   "readOnly": true, "prompt": "Only report facts.", "inheritContext": false}],
-  "fastModel":  {"name": "ollama", "baseUrl": "http://localhost:11434/v1", "apiKey": "", "model": "qwen3:4b",
-                 "maxTokens": 4096, "maxRetries": 2, "timeoutSeconds": 600,
-                 "requireApiKey": false, "useMaxCompletionTokens": false},
   "providers":  [{"name": "claude-sonnet", "type": "anthropic", "model": "claude-sonnet-5-5", "apiKey": "${ANTHROPIC_API_KEY}", "order": 1},
                  {"name": "local-qwen", "type": "openai", "baseUrl": "http://localhost:8080/v1", "model": "local",
-                  "requireApiKey": false, "contextTokens": 32000, "smallModel": true, "temperature": 0.2, "order": 2}],
+                  "requireApiKey": false, "contextTokens": 32000, "smallModel": true, "temperature": 0.2, "order": 2},
+                 {"name": "helper", "type": "ollama", "model": "qwen3:4b", "fast": true}],
   "defaultProvider": "claude-sonnet",
   "permissions": {"deny": ["bash(rm -rf .*)", "write_file(.*\\.env)", "web_fetch"],
                   "ask": ["bash(.*curl.*)"], "allow": ["bash(mvn .*)"]},
@@ -159,7 +157,7 @@ ignored.
 | `agents` | [EXTENDING §6](../guides/extending.md#6-sub-agent-types) |
 | `providers`, `defaultProvider` | named model providers, see [Providers](#providers-and-temperature) |
 | `permissions` | regex deny/ask/allow rules, see [Permission rules](#permission-rules) |
-| `fastModel` | small model for compaction summaries, tool-group selection and the `auto` classifier |
+| `providers[].fast` | `true` on one provider: it serves the helper calls (compaction summaries, tool-group selection, the `auto` classifier). Two providers marked fast are a startup error. Replaces the removed `fastModel` key (and the inline `model` of an agent, now `provider`): a settings file that still has either one does not start |
 | `execution.maxParallel` | default `1`: one model call in flight, sub-agents run depth-first. `N`: at most N model calls and N chat runs at once (chat runs need `serializeRuns`); `N != 1` lets read-only sub-agents run in parallel. `-1`: unlimited |
 | `execution.useContextStack` | default `true`: a sub-agent continues the parent's request prefix (same system prompt and tool list, role text and task as a message), so a prefix-caching server reuses the parent's KV cache and the parent's cache is intact when the sub-agent returns. Tool restrictions of the agent type are enforced when a call is made (a refused call returns "Tool unavailable for agent"). `false`: the sub-agent builds its own system text and filtered tool list |
 | `chatRetentionLimit` | default unlimited: keep at most this many saved chats, deleting the oldest at startup (never the opened one) |
@@ -187,6 +185,9 @@ ignored.
 | `output.validation` | check of tool-call arguments against the tool schema: `off`, `lenient` (default, repairs `"5"` for 5 and `null` for optional fields) or `strict`; `/validation` overrides it per chat, see [TOOLS §5](../guides/tools.md#5-one-tool-call) |
 | `loop.stuck.*` | stuck detection, see [Stuck detection](#stuck-detection). `enabled` (default `true`), `repeat` (3: the same calls with the same results, or the same failing call, in a row), `alternationCycles` (3: A-B-A-B), `malformed` (3: responses whose calls cannot run: unknown tool, invalid arguments, cut off), `polling` (tools whose successful calls are not counted), `wrapUp` (default `true`: a stuck run gets a last turn without tools), `confirm` (default `false`: the fast model confirms a detection first) |
 | `loop.verify.maxReentries` | default `3`: how many times a `STOP` hook may send the agent back to work before the run ends `unverified` |
+| `loop.planFirst` | default `false`: the main agent must call `todo_write` before the first tool that changes things (edits, shell, scripts); until then such a call is refused with "Plan first: ... Call todo_write ..." and nothing runs. Needs the todo tools (`todos`). Once per run; sub-agents and plan mode are exempt |
+| `loop.completion.*` | structured completion, see [Structured completion](#structured-completion). `structured` (default `false`), `maxRetries` (default `2`) |
+| `files.undoShellChanges` | default `false`: `/undo` also restores the files `bash` created, changed or deleted, see [Undo of shell changes](#undo-of-shell-changes) |
 | `loop.innerCallsPerTurn` | default `10`: how many tool calls made from inside a `run_js` script count as one model turn against `maxTurns`; zero or less turns the counting off. See [JS limits](../guides/js.md#limits) |
 | `plugins.js.*` | `run_js` plugin: `enabled` and `settings` (`engine`, `policy`, `statementLimit`, `maxTimeoutSeconds`, `maxWallSeconds`, `gracefulSeconds`, `maxInnerCalls` (default `200`), `maxConcurrentRuns`, `maxHeapMemory`, `maxIsolateMemory`, `maxStackFrames`); defaults and meaning in [the JS guide](../guides/js.md#limits) |
 | `hooks.stop` | command hooks run when an agent is about to finish, see [Verify on stop](#verify-on-stop). Only from the user settings or `--settings`; one from the project file runs only once trusted, like a project stdio MCP server |
@@ -266,7 +267,7 @@ own login (the reply is a link to open); other logins are reserved to the admini
 
 `providers` is a list of named model definitions (`name`, `type` = `anthropic` | `openai` | `openaiGpt62` | `gemini` | `grok` | `qwen` | `llamacpp` |
 `ollama`, `baseUrl`, `apiKey`, `model`, `maxTokens`, `maxRetries`, `timeoutSeconds`, `requireApiKey`,
-`useMaxCompletionTokens`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`). The old names `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`,
+`useMaxCompletionTokens`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`, `fast`, and for per-user credentials `userAuth`, `oauth`, `allowGlobalFallback`, `headers`: see [Provider authentication](../guides/provider-auth.md)). The old names `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`,
 `llamacpp`, `ollama` stay valid without a definition. `gemini` uses Google's OpenAI-compatible endpoint
 (`https://generativelanguage.googleapis.com/v1beta/openai`, default model `gemini-2.5-pro`, key from
 `GEMINI_API_KEY`); native Gemini features (image input, Vertex) are not supported.
@@ -325,7 +326,7 @@ the character-based size estimate; the per-agent calibration against measured us
   never stream. OpenAI-compatible servers that send no usage in the stream leave the usage of that call empty.
   A call is retried, or passed to a fallback provider, only before its first delta; a stream that breaks after it
   is retried as a whole (`text_reset` event first).
-- An agent type may set `"provider": "<name>"` (wins over an inline `model`), `"temperature"` and `"thinking"`.
+- An agent type may set `"provider": "<name>"`, `"temperature"` and `"thinking"`. The inline `model` of an agent was removed: define the model under `providers` and name it here.
 - `temperature` (0 to 2) is resolved agent type, then provider, then unset; unset means nothing is sent.
   `explore` uses 0.2 and `plan` 0.3. OpenAI-compatible clients send it, and retry once without it if the server
   rejects it. `openaiGpt62` never sends it. **The Anthropic client never sends it:** current Claude models and the current API version reject
@@ -395,7 +396,7 @@ them in a row would be a loop. List such tools in `polling`: their successful ca
 (a step made only of them is not recorded). A failing call of a polling tool still counts, so the same error three
 times is still `same_error`. The turn limit still bounds an agent that polls forever.
 
-Confirmation. With `confirm: true` and a fast model configured (`fastModel`), every detection is first shown to the
+Confirmation. With `confirm: true` and a fast model configured (a provider with `"fast": true`), every detection is first shown to the
 fast model: the detector's sentence and the last 12 messages of the run (text, tool calls and results, each clipped
 to 400 characters). When it answers `progress`, the detection is dropped and does not count toward the stop
 (`action: "dismissed"`, with its `reason`); otherwise, or on a timeout (20 s), an error or an unclear answer, the
@@ -410,7 +411,16 @@ Without a fast model `confirm` has no effect.
 A `STOP` hook can refuse to let an agent finish: it returns `HookResult.continueWith(message)`, the agent gets
 "The stop check failed. Fix the problem and finish again. If it cannot be fixed with what you have, stop and say what is missing; do not invent files or content." plus the message, and goes on. After
 `loop.verify.maxReentries` (default 3) re-entries, or when the same message comes back twice in a row, the run ends
-`unverified` (a sub-agent reports status `unverified` with its answer). Not run in plan mode or after a cancel.
+`unverified` (a sub-agent reports status `unverified` with its answer). Not run in plan mode or after a cancel. A cancel
+is not a failed attempt: a cancel while the check runs does not count against `maxReentries`, its output is not given
+to the agent, and a cancelled turn does not count against `maxTurns`.
+
+**Frozen verification settings.** The agent can reach the settings files with a shell command (the file tools ask
+before touching `.jllm/`, `bash` is not stopped by name), and the stop hooks in memory would not notice. The CLI
+fingerprints `hooks.stop` and `loop.verify` of every settings layer at the start of each run and again when the run
+wants to stop; a difference ends the run `unverified` without running the check, with a `verification_drift` event and a
+warning. An embedder opts in with `builder.verificationSource(settingsSource)` (the source the settings were loaded
+from); without it nothing is watched.
 
 The common case needs no code: `hooks.stop` in the settings runs a command through the sandbox, in the work
 directory, with the same environment rules as `bash`:
@@ -429,6 +439,29 @@ directory, with the same environment rules as `bash`:
 - A hook from the project's `.jllm/settings.json` runs only after the user trusted it (asked once by the CLI,
   remembered per project and definition in `~/.jllm/trusted.json`; the web front end cannot ask and uses only
   an answer given earlier).
+
+### Structured completion
+
+`loop.completion.structured: true` makes the main agent end with one JSON object:
+`{"status": "done" | "needs_input" | "error", "summary": "..."}` (told to it with the mode note). A final message that is
+not such an object (extra text around it, wrong status, empty summary) is refused: the agent gets
+"[harness: invalid result] ..." and answers again, at most `loop.completion.maxRetries` (default 2) times, then the run
+ends `FAILED`. `done` goes through the stop check as usual; `needs_input` ends `COMPLETED` and `error` ends `FAILED`,
+neither is checked. The `completion` event carries `status`, `summary`, `outcome`, `verified` (always `false`: only a
+stop check verifies, and `outcome` says whether it let the run stand) and `tainted` (true when untrusted tool output was
+still in the context, see [taint](#permissions-taint-and-unattended-runs)). The summary is the model's claim, not a fact. Not
+used in plan mode or by sub-agents.
+
+### Undo of shell changes
+
+`/undo` restores what `write_file` and `edit_file` changed. With `files.undoShellChanges: true` it also restores what
+`bash` changed in a work dir on this machine: before the first shell command of a turn the work dir is scanned and files
+up to 2 MB (32 MB per turn) are copied aside under `.jllm/checkpoints/<chat>/shell-base`; after every command the
+work dir is scanned again, and files created, changed or deleted become the same records as an edit (the copy is the old
+content). Not entered: `.git`, `.jllm`, `node_modules`, `target`, `build`, `dist`, `out`, `.gradle`, `.idea`,
+`__pycache__`, `.venv`, `venv`, `.cache`, the scratch dir, and links. A changed file larger than the limit, or a work dir
+with more than 20 000 files, is listed by `/undo` as `not tracked`. File modes are not restored. Off by default: the
+scans cost time on a large work dir. Docker daemon mode and plan mode are not covered. Nothing is committed to git.
 
 ### Folder trust (CLI)
 

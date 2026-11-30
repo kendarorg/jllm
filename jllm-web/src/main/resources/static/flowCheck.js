@@ -1,6 +1,6 @@
 import {reachable} from './flowModel.js';
 
-const TYPES = ['task', 'action', 'decide', 'ask', 'call', 'finish'];
+const TYPES = ['task', 'action', 'decide', 'ask', 'call', 'checklist', 'finish'];
 const KINDS = ['text', 'single', 'multi'];
 
 /** Problems keyed `which/stepId`; `flow` holds the ones about the document as a whole (tasks, settings). */
@@ -59,6 +59,22 @@ export function checkFlow(doc) {
           if (!s.flow && !(s.chooser && Array.isArray(s.allowed) && s.allowed.length)) add(p, which, id, "needs 'flow', or a chooser with allowed flows");
           need(id, 'next', s.next);
           break;
+        case 'checklist': {
+          if (!s.task) add(p, which, id, 'no task chosen');
+          else if (!(doc.tasks || {})[s.task]) add(p, which, id, "unknown task '" + s.task + "'");
+          const list = Array.isArray(s.items) && s.items.length > 0;
+          if ((list ? 1 : 0) + (s.itemsFrom ? 1 : 0) + (s.file ? 1 : 0) !== 1) add(p, which, id, "needs exactly one of items, itemsFrom or file");
+          const own = list && s.items.every(i => i && typeof i === 'object' && Array.isArray(i.checks) && i.checks.length);
+          if (!own && !(Array.isArray(s.checks) && s.checks.length)) add(p, which, id, 'needs checks: commands the harness runs');
+          for (const c of (s.checks || [])) if (!c || !String(c.command || '').trim()) { add(p, which, id, 'a check has no command'); break; }
+          if ('maxAttempts' in s && !(Number.isInteger(s.maxAttempts) && s.maxAttempts >= 1)) add(p, which, id, 'maxAttempts must be a whole number >= 1');
+          if (s.onFailure && !['stop', 'skip', 'retry'].includes(s.onFailure)) add(p, which, id, 'onFailure must be stop, skip or retry');
+          if (s.tick && !['journal', 'file'].includes(s.tick)) add(p, which, id, 'tick must be journal or file');
+          if (s.tick === 'file' && !s.file) add(p, which, id, "tick 'file' needs a file source");
+          if (s.commit && s.commit.enabled && !String(s.commit.command || '').trim()) add(p, which, id, 'commit is on but has no command');
+          need(id, 'next', s.next);
+          break;
+        }
         default:
           if (which === 'handler' && !['recovered', 'retry', 'rethrow'].includes(s.outcome)) add(p, which, id, 'handler finish needs an outcome');
           if (which === 'main' && s.outcome) add(p, which, id, "'outcome' is only for error handlers");

@@ -196,6 +196,25 @@ public class ChatApi {
         }
     }
 
+    /**
+     * Queues a message for the running agent (applied after its current tool calls), or for one running sub-agent when
+     * the body has {@code agentId}; without a run the message starts one. Answers 202 with {@code steered}; 400 when
+     * {@code agentId} names no running sub-agent.
+     */
+    public Reply<Map<String, Object>> steer(String id, Map<String, String> body) {
+        String text = body.get("text");
+        if (text == null || text.isBlank()) throw new ApiException(400, "text is required");
+        known(id);
+        try {
+            agentService.steer(id, body.get("agentId"), text);
+            return Reply.status(202, Map.of("steered", true));
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, e.getMessage());
+        } catch (AgentService.RunAlreadyActiveException e) {
+            throw new ApiException(409, e.getMessage());
+        }
+    }
+
     public Map<String, Object> cancel(String id, boolean kill) {
         agentService.cancel(id, kill);
         return Map.of("running", agentService.isRunning(id));

@@ -73,11 +73,6 @@ public class JllmWebAutoConfiguration {
     // ── harness ───────────────────────────────────────────────────────────────
 
     @Bean
-    public ModelClient modelClient(JllmProperties p, ObjectMapper mapper) {
-        return HarnessFactory.modelClient(p, mapper);
-    }
-
-    @Bean
     public HarnessPricing harnessPricing(JllmProperties p) {
         return HarnessFactory.pricing(p);
     }
@@ -111,10 +106,11 @@ public class JllmWebAutoConfiguration {
      * The harness. The configuration comes from the application's {@link ConfigProvider} bean, which must be a
      * virtual one (SQL or server-only files): without it the start fails. A bean of the application for the stored
      * settings ({@link SettingsSink}: their sections join the layers last), the chat, sub-agent, mnemonic and state
-     * stores replaces the file-based default.
+     * stores replaces the file-based default. {@link org.kendar.llm.harness.plugin.HarnessPlugin} beans (the
+     * tracing starters) are installed as plugins passed in code.
      */
     @Bean
-    public AgentHarness agentHarness(JllmProperties p, ModelClient modelClient, HarnessPricing pricing,
+    public AgentHarness agentHarness(JllmProperties p, ObjectProvider<ModelClient> modelClient, HarnessPricing pricing,
                                      ObjectMapper mapper, HarnessIdentity identity, ChatsDirCheck chatsDirCheck,
                                      ObjectProvider<ConfigProvider> configProvider,
                                      ObjectProvider<SettingsSink> settingsSink,
@@ -122,11 +118,14 @@ public class JllmWebAutoConfiguration {
                                      ObjectProvider<SubAgentRunLog> subAgentRunLog,
                                      ObjectProvider<MnemonicStore> mnemonicStore,
                                      ObjectProvider<StateStore> stateStore,
+                                     ObjectProvider<org.kendar.llm.harness.plugin.HarnessPlugin> plugins,
                                      ServiceRegistry services) {
-        return HarnessFactory.harness(p, modelClient, pricing, mapper, identity, configProvider.getIfAvailable(),
+        return HarnessFactory.harness(p, modelClient.getIfAvailable(), pricing, mapper, identity,
+                configProvider.getIfAvailable(),
                 settingsSink.getIfAvailable(),
                 sessionStore.getIfAvailable(), subAgentRunLog.getIfAvailable(),
-                mnemonicStore.getIfAvailable(), stateStore.getIfAvailable(), services);
+                mnemonicStore.getIfAvailable(), stateStore.getIfAvailable(),
+                plugins.orderedStream().toList(), services);
     }
 
     /** Loads the web plugins; after the harness, whose plugins they may need. */
@@ -203,8 +202,15 @@ public class JllmWebAutoConfiguration {
 
     /** Refuses to start when a per-user source cannot work (see {@link OAuthApi#check}). */
     @Bean(initMethod = "check")
-    public OAuthApi oAuthApi(AgentHarness harness, JllmProperties p) {
-        return new OAuthApi(harness, p);
+    public OAuthApi oAuthApi(AgentHarness harness, JllmProperties p,
+                             org.springframework.beans.factory.ObjectProvider<org.kendar.llm.web.commons.users.Permissions> permissions,
+                             org.springframework.beans.factory.ObjectProvider<org.kendar.llm.harness.identity.UserRepository> users) {
+        var perms = permissions.getIfAvailable();
+        var repo = users.getIfAvailable();
+        // without roles every signed-in user may enter their own key
+        java.util.function.Predicate<String> may = perms == null || repo == null ? id -> true
+                : id -> repo.find(id).flatMap(u -> perms.role(u.role())).map(r -> r.mayOwnProviderKeys()).orElse(true);
+        return new OAuthApi(harness, p, may);
     }
 
     @Bean
@@ -265,6 +271,12 @@ public class JllmWebAutoConfiguration {
         @ConditionalOnBean(ConfigAdminApi.class)
         ConfigAdminController configAdminController(ConfigAdminApi api) {
             return new ConfigAdminController(api);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.admin.ProviderAdminApi.class)
+        ProviderAdminController providerAdminController(org.kendar.llm.web.commons.admin.ProviderAdminApi api) {
+            return new ProviderAdminController(api);
         }
     }
 }

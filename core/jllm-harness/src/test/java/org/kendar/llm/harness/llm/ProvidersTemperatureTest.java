@@ -21,7 +21,7 @@ class ProvidersTemperatureTest {
 
     private static ProviderSettings local(String name, Integer ctx, Double temp) {
         return new ProviderSettings(name, "llamacpp", "http://localhost:1/v1", null, "m", null, null, null, null, null,
-                ctx, null, temp);
+                ctx, null, temp, null, null, null, null, null, null, null, null);
     }
 
     private AgentHarness harness(List<ProviderSettings> providers) {
@@ -31,7 +31,7 @@ class ProvidersTemperatureTest {
 
     @Test
     void catalogResolvesConfiguredBuiltInAndSessionEntries() {
-        ProviderCatalog c = new ProviderCatalog(List.of(local("my-qwen", 32000, null)), MAPPER, 4096);
+        ProviderCatalog c = new ProviderCatalog(List.of(local("my-qwen", 32000, null)), MAPPER, 4096, org.kendar.llm.harness.auth.OAuthCredentialResolver.none());
 
         assertEquals("my-qwen", c.find("my-qwen").name());
         assertEquals("anthropic", c.find("anthropic").effectiveType());

@@ -10,7 +10,9 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -49,6 +51,22 @@ public class OAuthController {
     @GetMapping("/api/oauth")
     public Map<String, Object> list(@RequestAttribute(value = Principal.ATTR, required = false) Principal user) {
         return oauth.list(user);
+    }
+
+    /** Write-only: the key comes in the body, is stored, and is never returned. */
+    @PutMapping("/api/oauth/{source}/token")
+    public ResponseEntity<Void> setToken(@PathVariable String source,
+                                         @RequestBody(required = false) Map<String, Object> body,
+                                         @RequestAttribute(value = Principal.ATTR, required = false) Principal user) {
+        Object key = body == null ? null : body.get("key");
+        oauth.setToken(source, key instanceof String s ? s : null, user);
+        return Responses.noContent();
+    }
+
+    @PostMapping("/api/oauth/{source}/test")
+    public Map<String, Object> test(@PathVariable String source,
+                                    @RequestAttribute(value = Principal.ATTR, required = false) Principal user) {
+        return oauth.test(source, user);
     }
 
     @DeleteMapping("/api/oauth/{source}")

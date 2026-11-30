@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('Dashboard')}"></head>
+<body>
+<nav th:replace="~{fragments :: nav(${active})}"></nav>
+<main>
+    <h1>Dashboard</h1>
+
+    <form method="get" th:action="@{/}" class="filters">
+        <label>From <input type="date" name="from" th:value="${period.from}"></label>
+        <label>To <input type="date" name="to" th:value="${period.to}"></label>
+        <button type="submit">Show</button>
+        <span class="presets">
+            <a th:each="p : ${presets}" th:href="@{/(from=${p.from},to=${p.to})}" th:text="${p.label}">Preset</a>
+        </span>
+    </form>
+
+    <section class="cards">
+        <div class="card"><span>Income</span>
+            <strong class="inc" th:text="${@fmt.money(summary.income)}">0.00</strong></div>
+        <div class="card"><span>Expenses</span>
+            <strong class="exp" th:text="${@fmt.money(summary.expense)}">0.00</strong></div>
+        <div class="card"><span>Balance</span>
+            <strong th:classappend="${summary.balance >= 0} ? 'inc' : 'exp'"
+                    th:text="${@fmt.money(summary.balance)}">0.00</strong></div>
+    </section>
+
+    <section class="grid">
+        <div class="panel">
+            <h2>Expenses by category</h2>
+            <p class="hint">Click a slice to drill down.
+                <button type="button" class="link" id="expense-back" hidden>&larr; Back</button>
+                <span id="expense-crumb"></span></p>
+            <div class="chart"><canvas id="expense-chart"></canvas></div>
+            <p class="empty" id="expense-empty" hidden>No expenses in this period.</p>
+        </div>
+        <div class="panel">
+            <h2>Income by category</h2>
+            <p class="hint">Click a slice to drill down.
+                <button type="button" class="link" id="income-back" hidden>&larr; Back</button>
+                <span id="income-crumb"></span></p>
+            <div class="chart"><canvas id="income-chart"></canvas></div>
+            <p class="empty" id="income-empty" hidden>No income in this period.</p>
+        </div>
+    </section>
+
+    <section class="panel">
+        <h2>Income and expenses per month</h2>
+        <div class="chart wide"><canvas id="monthly-chart"></canvas></div>
+    </section>
+
+    <section class="panel">
+        <h2>Category tree (totals for the period)</h2>
+        <div th:if="${tree.isEmpty()}" class="empty">No categories yet.</div>
+        <ul th:replace="~{fragments :: reportTree(${tree})}"></ul>
+    </section>
+</main>
+
+<script th:src="@{/webjars/chart.js/3.9.1/dist/chart.min.js}"></script>
+<script th:inline="javascript">
+    window.DASH = {
+        from: /*[[${period.from}]]*/ '2000-01-01',
+        to: /*[[${period.to}]]*/ '2000-12-31',
+        byCategoryUrl: /*[[@{/api/stats/by-category}]]*/ '/api/stats/by-category',
+        monthlyUrl: /*[[@{/api/stats/monthly}]]*/ '/api/stats/monthly'
+    };
+</script>
+<script th:src="@{/js/dashboard.js}"></script>
+</body>
+</html>

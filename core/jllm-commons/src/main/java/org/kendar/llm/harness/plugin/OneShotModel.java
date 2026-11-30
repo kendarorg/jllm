@@ -7,8 +7,20 @@ import java.util.Set;
 public interface OneShotModel {
     String complete(Call call) throws Exception;
 
-    /** One short plain answer to a closed question, from the host's cheap model (the main model when there is none). */
-    String classify(String system, String user) throws Exception;
+    /**
+     * One short plain answer to a closed question, from the host's cheap model (the main model when there is none).
+     *
+     * @param principal the user the question is asked for: the model call uses that user's credential; null = none
+     */
+    String classify(String principal, String system, String user) throws Exception;
+
+    /**
+     * The settings that decide how a call behaves (for example the active model), by name, as text. A flow run records
+     * them when it starts and reports a difference when it resumes. Empty when the host has nothing to report.
+     */
+    default java.util.Map<String, String> settings() {
+        return java.util.Map.of();
+    }
 
     /**
      * @param principal the user the work is done for; the task chat belongs to them and shows in their chat list

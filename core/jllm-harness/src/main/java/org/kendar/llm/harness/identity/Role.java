@@ -44,6 +44,8 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
     public static final String ALLOWED_MODES = "allowed-modes";
     /** Setting key: {@code true} when nobody answers the permission questions of the role's chats (admin-only). */
     public static final String UNATTENDED = "unattended";
+    /** Setting key: {@code false} stops the role's users from entering their own LLM provider key (default: allowed). */
+    public static final String OWN_PROVIDER_KEYS = "own-provider-keys";
 
     private static final Pattern KEY = Pattern.compile("[a-z0-9_-]{1,64}");
     /** The role's own fields: a file store keeps settings beside them, so a setting cannot take their name. */
@@ -181,6 +183,11 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
     /** Whether nobody answers the permission questions of the role's chats ({@link #UNATTENDED}). */
     public boolean unattended() {
         return settings.containsKey(UNATTENDED) && settings.get(UNATTENDED).asBoolean(false);
+    }
+
+    /** Whether the role's users may enter their own key for a provider with {@code userAuth: token} ({@link #OWN_PROVIDER_KEYS}). */
+    public boolean mayOwnProviderKeys() {
+        return !settings.containsKey(OWN_PROVIDER_KEYS) || settings.get(OWN_PROVIDER_KEYS).asBoolean(true);
     }
 
     /** The decision for the tool: deny, then ask, then allow; the first list with a matching pattern wins. */

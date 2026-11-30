@@ -4,7 +4,8 @@ import {reactive} from './vendor/vue.esm-browser.prod.js';
 
 const EVENTS = ['run_started', 'text', 'tool_call', 'tool_result', 'approval_request', 'usage', 'compaction',
   'warning', 'error', 'cancelled', 'run_finished', 'plan_ready', 'login', 'login_required', 'stuck', 'verify_failed',
-  'text_delta', 'text_reset', 'content_warning'];
+  'text_delta', 'text_reset', 'content_warning', 'steer_queued', 'steer_applied', 'subagent_started',
+  'subagent_finished', 'subagent_activity'];
 // seq 0, shown live, never replayed: streaming deltas (the final 'text' event is) and content warnings
 const TRANSIENT = new Set(['text_delta', 'text_reset', 'content_warning']);
 
@@ -17,6 +18,8 @@ export const store = reactive({
   items: [],            // {key, kind:'msg', role, text, cls} | {key, kind:'tools', tools:[{id,name,input,status,output}]}
   mode: 'DEFAULT',
   running: false,
+  agents: [],           // sub-agents running now: {id, agent}; a message can be steered to one of them
+  target: '',           // id of the sub-agent a message sent during a run is steered to; '' = the main agent
   usage: null,
   commands: [],
   approvals: [],        // queue; approvals[0] is shown
@@ -266,6 +269,7 @@ export async function openChat(id) {
     renderHistory(s.messages, refs);
     store.usage = s.usage;
     store.running = s.running;
+    store.agents = []; store.target = '';   // the replayed events list the ones still running
     (s.pendingApprovals || []).forEach(enqueueApproval);
     connect();
     loadSessions();
@@ -305,6 +309,28 @@ function handleEvent(ev) {
       break;
     }
     case 'approval_request': enqueueApproval(d); break;
+    case 'subagent_started':
+      if (!store.agents.some(a => a.id === d.agentId)) store.agents.push({ id: d.agentId, agent: d.agent, prompt: d.prompt || '', tool: 'starting', log: [] });
+      break;
+    case 'subagent_activity': {
+      const a = store.agents.find(x => x.id === d.agentId);
+      if (!a) break;
+      const t = d.text || '';
+      if (d.kind === 'text') a.log.push('● ' + t);
+      else if (d.kind === 'result') a.log.push((d.isError ? '✗ ' : '← ') + t);
+      else { a.tool = d.tool || a.tool; a.log.push('→ ' + (d.tool || '') + ' ' + t); }
+      if (a.log.length > 30) a.log.splice(0, a.log.length - 30);
+      break;
+    }
+    case 'subagent_finished':
+      store.agents = store.agents.filter(a => a.id !== d.agentId);
+      if (store.target === d.agentId) store.target = '';
+      break;
+    case 'steer_queued': addMsg('notice', 'Queued' + (d.agentId ? ' for ' + d.agentId : '') + ': ' + d.text); break;
+    case 'steer_applied':
+      // to the main agent it is a user message of the chat; a sub-agent's log is not shown here
+      if (d.agentId) addMsg('notice', 'Sent to ' + d.agentId + ': ' + d.text); else addMsg('user', d.text);
+      break;
     case 'usage': refreshUsage(); break;
     case 'compaction': addMsg('notice', 'Context compacted (tier ' + (d.tier ?? d.kind ?? '?') + ')'); break;
     case 'plan_ready': addMsg('notice', d.message); break;
@@ -317,7 +343,7 @@ function handleEvent(ev) {
     case 'run_finished':
       streamClose();
       if (d.outcome === 'stuck' || d.outcome === 'unverified') toast('Run ended: ' + d.outcome, 'error');
-      store.approvals = []; store.running = false; refreshUsage(); loadSessions(); markSynced();
+      store.approvals = []; store.agents = []; store.target = ''; store.running = false; refreshUsage(); loadSessions(); markSynced();
       break;
   }
 }
@@ -398,7 +424,7 @@ export async function send(text) {
   // while a menu is open the server takes the input (number, b, /back) instead of the agent
   const isCmd = !!cmd || store.menuOpen;
   // slash commands run on the server through the same endpoint and are allowed during a run
-  if (!isCmd && store.running) return null;
+  if (!isCmd && store.running) return steer(text);   // a run is active: the message steers it
   if (!isCmd) {
     addMsg('user', text);
     store.pendingUser = text; store.running = true;
@@ -416,6 +442,17 @@ export async function send(text) {
     toast(e.message, 'error');
     return text;
   } finally { store.sending = false; }
+  return null;
+}
+
+/** Queues a message for the running agent, or the sub-agent picked in the composer. Returns the text to restore on failure. */
+async function steer(text) {
+  try {
+    await post(`/api/chat/${store.chatId}/steer`, { text, agentId: store.target || undefined });
+  } catch (e) {
+    toast(e.message, 'error');
+    return text;
+  }
   return null;
 }
 

@@ -55,7 +55,10 @@ public final class BuiltinActions implements ActionProvider {
     }
 
     static JsonNode runCommand(Registry.ActionCall call) throws IOException, InterruptedException {
-        JsonNode with = call.params();
+        return runCommand(call.params());
+    }
+
+    static JsonNode runCommand(JsonNode with) throws IOException, InterruptedException {
         String command = with.path("command").asText("");
         if (command.isBlank()) throw new IllegalArgumentException("run-command needs a command");
         double timeout = with.path("timeoutSeconds").asDouble(DEFAULT_TIMEOUT_SECONDS);

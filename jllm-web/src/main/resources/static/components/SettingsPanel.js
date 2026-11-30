@@ -64,6 +64,27 @@ export default {
     }
     const expires = s => s ? new Date(s * 1000).toLocaleString() : '';
 
+    // per-user API keys of LLM providers: write-only, the key is cleared from the form once sent
+    const keys = reactive({});
+    const tests = reactive({});
+    async function saveKey(c) {
+      const key = (keys[c.source] || '').trim();
+      if (!key) return;
+      try {
+        await put('/api/oauth/' + encodeURIComponent(c.source) + '/token', {key});
+        keys[c.source] = '';
+        toast('Key saved', 'success');
+        await loadConnections();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+    async function testKey(c) {
+      tests[c.source] = 'testing...';
+      try {
+        const r = await post('/api/oauth/' + encodeURIComponent(c.source) + '/test');
+        tests[c.source] = r.ok ? 'works' : (r.message || 'failed');
+      } catch (e) { tests[c.source] = e.message; }
+    }
+
     function select(t) {
       tab.value = t;
       if (t === 'connections') loadConnections();
@@ -77,7 +98,8 @@ export default {
       e.preventDefault();
     }
     return {TABS, tab, select, onKey, pw, changePassword, catalog, disabled, toolsDirty, onTools, saveTools,
-      connections, loadConnections, connect, disconnect, expires, me: props.me};
+      connections, loadConnections, connect, disconnect, expires, keys, tests, saveKey, testKey,
+      me: props.me};
   },
   template: `
   <section class="panel" aria-label="Settings">
@@ -128,13 +150,25 @@ export default {
                   <span v-if="c.serviceAccount" class="muted">service account (no login)</span>
                   <template v-else>
                     <span v-if="c.connected">connected<span v-if="c.expiresAt" class="muted"> (expires {{ expires(c.expiresAt) }})</span></span>
+                    <span v-else-if="c.usesSharedCredential" class="muted">using the shared account</span>
                     <span v-else class="muted">not connected</span>
+                    <span v-if="c.kind === 'token' && tests[c.source]" class="muted"> · {{ tests[c.source] }}</span>
                     <span v-if="!c.perUser" class="badge">shared</span>
                     <span v-if="c.perUser && me.role === 'admin'" class="muted"> · shared login: {{ c.sharedConnected ? 'connected' : 'none' }}</span>
                   </template>
                 </td>
                 <td class="row-actions">
-                  <template v-if="!c.serviceAccount">
+                  <template v-if="c.kind === 'token'">
+                    <template v-if="c.canSetToken">
+                      <input type="password" v-model="keys[c.source]" autocomplete="off" placeholder="API key"
+                        :aria-label="'API key for ' + c.source" @keyup.enter="saveKey(c)" />
+                      <button class="btn-sm btn-primary" :disabled="!(keys[c.source] || '').trim()" @click="saveKey(c)">{{ c.connected ? 'Replace' : 'Save' }}</button>
+                    </template>
+                    <span v-else class="muted">your role cannot set its own key</span>
+                    <button v-if="c.connected || c.usesSharedCredential" class="btn-sm" @click="testKey(c)">Test</button>
+                    <button v-if="c.connected" class="btn-danger" @click="disconnect(c)">Remove</button>
+                  </template>
+                  <template v-else-if="!c.serviceAccount">
                     <button class="btn-sm btn-primary" @click="connect(c, !c.perUser)">{{ c.connected ? 'Reconnect' : 'Connect' }}</button>
                     <button v-if="c.connected" class="btn-danger" @click="disconnect(c, !c.perUser)">Disconnect</button>
                   </template>

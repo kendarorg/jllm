@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('Log in')}"></head>
+<body>
+<main class="auth">
+    <h1>Expenses</h1>
+    <p class="msg err" th:if="${param.error}">Invalid username or password.</p>
+    <p class="msg ok" th:if="${param.logout}">You have been logged out.</p>
+    <p class="msg ok" th:if="${param.registered}">Account created. You can log in now.</p>
+    <form th:action="@{/login}" method="post" class="form">
+        <label>Username <input type="text" name="username" required autofocus></label>
+        <label>Password <input type="password" name="password" required></label>
+        <button type="submit">Log in</button>
+    </form>
+    <p>No account? <a th:href="@{/register}">Register</a></p>
+</main>
+</body>
+</html>

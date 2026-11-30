@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.kendar.llm.harness.HarnessTestSupport.*;
 
@@ -127,7 +128,7 @@ class SteeringTest {
 
         service.start(chat, "go");
         assertTrue(inTool.await(5, TimeUnit.SECONDS));
-        service.steer(chat, "change course");
+        service.steer(chat, null, "change course");
         service.followUp(chat, "and later");
         service.cancel(chat, false);
         release.countDown();
@@ -139,6 +140,39 @@ class SteeringTest {
     }
 
     @Test
+    void steerAimedAtASubAgentReachesItAndNotTheMainChat() throws Exception {
+        CountDownLatch inTool = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        rig.register(tool("slow", "G", ToolKind.READ_ONLY, (c, in) -> {
+            inTool.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return "done";
+        }));
+        rig.model.enqueue(toolUse("t1", "slow", "{}"), text("final"));
+        AgentService service = new AgentService(rig.loop, rig.sessions, rig.approvals, MAPPER, rig.config);
+        String[] answer = new String[1];
+        Thread sub = Thread.ofVirtual().start(() -> answer[0] = rig.subAgent(chat, "task1", "go", null));
+
+        assertTrue(inTool.await(5, TimeUnit.SECONDS));
+        String label = rig.loop.subAgents().activeSubAgents(chat).get(0).label();
+        // case and spaces of the label do not matter, and neither does the "#n" while only one of the type runs
+        service.steer(chat, label.toUpperCase(java.util.Locale.ROOT).replace(" ", ""), "use B");
+        assertThrows(IllegalArgumentException.class, () -> service.steer(chat, "nobody", "x"));
+        release.countDown();
+        sub.join(5000);
+
+        assertEquals("final", answer[0]);
+        ArrayNode second = rig.model.requests.get(1).messages();
+        assertEquals("use B", lastMessage(second).get("content").get(0).get("text").asText());
+        assertTrue(service.events(chat, 0).isEmpty(), "the main chat got nothing");
+        assertThrows(IllegalArgumentException.class, () -> service.steer(chat, label, "too late"));
+    }
+
+    @Test
     void steerOnAnIdleChatStartsARun() throws Exception {
         rig.model.enqueue(text("hi"));
         AgentService service = new AgentService(rig.loop, rig.sessions, rig.approvals, MAPPER, rig.config);
@@ -147,7 +181,7 @@ class SteeringTest {
             if (e.type().equals("run_finished")) finished.countDown();
         });
 
-        service.steer(chat, "hello");
+        service.steer(chat, null, "hello");
 
         assertTrue(finished.await(5, TimeUnit.SECONDS));
         assertEquals(1, rig.model.requests.size());

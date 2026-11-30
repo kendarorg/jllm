@@ -67,6 +67,13 @@ public class WebAuthConfiguration {
         return new ConfigAdminApi(v);
     }
 
+    /** The administration of the LLM providers and their per-user credentials. */
+    @Bean
+    public org.kendar.llm.web.commons.admin.ProviderAdminApi providerAdminApi(ConfigAdminApi unused,
+            ObjectProvider<ConfigProvider> config, org.kendar.llm.harness.AgentHarness harness, UserRepository users) {
+        return new org.kendar.llm.web.commons.admin.ProviderAdminApi((VirtualConfigProvider) config.getObject(), harness, users);
+    }
+
     /** Random passwords instead of the default ones when {@code jllm.web.use-real-password=true}. */
     @Bean
     public RealPasswordInitializer realPasswordInitializer(UserRepository users, JllmProperties jllm) {

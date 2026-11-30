@@ -73,14 +73,14 @@ public final class SlashCommands {
             new Info("/new", "Start a new chat, keeping this one"),
             new Info("/compact", "Summarize older context to free space (optional focus text)"),
             new Info("/mode", "Menu: choose the mode (plan|edit|auto); /mode <name> sets it directly"),
-            new Info("/undo", "Restore files changed by write_file/edit_file: /undo [turns] (not shell changes)"),
+            new Info("/undo", "Restore files changed by write_file/edit_file (and bash with files.undoShellChanges): /undo [turns]"),
             new Info("/model", "Menu: choose the model for new runs; /model <provider> sets it directly"),
             new Info("/default", "Mode: ask before flagged tools"),
             new Info("/plan", "Mode: working directory read-only, scratch directory writable"),
             new Info("/edit", "Mode: file edits run without asking"),
             new Info("/auto", "Mode: nothing asks for approval"),
             new Info("/cancel", "Cancel the current run"),
-            new Info("/steer", "Steer the running agent: /steer <text> (applied after the current tool calls)"),
+            new Info("/steer", "Steer the running agent: /steer [@agent] <text> (applied after the current tool calls; @agent = a running sub-agent)"),
             new Info("/followup", "Queue a message for when the agent would finish: /followup <text>"),
             new Info("/tools", "Menu: enable or disable tools and groups"),
             new Info("/mcp", "Menu: enable, disable or check MCP servers"),
@@ -270,8 +270,19 @@ public final class SlashCommands {
                     yield Result.text("Cancel requested");
                 }
                 case "/steer" -> {
-                    if (arg.isEmpty()) yield Result.text("usage: /steer <text>");
-                    harness.steer(chatId, arg);
+                    String agent = null;
+                    String text = arg;
+                    if (arg.startsWith("@")) { // /steer @explore#2 <text>: to a running sub-agent
+                        int sp = arg.indexOf(' ');
+                        agent = sp < 0 ? arg.substring(1) : arg.substring(1, sp);
+                        text = sp < 0 ? "" : arg.substring(sp + 1).strip();
+                    }
+                    if (text.isEmpty()) yield Result.text("usage: /steer [@agent] <text>");
+                    try {
+                        harness.steer(chatId, agent, text);
+                    } catch (IllegalArgumentException e) {
+                        yield Result.text(e.getMessage());
+                    }
                     yield new Result("", null, true);
                 }
                 case "/followup" -> {
@@ -423,6 +434,17 @@ public final class SlashCommands {
         }
     }
 
+    private volatile java.util.function.Function<String, String> secretInput;
+
+    /**
+     * How the command line asks for a secret (the API key of {@code /login <provider>} with {@code userAuth: token}):
+     * given the prompt, returns the typed line read without echo, or null when none can be read. Without one such
+     * a login fails with a message.
+     */
+    public void secretInput(java.util.function.Function<String, String> input) {
+        this.secretInput = input;
+    }
+
     /** Runs a login on the command line (loopback redirect, or device code), blocking until it ends. */
     private String login(String name) {
         var login = harness.auth().logins().get(name);
@@ -437,7 +459,8 @@ public final class SlashCommands {
 
                 @Override
                 public String ask(String prompt) {
-                    return null;
+                    java.util.function.Function<String, String> secret = secretInput;
+                    return secret == null ? null : secret.apply(prompt);
                 }
             }));
             return out + "Logged in to " + name;

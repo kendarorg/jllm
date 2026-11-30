@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
+<head th:fragment="head(title)">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="${title} + ' - Expenses'">Expenses</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+<nav th:fragment="nav(active)" class="nav">
+    <span class="brand">Expenses</span>
+    <a th:href="@{/}" th:classappend="${active == 'dashboard'} ? 'on'">Dashboard</a>
+    <a th:href="@{/transactions}" th:classappend="${active == 'transactions'} ? 'on'">Transactions</a>
+    <a th:href="@{/categories}" th:classappend="${active == 'categories'} ? 'on'">Categories</a>
+    <span class="spacer"></span>
+    <span class="who" sec:authentication="name">user</span>
+    <form th:action="@{/logout}" method="post" class="inline">
+        <button type="submit" class="link">Log out</button>
+    </form>
+</nav>
+
+<!-- Read-only tree with totals; call with th:replace="fragments :: reportTree(${nodes})" -->
+<ul th:fragment="reportTree(nodes)" class="tree">
+    <li th:each="n : ${nodes}">
+        <div class="node">
+            <span class="name" th:text="${n.name}">Name</span>
+            <span class="badge" th:if="${n.depth == 0}" th:text="${n.type == 'INCOME' ? 'income' : 'expense'}"
+                  th:classappend="${n.type == 'INCOME' ? 'inc' : 'exp'}">type</span>
+            <span class="amount" th:classappend="${n.type == 'INCOME' ? 'inc' : 'exp'}"
+                  th:text="${@fmt.money(n.total)}">0.00</span>
+        </div>
+        <th:block th:if="${!n.children.isEmpty()}">
+            <ul th:replace="~{this :: reportTree(${n.children})}"></ul>
+        </th:block>
+    </li>
+</ul>
+<!-- One editable node of the category tree (recursive) -->
+<li th:fragment="editNode(n)">
+    <div class="node">
+        <span class="name" th:text="${n.name}">Name</span>
+        <span class="amount" th:classappend="${n.type == 'INCOME' ? 'inc' : 'exp'}"
+              th:text="${@fmt.money(n.total)}">0.00</span>
+        <a class="small" th:href="@{/transactions/new(categoryId=${n.id})}">+ transaction</a>
+        <details class="tools">
+            <summary>edit</summary>
+            <form th:action="@{/categories/{id}/rename(id=${n.id})}" method="post" class="inline">
+                <input type="text" name="name" th:value="${n.name}" maxlength="60" required>
+                <button type="submit">Rename</button>
+            </form>
+            <form th:action="@{/categories}" method="post" class="inline">
+                <input type="hidden" name="parentId" th:value="${n.id}">
+                <input type="text" name="name" placeholder="New sub-category" maxlength="60" required>
+                <button type="submit">Add child</button>
+            </form>
+            <form th:action="@{/categories/{id}/delete(id=${n.id})}" method="post" class="inline"
+                  onsubmit="return confirm('Delete this category?');">
+                <button type="submit" class="danger">Delete</button>
+            </form>
+        </details>
+    </div>
+    <ul th:if="${!n.children.isEmpty()}">
+        <th:block th:each="c : ${n.children}">
+            <li th:replace="~{this :: editNode(${c})}"></li>
+        </th:block>
+    </ul>
+</li>
+</body>
+</html>

@@ -27,11 +27,6 @@ public final class ModelClients {
         return new OpenAiCompatModelClient(settings, mapper);
     }
 
-    /** Client for a role: FAST uses {@code fast} when given, otherwise (and for MAIN) {@code main}. */
-    public static ModelClient forRole(ModelRole role, LlmSettings main, LlmSettings fast, ObjectMapper mapper) {
-        return from(role == ModelRole.FAST && fast != null ? fast : main, mapper);
-    }
-
     /** Ollama's OpenAI-compatible endpoint at http://localhost:11434/v1; no API key. */
     public static ModelClient ollama(String model, ObjectMapper mapper) {
         return ollama(OLLAMA_URL, model, mapper);

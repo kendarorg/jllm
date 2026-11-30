@@ -639,7 +639,7 @@ abstract class AbstractSqlStoresTest {
     void agentsAreKeptInlineOnly() {
         var agents = s.agents();
         var a = new org.kendar.llm.harness.settings.AgentSettings("reviewer", "Reviews", List.of("read_file"), "Review it.",
-                null, true, null, true, null, 0.5, null);
+                null, true, true, null, 0.5, null);
         agents.write(a);
         assertEquals(List.of("reviewer"), agents.all().stream().map(org.kendar.llm.harness.settings.AgentSettings::name).toList());
         var got = agents.find("reviewer").orElseThrow();
@@ -647,7 +647,7 @@ abstract class AbstractSqlStoresTest {
         assertEquals(List.of("read_file"), got.tools());
         assertEquals(0.5, got.temperature());
         assertThrows(IllegalArgumentException.class, () -> agents.write(new org.kendar.llm.harness.settings.AgentSettings(
-                "bad", null, null, null, "/etc/passwd", null, null, null, null, null, null)));
+                "bad", null, null, null, "/etc/passwd", null, null, null, null, null)));
         assertTrue(agents.find("bad").isEmpty());
         assertTrue(agents.delete("reviewer"));
         assertTrue(agents.all().isEmpty());

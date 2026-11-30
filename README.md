@@ -83,6 +83,7 @@ with fallback chains and an optional fast model for summaries and classification
 
 Built-in tools (files in a path jail, shell, web, sub-agents, skills) are also there and can be switched on and off.
 See [MCP and REST](docs/guides/mcp.md) and [TOOLS](docs/guides/tools.md).
+Per-user LLM keys and OAuth logins for providers: [Provider authentication](docs/guides/provider-auth.md).
 
 ## Where it fits
 
@@ -102,6 +103,8 @@ act under approval and isolation. Comparison: [JVM landscape](docs/comparisons/j
 | [jllm-web](jllm-web) | reference web app: OIDC and password sign-in, roles, Vue chat UI, flow editor | [README](jllm-web/README.md) |
 | [jllm-workflows](plugins/jllm-workflows), [jllm-workflow-web](plugins/jllm-workflow-web) | optional flow engine and its web endpoints | [WORKFLOW](docs/guides/workflow.md) |
 | jllm-js, jllm-pdf, jllm-docs | optional plugins: JavaScript sandbox, document readers | [JS](docs/guides/js.md), [TOOLS](docs/guides/tools.md#document-readers) |
+| [jllm-trace](plugins/jllm-trace), [jllm-otel](plugins/jllm-otel), [jllm-micrometer](plugins/jllm-micrometer) | optional tracing plugins: per-run JSONL trace file (`/trace`), OpenTelemetry spans, Micrometer metrics | [EXTENDING](docs/guides/extending.md#tracing) |
+| [jllm-otel-spring-starter](web/jllm-otel-spring-starter), [jllm-micrometer-spring-starter](web/jllm-micrometer-spring-starter) | auto-configuration that hands the application's `OpenTelemetry` / `MeterRegistry` to the plugins | [OTEL](web/jllm-otel-spring-starter/README.md), [MICROMETER](web/jllm-micrometer-spring-starter/README.md) |
 
 ## Quick start
 

@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.agent;
 
+import org.kendar.llm.harness.auth.CallerScope;
+import org.kendar.llm.harness.auth.HarnessPrincipal;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.plugin.OneShotModel;
 import org.kendar.llm.harness.session.ChatSessionService;
@@ -38,8 +40,18 @@ public final class AgentOneShotModel implements OneShotModel {
 
     /** @param fast the cheap model of the host; null = the main model */
     @Override
-    public String classify(String system, String user) {
-        return fast.simpleComplete(system, user, 16, 0.0, null);
+    public String classify(String principal, String system, String user) {
+        return CallerScope.call(scopeOf(principal), () -> fast.simpleComplete(system, user, 16, 0.0, null));
+    }
+
+    @Override
+    public Map<String, String> settings() {
+        Map<String, String> m = new java.util.TreeMap<>();
+        if (model instanceof org.kendar.llm.harness.llm.ModelSwitch sw) {
+            if (sw.name() != null) m.put("model", sw.name());
+            if (sw.contextTokens() != null) m.put("contextTokens", String.valueOf(sw.contextTokens()));
+        }
+        return m;
     }
 
     @Override
@@ -67,7 +79,12 @@ public final class AgentOneShotModel implements OneShotModel {
         String prompt = def == null || def.prompt() == null || def.prompt().isBlank() ? ""
                 : def.prompt() + (system == null || system.isBlank() ? "" : "\n\n");
         Double temperature = def == null ? null : def.temperature();
-        return client.simpleComplete(prompt + (system == null ? "" : system), user, MAX_TOKENS, temperature, null);
+        return CallerScope.call(scopeOf(call.principal()), () ->
+                client.simpleComplete(prompt + (system == null ? "" : system), user, MAX_TOKENS, temperature, null));
+    }
+
+    private static HarnessPrincipal scopeOf(String principal) {
+        return principal == null || principal.isBlank() ? null : HarnessPrincipal.of(principal);
     }
 
     /**

@@ -84,8 +84,9 @@ final class Renderer {
                 closeStreamed();
                 out.accept(color(YELLOW, "[cancelled]"));
             }
-            case "steer_queued" -> out.accept(color(DIM, "[queued " + clean(d.path("kind").asText()) + "] " + clean(d.path("text").asText())));
-            case "steer_applied" -> out.accept(color(DIM, "[applied] " + clean(d.path("text").asText())));
+            case "steer_queued" -> out.accept(color(DIM, "[queued " + clean(d.path("kind").asText()) + agentTag(d) + "] "
+                    + clean(d.path("text").asText())));
+            case "steer_applied" -> out.accept(color(DIM, "[applied" + agentTag(d) + "] " + clean(d.path("text").asText())));
             case "instructions_loaded" -> out.accept(color(DIM, "[instructions] " + clean(d.path("file").asText())));
             case "content_warning" -> contentWarning(d);
             case "permission_denied" -> out.accept(color(YELLOW, "[denied] " + clean(d.path("tool").asText()) + ": "
@@ -227,6 +228,12 @@ final class Renderer {
      */
     static boolean spoofing(char c) {
         return (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+    }
+
+    /** {@code " → explore #2"} for a steering event aimed at a sub-agent; empty for the main agent. */
+    private static String agentTag(JsonNode d) {
+        String agent = d.path("agentId").asText("");
+        return agent.isEmpty() ? "" : " → " + clean(agent);
     }
 
     static String clean(String s) {

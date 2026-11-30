@@ -23,8 +23,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * content is copied to {@code <workDir>/.jllm/checkpoints/<chatId>/<turn>/files/<path>} (a file that did not exist is
  * listed in {@code created.txt}). {@link #undo} restores the files of the last turns.
  * <p>
- * Files changed by shell commands are not recorded and not restored. Turns that touched no file leave nothing, so
- * "n turns" counts turns with edits.
+ * Files changed by shell commands are recorded only with {@link #beforeShell}/{@link #afterShell} (opt-in,
+ * {@code files.undoShellChanges}): the work dir is scanned before the first shell command of a turn (and the small
+ * files copied aside), scanned again after every command, and what differs is turned into the same records as an
+ * edit. Turns that touched no file leave nothing, so "n turns" counts turns with edits.
  * <p>
  * The checkpoint directory is inside the work dir, so a shell command can write there: {@link #undo} trusts nothing in
  * it (paths must stay in the work dir and out of {@code .jllm}, links are skipped). The file tools refuse to write
@@ -76,6 +78,206 @@ public final class Checkpoints {
         }
         current.put(chatId, Math.max(1, next));
         touched.put(chatId, ConcurrentHashMap.newKeySet());
+        dropShellBase(chatId, workDir);
+    }
+
+    // ── shell changes (host work dir) ─────────────────────────────────────────────────────────────
+
+    /** Directories a shell scan does not enter: ours, version control, dependencies and build output. */
+    private static final Set<String> SHELL_SKIP_DIRS = Set.of(".git", ".jllm", "node_modules", "target", "build",
+            "dist", "out", ".gradle", ".idea", "__pycache__", ".venv", "venv", ".cache");
+    /** Files a shell scan lists; a larger work dir is not tracked. */
+    static final int SHELL_MAX_FILES = 20_000;
+    /** Largest file copied aside before a shell command; a larger one that a command changes is reported, not restored. */
+    static final long SHELL_MAX_FILE_BYTES = 2L * 1024 * 1024;
+    /** All the copies of one turn. */
+    static final long SHELL_MAX_TOTAL_BYTES = 32L * 1024 * 1024;
+    private static final String SHELL_BASE = "shell-base";
+    private static final String SHELL_SKIPPED = "shell-skipped.txt";
+
+    /** What the work dir looked like before the shell commands of the turn: path to {size, mtime, copied (1/0)}. */
+    private static final class ShellBase {
+        Map<String, long[]> index;
+        boolean disabled;
+    }
+
+    private final Map<String, ShellBase> shell = new ConcurrentHashMap<>();
+
+    private void dropShellBase(String chatId, Path workDir) {
+        if (shell.remove(chatId) == null
+                && !Files.isDirectory(workDir.resolve(DIR).resolve(chatId).resolve(SHELL_BASE))) {
+            return;
+        }
+        try {
+            JailedPath base = PathResolver.resolve(workDir, DIR + "/" + chatId + "/" + SHELL_BASE, ExternalLinks.NONE,
+                    false);
+            if (PathJail.statNoFollow(base) != null) PathJail.deleteTree(base);
+        } catch (IOException | RuntimeException e) { // boundary: a stale copy is only wasted space
+            log.debug("Cannot drop the shell copies of {}: {}", chatId, e.toString());
+        }
+    }
+
+    /**
+     * Before a shell command of the work dir: the first one of a turn scans the work dir and copies its small files
+     * aside. Never fails the command: when the scan cannot be done the turn's shell changes are simply not tracked.
+     */
+    public void beforeShell(ToolContext ctx) {
+        if (ctx.files() != null || ctx.readOnlyWork() || !current.containsKey(ctx.chatId())) return;
+        ShellBase base = shell.computeIfAbsent(ctx.chatId(), k -> new ShellBase());
+        synchronized (base) {
+            if (base.index != null || base.disabled) return;
+            try {
+                Path work = ctx.workDir().toAbsolutePath().normalize();
+                Map<String, long[]> index = scan(work, ctx.scratchDir());
+                if (index == null) {
+                    base.disabled = true;
+                    markSkipped(ctx.chatId(), work, "(the work dir has more than " + SHELL_MAX_FILES
+                            + " files: shell changes of this turn are not tracked)");
+                    return;
+                }
+                long total = 0;
+                for (Map.Entry<String, long[]> e : index.entrySet()) {
+                    long size = e.getValue()[0];
+                    if (size > SHELL_MAX_FILE_BYTES || total + size > SHELL_MAX_TOTAL_BYTES) continue;
+                    if (copyAside(work, ctx.chatId(), e.getKey())) {
+                        e.getValue()[2] = 1;
+                        total += size;
+                    }
+                }
+                base.index = index;
+            } catch (IOException | RuntimeException e) { // boundary: tracking is best effort
+                base.disabled = true;
+                log.warn("Shell changes of chat {} are not tracked: {}", ctx.chatId(), e.toString());
+            }
+        }
+    }
+
+    /**
+     * After a shell command: files that differ from the scan become the records of an edit (the copy aside as the old
+     * content, or an entry of {@code created.txt}). A changed file that was not copied (too large) is listed for
+     * {@link #undo} to report. Files already recorded in the turn keep their first record.
+     */
+    public void afterShell(ToolContext ctx) {
+        ShellBase base = shell.get(ctx.chatId());
+        Long turn = current.get(ctx.chatId());
+        if (base == null || turn == null) return;
+        synchronized (base) {
+            if (base.index == null || base.disabled) return;
+            try {
+                Path work = ctx.workDir().toAbsolutePath().normalize();
+                Map<String, long[]> now = scan(work, ctx.scratchDir());
+                if (now == null) return;
+                Set<String> seen = touched.computeIfAbsent(ctx.chatId(), k -> ConcurrentHashMap.newKeySet());
+                for (Map.Entry<String, long[]> e : now.entrySet()) {
+                    long[] old = base.index.get(e.getKey());
+                    if (old == null) {
+                        if (seen.add(e.getKey())) recordCreated(work, ctx.chatId(), turn, e.getKey());
+                    } else if (old[0] != e.getValue()[0] || old[1] != e.getValue()[1]) {
+                        restorable(work, ctx.chatId(), turn, e.getKey(), old, seen);
+                    }
+                }
+                for (Map.Entry<String, long[]> e : base.index.entrySet()) {
+                    if (!now.containsKey(e.getKey())) restorable(work, ctx.chatId(), turn, e.getKey(), e.getValue(), seen);
+                }
+                // what exists now is the state the next command is compared with
+                for (Map.Entry<String, long[]> e : now.entrySet()) {
+                    long[] old = base.index.get(e.getKey());
+                    if (old != null) e.getValue()[2] = old[2];
+                }
+                base.index = now;
+            } catch (IOException | RuntimeException e) { // boundary: tracking is best effort
+                log.warn("Shell changes of chat {} could not be recorded: {}", ctx.chatId(), e.toString());
+            }
+        }
+    }
+
+    /** A file a command changed or deleted: its copy aside becomes the checkpoint, or it is reported as not restorable. */
+    private void restorable(Path work, String chatId, long turn, String rel, long[] old, Set<String> seen)
+            throws IOException {
+        if (!seen.add(rel)) return;
+        if (old[2] != 1) {
+            markSkipped(chatId, work, rel + " (changed by a shell command, too large to back up)");
+            return;
+        }
+        JailedPath from = PathResolver.resolve(work, DIR + "/" + chatId + "/" + SHELL_BASE + "/" + rel,
+                ExternalLinks.NONE, false);
+        JailedPath to = PathResolver.resolve(work, DIR + "/" + chatId + "/" + turn + "/files/" + rel,
+                ExternalLinks.NONE, true);
+        PathJail.createParentDirectories(to);
+        PathJail.deleteIfExists(to);
+        try (InputStream in = PathJail.newInputStream(from);
+             OutputStream out = Channels.newOutputStream(PathJail.openWrite(to, Set.of(StandardOpenOption.CREATE_NEW)))) {
+            in.transferTo(out);
+        }
+    }
+
+    private void recordCreated(Path work, String chatId, long turn, String rel) throws IOException {
+        appendLine(work, DIR + "/" + chatId + "/" + turn + "/created.txt", rel);
+    }
+
+    private void markSkipped(String chatId, Path work, String line) {
+        Long turn = current.get(chatId);
+        if (turn == null) return;
+        try {
+            appendLine(work, DIR + "/" + chatId + "/" + turn + "/" + SHELL_SKIPPED, line);
+        } catch (IOException | RuntimeException e) { // boundary: only the report is lost
+            log.debug("Cannot note {}: {}", line, e.toString());
+        }
+    }
+
+    private void appendLine(Path work, String path, String line) throws IOException {
+        JailedPath f = PathResolver.resolve(work, path, ExternalLinks.NONE, true);
+        PathJail.createParentDirectories(f);
+        synchronized (this) {
+            try (OutputStream out = Channels.newOutputStream(PathJail.openWrite(f,
+                    Set.of(StandardOpenOption.CREATE, StandardOpenOption.APPEND)))) {
+                out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        }
+    }
+
+    /** Copies a work dir file to the shell base of the chat; false when it cannot be read or written. */
+    private boolean copyAside(Path work, String chatId, String rel) {
+        try {
+            JailedPath from = PathResolver.resolve(work, rel, ExternalLinks.NONE, false);
+            JailedPath to = PathResolver.resolve(work, DIR + "/" + chatId + "/" + SHELL_BASE + "/" + rel,
+                    ExternalLinks.NONE, true);
+            PathJail.createParentDirectories(to);
+            PathJail.deleteIfExists(to);
+            try (InputStream in = PathJail.newInputStream(from);
+                 OutputStream out = Channels.newOutputStream(PathJail.openWrite(to, Set.of(StandardOpenOption.CREATE_NEW)))) {
+                in.transferTo(out);
+            }
+            return true;
+        } catch (IOException | RuntimeException e) { // boundary: the file is then reported if a command changes it
+            return false;
+        }
+    }
+
+    /**
+     * Lists the regular files of the work dir (path, size, modification time), not links, not entering
+     * {@link #SHELL_SKIP_DIRS} nor the scratch dir; null when there are more than {@link #SHELL_MAX_FILES}.
+     */
+    private static Map<String, long[]> scan(Path work, Path scratch) throws IOException {
+        Path scratchDir = scratch == null ? null : scratch.toAbsolutePath().normalize();
+        JailedPath root = PathResolver.resolve(work, "", ExternalLinks.NONE, false);
+        Map<String, long[]> out = new HashMap<>();
+        boolean complete = PathJail.walk(root, (p, a) -> {
+            if (a.isDirectory()) {
+                if (p.components().isEmpty()) return PathJail.Action.CONTINUE;
+                if (SHELL_SKIP_DIRS.contains(p.fileName())) return PathJail.Action.SKIP_DIRECTORY;
+                if (scratchDir != null && !scratchDir.equals(work) && p.lexical().startsWith(scratchDir)) {
+                    return PathJail.Action.SKIP_DIRECTORY;
+                }
+                return PathJail.Action.CONTINUE;
+            }
+            BasicFileAttributes own = PathJail.statNoFollow(p);
+            if (own == null || !own.isRegularFile()) return PathJail.Action.CONTINUE; // a link: not tracked
+            if (out.size() >= SHELL_MAX_FILES) return PathJail.Action.STOP;
+            out.put(String.join("/", p.components()), new long[]{own.size(), own.lastModifiedTime().toMillis(), 0});
+            return PathJail.Action.CONTINUE;
+        });
+        return complete ? out : null;
     }
 
     // ── container work dir (docker daemon mode): the same layout, kept inside the container ───────────
@@ -191,9 +393,9 @@ public final class Checkpoints {
                     if (n >= 0 && e.path("dir").asBoolean(false) && !e.path("link").asBoolean(false)) nums.add(n);
                 }
             } catch (java.nio.file.NoSuchFileException e) {
-                return new UndoResult(0, restored, deleted, List.of());
+                return new UndoResult(0, restored, deleted, List.of(), List.of());
             }
-            if (nums.isEmpty()) return new UndoResult(0, restored, deleted, List.of());
+            if (nums.isEmpty()) return new UndoResult(0, restored, deleted, List.of(), List.of());
             nums.sort(Comparator.reverseOrder());
             List<Long> picked = nums.subList(0, Math.clamp(turns, 1, nums.size()));
             Set<String> seen = new HashSet<>();
@@ -214,7 +416,7 @@ public final class Checkpoints {
             }
             touched.remove(chatId);
             current.remove(chatId);
-            return new UndoResult(picked.size(), restored, deleted, List.of());
+            return new UndoResult(picked.size(), restored, deleted, List.of(), List.of());
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot undo", e);
         }
@@ -301,7 +503,8 @@ public final class Checkpoints {
     }
 
     /** Outcome of {@link #undo}. */
-    public record UndoResult(int turns, List<String> restored, List<String> deleted, List<String> refused) {
+    public record UndoResult(int turns, List<String> restored, List<String> deleted, List<String> refused,
+                             List<String> notTracked) {
         public String message() {
             if (turns == 0) return "Nothing to undo";
             StringBuilder sb = new StringBuilder("Undid " + turns + " turn(s): restored " + restored.size()
@@ -309,7 +512,8 @@ public final class Checkpoints {
             restored.forEach(f -> sb.append("\n  restored ").append(f));
             deleted.forEach(f -> sb.append("\n  deleted  ").append(f));
             refused.forEach(f -> sb.append("\n  not restored ").append(f));
-            sb.append("\nFiles changed by shell commands are not restored.");
+            notTracked.forEach(f -> sb.append("\n  not tracked ").append(f));
+            sb.append("\nFiles changed by shell commands are not restored unless files.undoShellChanges is on.");
             return sb.toString();
         }
     }
@@ -353,11 +557,11 @@ public final class Checkpoints {
         List<String> restored = new ArrayList<>();
         List<String> deleted = new ArrayList<>();
         List<String> refused = new ArrayList<>();
-        if (!Files.isDirectory(work)) return new UndoResult(0, restored, deleted, List.of());
+        if (!Files.isDirectory(work)) return new UndoResult(0, restored, deleted, List.of(), List.of());
         JailedPath root = PathResolver.resolve(work, DIR + "/" + chatId, ExternalLinks.NONE, false);
         List<PathJail.Entry> dirs;
         try {
-            if (!isRealDirectory(root)) return new UndoResult(0, restored, deleted, List.of());
+            if (!isRealDirectory(root)) return new UndoResult(0, restored, deleted, List.of(), List.of());
             dirs = PathJail.list(root).stream()
                     .filter(e -> turnNumber(e.name()) >= 0 && e.attributes().isDirectory() && !e.isLink())
                     .sorted(Comparator.comparingLong((PathJail.Entry e) -> turnNumber(e.name())).reversed())
@@ -366,10 +570,17 @@ public final class Checkpoints {
             throw new UncheckedIOException(e);
         }
         Set<String> seenRestored = new HashSet<>();
+        List<String> notTracked = new ArrayList<>();
         for (PathJail.Entry entry : dirs) {
             int refusedBefore = refused.size();
             JailedPath dir = root.child(entry.name());
             try {
+                JailedPath skipped = dir.child(SHELL_SKIPPED);
+                BasicFileAttributes sa = PathJail.statNoFollow(skipped);
+                if (sa != null && sa.isRegularFile()) {
+                    new String(PathJail.readAllBytes(skipped, MAX_CREATED_BYTES), StandardCharsets.UTF_8).lines()
+                            .filter(l -> !l.isBlank()).forEach(notTracked::add);
+                }
                 JailedPath created = dir.child("created.txt");
                 BasicFileAttributes ca = PathJail.statNoFollow(created);
                 if (ca != null && ca.isRegularFile()) {
@@ -411,6 +622,7 @@ public final class Checkpoints {
         }
         touched.remove(chatId);
         current.remove(chatId);
-        return new UndoResult(dirs.size(), restored, deleted, refused);
+        dropShellBase(chatId, work);
+        return new UndoResult(dirs.size(), restored, deleted, refused, notTracked);
     }
 }

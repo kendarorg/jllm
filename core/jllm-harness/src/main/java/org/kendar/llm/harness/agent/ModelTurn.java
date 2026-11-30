@@ -3,6 +3,7 @@ package org.kendar.llm.harness.agent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.Prompts;
 import org.kendar.llm.harness.context.ContextTurn;
 import org.kendar.llm.harness.context.ContextView;
 import org.kendar.llm.harness.context.RequestPrefix;
@@ -12,10 +13,12 @@ import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.llm.CancelToken;
 import org.kendar.llm.harness.llm.ModelCancelledException;
+import org.kendar.llm.harness.auth.LoginRequiredException;
 import org.kendar.llm.harness.llm.ModelException;
 import org.kendar.llm.harness.llm.ModelRequest;
 import org.kendar.llm.harness.llm.ModelResponse;
 import org.kendar.llm.harness.llm.ThinkingLevel;
+import org.kendar.llm.harness.permission.PermissionMode;
 import org.kendar.llm.harness.llm.Usage;
 import org.kendar.llm.harness.tools.HarnessTool;
 import org.slf4j.Logger;
@@ -36,11 +39,13 @@ final class ModelTurn {
     private final AgentLoop.Deps deps;
     private final RunGuards guards;
     private final TurnInjections injections;
+    private final TaintTracker taint;
 
-    ModelTurn(AgentLoop.Deps deps, RunGuards guards, TurnInjections injections) {
+    ModelTurn(AgentLoop.Deps deps, RunGuards guards, TurnInjections injections, TaintTracker taint) {
         this.deps = deps;
         this.guards = guards;
         this.injections = injections;
+        this.taint = taint;
     }
 
     /** The call's result: the response, a result that ends the run, or a retry of the same turn. */
@@ -78,6 +83,8 @@ final class ModelTurn {
         metrics.turn();
         ModelResponse resp;
         long modelStart = System.nanoTime();
+        org.kendar.llm.harness.auth.HarnessPrincipal caller = org.kendar.llm.harness.auth.CallerScope.current();
+        String user = caller == null ? null : caller.id();
         HookResult calling = deps.hooks().run(HookContext.before(HookEvent.PRE_LLM, req.chatId(), req.agent(), null));
         if (calling.denied()) {
             // nothing was appended for this turn, so the message log stays consistent
@@ -97,21 +104,35 @@ final class ModelTurn {
             // the main agent's are shown (a sub-agent's events stay out of the chat stream)
             DeltaCoalescer deltas = req.label() == null ? new DeltaCoalescer(sink, mapper, null) : null;
             try {
-                resp = deltas == null ? req.client().complete(request, token) : req.client().stream(request, token, deltas);
+                ModelRequest sent = request;
+                resp = org.kendar.llm.harness.llm.FallbackNotice.call(
+                        provider -> sink.emit("warning", mapper.createObjectNode().put("message",
+                                "The model provider failed or is not connected for you: now using '" + provider + "'")),
+                        () -> deltas == null ? req.client().complete(sent, token) : req.client().stream(sent, token, deltas));
             } finally {
                 if (deltas != null) deltas.flush();
             }
-            metrics.modelCall(Duration.ofNanos(System.nanoTime() - modelStart), "ok");
+            metrics.modelCall(user, Duration.ofNanos(System.nanoTime() - modelStart), "ok");
             deps.hooks().run(HookContext.afterLlm(req.chatId(), req.agent(), responseText(resp), false,
                     (System.nanoTime() - modelStart) / 1_000_000L, resp.usage()));
         } catch (RuntimeException e) { // boundary: model call boundary: reported to the hooks, handled below
             deps.hooks().run(HookContext.afterLlm(req.chatId(), req.agent(), String.valueOf(e.getMessage()), true,
                     (System.nanoTime() - modelStart) / 1_000_000L, null));
             if (e instanceof ModelCancelledException || cancelled.getAsBoolean()) {
-                // nothing was appended for this turn, so the message log stays consistent
-                metrics.modelCall(Duration.ofNanos(System.nanoTime() - modelStart), "cancelled");
+                // nothing was appended for this turn, so the message log stays consistent; the turn did not happen
+                metrics.modelCall(user, Duration.ofNanos(System.nanoTime() - modelStart), "cancelled");
+                run.budget.refundTurn();
                 sink.emit("cancelled", mapper.createObjectNode());
                 return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.CANCELLED), false);
+            }
+            if (e instanceof LoginRequiredException login) {
+                // the user has no credential for the model: the turn ends with the way to connect, no retry
+                metrics.modelCall(user, Duration.ofNanos(System.nanoTime() - modelStart), "error");
+                var event = mapper.createObjectNode().put("source", login.source());
+                if (run.contextKey != null) event.put("agent", run.contextKey);
+                sink.emit("login_required", event);
+                sink.emit("error", mapper.createObjectNode().put("message", connectMessage(login)));
+                return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.FAILED), false);
             }
             if (!run.overflowRetried && ModelException.isContextOverflow(e)) {
                 // rejected as too long: let the strategy shrink the request once; a second rejection is an error
@@ -124,17 +145,48 @@ final class ModelTurn {
                     return new Reply(null, null, true);
                 }
             }
-            metrics.modelCall(Duration.ofNanos(System.nanoTime() - modelStart), "error");
+            metrics.modelCall(user, Duration.ofNanos(System.nanoTime() - modelStart), "error");
             log.warn("Model call failed: {}", e.getMessage());
             sink.emit("error", mapper.createObjectNode().put("message", String.valueOf(e.getMessage())));
             return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.FAILED), false);
         }
         run.overflowRetried = false;
         run.last = resp.usage();
-        metrics.tokens(resp.usage());
+        metrics.tokens(user, resp.usage());
         if (req.persist()) deps.sessions().addUsage(req.chatId(), resp.usage());
         sink.emit("usage", mapper.valueToTree(resp.usage()));
         return new Reply(resp, null, false);
+    }
+
+    /** What the user sees when the model call needs a login: the way to connect, never a credential. */
+    static String connectMessage(LoginRequiredException e) {
+        String source = e.source();
+        if (e instanceof org.kendar.llm.harness.auth.SharedCredentialUnavailableException) return e.getMessage();
+        if (source != null && source.startsWith("provider:")) {
+            return "Connect your account for " + source.substring("provider:".length()) + " to use this model: /login "
+                    + source;
+        }
+        return e.getMessage();
+    }
+
+    /** The final answer is not a valid result: asks for it again, a bounded number of times, then fails the run. */
+    private Step refuseCompletion(LoopRun run) {
+        LoopRequest req = run.request;
+        var sink = req.sink();
+        int max = deps.config().loop().completion().maxRetries();
+        if (run.completionRetries >= max) {
+            sink.emit("warning", deps.mapper().createObjectNode().put("message", "The agent did not end with a valid "
+                    + "result (a JSON object with status and summary) after " + max + " retr" + (max == 1 ? "y" : "ies")
+                    + "."));
+            guards.clear(req.chatId(), run.agentName);
+            return Step.end(new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.FAILED));
+        }
+        int attempt = ++run.completionRetries;
+        TurnInjections.appendUserText(req.messages(), Prompts.load("completion-refused.md")
+                .replace("{attempt}", String.valueOf(attempt)).replace("{max}", String.valueOf(max)));
+        if (req.persist()) deps.sessions().saveMessages(req.chatId(), req.messages());
+        sink.emit("completion_refused", deps.mapper().createObjectNode().put("attempt", attempt).put("max", max));
+        return Step.next();
     }
 
     private static String responseText(ModelResponse resp) {
@@ -266,9 +318,27 @@ final class ModelTurn {
                         || injections.followUp(req.inbox(), messages, sink, chatId, persist)) {
                     return Step.next();
                 }
-                AgentLoop.Outcome checked = guards.stopCheck(chatId, run.agentName, run.finalText, req.mode(),
-                        messages, sink, req.cancelled(), persist, run.stopAttempts, run.stuck);
+                boolean structured = config.loop().completion().structured() && req.label() == null
+                        && req.mode() != PermissionMode.PLAN && !req.cancelled().getAsBoolean();
+                CompletionResult claimed = null;
+                if (structured) {
+                    claimed = CompletionResult.parse(run.finalText, mapper);
+                    if (claimed == null) return refuseCompletion(run);
+                }
+                AgentLoop.Outcome checked = claimed != null && !CompletionResult.DONE.equals(claimed.status())
+                        // the agent says it did not finish: there is nothing to verify
+                        ? (CompletionResult.ERROR.equals(claimed.status()) ? AgentLoop.Outcome.FAILED
+                        : AgentLoop.Outcome.COMPLETED)
+                        : guards.stopCheck(chatId, run.agentName, run.finalText, req.mode(), messages, sink,
+                        req.cancelled(), persist, run.stopAttempts, run.stuck);
                 if (checked == null) return Step.next();
+                if (claimed != null) {
+                    // the summary is the model's claim: the outcome says whether the stop check let it stand, and
+                    // tainted that untrusted output was in the context when it was written
+                    sink.emit("completion", mapper.createObjectNode().put("status", claimed.status())
+                            .put("summary", claimed.summary()).put("verified", false)
+                            .put("outcome", checked.name()).put("tainted", taint.isTainted(chatId)));
+                }
                 guards.clear(chatId, run.agentName);
                 return Step.end(new AgentLoop.LoopResult(run.finalText, checked));
             }

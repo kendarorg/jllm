@@ -8,10 +8,15 @@ and the adapters below are **recipes**, not shipped modules.
 `HarnessMetrics` is called for every model call, token usage, tool call, turn, compaction, context action and
 approval. `HarnessPricing` turns token counts into an estimated cost (USD per million tokens).
 
+Model calls, token usage and credential use carry `user`: the id of the user the call ran for, or `null` when it ran
+for nobody (a startup probe, a host without users). Use it as a tag only if the number of users is small: every value
+is a separate time series. The user id is never the credential.
+
 ```java
 builder.metrics(new HarnessMetrics() {
-    public void modelCall(Duration d, String outcome) { }          // ok, error, cancelled
-    public void tokens(Usage u) { }
+    public void modelCall(String user, Duration d, String outcome) { }   // ok, error, cancelled
+    public void tokens(String user, Usage u) { }
+    public void credential(String user, String provider, String kind) { } // kind: user or shared
     public void toolCall(String tool, String outcome, Duration d) { }
     public void turn() { }
     public void compaction(int tier) { }
@@ -27,11 +32,11 @@ builder.pricing(new HarnessPricing(3.0, 15.0, 0.30, 3.75));
 final class MicrometerMetrics implements HarnessMetrics {
     private final MeterRegistry r;
     MicrometerMetrics(MeterRegistry r) { this.r = r; }
-    public void modelCall(Duration d, String outcome) { r.timer("jllm.model.call", "outcome", outcome).record(d); }
+    public void modelCall(String user, Duration d, String outcome) { r.timer("jllm.model.call", "outcome", outcome).record(d); }
     public void toolCall(String tool, String outcome, Duration d) {
         r.timer("jllm.tool.call", "tool", tool, "outcome", outcome).record(d);
     }
-    public void tokens(Usage u) {
+    public void tokens(String user, Usage u) {
         r.counter("jllm.tokens", "type", "input").increment(u.inputTokens());
         r.counter("jllm.tokens", "type", "output").increment(u.outputTokens());
         r.counter("jllm.tokens", "type", "cache_read").increment(u.cacheReadTokens());

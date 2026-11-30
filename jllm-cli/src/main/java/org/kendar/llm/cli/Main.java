@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
@@ -91,7 +92,7 @@ public final class Main {
     static java.util.function.Consumer<Runnable> atExit = r -> Runtime.getRuntime().addShutdownHook(new Thread(r));
 
     /** Opens the terminal for the command names and the history file (null: plain input); tests replace it. */
-    static java.util.function.BiFunction<List<String>, Path, Term> terminal = Term::open;
+    static java.util.function.BiFunction<Map<String, String>, Path, Term> terminal = Term::open;
 
     public static void main(String[] argv) {
         System.exit(exitCode(argv));
@@ -221,7 +222,6 @@ public final class Main {
         if (a.containsKey("plugin-dir")) builder.pluginDir(Path.of(a.get("plugin-dir")));
         else if (java.nio.file.Files.isDirectory(Path.of("plugins"))) builder.pluginDir(Path.of("plugins"));
         AgentHarness harness = builder
-                .modelClient(choice.client())
                 .activeProvider(choice.name())
                 .sessionProvider(choice.session())
                 .config(config)
@@ -233,6 +233,7 @@ public final class Main {
                 .mnemonicStore(new FileMnemonicStore(cwdSandbox.historyRoot()))
                 .stateStore(new org.kendar.llm.harness.state.FileStateStore(cwdSandbox.historyRoot()))
                 .settings(settings)
+                .verificationSource(provider.settings())
                 .pricing(new org.kendar.llm.harness.HarnessPricing(CliArgs.num(a, "pricing.input-per-million"),
                         CliArgs.num(a, "pricing.output-per-million"), CliArgs.num(a, "pricing.cache-read-per-million"),
                         CliArgs.num(a, "pricing.cache-write-per-million")))
@@ -248,8 +249,9 @@ public final class Main {
                     + "is answered yes, including writes to .jllm, .git and instruction files, and shell commands. "
                     + "Explicit deny rules still deny." + Renderer.RESET);
         }
-        List<String> names = new java.util.ArrayList<>(harness.commands().list().stream().map(SlashCommands.Info::name).toList());
-        names.add("/expand");
+        Map<String, String> names = new java.util.TreeMap<>();
+        harness.commands().list().forEach(i -> names.put(i.name(), i.description()));
+        names.put("/expand", "show a tool call in full");
         term = a.containsKey("prompt") ? null : terminal.apply(names, cwdSandbox.historyRoot().resolve("cli-history"));
         renderer = new Renderer(Main::say, Main::sayErr, term != null);
         say("project dir: " + harness.sandbox().location() + (settings.dockerSandbox()
@@ -270,6 +272,22 @@ public final class Main {
         boolean interactive = canAsk;
         BlockingQueue<String> in = term == null ? stdin() : new LinkedBlockingQueue<>();
         Term.Tail tail = term == null ? null : new Term.Tail(term);
+        // the key of /login <provider> (userAuth: token): the next line, hidden when there is a terminal
+        harness.commands().secretInput(prompt -> {
+            java.util.function.Supplier<String> next = () -> {
+                try {
+                    String l = in.take();
+                    return l.equals(LineCommands.EOF) || l.equals(LineCommands.INTERRUPTED) ? null : l;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            };
+            if (term != null) return term.readSecret(prompt, next);
+            System.out.print(prompt);
+            System.out.flush();
+            return next.get();
+        });
         String resumeId = ResumeChooser.choose(harness, a.get("resume"), interactive, () -> {
             if (term != null) return term.readLine(tail.get(), () -> { });
             try {
@@ -299,7 +317,9 @@ public final class Main {
             return runHeadless(harness, chat.id, a, events, in, mapper, start);
         }
         say("agent-harness chat " + chat.id + " (type /help for commands, /exit to quit; /cancel or ctrl+c stops a run)");
-        if (term != null) startTerminalUi(harness, chat, choice.name(), in);
+        if (term != null) {
+            startTerminalUi(harness, chat, choice.name(), in);
+        }
         while (true) {
             if (term == null) {
                 System.out.print(harness.sessions().get(chat.id).mode().toLowerCase() + "> ");
@@ -396,7 +416,7 @@ public final class Main {
     private static @NonNull Thread getThread(AgentHarness harness, Chat chat, BlockingQueue<String> in) {
         Thread reader = new Thread(() -> {
             while (true) {
-                String l = term.readLine("> ", () -> {
+                String l = term.readLine(Term.PROMPT, () -> {
                     long now = System.currentTimeMillis();
                     if (rejectPendingApproval(harness, in)) {
                         lastInterrupt = 0; // a second ctrl+c stops the run, it does not exit
@@ -425,9 +445,44 @@ public final class Main {
                 + (subs > 0 ? " · " + subs + " sub-agent" + (subs > 1 ? "s" : "") : "")
                 + " (ctrl+c to interrupt)" + Renderer.RESET
                 : Renderer.GREEN + "idle" + Renderer.RESET;
-        term.status(Renderer.BOLD + harness.sessions().get(chat.id).mode().toLowerCase() + Renderer.RESET
+        List<String> lines = new ArrayList<>();
+        lines.add(Renderer.DIM + "─".repeat(term.width()) + Renderer.RESET);
+        lines.add(Renderer.BOLD + harness.sessions().get(chat.id).mode().toLowerCase() + Renderer.RESET
                 + " · " + provider + " · " + chat.id + " · " + state
                 + Renderer.DIM + "  shift+tab mode · ctrl+o expand" + Renderer.RESET);
+        // one entry per running agent: id, current tool, elapsed time, what it was asked; the user moves to the list
+        // with the arrows and opens an agent's context with enter
+        List<String> ids = new ArrayList<>();
+        List<String> rows = new ArrayList<>();
+        for (var e : agentRows()) {
+            Row row = e.getValue();
+            String prompt = row.prompt.length() > 40 ? row.prompt.substring(0, 39) + "…" : row.prompt;
+            ids.add(e.getKey());
+            rows.add(e.getKey() + Renderer.DIM + " · " + row.tool + " · " + (System.currentTimeMillis() - row.start) / 1000
+                    + "s · " + prompt + Renderer.RESET);
+        }
+        lines.remove(0); // the rule: the terminal draws its own
+        term.update(lines, ids, rows);
+    }
+
+    /** A running sub-agent as the status panel shows it. */
+    private static final class Row {
+        final String prompt;
+        final long start = System.currentTimeMillis();
+        volatile String tool = "starting";
+
+        Row(String prompt) {
+            this.prompt = prompt;
+        }
+    }
+
+    /** The running sub-agents by agent id. */
+    private static final Map<String, Row> PANEL = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static List<Map.Entry<String, Row>> agentRows() {
+        List<Map.Entry<String, Row>> rows = new ArrayList<>(PANEL.entrySet());
+        rows.sort(java.util.Comparator.comparingLong(e -> e.getValue().start));
+        return rows;
     }
 
     /** Reads stdin on a daemon thread, so lines typed while a run is active can be seen (e.g. /cancel). */
@@ -555,7 +610,16 @@ public final class Main {
                 if (typed.strip().equals("/cancel")) requestStop(harness, chatId);
                 else if (typed.strip().startsWith("/expand")) renderer.expand(LineCommands.expandArg(typed));
                 else if (harness.commands().handles(typed.strip())) menu(harness.commands().execute(chatId, typed.strip()));
-                else harness.steer(chatId, typed.strip());
+                else if (typed.strip().startsWith("@")) menu(harness.commands().execute(chatId, "/steer " + typed.strip()));
+                else {
+                    String to = term == null ? null : term.context();
+                    try {
+                        harness.steer(chatId, to, typed.strip());
+                        if (to != null) term.agentLine(to, Renderer.DIM + "you: " + Renderer.RESET + Renderer.clean(typed.strip()));
+                    } catch (IllegalArgumentException e) { // the agent finished meanwhile
+                        say(Renderer.YELLOW + "[" + e.getMessage() + "]" + Renderer.RESET);
+                    }
+                }
             }
             if (report != null) {
                 long now = System.currentTimeMillis();
@@ -590,6 +654,35 @@ public final class Main {
                                 + Renderer.RESET);
                         harness.resolveApproval(chatId, d.path("id").asText(), false, null, false, false);
                     }
+                }
+                case "subagent_started" -> {
+                    String id = d.path("agentId").asText();
+                    PANEL.put(id, new Row(Renderer.clean(d.path("prompt").asText())));
+                    if (term != null) term.agentLine(id, Renderer.BOLD + "task" + Renderer.RESET + " "
+                            + Renderer.clean(d.path("prompt").asText()));
+                }
+                case "subagent_activity" -> {
+                    String id = d.path("agentId").asText();
+                    Row row = PANEL.get(id);
+                    if (row != null) {
+                        String detail = Renderer.clean(d.path("text").asText());
+                        String line;
+                        switch (d.path("kind").asText("tool")) {
+                            case "text" -> line = Renderer.CYAN + "● " + Renderer.RESET + detail;
+                            case "result" -> line = Renderer.DIM + (d.path("isError").asBoolean() ? "✗ " : "← ") + detail
+                                    + Renderer.RESET;
+                            default -> {
+                                row.tool = Renderer.clean(d.path("tool").asText());
+                                line = Renderer.YELLOW + "→ " + row.tool + Renderer.RESET + " " + detail;
+                            }
+                        }
+                        if (term != null) term.agentLine(id, line);
+                    }
+                }
+                case "subagent_finished" -> {
+                    String id = d.path("agentId").asText();
+                    PANEL.remove(id);
+                    if (term != null) term.dropAgent(id);
                 }
                 case "run_started" -> open++;
                 case "run_finished" -> {

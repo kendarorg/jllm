@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.permission;
 
+import org.kendar.llm.harness.auth.CallerScope;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.Prompts;
@@ -43,7 +44,7 @@ public class ToolClassifier {
         String prompt = "Working directory: " + cwd + "\nUser request: " + clip(userIntent, 1000)
                 + "\nTool: " + tool + "\nInput: " + clip(String.valueOf(input), 4000);
         try {
-            String answer = CompletableFuture.supplyAsync(() -> model.simpleComplete(SYSTEM, prompt, 60))
+            String answer = CompletableFuture.supplyAsync(CallerScope.wrap(() -> model.simpleComplete(SYSTEM, prompt, 60)))
                     .get(timeoutSeconds, TimeUnit.SECONDS);
             return parse(answer);
         } catch (InterruptedException e) {

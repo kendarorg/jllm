@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('Transaction')}"></head>
+<body>
+<nav th:replace="~{fragments :: nav(${active})}"></nav>
+<main class="narrow">
+    <h1 th:text="${form.id == null} ? 'New transaction' : 'Edit transaction'">Transaction</h1>
+    <p class="msg err" th:if="${error}" th:text="${error}">Error</p>
+
+    <form th:action="@{/transactions/save}" method="post" class="form">
+        <input type="hidden" name="id" th:value="${form.id}">
+        <label>Category
+            <select name="categoryId" required>
+                <option value="">-- choose --</option>
+                <optgroup label="Expenses">
+                    <option th:each="c : ${categoryList}" th:if="${c.type == 'EXPENSE'}" th:value="${c.id}"
+                            th:selected="${c.id == form.categoryId}"
+                            th:text="${@fmt.indent(c.depth) + c.name}">Cat</option>
+                </optgroup>
+                <optgroup label="Income">
+                    <option th:each="c : ${categoryList}" th:if="${c.type == 'INCOME'}" th:value="${c.id}"
+                            th:selected="${c.id == form.categoryId}"
+                            th:text="${@fmt.indent(c.depth) + c.name}">Cat</option>
+                </optgroup>
+            </select>
+        </label>
+        <label>Date <input type="date" name="date" th:value="${form.date}" required></label>
+        <label>Amount <input type="text" name="amount" th:value="${form.amount}" required inputmode="decimal"
+                             placeholder="0.00" pattern="[0-9]+([.,][0-9]{1,2})?"
+                             title="A positive number with up to 2 decimals"></label>
+        <label>Description <input type="text" name="description" th:value="${form.description}" maxlength="200"></label>
+        <div class="row">
+            <button type="submit">Save</button>
+            <a th:href="@{/transactions}">Cancel</a>
+        </div>
+    </form>
+</main>
+</body>
+</html>

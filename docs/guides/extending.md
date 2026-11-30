@@ -198,6 +198,14 @@ fast model and returns `continueWith` with its objection. `RunGuards.changedInRu
 whether a tool that changes things ran in the run. A `PRE_TOOL` denial is reported to the model as `Denied by a hook: <reason>`, followed by an
 instruction not to work around it with another tool and to report it to the user instead.
 
+The settings that drive the stop check can be watched for changes during a run: `builder.verificationSource(source)`
+fingerprints `hooks.stop` and `loop.verify` of the source's layers at the start of a run and when it stops; a
+difference ends the run `UNVERIFIED` with a `verification_drift` event and the check does not run (the CLI does this; see
+[USAGE](../reference/usage.md#verify-on-stop)). A user cancel is never a failed attempt: it does not count against
+`loop.verify.maxReentries` or the turn budget and its output is not shown to the next attempt. With
+`loop.completion.structured` the main agent ends with a JSON `{status, summary}` and the loop emits `completion`
+(`status`, `summary`, `outcome`, `verified`, `tainted`; [USAGE](../reference/usage.md#structured-completion)).
+
 ```java
 builder.beforeToolCall(ctx -> ctx.tool().equals("bash") && ctx.input().path("command").asText().contains("rm -rf")
                 ? HookResult.deny("destructive command") : HookResult.allow())
@@ -211,27 +219,37 @@ builder.beforeToolCall(ctx -> ctx.tool().equals("bash") && ctx.input().path("com
 
 ### Tracing
 
-`durationMs` and `usage` on `POST_LLM` / `POST_TOOL` are all a tracing adapter needs; the harness has no OpenTelemetry
-dependency. An adapter is a plugin that registers hooks and keeps the spans itself (sketch, not shipped):
+`durationMs` and `usage` on `POST_LLM` / `POST_TOOL` are all a tracing adapter needs; the harness has no tracing
+dependency. Three plugins built on these hooks ship in `plugins/`; all are optional and listed and enabled under
+`plugins` in the settings like any plugin (`"trace": {"enabled": true}`):
+
+| Plugin (id) | What it does |
+|---|---|
+| `jllm-trace` (`trace`) | One JSONL file per run (one user turn of the main agent) in `<dir>/<chatId>/<start>_<runId>.jsonl`: `run_start`, `agent_start`, `llm` (duration, tokens, error), `tool` (tool, duration, error), `agent_end`, with the agent depth. `dir` is `plugins.trace.settings.dir`, else `~/.jllm/trace`. `/trace` prints the last run of the chat, `/trace list` the runs, `/trace <runId>` one of them; `TraceReader` (`runs`, `last`, `find`, `read`, `format`) reads the files from code. No dependency beyond the harness. |
+| `jllm-otel` (`otel`) | OpenTelemetry API spans: `invoke_agent <agent>` (a sub-agent is a child of the agent that started it), and under the running agent `chat` (model call) and `execute_tool <tool>`, back-dated by `durationMs`. Attributes `gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.tool.name`, `gen_ai.usage.input_tokens` / `output_tokens`, `jllm.usage.cache_*_tokens`, `jllm.chat.id`, `error.type`; status ERROR on failure. `new OtelPlugin(openTelemetry)`; the no-argument plugin (the one the plugin directory loads) uses `GlobalOpenTelemetry`, so the OpenTelemetry Java agent or a globally registered SDK picks it up; without an SDK the spans are no-ops. Only the API is a dependency. |
+| `jllm-micrometer` (`micrometer`) | Timers `jllm.llm.duration` (`agent`, `outcome`) and `jllm.tool.duration` (`tool`, `outcome`); counters `jllm.llm.tokens` (`agent`, `type`: input, output, cache_read, cache_creation), `jllm.llm.errors`, `jllm.tool.errors`, `jllm.agent.runs` (`agent`, `outcome`), `jllm.agent.errors`. `new MicrometerPlugin(meterRegistry)`; the no-argument plugin records into `Metrics.globalRegistry`. |
+
+A tool call carries no agent name, so a tool span or trace line is attributed to the innermost agent open in the chat:
+exact for one running agent, approximate while several sub-agents of one chat run in parallel.
+
+In a Spring Boot application add the starter instead of the plugin jar (the application's `OpenTelemetry` / `MeterRegistry`
+bean is used): [jllm-otel-spring-starter](../../web/jllm-otel-spring-starter/README.md),
+[jllm-micrometer-spring-starter](../../web/jllm-micrometer-spring-starter/README.md). A starter is a `HarnessPlugin` bean,
+which `jllm-web-spring-starter` installs; use the starter or the plugin jar for an id, not both.
+
+Writing your own adapter is the same few lines (the plugins above are the worked examples):
 
 ```java
-public final class OtelPlugin implements HarnessPlugin {
-    public String id() { return "otel"; }
+public final class MyTracingPlugin implements HarnessPlugin {
+    public String id() { return "my-tracing"; }
 
     public void install(PluginRegistrar r) {
-        Tracer tracer = GlobalOpenTelemetry.getTracer("jllm");
         r.hook(HookEvent.POST_LLM, c -> {
-            Span s = tracer.spanBuilder("llm").setStartTimestamp(Instant.now().minusMillis(c.durationMs())).startSpan();
-            if (c.usage() != null) s.setAttribute("tokens.input", c.usage().inputTokens());
-            if (c.usage() != null) s.setAttribute("tokens.output", c.usage().outputTokens());
-            if (c.isError()) s.setStatus(StatusCode.ERROR);
-            s.end();
+            record("llm", c.agent(), c.durationMs(), c.usage(), c.isError());
             return HookResult.allow();
         });
         r.hook(HookEvent.POST_TOOL, c -> {
-            Span s = tracer.spanBuilder("tool " + c.tool()).setStartTimestamp(Instant.now().minusMillis(c.durationMs())).startSpan();
-            if (c.isError()) s.setStatus(StatusCode.ERROR);
-            s.end();
+            record("tool " + c.tool(), null, c.durationMs(), null, c.isError());
             return HookResult.allow();
         });
     }
@@ -345,8 +363,12 @@ default.
 not a cancellation). `FallbackModelClient.onFallback(listener)` reports the provider about to be tried. Retry stays
 inside each client (`maxRetries`).
 
-`fastModelClient(...)` (or settings `fastModel`) adds a small model for tool-group selection, compaction summaries and
-the `auto` classifier. Unless `maxParallel` is -1 both are wrapped in `LimitedModelClient(…, maxParallel)`.
+`fastModelClient(...)` (or the settings provider marked `"fast": true`) adds a small model for tool-group selection,
+compaction summaries and the `auto` classifier. Unless `maxParallel` is -1 the main model is wrapped in
+`LimitedModelClient(…, maxParallel)`. `ProviderCatalog` builds every provider with the credential resolver
+(`OAuthSources.resolver()`): a provider with `userAuth` resolves the credential of the user of each call, read from
+`CallerScope` once per `complete`, `stream` and `simpleComplete`. Without `modelClient(...)`, `activeProvider(name)` (or
+the settings `defaultProvider`) selects the main provider, and `sessionProvider(...)` adds a session-only entry.
 
 ## 6. Sub-agent types
 
@@ -358,9 +380,7 @@ built-ins.
   {"name": "reviewer", "description": "Reviews a diff for bugs",
    "tools": ["read_file", "grep", "glob", "bash"], "readOnly": false,
    "promptFile": "agents/reviewer.md", "inheritContext": true,
-   "model": {"name": "anthropic", "baseUrl": "https://api.anthropic.com", "apiKey": "${ANTHROPIC_API_KEY}",
-             "model": "claude-haiku-5-5", "maxTokens": 8192, "maxRetries": 3, "timeoutSeconds": 600,
-             "requireApiKey": true, "useMaxCompletionTokens": false}}
+   "provider": "claude-haiku"}
 ]
 ```
 
@@ -372,10 +392,9 @@ built-ins.
 | `readOnly` | `false` | always PLAN mode with READ_ONLY tools |
 | `prompt` / `promptFile` | none | added to its system text |
 | `inheritContext` | `false` | start from a copy of the caller's conversation |
-| `provider` | none | name of a provider from the settings list; wins over `model` |
+| `provider` | none | name of a provider from the settings list; authenticates the user of the call under that provider's rules |
 | `temperature` | provider's | sampling temperature, 0 to 2 |
 | `thinking` | provider's | reasoning effort: minimal, low, medium, high |
-| `model` | main model | own `LlmSettings` |
 
 ```mermaid
 sequenceDiagram
@@ -594,8 +613,8 @@ storage. Full description: [SANDBOX](sandbox.md).
 
 ```java
 builder.metrics(new HarnessMetrics() {
-    public void modelCall(Duration d, String outcome) { … }      // ok, error, cancelled
-    public void tokens(Usage u) { … }
+    public void modelCall(String user, Duration d, String outcome) { … }   // ok, error, cancelled; user may be null
+    public void tokens(String user, Usage u) { … }
     public void toolCall(String tool, String outcome, Duration d) { … }
     public void turn() { … }
     public void compaction(int tier) { … }

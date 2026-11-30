@@ -21,6 +21,8 @@ public final class ProjectTrustFilter {
 
     /** Name prefix under which a project REST API with oauth is asked about and remembered in {@link FolderTrust}. */
     public static final String OAUTH_TRUST_PREFIX = "oauth:api:";
+    /** Name prefix under which a project provider with per-user authentication is asked about and remembered. */
+    public static final String PROVIDER_TRUST_PREFIX = "auth:provider:";
     /** Name under which a project stop hook is asked about and remembered in {@link FolderTrust}. */
     public static final String STOP_HOOK_TRUST_PREFIX = "stop-hook:";
 
@@ -56,6 +58,7 @@ public final class ProjectTrustFilter {
         refuseLiteralSecrets(projectTree);
         projectTokenStore(merged, projectTree, others, warn);
         dropUntrustedProjectOAuth(merged, projectTree, others, projectDir, prompt, trust, warn);
+        dropUntrustedProjectProviders(merged, projectTree, others, projectDir, prompt, trust, warn);
         projectTrustedProjects(merged, projectTree, others, warn);
         dropUnapprovedLoosenings(merged, projectTree, others, projectDir, prompt, trust, warn);
     }
@@ -315,6 +318,61 @@ public final class ProjectTrustFilter {
             if (secret != null && !secret.isNull() && !ENV_ONLY.matcher(secret.asText()).matches()) {
                 throw new IllegalArgumentException("REST API '" + api.path("name").asText("?")
                         + "': oauth.clientSecret in the project settings must be an ${ENV_VAR} reference, not a literal");
+            }
+        }
+        for (JsonNode p : projectTree.path("providers")) {
+            JsonNode secret = p.path("oauth").get("clientSecret");
+            if (secret != null && !secret.isNull() && !ENV_ONLY.matcher(secret.asText()).matches()) {
+                throw new IllegalArgumentException("Provider '" + p.path("name").asText("?")
+                        + "': oauth.clientSecret in the project settings must be an ${ENV_VAR} reference, not a literal");
+            }
+        }
+    }
+
+    /**
+     * Removes the providers that only the project file defines with {@code userAuth}, {@code oauth} or
+     * {@code allowGlobalFallback} and that the user did not trust: they decide which credential is sent to the
+     * provider's {@code baseUrl}, and whether the global key is used for a user without one. Asked once per project
+     * and definition ({@link #PROVIDER_TRUST_PREFIX} + name), answer remembered.
+     */
+    static void dropUntrustedProjectProviders(ObjectNode merged, JsonNode projectTree, List<JsonNode> others,
+                                              Path projectDir, FolderTrust.Prompt prompt,
+                                              FolderTrust trust, Consumer<String> warn) {
+        if (!(merged.get("providers") instanceof ArrayNode providers)) return;
+        List<JsonNode> fromProject = new ArrayList<>();
+        projectTree.path("providers").forEach(fromProject::add);
+        if (fromProject.isEmpty()) return;
+        for (Iterator<JsonNode> it = providers.iterator(); it.hasNext(); ) {
+            JsonNode p = it.next();
+            boolean auth = false;
+            for (String k : List.of("userAuth", "oauth", "allowGlobalFallback")) auth |= p.hasNonNull(k);
+            if (!auth || !fromProject.contains(p)) continue;
+            boolean elsewhere = false;
+            for (JsonNode t : others) {
+                for (JsonNode o : t.path("providers")) elsewhere |= o.equals(p);
+            }
+            if (elsewhere) continue;
+            String provider = p.path("name").asText("?");
+            String name = PROVIDER_TRUST_PREFIX + provider;
+            Boolean ok = trust.lookup(projectDir, name, p);
+            if (ok == null) {
+                StringBuilder what = new StringBuilder("Provider '" + provider + "' from the project settings: "
+                        + "per-user credentials (userAuth " + p.path("userAuth").asText("none") + ")");
+                if (p.path("allowGlobalFallback").asBoolean(false)) what.append(", falls back to the global key");
+                what.append(", sent to ").append(p.path("baseUrl").asText("the default URL of its type"));
+                JsonNode o = p.get("oauth");
+                if (o != null) {
+                    for (String k : List.of("issuer", "authorizationUrl", "tokenUrl")) {
+                        if (o.hasNonNull(k)) what.append(", ").append(k).append(' ').append(o.get(k).asText());
+                    }
+                }
+                ok = prompt.ask(projectDir, name, what.toString());
+                if (ok != null) trust.remember(projectDir, name, p, ok);
+            }
+            if (!Boolean.TRUE.equals(ok)) {
+                warn.accept("Provider '" + provider + "' from the project settings skipped: its authentication "
+                        + (ok == null ? "was never trusted (no prompt available here)" : "is not trusted"));
+                it.remove();
             }
         }
     }

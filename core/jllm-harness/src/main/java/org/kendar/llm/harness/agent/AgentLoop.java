@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.HarnessConfig;
 import org.kendar.llm.harness.HarnessMetrics;
+import org.kendar.llm.harness.Prompts;
+import org.kendar.llm.harness.auth.CallerScope;
+import org.kendar.llm.harness.auth.HarnessPrincipal;
 import org.kendar.llm.harness.auth.Identity;
 import org.kendar.llm.harness.context.CompactResult;
 import org.kendar.llm.harness.context.ContextStrategy;
@@ -79,6 +82,9 @@ public class AgentLoop {
      * @param noisePruner       removes no-information shell commands from the context after each main-agent run
      * @param runPolicy         process level switches (unattended, skip permissions); null = {@link RunPolicy#NORMAL}
      * @param documentExtensions extensions of the files a document reader turns into text; null = none
+     * @param verificationDigest fingerprint of the stored settings that drive the stop check, read at the start of a
+     *                          run and again when it ends: a difference makes the run {@code UNVERIFIED}; null = not
+     *                          watched
      */
     public record Deps(HarnessConfig config, ModelClient model, ContextStrategy context, ToolSelector toolSelector,
                        PermissionGate gate, ApprovalService approvals, ChatSessionService sessions,
@@ -88,7 +94,8 @@ public class AgentLoop {
                        Identity identity, Collection<HarnessTool> harnessTools,
                        Collection<HarnessTool> builtinFileTools, ScopedInstructions scopedInstructions,
                        ToolInputValidator inputValidator, NoiseCommandPruner noisePruner, StuckJudge stuckJudge,
-                       RunPolicy runPolicy, java.util.function.Supplier<List<String>> documentExtensions) {
+                       RunPolicy runPolicy, java.util.function.Supplier<List<String>> documentExtensions,
+                       java.util.function.Supplier<String> verificationDigest) {
         public Deps {
             systemPrompt = systemPrompt == null ? "" : systemPrompt;
             hooks = hooks == null ? Hooks.NONE : hooks;
@@ -106,6 +113,16 @@ public class AgentLoop {
         public RunAttendance attendanceOf(String chatId) {
             return runPolicy.unattended() || identity.policyOf(chatId).unattended()
                     ? RunAttendance.UNATTENDED : RunAttendance.ATTENDED;
+        }
+
+        /**
+         * Runs the work with the owner of the chat as the current user (see {@link CallerScope}); a chat without an
+         * owner, or an unknown one, runs with no user.
+         */
+        public <T> T inChatScope(String chatId, java.util.function.Supplier<T> work) {
+            HarnessPrincipal owner = sessions.find(chatId).map(ChatSessionData::principal)
+                    .map(HarnessPrincipal::of).orElse(null);
+            return CallerScope.call(owner, work);
         }
 
         /** The system text of a chat: the static one, then the instructions of the chat's role and user. */
@@ -157,7 +174,7 @@ public class AgentLoop {
         this.toolExecutor = new ToolExecutor(deps, offer, guards, taint);
         this.injections = new TurnInjections(deps);
         this.modeNote = new ModeNote(deps.sandbox());
-        this.modelTurn = new ModelTurn(deps, guards, injections);
+        this.modelTurn = new ModelTurn(deps, guards, injections, taint);
         this.toolRound = new ToolRound(deps, toolExecutor, guards, injections);
         this.subAgents = new SubAgentRunner(deps, offer, taint, modeNote, this::loop);
     }
@@ -173,6 +190,11 @@ public class AgentLoop {
     }
 
     /** Runs the tool calls of the model; holds the per-chat validation mode. */
+    /** The one entry point that makes the owner of {@code chatId} the current user for the work (see {@link CallerScope}). */
+    public <T> T inChatScope(String chatId, java.util.function.Supplier<T> work) {
+        return deps.inChatScope(chatId, work);
+    }
+
     public ToolExecutor toolExecutor() {
         return toolExecutor;
     }
@@ -261,7 +283,7 @@ public class AgentLoop {
                     deps.model(), !deps.config().parallelToolUse());
         }
         CompactResult r = deps.context().compactNow(new ContextTurn(chatId, session.agentId(), messages, null, null,
-                prefix, null, null, u -> { deps.metrics().tokens(u); sessions.addUsage(chatId, u); }, true), focus);
+                prefix, null, null, u -> { deps.metrics().tokens(currentUser(), u); sessions.addUsage(chatId, u); }, true), focus);
         if (r.changed()) sessions.saveMessages(chatId, messages);
         return r;
     }
@@ -296,18 +318,23 @@ public class AgentLoop {
                         cancelled, req.attendance().asks(), req.label()));
         // the mode goes after the cached system prefix, so switching modes does not invalidate the prompt cache
         String turnExtra = req.frame() != null ? req.frame().turnExtra() : req.extra() + modeNote.of(req.mode(), tctx);
+        if (deps.config().loop().completion().structured() && req.label() == null && req.frame() == null
+                && req.mode() != PermissionMode.PLAN) {
+            turnExtra += "\n\n" + Prompts.load("completion-format.md");
+        }
         String agentName = req.label() == null ? HookContext.MAIN : req.label();
         LoopRun run = new LoopRun(req, contextKey, scope, tctx, turnExtra,
                 cancelled instanceof CancelToken ct ? ct : CancelToken.NONE,
                 new StuckDetector(deps.config().loop().stuck()), agentName, budget);
-        guards.clear(chatId, agentName);
+        guards.begin(chatId, agentName);
         while (!budget.exhausted() || guards.continueAfterLimit(budget, chatId, req.attendance().asks(), sink, cancelled,
                 req.label())) {
-            budget.startTurn();
+            // a cancel before the turn starts is not a turn of the budget
             if (cancelled.getAsBoolean()) {
                 sink.emit("cancelled", deps.mapper().createObjectNode());
                 return new LoopResult(run.finalText, Outcome.CANCELLED);
             }
+            budget.startTurn();
             List<HarnessTool> tools = req.toolSource().get();
             Map<String, HarnessTool> byName = new LinkedHashMap<>();
             Set<String> refused = new LinkedHashSet<>();
@@ -322,7 +349,7 @@ public class AgentLoop {
                 deps.sessions().saveMessages(chatId, messages);
             }
             if (req.persist()) taint.prune(chatId, messages, false);
-            Consumer<Usage> spent = u -> { deps.metrics().tokens(u); deps.sessions().addUsage(chatId, u); };
+            Consumer<Usage> spent = u -> { deps.metrics().tokens(currentUser(), u); deps.sessions().addUsage(chatId, u); };
             RequestPrefix prefix = new RequestPrefix(req.pinned(), turnExtra, tools, req.client(),
                     !deps.config().parallelToolUse());
             ContextView view = deps.context().prepare(new ContextTurn(chatId, contextKey, messages, req.inherited(),
@@ -344,5 +371,11 @@ public class AgentLoop {
         sink.emit("warning", deps.mapper().createObjectNode()
                 .put("message", "Stopped after " + budget.describe() + "."));
         return new LoopResult(run.finalText, Outcome.MAX_TURNS);
+    }
+
+    /** The id of the user the current thread's scope runs for, or null. */
+    private static String currentUser() {
+        var caller = org.kendar.llm.harness.auth.CallerScope.current();
+        return caller == null ? null : caller.id();
     }
 }

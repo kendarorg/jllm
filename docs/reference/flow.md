@@ -88,7 +88,7 @@ flowchart TD
     E --> F["HarnessToolRegistry (dup names rejected, sorted by group,name)"]
     F --> G["ExternalSources: discover MCP + REST tools, setSource()"]
     G --> H["ChatSessionService, ApprovalService"]
-    H --> I["fast model = fastModelClient or settings.fastModel"]
+    H --> I["fast model = fastModelClient or the provider marked fast"]
     I --> J["ContextManager, ToolSelector, RequestToolGroupTool, SubAgentTool(AgentCatalog)"]
     J --> K["system prompt = system-prompt.md + builder addendum + instruction files"]
     K --> L["AgentLoop(... hooks, ToolClassifier if fast model)"]
@@ -181,8 +181,9 @@ Two more ways a run ends:
   sent. Second: an interactive run asks (`approval_request` type `stuck`), a sub-agent ends `STUCK` (task status
   `stuck`). It reads what the loop observed, not the message log, so compaction and masking do not affect it.
 - **Unverified**: a `STOP` hook vetoed the stop (`HookResult.continueWith`) more than `loop.verify.maxReentries`
-  times, or with the same message twice in a row. The re-entry message is appended at the tail, so the cache prefix
-  is unchanged.
+  times, or with the same message twice in a row, or the verification settings changed during the run
+  (`verification_drift`). The re-entry message is appended at the tail, so the cache prefix is unchanged. A cancel is
+  never counted: not as a stop attempt, not as a turn, not for the stuck detector.
 
 ## 4. Tool call pipeline (`AgentLoop.executeTool`)
 

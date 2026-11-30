@@ -277,6 +277,7 @@ Chat endpoints are under `/api/chat`; the other tables below list their own path
 | `GET /api/chat/{id}` | | summary plus `messages`, `pendingApprovals`, `lastSeq`; 404 if unknown |
 | `DELETE /api/chat/{id}` | | cancels the run, deletes the chat, its sub-agent runs and its directory; 204 |
 | `POST /api/chat/{id}/messages` | `{text}` | a prompt: 202 `{started}`; a slash command: 200 `{command, output, switchTo, refresh}`; 409 if a run is active |
+| `POST /api/chat/{id}/steer` | `{text, agentId?}` | queues the text for the running agent, or for the running sub-agent `agentId` (the `agentId` of its `subagent_started` event); 202 `{steered}`; 400 for an unknown or finished sub-agent |
 | `POST /api/chat/{id}/cancel` | | `{running}` |
 | `POST /api/chat/{id}/mode` | `{mode}` | `{mode}`; `default`, `plan`, `edit`, `auto` (`bypass` is the old name of `auto`) |
 | `POST /api/chat/{id}/clear` | | empties the conversation; 409 during a run |

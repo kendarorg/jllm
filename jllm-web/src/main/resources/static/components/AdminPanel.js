@@ -4,8 +4,9 @@ import {toast} from '../store.js';
 import RoleEditor from './RoleEditor.js';
 import RoleMappingPanel from './RoleMappingPanel.js';
 import ConfigPanel from './ConfigPanel.js';
+import ProvidersPanel from './ProvidersPanel.js';
 
-const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents']];
+const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers']];
 const enc = encodeURIComponent;
 
 /**
@@ -13,7 +14,7 @@ const enc = encodeURIComponent;
  * (skills live in the Skills screen).
  */
 export default {
-  components: {RoleEditor, RoleMappingPanel, ConfigPanel},
+  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel},
   props: {me: {type: Object, required: true}},
   setup(props) {
     const tab = ref('users');
@@ -221,6 +222,9 @@ export default {
       </div>
       <div v-if="tab === 'config'" role="tabpanel">
         <ConfigPanel />
+      </div>
+      <div v-if="tab === 'providers'" role="tabpanel">
+        <ProvidersPanel />
       </div>
     </div>
   </section>

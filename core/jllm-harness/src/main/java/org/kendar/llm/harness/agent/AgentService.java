@@ -116,15 +116,27 @@ public class AgentService {
         } finally {
             run.eventsLock.unlock();
         }
-        executor.submit(() -> execute(chatId, run, userText));
+        executor.submit(() -> loop.inChatScope(chatId, () -> {
+            execute(chatId, run, userText);
+            return null;
+        }));
     }
 
     /**
      * Queues a steering message for the active run: it is applied after the current round of tool calls (or as the next
      * turn when the answer in progress is final). Without an active run it starts one, like {@link #start}.
+     *
+     * @param agentId a running sub-agent of the chat (see {@link SubAgentRunner#steer}) to steer instead of the main
+     *                agent; null or blank = the main agent
+     * @throws IllegalArgumentException when {@code agentId} names no running sub-agent
      */
-    public void steer(String chatId, String text) {
-        enqueue(chatId, text, true);
+    public void steer(String chatId, String agentId, String text) {
+        if (agentId == null || agentId.isBlank()) {
+            enqueue(chatId, text, true);
+            return;
+        }
+        sessions.get(chatId);
+        loop.subAgents().steer(chatId, agentId, text);
     }
 
     /** Queues a message that is applied only when the agent would otherwise finish. Starts a run when none is active. */

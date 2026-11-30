@@ -18,7 +18,7 @@ export default {
   setup(props, {emit}) {
     const form = reactive({tools: [], readOnly: false, approval: 'ask', perms: [], dirty: false,
       sandbox: {kind: 'none', scope: '', network: '', localFallback: false}, idpGroups: '', idpPriority: 100,
-      modes: [...MODES], unattended: false, scopedInstructions: false});
+      modes: [...MODES], unattended: false, scopedInstructions: false, ownProviderKeys: true});
     watch(() => props.role, r => {
       form.tools = [...r.tools];
       form.readOnly = r.readOnly;
@@ -33,6 +33,7 @@ export default {
       form.modes = Array.isArray(allowed) && allowed.length ? [...allowed] : [...MODES];
       form.unattended = !!(r.settings || {}).unattended;
       form.scopedInstructions = !!(r.settings || {})['scoped-instructions'];
+      form.ownProviderKeys = (r.settings || {})['own-provider-keys'] !== false;
       form.dirty = false;
     }, {immediate: true});
     const touch = () => { form.dirty = true; };
@@ -49,6 +50,7 @@ export default {
       else delete settings['allowed-modes'];
       if (form.unattended) settings.unattended = true; else delete settings.unattended;
       if (form.scopedInstructions) settings['scoped-instructions'] = true; else delete settings['scoped-instructions'];
+      if (!form.ownProviderKeys) settings['own-provider-keys'] = false; else delete settings['own-provider-keys'];
       return settings;
     };
     const save = () => emit('save', {
@@ -136,6 +138,13 @@ export default {
         directory, so whoever can write files there can steer the model.</p>
       <label class="tp-check"><input type="checkbox" v-model="form.scopedInstructions" @change="touch" /> Read instruction
         files of the chat directory</label>
+    </fieldset>
+    <fieldset class="role-provider-keys">
+      <legend>Own LLM provider keys</legend>
+      <p class="muted">On by default. When off, this role's users cannot enter their own API key for a provider that
+        uses per-user keys (the administrator always can). OAuth logins are not affected.</p>
+      <label class="tp-check"><input type="checkbox" v-model="form.ownProviderKeys" @change="touch" /> Users may enter
+        their own provider key</label>
     </fieldset>
     <fieldset class="role-idp">
       <legend>Sign-in mapping</legend>

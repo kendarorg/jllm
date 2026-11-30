@@ -297,7 +297,9 @@ final class MenuController {
                     var p = harness.providers().find(names.get(i));
                     String detail = p.toLlmSettings().model() + (p.contextTokens() != null ? ", " + p.contextTokens()
                             + " ctx" : "");
-                    sb.append(String.format("%3d. %s  [%s]%s%n", i + 1, names.get(i), detail,
+                    String state = harness.providerState(chatId, names.get(i));
+                    sb.append(String.format("%3d. %s  [%s]%s%s%n", i + 1, names.get(i), detail,
+                            state.isEmpty() ? "" : "  (" + state + ")",
                             names.get(i).equals(harness.currentProvider()) ? "  [current]" : ""));
                 }
             }
