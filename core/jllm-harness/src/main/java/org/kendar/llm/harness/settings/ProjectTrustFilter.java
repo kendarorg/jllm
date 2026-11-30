@@ -258,10 +258,12 @@ public final class ProjectTrustFilter {
     static void dropUntrustedProjectEnvironment(ObjectNode merged, JsonNode projectTree, List<JsonNode> others,
                                                 Path projectDir, FolderTrust.Prompt prompt, FolderTrust trust,
                                                 java.util.function.Function<String, String> env, Consumer<String> warn) {
-        // a string the user's layers hold verbatim in the same place is the user's own; every other reference of the
-        // project is judged, also a name the user's layers use somewhere else (a header is not an api key)
+        // an entry (REST API, MCP server, agent...) that a user layer holds in full is the user's own, and so is a
+        // string the user's layers hold verbatim in the same place; every other reference of the project is judged,
+        // also a name the user's layers use somewhere else (a header is not an api key)
         java.util.Set<String> own = new java.util.HashSet<>();
-        for (JsonNode t : others) located(t, "", own);
+        for (JsonNode t : others) located(t, "", own, true);
+        projectTree = withoutUserEntries(projectTree, others);
         java.util.Set<String> referenced = new java.util.LinkedHashSet<>();
         for (java.util.Map.Entry<String, JsonNode> e : (Iterable<java.util.Map.Entry<String, JsonNode>>) projectTree::fields) {
             if (e.getKey().equals("providers")) continue;
@@ -303,7 +305,7 @@ public final class ProjectTrustFilter {
         // strings the user's layers hold too are the user's own: only the project's strings lose the reference
         java.util.Set<String> mine = new java.util.HashSet<>();
         projectTree.fields().forEachRemaining(e -> {
-            if (!e.getKey().equals("providers")) located(e.getValue(), "." + e.getKey(), mine);
+            if (!e.getKey().equals("providers")) located(e.getValue(), "." + e.getKey(), mine, false);
         });
         stripDenied(merged, "", denied, mine, own);
         warn.accept("Environment variable(s) " + String.join(", ", denied) + " referenced by the project settings "
@@ -325,11 +327,37 @@ public final class ProjectTrustFilter {
         return e.isObject() && e.path("name").isTextual() ? "[" + e.get("name").asText() + "]" : "[#" + i + "]";
     }
 
-    /** Adds {@code path=text} for every string of the tree. */
-    private static void located(JsonNode n, String path, java.util.Set<String> into) {
+    /** Adds {@code path=text} for every string of the tree; {@code skipEntries}: not the ones of array entries. */
+    private static void located(JsonNode n, String path, java.util.Set<String> into, boolean skipEntries) {
         if (n.isTextual()) into.add(path + "=" + n.asText());
-        else if (n.isObject()) n.fields().forEachRemaining(e -> located(e.getValue(), path + "." + e.getKey(), into));
-        else if (n.isArray()) for (int i = 0; i < n.size(); i++) located(n.get(i), path + element(n.get(i), i), into);
+        else if (n.isObject()) {
+            n.fields().forEachRemaining(e -> located(e.getValue(), path + "." + e.getKey(), into, skipEntries));
+        } else if (n.isArray()) {
+            for (int i = 0; i < n.size(); i++) {
+                if (skipEntries && n.get(i).isObject()) continue;
+                located(n.get(i), path + element(n.get(i), i), into, skipEntries);
+            }
+        }
+    }
+
+    /** The project tree without the array entries that a user layer holds in full under the same key. */
+    private static JsonNode withoutUserEntries(JsonNode projectTree, List<JsonNode> others) {
+        ObjectNode copy = projectTree.deepCopy();
+        for (java.util.Map.Entry<String, JsonNode> e : (Iterable<java.util.Map.Entry<String, JsonNode>>) copy::fields) {
+            if (!(e.getValue() instanceof ArrayNode arr)) continue;
+            for (int i = arr.size() - 1; i >= 0; i--) {
+                if (!arr.get(i).isObject()) continue;
+                for (JsonNode t : others) {
+                    boolean same = false;
+                    for (JsonNode o : t.path(e.getKey())) same |= o.equals(arr.get(i));
+                    if (same) {
+                        arr.remove(i);
+                        break;
+                    }
+                }
+            }
+        }
+        return copy;
     }
 
     private static void strings(JsonNode n, java.util.Set<String> into) {
