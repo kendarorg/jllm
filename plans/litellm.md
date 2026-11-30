@@ -21,10 +21,7 @@ LiteLLM itself not implemented. Shared prerequisites done (built for the IdP rol
 Still true in code:
 - `OpenAiCompatModelClient` (`core/jllm-harness`, `llm/`) already talks to a LiteLLM proxy (handles its "200 with error
   body" case; has `authProvider(...)`; retries `429` and `>=500` with backoff, honours `retry-after`).
-- No per-user model credentials: every call uses the provider's global key (`ProviderSettings`;
-  `docs/enterprise/roadmap-and-limits.md`, "Planned: per-user model credentials").
-- No `LiteLlmLimits`, `LiteLlmKeyProvisioner`, `credentialMode`, provider admin API or provider UI.
-- No `ProvidersPanel.js`; admin UI is `jllm-web/src/main/resources/static/components/AdminPanel.js` + `RoleEditor.js`.
+- No `LiteLlmLimits` or `LiteLlmKeyProvisioner`. Provider admin API and `ProvidersPanel.js` exist.
 - `UserCredentialResolver` (`web/jllm-web-commons/.../users`) covers tool credentials, not model calls.
 - CLI is `jllm-cli` (`Main`, `LineCommands`); no `/providers` command.
 
@@ -112,20 +109,23 @@ provisioning-only (users cannot paste their own key; the CLI keeps `/login provi
 
 ## Remaining tasks
 
+Done by the provider-auth work (`docs/guides/provider-auth.md`): per-user model credentials (setting `userAuth`,
+`allowGlobalFallback`, per-call resolution, `TokenStore`), provider admin API, `ProvidersPanel.js`, atomic reload,
+write-only secrets. The web users may enter their own key there; the "provisioning only" rule below applies to the
+LiteLLM key only.
+
 0. Smoke test, no code: provider `litellm` (openai-compatible, `baseUrl`, `model` alias, `apiKey` from env,
    `useMaxCompletionTokens` per backing model); confirm streaming with `stream_options.include_usage`, tool calls, 429/400.
-1. Per-user model credentials (`credentialMode`, `allowGlobalFallback`, per-call `AuthProvider`, token storage).
-2. `LiteLlmLimits` (validation of `settings.litellm`, 400 on save). `Role.settings`, file/SQL storage and the
-   versioned `Schema` migration are done.
+2. `LiteLlmLimits` (validation of `settings.litellm`, 400 on save).
 3. `LiteLlmKeyProvisioner` + sync/status endpoints.
-4. Provider admin API (writes through the existing `SettingsSink`), atomic catalog reload, `ProvidersPanel.js`, role editor section.
+4. Role editor "Model limits" section; admin provider `POST /{name}/test`; default provider and `order` endpoints.
 5. CLI `/providers`.
-6. Error mapping (budget vs rate limit, no fallthrough), audit metadata, optional cost display.
+6. Error mapping (budget vs rate limit, no fallthrough; check `FallbackModelClient`), per-request `metadata`/`user`,
+   optional cost display.
 7. Tests (cross-platform; no real LiteLLM or Docker):
    - `settings.litellm` validation: 400 on invalid values, valid limits round trip in file and sqlite stores;
-   - provider API: CRUD, secret never returned, reload does not disturb a running chat, non-admin 403;
    - provisioner against a fake LiteLLM (`FakeLlmServer` style, `eval/jllm-eval` fixtures): create, idempotent recreate, update, delete;
-   - credential resolution never uses another user's key, no silent global fallback, 401 no fallback;
+   - two users interleaved on one shared client never see each other's key;
    - budget-exceeded not retried, RPM 429 retried with `retry-after`.
 8. Docs: `docs/enterprise/roadmap-and-limits.md`, `identity-and-access.md`, per-role limit reference; remove litellm from
    `plans/TODO.md`; update the target page of `plans/secdoc.md`.

@@ -39,13 +39,13 @@ Plan: [sandbox_hard](sandbox_hard.md), on top of the role settings and the setti
 - `run_js` on the remote storage: implicit, through the chat runner; no new setting.
 
 **Steps**
-- [ ] P1.1 Main `docker_host` and per-user override (plan task 1).
+- [ ] P1.1 Main `docker_host` and per-user override (plan task 1). Seam exists (`Placement.dockerHost`); `HarnessFactory` passes null.
 - [ ] P1.2 Role sandbox settings: limits, clean-up policy, quotas (plan task 2).
 - [ ] P1.3 SQL `BackupRecordStore` (plan task 3).
-- [ ] P1.4 `UserLifecycle` service, `dropUser` on delete and expiry (plan task 4).
+- [ ] P1.4 `UserLifecycle` service, `dropUser` on delete and expiry (plan task 4). `dropUser` exists in the registry; nothing calls it.
 - [ ] P1.5 Allowed images per role, digest pinning of the default image (plan task 5).
-- [ ] P1.6 `localFallback=false` for the web (default is true, so today it asks the chat user, who will click yes);
-  document rootless Docker and the network rule (plan task 6).
+- [ ] P1.6 Role-level `localFallback` defaults to false (done); still open: document rootless Docker and the network
+  rule in the sandbox guide (plan task 6).
 - [ ] P1.7 Per-user allowed storages and picker (plan task 7).
 - [ ] P1.8 Tarball download and permission (plan task 8).
 - [ ] P1.9 Scope-change migration and warning (plan task 9).
@@ -54,17 +54,17 @@ Plan: [sandbox_hard](sandbox_hard.md), on top of the role settings and the setti
 - [ ] P1.12 Tests and docs, including the single-node limit in the sandbox guide (plan tasks 12 and 13).
 
 ### Phase 2: model access
-Plan: [litellm](litellm.md). Task 1 (per-user credentials) has no dependency and may start earlier; the key delete on
-user removal attaches to the `UserLifecycle` service of P1.4.
+Plan: [litellm](litellm.md). Per-user credentials and the provider admin API/UI are done; the key delete on user
+removal attaches to the `UserLifecycle` service of P1.4.
 
 **Decided for this phase**
 - The ops team runs and pins the LiteLLM proxy; documented, jllm ships no bundle.
-- Web users cannot paste their own provider key: provisioning only. The CLI keeps `/login provider:<name>`.
+- The LiteLLM virtual key is provisioned only (no pasting); other providers allow own keys (done).
 - No audit store. Credential source per call goes through hooks/events and the request metadata.
 
 **Steps**
-- [ ] P2.1 LiteLLM integration: per-user model keys and limits, provider management, CLI key storage (plan tasks 0-8).
-- [ ] P2.2 Provider subscription logins (vendor-specific OAuth, one `OAuthLogin` per provider via `ServiceLoader`);
+- [ ] P2.1 LiteLLM integration: role limits, key provisioner, budget error mapping, `/providers`, docs (open plan tasks).
+- [ ] P2.2 Provider subscription logins (the `OAuthLogin` ServiceLoader and generic logins exist; vendor-specific ones missing);
   check each vendor's terms for third-party clients first.
 - Not planned, kept in mind: provider-side limits on per-user keys; an in-JLLM daily token cap (needs a price table);
   other gateways (Envoy AI Gateway, Kong, Portkey).
@@ -95,22 +95,21 @@ setup. Until then the interim documentation is "SSH tunnel or trusted network on
 
 ### Phase 5: operations
 No dependencies on each other.
-- [ ] P5.1 Document the single-node limit (done with P1.12 if it comes first).
+- [ ] P5.1 Document the single-node limit in the sandbox guide (only in `deployment.md`, `roadmap-and-limits.md` so far).
 - [ ] P5.2 Backup/restore of chat workspaces and files (not in the settings backup).
 - [ ] P5.3 Importer of an existing `webauth/` folder into the SQL store.
 - [ ] P5.4 Rate limiting beyond the sign-in lockout (per user/address request limits).
-- [ ] P5.5 TLS termination story for the reference front end (documented proxy recipe at minimum).
+- [ ] P5.5 TLS termination recipe for the reference front end (only a one-line mention exists).
 - [ ] P5.7 Per-user tool-call counts / sandbox time (revisit on abuse).
 
 ### In parallel, any time
 - [ ] [secdoc](secdoc.md): documentation of how authentication and authorization fit together. Tasks 0-2 now (current
   behaviour, SAML via broker); task 3 after phases 1 and 3.
-- [ ] [saml](saml.md): SAML via an IdP broker (Keycloak or similar) and the existing OIDC sign-in; docs only, folds into
-  secdoc.
+- [ ] [saml](saml.md): remaining doc fixes (stale "no SAML" lines, Keycloak broker note); folds into secdoc.
 - Eval track, independent of the above, never during a model eval:
-  - [ ] [evalfolder](evalfolder.md): `eval/` folder layout and build wiring.
-  - [ ] [harborswe](harborswe.md): Terminal-Bench/Harbor and SWE-bench. **Decided:** the hard cost cap lives in the
-    runner only (`eval/common/budget.py`), `jllm-cli` stays unchanged. Add the "NO RETROCOMPATIBILITY" header to the plan.
+  - [ ] [evalfolder](evalfolder.md) + [harborswe](harborswe.md): layout and common helpers done; open: the `eval/jllm-swe`
+    and `eval/jllm-harbor` runners. **Decided:** the hard cost cap lives in the runner only (`eval/common/budget.py`),
+    `jllm-cli` stays unchanged.
 
 ### Phase 6: features (not scheduled)
 Taken from `docs/enterprise/roadmap-and-limits.md` and the harness comparison.
@@ -128,7 +127,7 @@ Taken from `docs/enterprise/roadmap-and-limits.md` and the harness comparison.
 
 ## Known limits (accepted, tracked in the docs)
 
-Default sandbox has no isolation; MCP stdio servers run as the JVM user on the CLI (the web ignores them); path-jail
+Default sandbox has no isolation; MCP stdio servers on the CLI run as the JVM user, accepted by decision (the web ignores them); path-jail
 residual race on Windows; flow `who` label shown, not enforced; file mode is a single instance; one web node; no
 external security audit; SCIM not planned. See `docs/enterprise/roadmap-and-limits.md`.
 
