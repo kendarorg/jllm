@@ -258,9 +258,10 @@ public final class ProjectTrustFilter {
     static void dropUntrustedProjectEnvironment(ObjectNode merged, JsonNode projectTree, List<JsonNode> others,
                                                 Path projectDir, FolderTrust.Prompt prompt, FolderTrust trust,
                                                 java.util.function.Function<String, String> env, Consumer<String> warn) {
-        // a string the user's layers hold verbatim is the user's own; every other reference of the project is judged
+        // a string the user's layers hold verbatim in the same place is the user's own; every other reference of the
+        // project is judged, also a name the user's layers use somewhere else (a header is not an api key)
         java.util.Set<String> own = new java.util.HashSet<>();
-        for (JsonNode t : others) strings(t, own);
+        for (JsonNode t : others) located(t, "", own);
         java.util.Set<String> referenced = new java.util.LinkedHashSet<>();
         for (java.util.Map.Entry<String, JsonNode> e : (Iterable<java.util.Map.Entry<String, JsonNode>>) projectTree::fields) {
             if (e.getKey().equals("providers")) continue;
@@ -271,12 +272,12 @@ public final class ProjectTrustFilter {
                     for (JsonNode m : merged.path("restApis")) kept |= m.path("name").equals(api.path("name"));
                     for (java.util.Map.Entry<String, JsonNode> f : (Iterable<java.util.Map.Entry<String, JsonNode>>) api::fields) {
                         if (kept && f.getKey().equals("oauth")) continue;
-                        namesOutside(f.getValue(), referenced, own);
+                        namesOutside(f.getValue(), referenced, own, "." + e.getKey() + "[" + api.path("name").asText() + "]." + f.getKey());
                     }
                 }
                 continue;
             }
-            namesOutside(e.getValue(), referenced, own);
+            namesOutside(e.getValue(), referenced, own, "." + e.getKey());
         }
         if (referenced.isEmpty()) return;
         JsonNode baseline = null;
@@ -302,19 +303,33 @@ public final class ProjectTrustFilter {
         // strings the user's layers hold too are the user's own: only the project's strings lose the reference
         java.util.Set<String> mine = new java.util.HashSet<>();
         projectTree.fields().forEachRemaining(e -> {
-            if (!e.getKey().equals("providers")) strings(e.getValue(), mine);
+            if (!e.getKey().equals("providers")) located(e.getValue(), "." + e.getKey(), mine);
         });
-        stripDenied(merged, denied, mine, own);
+        stripDenied(merged, "", denied, mine, own);
         warn.accept("Environment variable(s) " + String.join(", ", denied) + " referenced by the project settings "
                 + "ignored (not allowed by whitelistedEnvVars and not approved for this folder)");
     }
 
-    private static void namesOutside(JsonNode n, java.util.Set<String> into, java.util.Set<String> own) {
+    private static void namesOutside(JsonNode n, java.util.Set<String> into, java.util.Set<String> own, String path) {
         if (n.isTextual()) {
-            if (!own.contains(n.asText())) EnvReferences.names(n, into);
-        } else {
-            n.forEach(c -> namesOutside(c, into, own));
+            if (!own.contains(path + "=" + n.asText())) EnvReferences.names(n, into);
+        } else if (n.isObject()) {
+            n.fields().forEachRemaining(e -> namesOutside(e.getValue(), into, own, path + "." + e.getKey()));
+        } else if (n.isArray()) {
+            for (int i = 0; i < n.size(); i++) namesOutside(n.get(i), into, own, path + element(n.get(i), i));
         }
+    }
+
+    /** The place of an array element: its name when it has one (layers merge by name), else its index. */
+    private static String element(JsonNode e, int i) {
+        return e.isObject() && e.path("name").isTextual() ? "[" + e.get("name").asText() + "]" : "[#" + i + "]";
+    }
+
+    /** Adds {@code path=text} for every string of the tree. */
+    private static void located(JsonNode n, String path, java.util.Set<String> into) {
+        if (n.isTextual()) into.add(path + "=" + n.asText());
+        else if (n.isObject()) n.fields().forEachRemaining(e -> located(e.getValue(), path + "." + e.getKey(), into));
+        else if (n.isArray()) for (int i = 0; i < n.size(); i++) located(n.get(i), path + element(n.get(i), i), into);
     }
 
     private static void strings(JsonNode n, java.util.Set<String> into) {
@@ -322,26 +337,29 @@ public final class ProjectTrustFilter {
         else n.forEach(c -> strings(c, into));
     }
 
-    private static void stripDenied(JsonNode node, java.util.Set<String> denied, java.util.Set<String> mine,
-                                    java.util.Set<String> own) {
+    private static void stripDenied(JsonNode node, String path, java.util.Set<String> denied,
+                                    java.util.Set<String> mine, java.util.Set<String> own) {
         if (node instanceof ObjectNode o) {
             for (java.util.Map.Entry<String, JsonNode> e : (Iterable<java.util.Map.Entry<String, JsonNode>>) o::fields) {
                 JsonNode v = e.getValue();
-                if (v.isTextual()) e.setValue(strip(v.asText(), denied, mine, own));
-                else stripDenied(v, denied, mine, own);
+                String p = path + "." + e.getKey();
+                if (v.isTextual()) e.setValue(strip(p, v.asText(), denied, mine, own));
+                else stripDenied(v, p, denied, mine, own);
             }
         } else if (node instanceof ArrayNode a) {
             for (int i = 0; i < a.size(); i++) {
                 JsonNode v = a.get(i);
-                if (v.isTextual()) a.set(i, strip(v.asText(), denied, mine, own));
-                else stripDenied(v, denied, mine, own);
+                String p = path + element(v, i);
+                if (v.isTextual()) a.set(i, strip(p, v.asText(), denied, mine, own));
+                else stripDenied(v, p, denied, mine, own);
             }
         }
     }
 
-    private static JsonNode strip(String text, java.util.Set<String> denied, java.util.Set<String> mine,
+    private static JsonNode strip(String path, String text, java.util.Set<String> denied, java.util.Set<String> mine,
                                   java.util.Set<String> own) {
-        if (!mine.contains(text) || own.contains(text)) return com.fasterxml.jackson.databind.node.TextNode.valueOf(text);
+        String key = path + "=" + text;
+        if (!mine.contains(key) || own.contains(key)) return com.fasterxml.jackson.databind.node.TextNode.valueOf(text);
         String out = ENV_REF.matcher(text).replaceAll(m -> denied.contains(m.group(1)) ? "" : java.util.regex.Matcher.quoteReplacement(m.group()));
         return com.fasterxml.jackson.databind.node.TextNode.valueOf(out);
     }
