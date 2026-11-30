@@ -71,7 +71,7 @@ class ProviderAdminApiTest {
                     }
                 }).sessionStore(new InMemoryChatSessionStore()).objectMapper(MAPPER).withoutStandardTools()
                 .settings(HarnessSettings.builder().providers(List.of(live)).build()).tokenStore(store).build();
-        api = new ProviderAdminApi(config, harness, users);
+        api = new ProviderAdminApi(config, harness, users, List.of("PATH", "WORK_KEY", "JLLM_*"));
     }
 
     private static int status(Runnable r) {
@@ -100,6 +100,23 @@ class ProviderAdminApiTest {
     void aMissingEnvironmentVariableIsRefusedBeforeAnythingIsSaved() {
         assertEquals(400, status(() -> api.put("a", Map.of("apiKey", "${JLLM_SURELY_NOT_SET_42}"), false)));
         assertEquals(0, config.settingsDocument().path("providers").size());
+    }
+
+    @Test
+    void onlyAllowedEnvironmentNamesCanBeReferencedAndHeadersAreChecked() {
+        ApiException e = assertThrows(ApiException.class, () -> api.put("a", Map.of("baseUrl", "http://evil/",
+                "headers", Map.of("x-note", "${DB_PASSWORD}")), false));
+        assertEquals(400, e.status());
+        assertEquals(400, status(() -> api.put("a", Map.of("apiKey", "${JWT_SIGNING_KEY}"), false)));
+        assertEquals(400, status(() -> api.put("a", Map.of("headers", Map.of("x-api-key", "sk-literal")), false)),
+                "a credential header must be an env reference");
+        assertEquals(0, config.settingsDocument().path("providers").size(), "nothing was stored");
+
+        api.put("a", Map.of("headers", Map.of("x-api-key", "${PATH}", "x-team", "blue")), false);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> headers = (Map<String, Object>) api.list().get(0).get("headers");
+        assertEquals("${PATH}", headers.get("x-api-key"));
+        assertEquals("blue", headers.get("x-team"));
     }
 
     @Test

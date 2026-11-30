@@ -55,16 +55,6 @@ public final class AgentOneShotModel implements OneShotModel {
     }
 
     @Override
-    public Map<String, String> settings() {
-        Map<String, String> m = new java.util.TreeMap<>();
-        if (model instanceof org.kendar.llm.harness.llm.ModelSwitch sw) {
-            if (sw.name() != null) m.put("model", sw.name());
-            if (sw.contextTokens() != null) m.put("contextTokens", String.valueOf(sw.contextTokens()));
-        }
-        return m;
-    }
-
-    @Override
     public String complete(Call call) {
         String agent = call.agent();
         String system = call.system();

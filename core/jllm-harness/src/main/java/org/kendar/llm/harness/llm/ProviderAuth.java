@@ -18,7 +18,9 @@ import java.util.TreeMap;
  *                                           a failed shared credential gives
  *                                           {@link org.kendar.llm.harness.auth.SharedCredentialUnavailableException}
  * allowGlobalFallback, userAuth token    -> the global key
- * no caller (no scope)                   -> the global key only, never another user's credential
+ * no caller (no scope)                   -> the global key only, never another user's credential; in a multi-user
+ *                                           host ({@link OAuthCredentialResolver#callerRequired}) a
+ *                                           {@link LoginRequiredException}, so an unwrapped thread hop fails
  * otherwise                              -> {@link LoginRequiredException}
  * </pre>
  * A 401 of the caller's own credential never moves to the shared one.
@@ -75,7 +77,7 @@ public final class ProviderAuth implements AuthSource {
     public boolean canAuthenticate(HarnessPrincipal caller) {
         if (!provider.perUser()) return true;
         if (caller != null && credentials.hasCredential(caller, source)) return true;
-        if (caller == null) return hasGlobalKey();
+        if (caller == null) return !credentials.callerRequired() && hasGlobalKey();
         if (!Boolean.TRUE.equals(provider.allowGlobalFallback())) return false;
         return oauthMode() ? sharedOAuth() : hasGlobalKey();
     }
@@ -134,7 +136,7 @@ public final class ProviderAuth implements AuthSource {
                 report("shared");
                 return out;
             }
-            boolean globalAllowed = caller == null
+            boolean globalAllowed = (caller == null && !credentials.callerRequired())
                     || (Boolean.TRUE.equals(provider.allowGlobalFallback()) && !oauthMode());
             if (provider.perUser() && !(globalAllowed && hasGlobalKey())) {
                 throw new LoginRequiredException(source);

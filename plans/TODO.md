@@ -24,6 +24,11 @@ shaped a step is written in the step as **Decided**, and in the owning plan.
 
 ## Order of execution
 
+### Phase 0: security follow-ups
+From the review of main at 0924ae3 (provider authentication). Each is re-checked against the code before work starts.
+- [ ] S0.9 Before tagging a release: re-run `mvn -Powasp verify` (report predates `opentelemetry-api` 1.68.0 and
+  `micrometer-core` 1.15.12); keep or tag the per-issue branches, since the squash merges dropped their history.
+
 ### Phase 1: sandbox and pilot blockers
 Plan: [sandbox_hard](sandbox_hard.md), on top of the role settings and the settings sink (both exist).
 
@@ -127,7 +132,7 @@ Taken from `docs/enterprise/roadmap-and-limits.md` and the harness comparison.
 
 ## Known limits (accepted, tracked in the docs)
 
-Default sandbox has no isolation; MCP stdio servers on the CLI run as the JVM user, accepted by decision (the web ignores them); path-jail
+Default sandbox has no isolation; a full sign-in throttle table (10,000 locked keys) refuses every new sign-in, by decision (fail closed); MCP stdio servers on the CLI run as the JVM user, accepted by decision (the web ignores them); path-jail
 residual race on Windows; flow `who` label shown, not enforced; file mode is a single instance; one web node; no
 external security audit; SCIM not planned. See `docs/enterprise/roadmap-and-limits.md`.
 

@@ -165,6 +165,21 @@ public final class OAuthCredentialResolver implements CredentialResolver {
         return handles(source) && store.get(keyOf(user, source), source).isPresent();
     }
 
+    private volatile boolean callerRequired;
+
+    /**
+     * A multi-user host sets this: a call of a per-user provider with no caller (an unwrapped thread hop) is refused
+     * with {@link LoginRequiredException} instead of silently using the provider's global key.
+     */
+    public OAuthCredentialResolver callerRequired(boolean required) {
+        this.callerRequired = required;
+        return this;
+    }
+
+    public boolean callerRequired() {
+        return callerRequired;
+    }
+
     /** A resolver that knows no source. */
     public static OAuthCredentialResolver none() {
         return new OAuthCredentialResolver(null, java.util.List.of());

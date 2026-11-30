@@ -329,11 +329,25 @@ public final class ProjectTrustFilter {
         }
     }
 
+    private static final Pattern ENV_REF = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}");
+
+    /** The names of the environment variables a provider definition references, in order, without repeats. */
+    private static java.util.Set<String> envNames(JsonNode node, java.util.Set<String> into) {
+        if (node.isTextual()) {
+            var m = ENV_REF.matcher(node.asText());
+            while (m.find()) into.add(m.group(1));
+        } else {
+            node.forEach(c -> envNames(c, into));
+        }
+        return into;
+    }
+
     /**
-     * Removes the providers that only the project file defines with {@code userAuth}, {@code oauth} or
-     * {@code allowGlobalFallback} and that the user did not trust: they decide which credential is sent to the
-     * provider's {@code baseUrl}, and whether the global key is used for a user without one. Asked once per project
-     * and definition ({@link #PROVIDER_TRUST_PREFIX} + name), answer remembered.
+     * Removes the providers that only the project file defines and that the user did not trust, when they could send
+     * a secret somewhere the user did not choose: a {@code baseUrl}, a {@code headers} map or any {@code ${ENV}}
+     * reference, {@code userAuth}, {@code oauth} or {@code allowGlobalFallback}. The question shows the
+     * {@code baseUrl} and the names of the variables referenced. Asked once per project and definition
+     * ({@link #PROVIDER_TRUST_PREFIX} + name), answer remembered.
      */
     static void dropUntrustedProjectProviders(ObjectNode merged, JsonNode projectTree, List<JsonNode> others,
                                               Path projectDir, FolderTrust.Prompt prompt,
@@ -344,9 +358,10 @@ public final class ProjectTrustFilter {
         if (fromProject.isEmpty()) return;
         for (Iterator<JsonNode> it = providers.iterator(); it.hasNext(); ) {
             JsonNode p = it.next();
-            boolean auth = false;
-            for (String k : List.of("userAuth", "oauth", "allowGlobalFallback")) auth |= p.hasNonNull(k);
-            if (!auth || !fromProject.contains(p)) continue;
+            java.util.Set<String> envNames = envNames(p, new java.util.LinkedHashSet<>());
+            boolean sensitive = !envNames.isEmpty() || p.hasNonNull("baseUrl") || p.path("headers").size() > 0;
+            for (String k : List.of("userAuth", "oauth", "allowGlobalFallback")) sensitive |= p.hasNonNull(k);
+            if (!sensitive || !fromProject.contains(p)) continue;
             boolean elsewhere = false;
             for (JsonNode t : others) {
                 for (JsonNode o : t.path("providers")) elsewhere |= o.equals(p);
@@ -360,6 +375,7 @@ public final class ProjectTrustFilter {
                         + "per-user credentials (userAuth " + p.path("userAuth").asText("none") + ")");
                 if (p.path("allowGlobalFallback").asBoolean(false)) what.append(", falls back to the global key");
                 what.append(", sent to ").append(p.path("baseUrl").asText("the default URL of its type"));
+                if (!envNames.isEmpty()) what.append(", reads the environment variables ").append(String.join(", ", envNames));
                 JsonNode o = p.get("oauth");
                 if (o != null) {
                     for (String k : List.of("issuer", "authorizationUrl", "tokenUrl")) {

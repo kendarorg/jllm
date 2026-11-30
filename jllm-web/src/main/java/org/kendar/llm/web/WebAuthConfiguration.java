@@ -70,8 +70,10 @@ public class WebAuthConfiguration {
     /** The administration of the LLM providers and their per-user credentials. */
     @Bean
     public org.kendar.llm.web.commons.admin.ProviderAdminApi providerAdminApi(ConfigAdminApi unused,
-            ObjectProvider<ConfigProvider> config, org.kendar.llm.harness.AgentHarness harness, UserRepository users) {
-        return new org.kendar.llm.web.commons.admin.ProviderAdminApi((VirtualConfigProvider) config.getObject(), harness, users);
+            ObjectProvider<ConfigProvider> config, org.kendar.llm.harness.AgentHarness harness, UserRepository users,
+            @Value("${jllm.admin.provider-env-allow:*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*}") String envAllow) {
+        return new org.kendar.llm.web.commons.admin.ProviderAdminApi((VirtualConfigProvider) config.getObject(), harness,
+                users, java.util.Arrays.asList(envAllow.split(",")));
     }
 
     /** Random passwords instead of the default ones when {@code jllm.web.use-real-password=true}. */

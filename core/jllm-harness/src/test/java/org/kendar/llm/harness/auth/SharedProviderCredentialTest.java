@@ -63,6 +63,21 @@ class SharedProviderCredentialTest {
     }
 
     @Test
+    void aMultiUserHostRefusesACallWithNoCallerInsteadOfUsingTheGlobalKey() throws Exception {
+        ProviderSettings token = new ProviderSettings("work", "openai", null, "gk", null, null, null, null, null, null,
+                null, null, null, null, null, null, "token", null, false, null, null);
+        TokenStore store = store();
+        OAuthSources s = sources(store, token);
+        ProviderAuth a = new ProviderAuth(token, s.resolver());
+        assertTrue(a.canAuthenticate(null), "single user: no caller means the global key");
+        assertEquals("Bearer gk", a.bind(null).headers().get("Authorization"));
+
+        s.resolver().callerRequired(true);
+        assertFalse(a.canAuthenticate(null));
+        assertThrows(org.kendar.llm.harness.auth.LoginRequiredException.class, () -> a.bind(null).headers());
+    }
+
+    @Test
     void sharedLoginIsRefreshedAndUsedByAUserWithoutCredential() throws Exception {
         try (FakeOAuthServer srv = new FakeOAuthServer()) {
             TokenStore store = store();

@@ -452,6 +452,7 @@ public final class AgentHarnessBuilder {
         // the token store and the OAuth sources come first: the providers resolve their credentials through them
         AuthAssembler.Sources authSources = AuthAssembler.sources(settings, tokenStore, tokenStoreDir, multiUser,
                 mapper);
+        authSources.oauth().resolver().callerRequired(multiUser);
         ModelAssembler.Models models = ModelAssembler.assemble(settings, cfg, mapper, modelClient, fastClient,
                 activeProvider, sessionProvider, authSources.oauth().resolver(), metrics);
         SandboxExecutor box = sandbox != null ? sandbox : LocalSandboxExecutor.of(cfg);

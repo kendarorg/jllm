@@ -101,8 +101,9 @@ provider that users have credentials for says so, and can remove those credentia
 `/login` lists the state, `/logout provider:<name>` removes the credential. `/model` warns at switch time when you have
 no credential for the target provider, and its menu shows *connected*, *not connected* or *shared key* per provider.
 
-**Settings layers.** A provider defined only in the project settings file, with `userAuth`, `oauth` or
-`allowGlobalFallback`, is used only after the trust prompt (it decides where a credential is sent). `clientSecret` is
+**Settings layers.** A provider defined only in the project settings file, with a `baseUrl`, `headers`, any `${ENV}`
+reference, `userAuth`, `oauth` or `allowGlobalFallback`, is used only after the trust prompt, which shows the URL and the
+names of the variables it reads (it decides where a credential is sent). `clientSecret` is
 `${ENV}` only. `--api-key`, `--base-url` and `--model` (CLI) or `jllm.apiKey`, `baseUrl`, `model` (web) drop the
 provider's `userAuth`, so a user credential is never sent to an overridden URL.
 
@@ -136,3 +137,17 @@ per-user credentials. Tested: `anthropic` and OpenAI-compatible endpoints.
 - Removed: `fastModel` (use a provider with `"fast": true`) and the inline `model` of an agent (use `provider`). A
   settings file with either does not start.
 - The web `jllm.provider` name is lowercased before the lookup.
+
+**Admin: which variables can be referenced.** In the admin API a provider may reference only environment variables whose
+name matches `jllm.admin.provider-env-allow` (comma separated, `*` wildcard; default `*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*`),
+in the key, URL, headers and OAuth block. Other variables of the server (database password, signing keys) are refused
+whether or not they exist. Headers that carry a credential (`authorization`, `cookie`, names containing `key`, `token`,
+`secret`, `auth`) must be `${ENV}` references, and anything else is shown as `***`.
+
+**No caller.** In the CLI a model call with no user (no scope) uses the provider's global key. In a multi-user host (the
+web) the same call is refused with the "connect your account" error: a thread hop that lost the caller fails instead of
+using the shared key. A test (`CallerScopeHopsRuleTest`) fails when the harness adds a `submit`, `supplyAsync` or
+`runAsync` that does not carry the caller.
+
+**Test call.** `POST /api/oauth/provider:<name>/test` is limited to 5 calls per user and minute (429) and answers which
+credential served it: `credential` is `user`, `shared`, `global` or `none`.

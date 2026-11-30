@@ -49,11 +49,29 @@ public class ProviderAdminApi {
     private final VirtualConfigProvider config;
     private final AgentHarness harness;
     private final UserRepository users;
+    private final List<Pattern> envAllow;
 
-    public ProviderAdminApi(VirtualConfigProvider config, AgentHarness harness, UserRepository users) {
+    /**
+     * @param envAllow the environment variable names an admin may reference as {@code ${NAME}} anywhere in a provider
+     *                 (key, URL, headers, OAuth block): exact names, or with {@code *} as wildcard. The server's other
+     *                 variables (database password, signing keys) cannot be sent to an admin-chosen URL this way.
+     */
+    public ProviderAdminApi(VirtualConfigProvider config, AgentHarness harness, UserRepository users,
+                            List<String> envAllow) {
         this.config = config;
         this.harness = harness;
         this.users = users;
+        List<Pattern> p = new ArrayList<>();
+        for (String a : envAllow == null ? List.<String>of() : envAllow) {
+            if (a == null || a.isBlank()) continue;
+            StringBuilder re = new StringBuilder();
+            for (String part : a.trim().split("\\*", -1)) {
+                if (re.length() > 0) re.append(".*");
+                re.append(Pattern.quote(part));
+            }
+            p.add(Pattern.compile(re.toString()));
+        }
+        this.envAllow = List.copyOf(p);
     }
 
     // ---- read
@@ -73,7 +91,13 @@ public class ProviderAdminApi {
                 "smallModel", "temperature", "userAuth", "allowGlobalFallback")) {
             if (p.hasNonNull(k)) m.put(k, MAPPER.convertValue(p.get(k), Object.class));
         }
-        if (p.has("headers")) m.put("headers", MAPPER.convertValue(p.get("headers"), Object.class));
+        if (p.has("headers")) {
+            Map<String, Object> headers = new LinkedHashMap<>();
+            p.get("headers").fields().forEachRemaining(e -> headers.put(e.getKey(),
+                    secretHeader(e.getKey()) && !ENV_ONLY.matcher(e.getValue().asText()).matches()
+                            ? "***" : MAPPER.convertValue(e.getValue(), Object.class)));
+            m.put("headers", headers);
+        }
         JsonNode key = p.get("apiKey");
         m.put("apiKey", key != null && key.isTextual() && ENV_ONLY.matcher(key.asText()).matches() ? key.asText() : null);
         m.put("apiKeySet", key != null && !key.isNull() && !key.asText().isBlank());
@@ -149,6 +173,7 @@ public class ProviderAdminApi {
             else node.set(k, MAPPER.valueToTree(v));
         });
         refuseLiteralSecrets(node);
+        refuseUnlistedEnvironment(node);
         if (at < 0) list.add(node);
         else list.set(at, node);
         validate(list);
@@ -241,6 +266,34 @@ public class ProviderAdminApi {
         return s == null || s.isBlank() ? null : s;
     }
 
+    /** Header names that carry a credential: their value must be an {@code ${ENV_VAR}} reference and is never shown. */
+    private static boolean secretHeader(String name) {
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        return n.equals("authorization") || n.equals("proxy-authorization") || n.equals("cookie")
+                || n.contains("key") || n.contains("token") || n.contains("secret") || n.contains("auth");
+    }
+
+    private static final Pattern ENV_REF = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}");
+
+    /**
+     * Every {@code ${NAME}} in the provider must be on the allowlist. The answer does not depend on whether the
+     * variable exists, so the check cannot be used to find out which variables the server has.
+     */
+    private void refuseUnlistedEnvironment(JsonNode node) {
+        if (node.isTextual()) {
+            var m = ENV_REF.matcher(node.asText());
+            while (m.find()) {
+                String name = m.group(1);
+                if (envAllow.stream().noneMatch(a -> a.matcher(name).matches())) {
+                    throw new ApiException(400, "The environment variable " + name + " may not be referenced here: "
+                            + "only the names allowed by jllm.admin.provider-env-allow");
+                }
+            }
+        } else {
+            node.forEach(this::refuseUnlistedEnvironment);
+        }
+    }
+
     private static void refuseLiteralSecrets(ObjectNode node) {
         JsonNode key = node.get("apiKey");
         if (key != null && !key.isNull() && !key.asText().isBlank() && !ENV_ONLY.matcher(key.asText()).matches()) {
@@ -249,6 +302,15 @@ public class ProviderAdminApi {
         JsonNode secret = node.path("oauth").get("clientSecret");
         if (secret != null && !secret.isNull() && !ENV_ONLY.matcher(secret.asText()).matches()) {
             throw new ApiException(400, "oauth.clientSecret must be an ${ENV_VAR} reference");
+        }
+        JsonNode headers = node.get("headers");
+        if (headers != null && headers.isObject()) {
+            headers.fields().forEachRemaining(e -> {
+                if (secretHeader(e.getKey()) && !ENV_ONLY.matcher(e.getValue().asText()).matches()) {
+                    throw new ApiException(400, "Header " + e.getKey() + " carries a credential: its value must be an "
+                            + "${ENV_VAR} reference");
+                }
+            });
         }
     }
 
