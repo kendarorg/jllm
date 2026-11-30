@@ -16,7 +16,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 class ModuleLayeringTest {
 
     private static String path(JavaClass c) {
-        return c.getSource().map(s -> s.getUri().toString().replace('\', '/')).orElse("");
+        return c.getSource().map(s -> s.getUri().toString().replace('\\', '/')).orElse("");
     }
 
     @Test
@@ -33,7 +33,7 @@ class ModuleLayeringTest {
         DescribedPredicate<JavaClass> assembly = new DescribedPredicate<>("in the jllm-harness module") {
             @Override
             public boolean test(JavaClass c) {
-                return path(c).matches(".*/jllm-harness/(target/classes|[^/]*\.jar).*");
+                return path(c).matches(".*/jllm-harness/(target/classes|[^/]*\\.jar).*");
             }
         };
         noClasses().that(lower).should().dependOnClassesThat(assembly).check(classes);
