@@ -28,8 +28,8 @@
         <cve>CVE-2026-59313</cve>
     </suppress>
     <suppress until="2027-02-28Z">
-        <notes><![CDATA[Reviewed by Kendar on 2026-11-30 (OWASP report of that date): spring-core 6.2.19 is the last open-source 6.2.x: the advisories list 6.2.0 - 6.2.19 and 7.0.0 - 7.0.8 as affected and fix them in 7.0.9 (open source, Spring Boot 4) and 6.2.20 (enterprise support only), so no fixed open-source 6.2 release exists. Checked in code: CVE-2026-47883 (UrlHandlerFilter) and CVE-2026-47887 (UrlFileNameViewController) - neither class is used; CVE-2026-59281 (Errors.getFieldError(s) with HTML escaping) - no Errors/BindingResult rendering, the API returns JSON; CVE-2026-59280 (FreeMarker view resolution) - no FreeMarker dependency or view resolver; CVE-2026-59314 (Content-Disposition from untrusted input) - the only use is Responses.download, whose safeFilename strips path parts and all control characters (no CR/LF), so no response splitting. Move to a Spring Boot release that ships spring-core 7.0.9 or later (the Spring Boot 4 migration); re-check at expiry.]]></notes>
-        <packageUrl regex="true">^pkg:maven/org\.springframework/spring-core@6\.2\.19$</packageUrl>
+        <notes><![CDATA[Reviewed by Kendar on 2026-11-30 (OWASP report of that date): Spring Framework 6.2.19 (the CPE is attached to whichever spring-* jar the scan lists first) is the last open-source 6.2.x: the advisories list 6.2.0 - 6.2.19 and 7.0.0 - 7.0.8 as affected and fix them in 7.0.9 (open source, Spring Boot 4) and 6.2.20 (enterprise support only), so no fixed open-source 6.2 release exists. Checked in code: CVE-2026-47883 (UrlHandlerFilter) and CVE-2026-47887 (UrlFileNameViewController) - neither class is used; CVE-2026-59281 (Errors.getFieldError(s) with HTML escaping) - no Errors/BindingResult rendering, the API returns JSON; CVE-2026-59280 (FreeMarker view resolution) - no FreeMarker dependency or view resolver; CVE-2026-59314 (Content-Disposition from untrusted input) - the only use is Responses.download, whose safeFilename strips path parts and all control characters (no CR/LF), so no response splitting. Move to a Spring Boot release that ships spring-core 7.0.9 or later (the Spring Boot 4 migration); re-check at expiry.]]></notes>
+        <packageUrl regex="true">^pkg:maven/org\.springframework/spring-(aop|beans|context|core|expression|jcl|web|webmvc)@6\.2\.19$</packageUrl>
         <cve>CVE-2026-47883</cve>
         <cve>CVE-2026-47887</cve>
         <cve>CVE-2026-59280</cve>
@@ -37,8 +37,8 @@
         <cve>CVE-2026-59314</cve>
     </suppress>
     <suppress until="2027-06-30Z">
-        <notes><![CDATA[Reviewed by Kendar on 2026-11-30: false CPE match. CVE-2026-54285 is about the JavaScript package @opentelemetry/core (fixed in 2.8.0); opentelemetry-api for Java has no W3CBaggagePropagator.extract() from that package.]]></notes>
-        <packageUrl regex="true">^pkg:maven/io\.opentelemetry/opentelemetry-api@.*$</packageUrl>
+        <notes><![CDATA[Reviewed by Kendar on 2026-11-30: false CPE match. CVE-2026-54285 is about the JavaScript package @opentelemetry/core (fixed in 2.8.0); the Java opentelemetry-api (and its context/common jars) has no W3CBaggagePropagator.extract() from that package.]]></notes>
+        <packageUrl regex="true">^pkg:maven/io\.opentelemetry/opentelemetry-(api|context|common)@.*$</packageUrl>
         <cve>CVE-2026-54285</cve>
     </suppress>
     <suppress until="2027-02-28Z">
