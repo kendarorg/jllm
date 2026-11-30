@@ -243,8 +243,14 @@ class SlashCommandsTest {
 
     @Test
     void steerAndFollowupNeedText() {
-        assertEquals("usage: /steer <text>", run("/steer"));
+        assertEquals("usage: /steer [@agent] <text>", run("/steer"));
+        assertEquals("usage: /steer [@agent] <text>", run("/steer @explore"));
         assertEquals("usage: /followup <text>", run("/followup   "));
+    }
+
+    @Test
+    void steerToAnUnknownSubAgentSaysSo() {
+        assertTrue(run("/steer @nobody change course").startsWith("No running sub-agent 'nobody'"));
     }
 
     @Test

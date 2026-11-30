@@ -175,7 +175,7 @@ class OpenAiResponsesModelClientTest {
         assertInstanceOf(OpenAiResponsesModelClient.class,
                 ModelClientFactory.create("openaiGpt62", "k", null, null, 1000, mapper));
         LlmSettings s = new ProviderSettings("gpt", "openaiGpt62", null, "k", null, null, null, null, null, null,
-                null, null, null, null, null).toLlmSettings();
+                null, null, null, null, null, null, null, null, null, null, null).toLlmSettings();
         assertEquals(OpenAiResponsesModelClient.PROVIDER, s.name());
         assertEquals("https://api.openai.com/v1", s.baseUrl());
         assertEquals("gpt-6.2-sol", s.model());

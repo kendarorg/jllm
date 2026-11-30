@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.HarnessConfig;
 import org.kendar.llm.harness.HarnessMetrics;
 import org.kendar.llm.harness.Prompts;
+import org.kendar.llm.harness.auth.CallerScope;
+import org.kendar.llm.harness.auth.HarnessPrincipal;
 import org.kendar.llm.harness.auth.Identity;
 import org.kendar.llm.harness.context.CompactResult;
 import org.kendar.llm.harness.context.ContextStrategy;
@@ -113,6 +115,16 @@ public class AgentLoop {
                     ? RunAttendance.UNATTENDED : RunAttendance.ATTENDED;
         }
 
+        /**
+         * Runs the work with the owner of the chat as the current user (see {@link CallerScope}); a chat without an
+         * owner, or an unknown one, runs with no user.
+         */
+        public <T> T inChatScope(String chatId, java.util.function.Supplier<T> work) {
+            HarnessPrincipal owner = sessions.find(chatId).map(ChatSessionData::principal)
+                    .map(HarnessPrincipal::of).orElse(null);
+            return CallerScope.call(owner, work);
+        }
+
         /** The system text of a chat: the static one, then the instructions of the chat's role and user. */
         public String systemPromptFor(String chatId) {
             String own = identity.policyOf(chatId).instructionsText();
@@ -178,6 +190,11 @@ public class AgentLoop {
     }
 
     /** Runs the tool calls of the model; holds the per-chat validation mode. */
+    /** The one entry point that makes the owner of {@code chatId} the current user for the work (see {@link CallerScope}). */
+    public <T> T inChatScope(String chatId, java.util.function.Supplier<T> work) {
+        return deps.inChatScope(chatId, work);
+    }
+
     public ToolExecutor toolExecutor() {
         return toolExecutor;
     }
@@ -266,7 +283,7 @@ public class AgentLoop {
                     deps.model(), !deps.config().parallelToolUse());
         }
         CompactResult r = deps.context().compactNow(new ContextTurn(chatId, session.agentId(), messages, null, null,
-                prefix, null, null, u -> { deps.metrics().tokens(u); sessions.addUsage(chatId, u); }, true), focus);
+                prefix, null, null, u -> { deps.metrics().tokens(currentUser(), u); sessions.addUsage(chatId, u); }, true), focus);
         if (r.changed()) sessions.saveMessages(chatId, messages);
         return r;
     }
@@ -332,7 +349,7 @@ public class AgentLoop {
                 deps.sessions().saveMessages(chatId, messages);
             }
             if (req.persist()) taint.prune(chatId, messages, false);
-            Consumer<Usage> spent = u -> { deps.metrics().tokens(u); deps.sessions().addUsage(chatId, u); };
+            Consumer<Usage> spent = u -> { deps.metrics().tokens(currentUser(), u); deps.sessions().addUsage(chatId, u); };
             RequestPrefix prefix = new RequestPrefix(req.pinned(), turnExtra, tools, req.client(),
                     !deps.config().parallelToolUse());
             ContextView view = deps.context().prepare(new ContextTurn(chatId, contextKey, messages, req.inherited(),
@@ -354,5 +371,11 @@ public class AgentLoop {
         sink.emit("warning", deps.mapper().createObjectNode()
                 .put("message", "Stopped after " + budget.describe() + "."));
         return new LoopResult(run.finalText, Outcome.MAX_TURNS);
+    }
+
+    /** The id of the user the current thread's scope runs for, or null. */
+    private static String currentUser() {
+        var caller = org.kendar.llm.harness.auth.CallerScope.current();
+        return caller == null ? null : caller.id();
     }
 }

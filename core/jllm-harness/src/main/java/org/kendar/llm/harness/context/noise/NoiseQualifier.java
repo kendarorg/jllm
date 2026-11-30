@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.context.noise;
 
+import org.kendar.llm.harness.auth.CallerScope;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.Usage;
 import org.slf4j.Logger;
@@ -85,7 +86,7 @@ public final class NoiseQualifier {
         for (int attempt = 0; attempt < 2; attempt++) { // one retry at most
             try {
                 String answer = CompletableFuture
-                        .supplyAsync(() -> model.simpleComplete(SYSTEM, user, 8, 0.0, usageSink))
+                        .supplyAsync(CallerScope.wrap(() -> model.simpleComplete(SYSTEM, user, 8, 0.0, usageSink)))
                         .get(timeoutSeconds, TimeUnit.SECONDS);
                 Decision d = parse(answer);
                 if (d != null) return d;

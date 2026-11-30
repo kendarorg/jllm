@@ -9,42 +9,12 @@
 | Stores | memory and files in the library; `jllm-web` ships SQL stores (SQLite, MySQL, PostgreSQL); no importer of an existing `webauth/` folder; one instance only (file mode), no shared run state |
 | Network guard | `web.blockLocalHost` / `web.blockExtraAddresses` cover only `web_fetch` and `web_download` (checked address pinned for the connection); MCP, REST, OIDC and model traffic is not guarded (use an egress proxy). If another `InetAddressResolverProvider` is installed in the JVM the pin is off and a warning is logged. The remote Docker daemon accepts plain http unless `sandbox.docker.allowInsecure=false`; the in-container daemon speaks plain HTTP only (https needs a TLS-terminating proxy in front of it; native TLS is a TODO) |
 | Integrations | no Spring Boot starter for the harness itself (`jllm-web-spring-starter` covers only the web REST and SSE API) and no Micrometer or OpenTelemetry module: [recipes](../getting-started/spring-boot.md) only |
-| Model credentials | one global API key per provider; per-user credentials are [in development](#planned-per-user-model-credentials) |
+| Model credentials | a global key, or each user's own key or OAuth login, per provider ([Provider authentication](../guides/provider-auth.md)); the shared OAuth login cannot be limited to chosen users or roles; no OAuth login for a vendor subscription |
 | Flows | the `who` label of a question is shown, not enforced |
 | Isolation | the web gives a role no sandbox by default (no files, no shell); the `shared-local` sandbox is confined only on Linux with `bwrap`; on the CLI, MCP stdio servers run as the JVM user (the web ignores them) |
 | Path jail | on Windows, and on file systems without secure directory streams, a junction swapped in between check and use is a residual race (accepted: creating one needs a host shell, which has no jail); the shell tools are not covered ([tools guide](../guides/tools.md#links-that-leave-the-work-dir-filesexternallinks)) |
 | `run_js` | the limits are guesses to tune with eval data (`maxInnerCalls` 200, `loop.innerCallsPerTurn` 10); GraalJS is not shipped in the jars and must be fetched ([JS guide](../guides/js.md)) |
 | Assurance | no external security audit, no certification ([security model](security-model.md#6-what-it-does-not-cover)) |
-
-## Planned: per-user model credentials
-
-Today every model call uses the provider's global key and none of the following is implemented. The design below would let the administrator choose, per provider in
-the settings, how the model is paid for and who is billed:
-
-| Mode | Credential | Set by |
-|---|---|---|
-| Global (today's behaviour, the default) | `apiKey` or `<TYPE>_API_KEY` | administrator |
-| Per-user token | each user's own API key | each user, once enabled |
-| Per-user OAuth | each user's own OAuth login (`issuer`, `clientId`, same shape as a REST API's `oauth` block) | each user, once enabled |
-
-How it behaves:
-
-- **Whose credential**: every model call uses the credential of the user it runs for, never another user's: the chat
-  owner for turns, helpers (title, summary, compaction, tool selection, the auto-mode classifier) and sub-agents; the
-  user a run is for in flows, including unattended and resumed runs. A call with no user (startup probe) uses the
-  global key only.
-- **Resolution**: a user's stored credential first; a 401 refreshes once and never falls back to the global key.
-  Without a credential, the global key is used only if the provider sets `allowGlobalFallback`. Otherwise the call
-  fails with a "connect your account" result, which the user fixes with `/login provider:<name>` or in the web
-  settings, then resumes.
-- **Storage**: the same `TokenStore` as MCP and REST logins, source name `provider:<name>`.
-- **Web**: user endpoints and a Connections tab.
-- **Fast model**: a provider can be marked `fast` (at most one) for summaries and classification.
-
-Not designed in detail yet: an administrator screen (providers are set in the settings file), a role controlling who may set their
-own key, per-user cost attribution, a warning when `/model` switches to a provider needing a login, a shared OAuth or
-service account for providers (`client_credentials` is rejected for providers), and hidden-input `/login` for tokens in
-the CLI. Until it exists, treat model credentials as global.
 
 ## Future work
 
@@ -68,7 +38,7 @@ Talk to the agent from Telegram, Discord, Slack, WhatsApp and similar apps inste
 ## Provider subscription logins
 
 Log in to a model provider with a subscription account instead of an API key (Pi, OpenCode, Qwen Code and Hermes Agent
-do). Per-user keys and generic OAuth per provider are [in development](#planned-per-user-model-credentials); a login for a specific vendor's subscription is separate work. jllm has the generic OAuth utilities, MCP and REST API OAuth (per user or shared), the `TokenStore` (file or OS secret store) and `/login`, but no provider login.
+do). Per-user keys and generic OAuth per provider exist ([Provider authentication](../guides/provider-auth.md)); a login for a specific vendor's subscription is separate work. jllm has the generic OAuth utilities, MCP, REST API and provider OAuth (per user or shared), the `TokenStore` (file or OS secret store) and `/login`, but no vendor-specific subscription login.
 
 - Implement `OAuthLogin` per provider, discovered through `ServiceLoader` as now, and let a provider entry in the
   settings use the stored token instead of `apiKey`, refreshing it when it expires.

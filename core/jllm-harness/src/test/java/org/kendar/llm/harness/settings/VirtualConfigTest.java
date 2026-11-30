@@ -53,11 +53,11 @@ class VirtualConfigTest {
 
     @Test
     void anAgentWithAPromptFileIsRefused() {
-        AgentRepository.check(new AgentSettings("ok", null, null, "prompt", null, null, null, null, null, null, null));
+        AgentRepository.check(new AgentSettings("ok", null, null, "prompt", null, null, null, null, null, null));
         assertThrows(IllegalArgumentException.class, () -> AgentRepository.check(
-                new AgentSettings("bad", null, null, null, "p.md", null, null, null, null, null, null)));
+                new AgentSettings("bad", null, null, null, "p.md", null, null, null, null, null)));
         assertThrows(IllegalArgumentException.class, () -> AgentRepository.check(
-                new AgentSettings("Bad Name", null, null, "p", null, null, null, null, null, null, null)));
+                new AgentSettings("Bad Name", null, null, "p", null, null, null, null, null, null)));
     }
 
     @Test

@@ -61,6 +61,7 @@ public final class AgentHarness {
     private final HarnessPricing pricing;
     private final ProviderCatalog providers;
     private final ModelSwitch modelSwitch;
+    private final ModelSwitch fastSwitch;
     private final int maxParallel;
     private final Checkpoints checkpoints;
     private final StorageQuota quota;
@@ -84,6 +85,7 @@ public final class AgentHarness {
         this.pricing = parts.pricing();
         this.providers = parts.providers();
         this.modelSwitch = parts.modelSwitch();
+        this.fastSwitch = parts.fastSwitch();
         this.maxParallel = parts.maxParallel();
         this.checkpoints = parts.checkpoints();
         this.quota = parts.quota();
@@ -146,9 +148,13 @@ public final class AgentHarness {
     /**
      * Queues a steering message for the active run, applied after the current round of tool calls; starts a run when
      * the chat is idle.
+     *
+     * @param agentId a running sub-agent to steer instead of the main agent (its label, e.g. {@code explore #2}, or its
+     *                type when only one runs); null = the main agent
+     * @throws IllegalArgumentException when {@code agentId} names no running sub-agent
      */
-    public void steer(String chatId, String text) {
-        service.steer(chatId, text);
+    public void steer(String chatId, String agentId, String text) {
+        service.steer(chatId, agentId, text);
     }
 
     /** Queues a message applied only when the agent would otherwise finish; starts a run when the chat is idle. */
@@ -298,7 +304,74 @@ public final class AgentHarness {
         ModelClient next = providers.client(p);
         if (maxParallel > 0) next = new LimitedModelClient(next, maxParallel);
         modelSwitch.switchTo(next, providerName, window);
-        return new SwitchResult(SwitchStatus.SWITCHED, "Model: " + providerName + " (" + p.toLlmSettings().model() + ")");
+        String warning = providers.stateOf(p, ownerOf(chatId)) == ProviderCatalog.UserState.NOT_CONNECTED
+                ? "\nWarning: you have no credential for " + providerName + "; the next message will ask you to "
+                + "connect (/login " + p.source() + ")" : "";
+        return new SwitchResult(SwitchStatus.SWITCHED,
+                "Model: " + providerName + " (" + p.toLlmSettings().model() + ")" + warning);
+    }
+
+    /** What {@link #reloadProviders} could not apply live. */
+    public record ReloadResult(List<String> notices) {
+    }
+
+    /**
+     * Replaces the providers with a new list (the administrator changed them) without a restart: the catalog, the
+     * credential sources and logins of the providers with {@code userAuth}, the active model and the helper model.
+     * Runs in progress keep the client they started with; the next run uses the new one. Nothing changes when the
+     * list is invalid.
+     * <p>
+     * Not applied live, and reported in the result: an active provider that is no longer defined (it keeps running
+     * with its old client) and a helper model that appears or disappears. The model of an agent
+     * ({@code agents[].provider}) is fixed when the harness is built and also needs a restart.
+     *
+     * @throws IllegalArgumentException for a duplicate provider or two marked {@code fast}
+     */
+    public synchronized ReloadResult reloadProviders(List<ProviderSettings> list) {
+        List<String> notices = new java.util.ArrayList<>();
+        providers.replace(list); // validates first: throws before anything else changes
+        auth.oauth().reloadProviders(list);
+        String active = modelSwitch.name();
+        ProviderSettings now = active == null || ProviderCatalog.CUSTOM.equals(active) ? null : providers.find(active);
+        if (active != null && !ProviderCatalog.CUSTOM.equals(active)) {
+            if (list.stream().noneMatch(p -> active.equals(p.name())) && now == null) {
+                notices.add("The active provider '" + active + "' is no longer defined: it keeps running with its old "
+                        + "settings until another is chosen");
+            } else if (now != null) {
+                ModelClient next = providers.client(now);
+                if (maxParallel > 0) next = new LimitedModelClient(next, maxParallel);
+                modelSwitch.switchTo(next, active, now.contextTokens());
+            }
+        }
+        ProviderSettings fast = providers.fastProvider();
+        if (fastSwitch != null && fast != null) {
+            fastSwitch.switchTo(providers.client(fast), fast.name(), fast.contextTokens());
+        } else if ((fastSwitch == null) != (fast == null)) {
+            notices.add("The helper model (the provider marked fast) was " + (fast == null ? "removed" : "added")
+                    + ": restart the server to apply it");
+        }
+        return new ReloadResult(notices);
+    }
+
+    /** The user a chat belongs to, or null (no chat, or a chat without a user). */
+    private org.kendar.llm.harness.auth.HarnessPrincipal ownerOf(String chatId) {
+        return sessions().find(chatId).map(ChatSessionData::principal)
+                .map(org.kendar.llm.harness.auth.HarnessPrincipal::of).orElse(null);
+    }
+
+    /**
+     * What the owner of the chat has for each provider of the menus, by provider name: {@code connected},
+     * {@code not connected}, {@code shared key}, or empty for a provider with only the global key.
+     */
+    public String providerState(String chatId, String providerName) {
+        ProviderSettings p = providers.find(providerName);
+        if (p == null) return "";
+        return switch (providers.stateOf(p, ownerOf(chatId))) {
+            case GLOBAL_KEY -> "";
+            case CONNECTED -> "connected";
+            case SHARED_KEY -> "shared key";
+            case NOT_CONNECTED -> "not connected";
+        };
     }
 
     /** The context strategy in use (compaction, mnemonic or a custom one). */

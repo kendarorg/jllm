@@ -16,7 +16,6 @@ import org.kendar.llm.harness.instructions.InstructionLoader;
 import org.kendar.llm.harness.instructions.ScopedInstructions;
 import org.kendar.llm.harness.llm.LimitedModelClient;
 import org.kendar.llm.harness.llm.ModelClient;
-import org.kendar.llm.harness.llm.ModelClients;
 import org.kendar.llm.harness.llm.ProviderCatalog;
 import org.kendar.llm.harness.permission.*;
 import org.kendar.llm.harness.plugin.OneShotModel;
@@ -50,7 +49,7 @@ final class LoopAssembler {
 
     /** Everything the wiring needs; the first group comes from the builder, the second from the earlier steps. */
     record Spec(HarnessSettings settings, HarnessConfig config, ObjectMapper mapper, HarnessMetrics metrics,
-                Hooks hooks, ModelClient fastClient, SubAgentRunLog subAgentRunLog, ToolApprovalPolicy approvalPolicy,
+                Hooks hooks, SubAgentRunLog subAgentRunLog, ToolApprovalPolicy approvalPolicy,
                 ContentWarnings contentWarnings, ServiceRegistry services, StateStore stateStore,
                 ContextStrategyFactory contextFactory, MnemonicStore mnemonicStore, ScopeStrategy.Options scopeOptions,
                 String systemPrompt, String systemPromptReplace, boolean smallModel,
@@ -76,8 +75,7 @@ final class LoopAssembler {
         ChatSessionService sessions = s.sessions();
         HarnessToolRegistry registry = s.tools().registry();
         ApprovalService approvals = new ApprovalService(config.approvalTimeoutSeconds(), s.stateStore());
-        ModelClient fast = s.fastClient() != null ? s.fastClient()
-                : settings.fastModel() != null ? ModelClients.from(settings.fastModel(), mapper) : null;
+        ModelClient fast = s.models().fast();
         ModelClient summary = fast != null ? fast : model;
         ContextStrategy context = ContextAssembler.create(s.contextFactory(),
                 new ContextStrategyFactory.Deps(config, model, summary, approvals, mapper, s.metrics(),
@@ -92,7 +90,7 @@ final class LoopAssembler {
         RequestToolGroupTool requestToolGroup = new RequestToolGroupTool(registry, sessions, mapper);
         AgentLoop[] ref = new AgentLoop[1];
         int maxParallel = s.models().maxParallel();
-        AgentCatalog catalog = agentCatalog(settings, mapper, maxParallel, s.models().providers(),
+        AgentCatalog catalog = agentCatalog(settings, maxParallel, s.models().providers(),
                 s.contentWarnings());
         if (s.services().lookup(OneShotModel.class).isEmpty()) {
             s.services().publish(OneShotModel.class,
@@ -156,7 +154,7 @@ final class LoopAssembler {
         }
     }
 
-    private static AgentCatalog agentCatalog(HarnessSettings settings, ObjectMapper mapper, int maxParallel,
+    private static AgentCatalog agentCatalog(HarnessSettings settings, int maxParallel,
                                              ProviderCatalog providers, ContentWarnings warnings) {
         List<AgentDefinition> defs = new ArrayList<>();
         for (AgentSettings a : settings.agents()) {
@@ -169,8 +167,7 @@ final class LoopAssembler {
                     throw new UncheckedIOException("Cannot read prompt file of agent " + a.name(), e);
                 }
             }
-            ModelClient own = a.provider() != null ? providers.client(a.provider())
-                    : a.model() == null ? null : ModelClients.from(a.model(), mapper);
+            ModelClient own = a.provider() != null ? providers.client(a.provider()) : null;
             if (own != null && maxParallel > 0) own = new LimitedModelClient(own, maxParallel);
             defs.add(new AgentDefinition(a.name(), a.description() == null ? "" : a.description(), a.tools(),
                     prompt, Boolean.TRUE.equals(a.inheritContext()), own, Boolean.TRUE.equals(a.readOnly()),

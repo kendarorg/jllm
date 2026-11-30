@@ -215,7 +215,7 @@ class VirtualConfigWebTest {
         MemoryProvider provider = new MemoryProvider(dir.resolve("plugin-data"));
         provider.settings = MAPPER.readTree("{\"agents\":[{\"name\":\"from-settings\",\"prompt\":\"a\"},"
                 + "{\"name\":\"both\",\"prompt\":\"old\"}]}");
-        provider.agents.add(new AgentSettings("both", null, null, "new", null, null, null, null, null, null, null));
+        provider.agents.add(new AgentSettings("both", null, null, "new", null, null, null, null, null, null));
         var merged = HarnessFactory.mergeAgents(MAPPER.convertValue(provider.settings.path("agents"),
                 MAPPER.getTypeFactory().constructCollectionType(List.class, AgentSettings.class)), provider.agents);
         assertEquals(List.of("from-settings", "both"), merged.stream().map(AgentSettings::name).toList());

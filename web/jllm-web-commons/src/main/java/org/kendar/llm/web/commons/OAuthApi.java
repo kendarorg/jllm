@@ -4,6 +4,11 @@ import org.kendar.llm.harness.identity.Principal;
 
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.auth.FileTokenStore;
+import org.kendar.llm.harness.auth.CallerScope;
+import org.kendar.llm.harness.auth.HarnessPrincipal;
+import org.kendar.llm.harness.auth.LoginRequiredException;
+import org.kendar.llm.harness.auth.ProviderTokenLogin;
+import org.kendar.llm.harness.auth.SharedCredentialUnavailableException;
 import org.kendar.llm.harness.auth.OAuthException;
 import org.kendar.llm.harness.auth.OAuthLogin;
 import org.kendar.llm.harness.auth.OAuthToken;
@@ -24,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Predicate;
 
 /**
  * OAuth logins of REST APIs and MCP servers through the browser, with the redirect sent to this server:
@@ -53,8 +59,15 @@ public class OAuthApi {
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
     private final Map<String, Thread> running = new ConcurrentHashMap<>();
 
-    public OAuthApi(AgentHarness harness, JllmProperties props) {
+    private final Predicate<String> mayOwnProviderKey;
+
+    /**
+     * @param mayOwnProviderKey whether the user (by id) may enter their own key for a provider; the administrator
+     *                          always may. {@code id -> true} when the application has no roles
+     */
+    public OAuthApi(AgentHarness harness, JllmProperties props, Predicate<String> mayOwnProviderKey) {
         this.harness = harness;
+        this.mayOwnProviderKey = mayOwnProviderKey;
         String url = props.web() == null ? null : props.web().publicUrl();
         this.publicUrl = url == null || url.isBlank() ? null : url.strip().replaceAll("/+$", "");
     }
@@ -290,6 +303,17 @@ public class OAuthApi {
             m.put("source", source);
             m.put("perUser", perUser);
             m.put("serviceAccount", service);
+            String kind = harness.auth().oauth().providerKind(source);
+            if (kind != null) {
+                m.put("kind", kind);
+                if (user.admin()) {
+                    m.put("sharedState", harness.auth().oauth().sharedState(source));
+                    m.put("sharedServiceAccount", harness.auth().oauth().sharedServiceAccount(source));
+                } else {
+                    m.put("usesSharedCredential", harness.auth().oauth().usesSharedCredential(source));
+                }
+                if ("token".equals(kind)) m.put("canSetToken", mayOwn(user));
+            }
             if (!service) {
                 Optional<OAuthToken> t = harness.auth().tokenStore().get(perUser ? user.id() : null, source);
                 m.put("connected", t.isPresent());
@@ -301,6 +325,58 @@ public class OAuthApi {
             out.add(m);
         }
         return Map.of("sources", out, "store", harness.auth().tokenStore().describe());
+    }
+
+    private boolean mayOwn(Principal user) {
+        return user.admin() || mayOwnProviderKey.test(user.id());
+    }
+
+    /** The provider source of a per-user key, or an error: unknown source, not a key provider, or not allowed. */
+    private String tokenSource(String source, Principal user) {
+        if (user == null) throw new ApiException(401, "Sign in first");
+        if (!"token".equals(harness.auth().oauth().providerKind(source))) {
+            throw new ApiException(404, source + " does not take a key");
+        }
+        if (!mayOwn(user)) throw new ApiException(403, "Your role cannot enter its own provider key");
+        return source;
+    }
+
+    /**
+     * {@code PUT /api/oauth/provider:<name>/token}: stores the key of the signed-in user. Write-only: the key is never
+     * echoed, logged or listed.
+     */
+    public void setToken(String source, String key, Principal user) {
+        tokenSource(source, user);
+        if (key == null || key.isBlank()) throw new ApiException(400, "No key given");
+        if (key.length() > 4096 || key.chars().anyMatch(Character::isISOControl)) throw new ApiException(400, "Not a valid key");
+        harness.auth().saveLogin(user.id(), source, ProviderTokenLogin.token(key.strip()));
+    }
+
+    /**
+     * {@code POST /api/oauth/provider:<name>/test}: one minimal call to the provider with the credential of the user.
+     * Reports only whether it worked, never the key nor what the provider answered.
+     */
+    public Map<String, Object> test(String source, Principal user) {
+        if (user == null) throw new ApiException(401, "Sign in first");
+        String name = harness.auth().oauth().providerName(source);
+        if (name == null) throw new ApiException(404, "Unknown provider source " + source);
+        Map<String, Object> out = new LinkedHashMap<>();
+        try {
+            CallerScope.run(HarnessPrincipal.of(user.id()),
+                    () -> harness.providers().client(name).simpleComplete("Reply with OK.", "ping", 8));
+            out.put("ok", true);
+        } catch (SharedCredentialUnavailableException e) {
+            out.put("ok", false);
+            out.put("message", e.getMessage());
+        } catch (LoginRequiredException e) {
+            out.put("ok", false);
+            out.put("message", "Not connected: no key or login stored for " + name);
+        } catch (RuntimeException e) { // boundary: the provider call failed: the user is told it did, never why in detail
+            log.debug("Test call to provider {} failed: {}", name, e.getClass().getSimpleName());
+            out.put("ok", false);
+            out.put("message", "The provider did not accept the call (" + e.getClass().getSimpleName() + ")");
+        }
+        return out;
     }
 
     public void logout(String source, Boolean shared, Principal user) {

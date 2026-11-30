@@ -20,23 +20,28 @@ public final class HarnessAuth {
     private final TokenStore tokenStore;
     private final OAuthSources oauth;
     private final boolean multiUser;
-    private final Map<String, OAuthLogin> logins;
+    private final Map<String, OAuthLogin> discovered;
     private final ExternalSources sources;
     private final AgentService service;
 
-    HarnessAuth(TokenStore tokenStore, OAuthSources oauth, boolean multiUser, Map<String, OAuthLogin> logins,
+    HarnessAuth(TokenStore tokenStore, OAuthSources oauth, boolean multiUser, Map<String, OAuthLogin> discovered,
                 ExternalSources sources, AgentService service) {
         this.tokenStore = tokenStore;
         this.oauth = oauth;
         this.multiUser = multiUser;
-        this.logins = logins;
+        this.discovered = discovered;
         this.sources = sources;
         this.service = service;
     }
 
-    /** The logins {@code /login} can run: discovered {@link OAuthLogin} services and MCP servers with oauth. */
+    /**
+     * The logins {@code /login} can run, as they are now: discovered {@link OAuthLogin} services, then the REST APIs,
+     * MCP servers and providers with oauth (a provider reload changes the last ones).
+     */
     public Map<String, OAuthLogin> logins() {
-        return logins;
+        Map<String, OAuthLogin> all = new java.util.TreeMap<>(discovered);
+        all.putAll(oauth.logins());
+        return all;
     }
 
     /** Shared with {@link ExternalSources}: a login and the MCP clients see the same tokens. */

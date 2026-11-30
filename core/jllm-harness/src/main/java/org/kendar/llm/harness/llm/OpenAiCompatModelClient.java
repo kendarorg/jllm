@@ -30,12 +30,17 @@ public class OpenAiCompatModelClient implements ModelClient {
     private final LlmSettings cfg;
     private final ObjectMapper mapper;
     private final long backoffBaseMs;
-    private volatile org.kendar.llm.harness.auth.AuthProvider auth;
+    private volatile AuthSource authSource;
 
-    /** Headers come from the provider (OAuth, rotating keys) instead of the static {@code apiKey}. */
-    public OpenAiCompatModelClient authProvider(org.kendar.llm.harness.auth.AuthProvider provider) {
-        this.auth = provider;
+    /** Headers come from the source (per-user keys, OAuth) instead of the static {@code apiKey}. */
+    public OpenAiCompatModelClient authSource(AuthSource source) {
+        this.authSource = source;
         return this;
+    }
+
+    /** The credentials of this call: the caller is read once, here. */
+    private org.kendar.llm.harness.auth.AuthProvider bind() {
+        return authSource == null ? null : authSource.bind(org.kendar.llm.harness.auth.CallerScope.current());
     }
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
@@ -65,13 +70,14 @@ public class OpenAiCompatModelClient implements ModelClient {
 
     @Override
     public ModelResponse complete(ModelRequest req, CancelToken cancel) {
+        var auth = bind();
         if (auth == null && cfg.requireApiKey() && (cfg.apiKey() == null || cfg.apiKey().isBlank())) {
             throw new ModelException("API key for LLM provider '" + cfg.name() + "' is not configured");
         }
         ObjectNode body = buildBody(req);
         for (int attempt = 0; ; attempt++) {
             try {
-                return parseResponse(send(body, cancel));
+                return parseResponse(send(body, cancel, auth));
             } catch (ModelException e) {
                 if (attempt < 3 && adaptToRejection(body, e)) continue;
                 throw e;
@@ -82,6 +88,7 @@ public class OpenAiCompatModelClient implements ModelClient {
     @Override
     public ModelResponse stream(ModelRequest req, CancelToken cancel, StreamListener listener) {
         if (!streaming || listener == null) return complete(req, cancel);
+        var auth = bind();
         if (auth == null && cfg.requireApiKey() && (cfg.apiKey() == null || cfg.apiKey().isBlank())) {
             throw new ModelException("API key for LLM provider '" + cfg.name() + "' is not configured");
         }
@@ -96,7 +103,7 @@ public class OpenAiCompatModelClient implements ModelClient {
                 throw new ModelException("Cannot serialize request", e);
             }
             try {
-                return parseResponse(StreamingCall.run(http, () -> request(payload), auth, cancel, listener,
+                return parseResponse(StreamingCall.run(http, () -> request(payload, auth), auth, cancel, listener,
                         cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500,
                         s -> cfg.name() + " API error " + s, cfg.name() + " API call failed: ",
                         () -> this::assemble));
@@ -510,13 +517,15 @@ public class OpenAiCompatModelClient implements ModelClient {
 
     // ---------------------------------------------------------------- transport
 
-    private HttpRequest request(String payload) {
+    private HttpRequest request(String payload, org.kendar.llm.harness.auth.AuthProvider auth) {
         HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(cfg.baseUrl().replaceAll("/+$", "") + "/chat/completions"))
                 .timeout(Duration.ofSeconds(Math.max(1, cfg.timeoutSeconds())))
                 .header("content-type", "application/json");
         if (auth != null) {
             try {
                 auth.headers().forEach(rb::header);
+            } catch (org.kendar.llm.harness.auth.LoginRequiredException e) {
+                throw e; // the user has to connect: not a failed call
             } catch (RuntimeException e) { // boundary: any auth provider failure becomes a ModelException
                 throw new ModelException("Authentication failed: " + e.getMessage(), e);
             }
@@ -526,14 +535,14 @@ public class OpenAiCompatModelClient implements ModelClient {
         return rb.POST(HttpRequest.BodyPublishers.ofString(payload)).build();
     }
 
-    private JsonNode send(ObjectNode body, CancelToken cancel) {
+    private JsonNode send(ObjectNode body, CancelToken cancel, org.kendar.llm.harness.auth.AuthProvider auth) {
         String payload;
         try {
             payload = mapper.writeValueAsString(body);
         } catch (IOException e) {
             throw new ModelException("Cannot serialize request", e);
         }
-        return readJson(StreamingCall.send(http, () -> request(payload), auth, cancel, cfg.maxRetries(), backoffBaseMs,
+        return readJson(StreamingCall.send(http, () -> request(payload, auth), auth, cancel, cfg.maxRetries(), backoffBaseMs,
                 st -> st == 429 || st >= 500, st -> cfg.name() + " API error " + st, cfg.name() + " API call failed: "));
     }
 

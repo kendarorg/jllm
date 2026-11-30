@@ -341,8 +341,11 @@ final class StepRunner {
         String v = "none";
         if (looksLikeQuestion(raw)) {
             try {
-                String r = registry.classifier().classify(CLASSIFY_SYSTEM, "Reply:\n" + (raw.length() > 1500 ? raw.substring(raw.length() - 1500) : raw)).strip().toLowerCase();
+                String r = registry.classifier().classify(rec.user, CLASSIFY_SYSTEM, "Reply:\n" + (raw.length() > 1500 ? raw.substring(raw.length() - 1500) : raw)).strip().toLowerCase();
                 v = r.startsWith("ask") ? "ask" : r.startsWith("proceed") ? "proceed" : "none";
+            } catch (org.kendar.llm.harness.auth.LoginRequiredException e) {
+                // a missing login is not a classifier failure: it stops the step so the user sees it and connects
+                throw new FlowException(FlowException.Kind.PERMISSION, e.getMessage(), e);
             } catch (Exception e) { // boundary: a failing classifier never blocks the flow
                 v = "none"; // a failing classifier never blocks the flow
             }
@@ -377,6 +380,9 @@ final class StepRunner {
                 approve(id, key, step, e, approved);
             } catch (FlowException | WaitSignal e) {
                 throw e; // e.g. a refused approval, already classified
+            } catch (org.kendar.llm.harness.auth.LoginRequiredException e) {
+                // the user of the run has no credential: retrying cannot help, the user connects and resumes
+                throw new FlowException(FlowException.Kind.PERMISSION, e.getMessage(), e);
             } catch (Exception e) { // boundary: model boundary: any failure is a FlowException
                 throw new FlowException(FlowException.Kind.ACTION, "Model call failed: " + e.getMessage(), e);
             }

@@ -1,6 +1,7 @@
 package org.kendar.llm.eval;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.kendar.llm.harness.auth.OAuthCredentialResolver;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.ProviderCatalog;
 
@@ -30,7 +31,7 @@ public final class EvalModels {
 
     /** Builds a client for an endpoint, no fallback chain. */
     public static ModelClient client(ModelEndpoint endpoint) {
-        ProviderCatalog catalog = new ProviderCatalog(List.of(), MAPPER, 8192);
+        ProviderCatalog catalog = new ProviderCatalog(List.of(), MAPPER, 8192, OAuthCredentialResolver.none());
         ModelClient client = catalog.client(endpoint.toProviderSettings());
         return endpoint.maxRpm() > 0
                 ? new PacedModelClient(client, RequestPacer.forHost(endpoint.baseUrl(), endpoint.maxRpm()),

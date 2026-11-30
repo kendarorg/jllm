@@ -97,13 +97,20 @@ public final class AgentHarnessBuilder {
     public AgentHarnessBuilder() {
     }
 
-    /** Small model for the auto-mode classifier, summaries and tool-group selection; default: settings' fastModel. */
+    /**
+     * Small model for the auto-mode classifier, summaries and tool-group selection; default: the provider of the
+     * settings marked {@code "fast": true}, else none (the main model does the helper calls).
+     */
     public AgentHarnessBuilder fastModelClient(ModelClient client) {
         this.fastClient = client;
         return this;
     }
 
-    /** Names the provider the injected {@link #modelClient} comes from, for {@code /model}. */
+    /**
+     * Names the provider of the main model. With an injected {@link #modelClient} it is only the name {@code /model}
+     * shows; without one, the harness builds that provider (a name of the settings, a built-in, or the
+     * {@link #sessionProvider} entry) in its catalog, so it authenticates the user of each call.
+     */
     public AgentHarnessBuilder activeProvider(String name) {
         this.activeProvider = name;
         return this;
@@ -441,8 +448,12 @@ public final class AgentHarnessBuilder {
         pluginSummary = plugins.install(explicitPlugins, discover, pluginDir, pluginDirExplicit, settings);
         if (settingsFile != null) scanSettingsFile(settingsFile);
         HarnessConfig cfg = HarnessConfigMapper.apply(settings, config);
-        ModelAssembler.Models models = ModelAssembler.assemble(settings, cfg, mapper, modelClient, activeProvider,
-                sessionProvider);
+        boolean multiUser = userPolicies != null;
+        // the token store and the OAuth sources come first: the providers resolve their credentials through them
+        AuthAssembler.Sources authSources = AuthAssembler.sources(settings, tokenStore, tokenStoreDir, multiUser,
+                mapper);
+        ModelAssembler.Models models = ModelAssembler.assemble(settings, cfg, mapper, modelClient, fastClient,
+                activeProvider, sessionProvider, authSources.oauth().resolver(), metrics);
         SandboxExecutor box = sandbox != null ? sandbox : LocalSandboxExecutor.of(cfg);
         box.environmentWhitelist(settings.whitelistedEnvVars());
         box.outputLogLimit(settings.sandboxOutputLogMaxBytes());
@@ -450,24 +461,24 @@ public final class AgentHarnessBuilder {
         ToolAssembler.Tools tools = ToolAssembler.assemble(settings, cfg, mapper, box, standardTools, plugins,
                 approvalPolicy, contentWarnings, userPolicies != null);
         ChatSessionService sessions = new ChatSessionService(sessionStore, cfg.agentId(), mapper);
-        AuthAssembler.Auth auth = AuthAssembler.assemble(settings, tokenStore, tokenStoreDir, credentials,
-                userPolicies, principalDirectory, mapper, sessions);
+        AuthAssembler.Auth auth = AuthAssembler.assemble(authSources, credentials, userPolicies, principalDirectory,
+                sessions);
         ExternalSources sources = new ExternalSources(tools.registry(), settings, auth.http(), mapper,
                 auth.identity(), auth.tokenStore(), auth.oauth()::specHeaders);
         try {
             LoopAssembler.Wired wired = LoopAssembler.assemble(new LoopAssembler.Spec(settings, cfg, mapper, metrics,
-                    plugins.hooks, fastClient, subAgentRunLog, approvalPolicy, contentWarnings, plugins.services,
+                    plugins.hooks, subAgentRunLog, approvalPolicy, contentWarnings, plugins.services,
                     stateStore, contextStrategy, mnemonicStore, scopeOptions, systemPrompt, systemPromptReplace,
                     smallModel, inputValidators, defaultInputValidator, models, box, sessions, tools,
                     auth.identity(), scopedInstructionFiles, runPolicy, plugins.documentReaders::extensions,
                     verificationDigest));
             sessions.policies(auth.identity()::policyOf);
             HarnessAuth facade = new HarnessAuth(auth.tokenStore(), auth.oauth(), auth.multiUser(),
-                    AuthAssembler.logins(auth.oauth()), sources, wired.service());
+                    AuthAssembler.discoveredLogins(), sources, wired.service());
             AgentHarness harness = new AgentHarness(new HarnessParts(wired.service(), sessions, tools.registry(),
                     sources, tools.skills(), box, subAgentRunLog, wired.context(), cfg, pricing,
                     tools.permissionRules(), contentWarnings, plugins.services, models.providers(),
-                    models.modelSwitch(), models.maxParallel(), tools.checkpoints(), tools.quota(), facade,
+                    models.modelSwitch(), models.fastSwitch(), models.maxParallel(), tools.checkpoints(), tools.quota(), facade,
                     plugins.hooks));
             plugins.commands.forEach(c -> harness.commands().register(c.name(), c.description(), c.command()));
             return harness;

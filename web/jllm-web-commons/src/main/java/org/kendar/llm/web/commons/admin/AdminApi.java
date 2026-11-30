@@ -309,6 +309,10 @@ public class AdminApi {
         if (unattended != null && !unattended.isNull() && !unattended.isBoolean()) {
             throw new IllegalArgumentException("'" + Role.UNATTENDED + "' must be true or false");
         }
+        JsonNode ownKeys = settings.get(Role.OWN_PROVIDER_KEYS);
+        if (ownKeys != null && !ownKeys.isNull() && !ownKeys.isBoolean()) {
+            throw new IllegalArgumentException("'" + Role.OWN_PROVIDER_KEYS + "' must be true or false");
+        }
         JsonNode idp = settings.get(IdpSetting.KEY);
         if (idp != null && !idp.isNull()) settings.put(IdpSetting.KEY, IdpSetting.parse(idp).toJson());
     }

@@ -136,6 +136,9 @@ external security audit; SCIM not planned. See `docs/enterprise/roadmap-and-limi
 
 Completed steps, newest first, with the date. Completed plans are deleted from this folder.
 
+- 2026-11-30: LLM provider authentication (per-user key or OAuth login per provider, shared OAuth login or service token,
+  `fast` provider, caller scope, fallback chain, admin and user UI, per-user metrics). Docs:
+  `docs/guides/provider-auth.md`. Plans removed. Open: restrict the shared login to chosen users or roles.
 - 2026-11-30: agent loop hardening: frozen verification config with drift report, opt-in structured completion
   result, cancel is not failure, shell-change undo (opt-in), plan-first mode (opt-in); tracing (`jllm-trace`,
   `jllm-otel`, `jllm-micrometer` plugins and their Spring starters); workflows: resume pins the recorded settings and

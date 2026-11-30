@@ -3,7 +3,6 @@ package org.kendar.llm.harness.settings;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import org.kendar.llm.harness.context.ContextStrategyKind;
-import org.kendar.llm.harness.llm.LlmSettings;
 import org.kendar.llm.harness.llm.ProviderSettings;
 import org.kendar.llm.harness.tools.ExternalLinks;
 
@@ -24,7 +23,6 @@ public final class HarnessSettingsBuilder {
     private ExecutionSettings execution;
     private SandboxSettings sandbox;
     private ContextSettings context;
-    private LlmSettings fastModel;
     private OutputSettings output;
     private Boolean smallModel;
     private PermissionSettings permissions;
@@ -54,7 +52,6 @@ public final class HarnessSettingsBuilder {
         execution = s.execution();
         sandbox = s.sandbox();
         context = s.context();
-        fastModel = s.fastModel();
         output = s.output();
         smallModel = s.smallModel();
         permissions = s.permissions();
@@ -81,7 +78,6 @@ public final class HarnessSettingsBuilder {
     public HarnessSettingsBuilder execution(ExecutionSettings v) { execution = v; return this; }
     public HarnessSettingsBuilder sandbox(SandboxSettings v) { sandbox = v; return this; }
     public HarnessSettingsBuilder context(ContextSettings v) { context = v; return this; }
-    public HarnessSettingsBuilder fastModel(LlmSettings v) { fastModel = v; return this; }
     public HarnessSettingsBuilder output(OutputSettings v) { output = v; return this; }
     public HarnessSettingsBuilder smallModel(Boolean v) { smallModel = v; return this; }
     public HarnessSettingsBuilder permissions(PermissionSettings v) { permissions = v; return this; }
@@ -179,7 +175,7 @@ public final class HarnessSettingsBuilder {
 
     public HarnessSettings build() {
         return new HarnessSettings(mcpServers, restApis, skills, instructionFiles, agents, execution, sandbox, context,
-                fastModel, output, smallModel, permissions, providers, defaultProvider, chatRetentionLimit, plugins,
+                output, smallModel, permissions, providers, defaultProvider, chatRetentionLimit, plugins,
                 storage, whitelistedEnvVars, toolsWhitelistedEnvVars, files, web, loop, hooks, tokenStore, trustedProjects);
     }
 

@@ -243,8 +243,8 @@ class ThinkingLevelTest {
     @Test
     void providerCatalogAppliesTheProviderDefault() throws Exception {
         ProviderSettings p = new ProviderSettings("q", "llamacpp", url() + "/v1", null, "m", null, 0, null, null, null,
-                null, null, null, null, ThinkingLevel.LOW);
-        new ProviderCatalog(List.of(p), mapper, 4096).client("q").complete(req());
+                null, null, null, null, ThinkingLevel.LOW, null, null, null, null, null, null);
+        new ProviderCatalog(List.of(p), mapper, 4096, org.kendar.llm.harness.auth.OAuthCredentialResolver.none()).client("q").complete(req());
         assertEquals("low", body(0).path("reasoning_effort").asText());
     }
 }

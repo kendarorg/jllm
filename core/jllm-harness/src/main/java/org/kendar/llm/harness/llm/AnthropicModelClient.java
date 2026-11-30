@@ -36,7 +36,7 @@ public class AnthropicModelClient implements ModelClient {
     static final String RAG_TOOL = "search_local_knowledge";
 
     private final long backoffBaseMs;
-    private volatile org.kendar.llm.harness.auth.AuthProvider auth;
+    private volatile AuthSource authSource;
     private volatile boolean streaming = true;
 
     /** false: {@link #stream} makes a plain call (for proxies whose streaming misbehaves). Default true. */
@@ -45,10 +45,15 @@ public class AnthropicModelClient implements ModelClient {
         return this;
     }
 
-    /** Headers come from the provider (OAuth, rotating keys) instead of the static {@code apiKey}. */
-    public AnthropicModelClient authProvider(org.kendar.llm.harness.auth.AuthProvider provider) {
-        this.auth = provider;
+    /** Headers come from the source (per-user keys, OAuth) instead of the static {@code apiKey}. */
+    public AnthropicModelClient authSource(AuthSource source) {
+        this.authSource = source;
         return this;
+    }
+
+    /** The credentials of this call: the caller is read once, here. */
+    private org.kendar.llm.harness.auth.AuthProvider bind() {
+        return authSource == null ? null : authSource.bind(org.kendar.llm.harness.auth.CallerScope.current());
     }
 
     public AnthropicModelClient(AnthropicSettings props, ObjectMapper mapper) {
@@ -69,14 +74,16 @@ public class AnthropicModelClient implements ModelClient {
 
     @Override
     public ModelResponse complete(ModelRequest req, CancelToken cancel) {
-        checkKey();
-        return toResponse(send(buildBody(req), cancel));
+        var auth = bind();
+        checkKey(auth);
+        return toResponse(send(buildBody(req), cancel, auth));
     }
 
     @Override
     public ModelResponse stream(ModelRequest req, CancelToken cancel, StreamListener listener) {
         if (!streaming || listener == null) return complete(req, cancel);
-        checkKey();
+        var auth = bind();
+        checkKey(auth);
         ObjectNode body = buildBody(req);
         body.put("stream", true);
         String payload;
@@ -86,13 +93,13 @@ public class AnthropicModelClient implements ModelClient {
             throw new ModelException("Cannot serialize request", e);
         }
         boolean binding = bindsThinking(body);
-        JsonNode json = StreamingCall.run(http, () -> request(payload, binding), auth, cancel, listener, props.maxRetries(),
+        JsonNode json = StreamingCall.run(http, () -> request(payload, binding, auth), auth, cancel, listener, props.maxRetries(),
                 backoffBaseMs, s -> s == 429 || s == 529 || s >= 500, s -> "Anthropic API error " + s,
                 "Anthropic API call failed: ", () -> this::assemble);
         return toResponse(json);
     }
 
-    private void checkKey() {
+    private void checkKey(org.kendar.llm.harness.auth.AuthProvider auth) {
         if (auth == null && (props.apiKey() == null || props.apiKey().isBlank())) {
             throw new ModelException("Anthropic API key (ANTHROPIC_API_KEY) is not configured");
         }
@@ -527,7 +534,7 @@ public class AnthropicModelClient implements ModelClient {
         return body.path("thinking").has("block_binding");
     }
 
-    private HttpRequest request(String payload, boolean binding) {
+    private HttpRequest request(String payload, boolean binding, org.kendar.llm.harness.auth.AuthProvider auth) {
         HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(props.baseUrl().replaceAll("/+$", "") + "/v1/messages"))
                 .timeout(Duration.ofSeconds(Math.max(1, props.timeoutSeconds())))
                 .header("content-type", "application/json")
@@ -536,6 +543,8 @@ public class AnthropicModelClient implements ModelClient {
         if (auth != null) {
             try {
                 auth.headers().forEach(rb::header);
+            } catch (org.kendar.llm.harness.auth.LoginRequiredException e) {
+                throw e; // the user has to connect: not a failed call
             } catch (RuntimeException e) { // boundary: any auth provider failure becomes a ModelException
                 throw new ModelException("Authentication failed: " + e.getMessage(), e);
             }
@@ -545,7 +554,7 @@ public class AnthropicModelClient implements ModelClient {
         return rb.POST(HttpRequest.BodyPublishers.ofString(payload)).build();
     }
 
-    private JsonNode send(ObjectNode body, CancelToken cancel) {
+    private JsonNode send(ObjectNode body, CancelToken cancel, org.kendar.llm.harness.auth.AuthProvider auth) {
         String payload;
         try {
             payload = mapper.writeValueAsString(body);
@@ -553,7 +562,7 @@ public class AnthropicModelClient implements ModelClient {
             throw new ModelException("Cannot serialize request", e);
         }
         boolean binding = bindsThinking(body);
-        return readJson(StreamingCall.send(http, () -> request(payload, binding), auth, cancel, props.maxRetries(), backoffBaseMs,
+        return readJson(StreamingCall.send(http, () -> request(payload, binding, auth), auth, cancel, props.maxRetries(), backoffBaseMs,
                 st -> st == 429 || st == 529 || st >= 500, st -> "Anthropic" + " API error " + st, "Anthropic" + " API call failed: "));
     }
 

@@ -50,7 +50,7 @@ public class OpenAiResponsesModelClient implements ModelClient {
     private final long backoffBaseMs;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
     private volatile boolean streaming = true;
-    private volatile org.kendar.llm.harness.auth.AuthProvider auth;
+    private volatile AuthSource authSource;
 
     public OpenAiResponsesModelClient(LlmSettings cfg, ObjectMapper mapper) {
         this(cfg, mapper, 1000L);
@@ -69,10 +69,15 @@ public class OpenAiResponsesModelClient implements ModelClient {
         return this;
     }
 
-    /** Headers come from the provider (OAuth, rotating keys) instead of the static {@code apiKey}. */
-    public OpenAiResponsesModelClient authProvider(org.kendar.llm.harness.auth.AuthProvider provider) {
-        this.auth = provider;
+    /** Headers come from the source (per-user keys, OAuth) instead of the static {@code apiKey}. */
+    public OpenAiResponsesModelClient authSource(AuthSource source) {
+        this.authSource = source;
         return this;
+    }
+
+    /** The credentials of this call: the caller is read once, here. */
+    private org.kendar.llm.harness.auth.AuthProvider bind() {
+        return authSource == null ? null : authSource.bind(org.kendar.llm.harness.auth.CallerScope.current());
     }
 
     @Override
@@ -82,11 +87,12 @@ public class OpenAiResponsesModelClient implements ModelClient {
 
     @Override
     public ModelResponse complete(ModelRequest req, CancelToken cancel) {
-        checkKey();
+        var auth = bind();
+        checkKey(auth);
         ObjectNode body = buildBody(req);
         for (int attempt = 0; ; attempt++) {
             try {
-                return parseResponse(send(body, cancel));
+                return parseResponse(send(body, cancel, auth));
             } catch (ModelException e) {
                 if (attempt < 3 && adaptToRejection(body, e)) continue;
                 throw e;
@@ -97,13 +103,14 @@ public class OpenAiResponsesModelClient implements ModelClient {
     @Override
     public ModelResponse stream(ModelRequest req, CancelToken cancel, StreamListener listener) {
         if (!streaming || listener == null) return complete(req, cancel);
-        checkKey();
+        var auth = bind();
+        checkKey(auth);
         ObjectNode body = buildBody(req);
         body.put("stream", true);
         for (int attempt = 0; ; attempt++) {
             String payload = serialize(body);
             try {
-                return parseResponse(StreamingCall.run(http, () -> request(payload), auth, cancel, listener,
+                return parseResponse(StreamingCall.run(http, () -> request(payload, auth), auth, cancel, listener,
                         cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500,
                         s -> cfg.name() + " API error " + s, cfg.name() + " API call failed: ",
                         () -> this::assemble));
@@ -125,7 +132,7 @@ public class OpenAiResponsesModelClient implements ModelClient {
         return SimpleCompletion.run(this, system, user, maxTokens, null, usageSink);
     }
 
-    private void checkKey() {
+    private void checkKey(org.kendar.llm.harness.auth.AuthProvider auth) {
         if (auth == null && cfg.requireApiKey() && (cfg.apiKey() == null || cfg.apiKey().isBlank())) {
             throw new ModelException("API key for LLM provider '" + cfg.name() + "' is not configured");
         }
@@ -432,13 +439,15 @@ public class OpenAiResponsesModelClient implements ModelClient {
         }
     }
 
-    private HttpRequest request(String payload) {
+    private HttpRequest request(String payload, org.kendar.llm.harness.auth.AuthProvider auth) {
         HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(cfg.baseUrl().replaceAll("/+$", "") + "/responses"))
                 .timeout(Duration.ofSeconds(Math.max(1, cfg.timeoutSeconds())))
                 .header("content-type", "application/json");
         if (auth != null) {
             try {
                 auth.headers().forEach(rb::header);
+            } catch (org.kendar.llm.harness.auth.LoginRequiredException e) {
+                throw e; // the user has to connect: not a failed call
             } catch (RuntimeException e) { // boundary: any auth provider failure becomes a ModelException
                 throw new ModelException("Authentication failed: " + e.getMessage(), e);
             }
@@ -448,9 +457,9 @@ public class OpenAiResponsesModelClient implements ModelClient {
         return rb.POST(HttpRequest.BodyPublishers.ofString(payload)).build();
     }
 
-    private JsonNode send(ObjectNode body, CancelToken cancel) {
+    private JsonNode send(ObjectNode body, CancelToken cancel, org.kendar.llm.harness.auth.AuthProvider auth) {
         String payload = serialize(body);
-        return readJson(StreamingCall.send(http, () -> request(payload), auth, cancel, cfg.maxRetries(), backoffBaseMs,
+        return readJson(StreamingCall.send(http, () -> request(payload, auth), auth, cancel, cfg.maxRetries(), backoffBaseMs,
                 st -> st == 429 || st >= 500, st -> cfg.name() + " API error " + st, cfg.name() + " API call failed: "));
     }
 

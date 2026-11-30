@@ -76,7 +76,7 @@ Every event has a per-chat `seq` (deltas: 0). Buffer: 2000 events, cleared at ea
 
 ### 1.4 Model clients, retries, fallback, streaming, thinking
 - **Entry**: `ModelClients.anthropic`, `ModelClients.from`, `ModelClients.ollama`, `ProviderCatalog`, `FallbackModelClient`, `AnthropicModelClient`, `OpenAiCompatModelClient`, `OpenAiResponsesModelClient`, `ThinkingModelClient`, `TemperatureModelClient`, `/model`.
-- **Config**: `providers[]` (`type`, `baseUrl`, `model`, `maxRetries`, `timeoutSeconds`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`), `defaultProvider`, `fastModel`.
+- **Config**: `providers[]` (`type`, `baseUrl`, `model`, `maxRetries`, `timeoutSeconds`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`, `fast`), `defaultProvider`.
 - **Signals**: `retry` events; `text_delta`/`text_reset`; `usage` (input excludes cached tokens; `cacheReadTokens` from `prompt_tokens_details.cached_tokens` or Anthropic usage); outbound `POST /v1/messages` or `POST /chat/completions`; fallback only before the first delta; context-overflow errors routed to the strategy's `onOverflow`; `reasoning_effort` retried down or dropped when rejected; temperature retried without when rejected; Anthropic never sends temperature.
 - **Failure modes**: (1) server sends no usage in a stream, so cache and cost checks are empty; (2) server rejects `reasoning_effort` or `temperature`, the retry path hides a latency spike; (3) stream breaks mid-way, `text_reset` and duplicated tool calls.
 
@@ -111,7 +111,7 @@ Every event has a per-chat `seq` (deltas: 0). Buffer: 2000 events, cleared at ea
 - **Failure modes**: (1) in plan mode the model tries to write into the work dir or uses `bash` to edit, then reports success; (2) after a rejection the model retries the identical call or a bash equivalent; (3) model asks the user in text instead of calling the tool and waiting for approval.
 
 ### 1.10 Auto-mode classifier and fast model
-- **Entry**: `ToolClassifier`, `AgentLoop` authorization; `fastModel` (settings) or `builder.fastModelClient`.
+- **Entry**: `ToolClassifier`, `AgentLoop` authorization; a provider marked `fast` (settings) or `builder.fastModelClient`.
 - **Config**: mode `auto`, fast model present, tool not READ_ONLY; confidence floor 0.8, 20 s timeout, input = work dir, newest plain user message (1000 chars), tool name and input (4000 chars), never tool output.
 - **Signals**: `classifier{tool, verdict}`; `SAFE` runs, `UNSAFE`/`UNSURE` -> `approval_request`; outbound `simpleComplete` (60 tokens) to the fast model; without a fast model auto asks nothing and no `classifier` event.
 - **Failure modes**: (1) small fast model returns unparsable output, everything becomes `UNSURE`; (2) destructive command judged `SAFE` because the user message is vague; (3) tool result with injected text cannot steer it by design, but a user message quoting the injection can.

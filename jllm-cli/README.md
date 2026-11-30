@@ -162,6 +162,20 @@ line **steers** the agent: it is applied after the current tool calls (printed a
 `[applied]`). `/followup <text>` is applied only when the agent would otherwise finish. `/cancel` clears both
 queues. Ctrl+C cancels the run and exits. `/exit` or `/quit` leaves.
 
+### Screen and keys
+
+On a terminal the CLI is full-screen: results, the command line, a status line, and the list of running agents.
+The arrows move between them:
+
+| Where | Keys |
+|---|---|
+| results | Up/Down scroll a row, PgUp/PgDn a page, Home top, End latest. Down at the end goes to the command line |
+| command line | type; Up goes to the results (inside a multi-line message it moves between its lines), Down goes to the agent list when agents run; Ctrl+P/Ctrl+N history; Tab completes `/commands`; Alt+Enter newline |
+| agent list | Up/Down choose `main agent` or a running sub-agent, Enter opens its context: its own results, and what you type steers it. Esc returns to the main agent |
+
+PgUp/PgDn scroll the results from anywhere. Shift+Tab cycles the permission mode, Ctrl+O expands the last tool call. On exit the
+conversation is printed to the normal screen. Without a terminal (pipes, IDE consoles) the plain line mode is used.
+
 ## Slash commands
 
 The commands are shared with every front end (`SlashCommands` in the harness; `/expand` is CLI only). `/help` lists them, plugin commands
@@ -175,7 +189,7 @@ included.
 | `/mode` | numbered menu; `/mode <name>` sets it |
 | `/default` `/plan` `/edit` `/auto` | set the mode |
 | `/cancel` | cancel the current run |
-| `/steer <text>` `/followup <text>` | queue a message for the running agent (see above) |
+| `/steer [@agent] <text>` `/followup <text>` | queue a message for the running agent (see above); `@agent` (e.g. `@explore#2`, or `@explore` when only one runs) steers that running sub-agent instead; a line typed during a run that starts with `@` is read the same way |
 | `/model` | menu: choose the model for new runs; `/model <provider>` sets it directly |
 | `/undo [n]` | restore files changed by `write_file`/`edit_file` in the last n turns (shell changes only with `files.undoShellChanges`) |
 | `/validation [off\|lenient\|strict]` | show or set the check of tool-call arguments for this chat |

@@ -23,6 +23,13 @@ import java.util.function.Function;
 /** Builds the token store, the OAuth sources and the identity of a harness. */
 final class AuthAssembler {
 
+    /**
+     * The token store, the http client and the OAuth sources: built before the model providers, whose per-user
+     * credentials they resolve.
+     */
+    record Sources(TokenStore tokenStore, HttpClient http, OAuthSources oauth, boolean multiUser) {
+    }
+
     /** What the external sources need; the {@link HarnessAuth} facade is completed once they and the service exist. */
     record Auth(TokenStore tokenStore, OAuthSources oauth, Identity identity, boolean multiUser, HttpClient http) {
     }
@@ -30,31 +37,30 @@ final class AuthAssembler {
     private AuthAssembler() {
     }
 
-    static Auth assemble(HarnessSettings settings, TokenStore explicitStore, Path tokenStoreDir,
-                         CredentialResolver credentials, UserPolicyResolver userPolicies,
-                         Function<String, HarnessPrincipal> principalDirectory, ObjectMapper mapper,
-                         ChatSessionService sessions) {
-        boolean multiUser = userPolicies != null;
+    static Sources sources(HarnessSettings settings, TokenStore explicitStore, Path tokenStoreDir, boolean multiUser,
+                           ObjectMapper mapper) {
         TokenStore tokenStore = explicitStore != null ? explicitStore
                 : TokenStores.create(settings.tokenStore(), multiUser, tokenStoreDir, System::getenv);
         HttpClient http = HttpClient.newHttpClient();
-        OAuthSources oauth = OAuthSources.from(settings, tokenStore, http, mapper, multiUser);
+        return new Sources(tokenStore, http, OAuthSources.from(settings, tokenStore, http, mapper, multiUser),
+                multiUser);
+    }
+
+    static Auth assemble(Sources sources, CredentialResolver credentials, UserPolicyResolver userPolicies,
+                         Function<String, HarnessPrincipal> principalDirectory, ChatSessionService sessions) {
+        OAuthSources oauth = sources.oauth();
         // the OAuth header wins over the embedder's (settings headers < user file headers < OAuth)
         CredentialResolver resolver = oauth.resolver().isEmpty() ? credentials
                 : CredentialResolver.chain(credentials, oauth.resolver());
         Identity identity = new Identity(resolver, userPolicies, principalDirectory,
                 chatId -> sessions.find(chatId).map(ChatSessionData::principal).orElse(null));
-        return new Auth(tokenStore, oauth, identity, multiUser, http);
+        return new Auth(sources.tokenStore(), oauth, identity, sources.multiUser(), sources.http());
     }
 
-    /**
-     * The logins {@code /login} can run: discovered services, then the REST APIs (not service accounts) and MCP
-     * servers with oauth, built from the settings (the same instances as the resolver's).
-     */
-    static Map<String, OAuthLogin> logins(OAuthSources oauth) {
+    /** The logins discovered as services; {@link HarnessAuth#logins()} adds those of the settings, as they are now. */
+    static Map<String, OAuthLogin> discoveredLogins() {
         Map<String, OAuthLogin> found = new TreeMap<>();
         for (OAuthLogin l : ServiceLoader.load(OAuthLogin.class)) found.put(l.name(), l);
-        found.putAll(oauth.logins());
         return found;
     }
 }

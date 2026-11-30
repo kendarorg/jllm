@@ -68,12 +68,12 @@ class RemoteFileConfigProviderTest {
     @Test
     void agentsAreInlineOnly() {
         var agents = provider().agents();
-        agents.write(new AgentSettings("reviewer", "Reviews", List.of("read_file"), "Review it.", null, null, null, true,
+        agents.write(new AgentSettings("reviewer", "Reviews", List.of("read_file"), "Review it.", null, null, true,
                 null, null, null));
         assertEquals("Review it.", agents.find("reviewer").orElseThrow().prompt());
         assertEquals(1, agents.all().size());
         assertThrows(IllegalArgumentException.class, () -> agents.write(
-                new AgentSettings("bad", null, null, null, "/etc/passwd", null, null, null, null, null, null)));
+                new AgentSettings("bad", null, null, null, "/etc/passwd", null, null, null, null, null)));
         assertTrue(agents.find("bad").isEmpty());
         assertTrue(agents.find("../x").isEmpty());
         assertTrue(agents.delete("reviewer"));
@@ -84,7 +84,7 @@ class RemoteFileConfigProviderTest {
     void theProviderKeepsItsFilesUnderItsFolderOnly() {
         var p = provider();
         p.instructions().write(Scope.GLOBAL, "", "a", "x");
-        p.agents().write(new AgentSettings("ag", null, null, "p", null, null, null, null, null, null, null));
+        p.agents().write(new AgentSettings("ag", null, null, "p", null, null, null, null, null, null));
         assertEquals(List.of(dir.resolve("config").toAbsolutePath().normalize()), p.serverPaths());
         assertNotNull(p.pluginStorages().forPlugin("x"));
         try (var s = Files.walk(dir)) {

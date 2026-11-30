@@ -18,7 +18,7 @@ class ClarifyTest {
         return new Registry().model(c -> {
             prompts.add(c.user());
             return prompts.size() == 1 ? firstReply : "done";
-        }).classifier((s, u) -> {
+        }).classifier((p, s, u) -> {
             verdicts.add(u);
             return verdict;
         });
@@ -63,5 +63,32 @@ class ClarifyTest {
         var e = FlowEngine.simple(model(new ArrayList<>(), "Which database should I use?", "ask", new ArrayList<>()));
         var r = e.run(flow(",'unattended':true"), Json.parse("{}"), "ann");
         assertEquals(FlowEngine.Status.COMPLETED, r.status());
+    }
+
+    @Test
+    void theClassifierIsAskedForTheUserOfTheRun() {
+        var users = new ArrayList<String>();
+        var reg = new Registry().model(c -> users.size() == 0 ? "Should I use tabs?" : "done")
+                .classifier((p, s, u) -> {
+                    users.add(p);
+                    return "proceed";
+                });
+        var e = FlowEngine.simple(reg);
+        assertEquals(FlowEngine.Status.COMPLETED, e.run(flow(""), Json.parse("{}"), "ann").status());
+        assertEquals(List.of("ann"), users);
+        users.clear();
+        assertEquals(FlowEngine.Status.COMPLETED, e.run(flow(""), Json.parse("{}"), "bob").status());
+        assertEquals(List.of("bob"), users);
+    }
+
+    @Test
+    void aMissingLoginInTheClassifierFailsTheRunInsteadOfBeingTakenAsNone() {
+        var reg = new Registry().model(c -> "Should I use tabs?")
+                .classifier((p, s, u) -> {
+                    throw new org.kendar.llm.harness.auth.LoginRequiredException("provider:fast");
+                });
+        var r = FlowEngine.simple(reg).run(flow(""), Json.parse("{}"), "ann");
+        assertEquals(FlowEngine.Status.FAILED, r.status());
+        assertTrue(r.error().toString().contains("provider:fast"), r.error().toString());
     }
 }

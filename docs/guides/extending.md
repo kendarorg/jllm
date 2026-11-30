@@ -363,8 +363,12 @@ default.
 not a cancellation). `FallbackModelClient.onFallback(listener)` reports the provider about to be tried. Retry stays
 inside each client (`maxRetries`).
 
-`fastModelClient(...)` (or settings `fastModel`) adds a small model for tool-group selection, compaction summaries and
-the `auto` classifier. Unless `maxParallel` is -1 both are wrapped in `LimitedModelClient(…, maxParallel)`.
+`fastModelClient(...)` (or the settings provider marked `"fast": true`) adds a small model for tool-group selection,
+compaction summaries and the `auto` classifier. Unless `maxParallel` is -1 the main model is wrapped in
+`LimitedModelClient(…, maxParallel)`. `ProviderCatalog` builds every provider with the credential resolver
+(`OAuthSources.resolver()`): a provider with `userAuth` resolves the credential of the user of each call, read from
+`CallerScope` once per `complete`, `stream` and `simpleComplete`. Without `modelClient(...)`, `activeProvider(name)` (or
+the settings `defaultProvider`) selects the main provider, and `sessionProvider(...)` adds a session-only entry.
 
 ## 6. Sub-agent types
 
@@ -376,9 +380,7 @@ built-ins.
   {"name": "reviewer", "description": "Reviews a diff for bugs",
    "tools": ["read_file", "grep", "glob", "bash"], "readOnly": false,
    "promptFile": "agents/reviewer.md", "inheritContext": true,
-   "model": {"name": "anthropic", "baseUrl": "https://api.anthropic.com", "apiKey": "${ANTHROPIC_API_KEY}",
-             "model": "claude-haiku-5-5", "maxTokens": 8192, "maxRetries": 3, "timeoutSeconds": 600,
-             "requireApiKey": true, "useMaxCompletionTokens": false}}
+   "provider": "claude-haiku"}
 ]
 ```
 
@@ -390,10 +392,9 @@ built-ins.
 | `readOnly` | `false` | always PLAN mode with READ_ONLY tools |
 | `prompt` / `promptFile` | none | added to its system text |
 | `inheritContext` | `false` | start from a copy of the caller's conversation |
-| `provider` | none | name of a provider from the settings list; wins over `model` |
+| `provider` | none | name of a provider from the settings list; authenticates the user of the call under that provider's rules |
 | `temperature` | provider's | sampling temperature, 0 to 2 |
 | `thinking` | provider's | reasoning effort: minimal, low, medium, high |
-| `model` | main model | own `LlmSettings` |
 
 ```mermaid
 sequenceDiagram
@@ -612,8 +613,8 @@ storage. Full description: [SANDBOX](sandbox.md).
 
 ```java
 builder.metrics(new HarnessMetrics() {
-    public void modelCall(Duration d, String outcome) { … }      // ok, error, cancelled
-    public void tokens(Usage u) { … }
+    public void modelCall(String user, Duration d, String outcome) { … }   // ok, error, cancelled; user may be null
+    public void tokens(String user, Usage u) { … }
     public void toolCall(String tool, String outcome, Duration d) { … }
     public void turn() { … }
     public void compaction(int tier) { … }

@@ -1,5 +1,6 @@
 package org.kendar.llm.web;
 
+import org.kendar.llm.harness.settings.OAuthSettings;
 import org.kendar.llm.web.users.FileSkillRepository;
 import org.kendar.llm.web.users.FileUserRepository;
 import org.kendar.llm.web.users.FileRoleRepository;
@@ -123,7 +124,7 @@ class OAuthWebTest {
                 skills);
         LoginSessionRepository sessions = new InMemoryLoginSessionRepository();
         CookieAuthentication auth = new CookieAuthentication(users, sessions);
-        OAuthApi oauthApi = new OAuthApi(harness, props(PUBLIC));
+        OAuthApi oauthApi = new OAuthApi(harness, props(PUBLIC), id -> true);
         oauthApi.check();
         OAuthController oauth = new OAuthController(oauthApi, auth);
         ToolCatalogView catalog = new ToolCatalogView(harness);
@@ -151,7 +152,7 @@ class OAuthWebTest {
 
     private RestApiSettings api(String name, Path spec, boolean perUser) {
         return new RestApiSettings(name, null, null, spec.toString(), Map.of(), null, null, null, null,
-                new RestApiSettings.OAuth(null, null, base + "/authorize", base + "/token", null, "cid", null,
+                new OAuthSettings(null, null, base + "/authorize", base + "/token", null, "cid", null,
                         List.of("r"), null, perUser, null, null, null));
     }
 
@@ -302,9 +303,9 @@ class OAuthWebTest {
         AgentHarness plain = build(settings, new FileTokenStore(root.resolve("plain")), permissions, skills);
         CookieAuthentication auth = new CookieAuthentication(users, new InMemoryLoginSessionRepository());
         IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> new OAuthApi(plain, props(PUBLIC)).check());
+                () -> new OAuthApi(plain, props(PUBLIC), id -> true).check());
         assertTrue(e.getMessage().contains("JLLM_TOKEN_KEY"), e.getMessage());
-        e = assertThrows(IllegalStateException.class, () -> new OAuthApi(harness, props(null)).check());
+        e = assertThrows(IllegalStateException.class, () -> new OAuthApi(harness, props(null), id -> true).check());
         assertTrue(e.getMessage().contains("public-url"), e.getMessage());
     }
 }

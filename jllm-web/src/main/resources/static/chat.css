@@ -56,6 +56,14 @@ body { height: 100vh; overflow: hidden; }
               padding: 0.75rem max(1rem, calc((100% - 1000px) / 2)); }
   .composer-row { display: flex; gap: 0.5rem; align-items: flex-end; }
   .composer textarea { height: 64px; flex: 1; }
+  .agent-strip { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.4rem; }
+  .agent-chip { font-size: 0.75rem; padding: 0.15rem 0.55rem; border-radius: 999px; border: 1px solid var(--border, #444);
+    background: var(--surface2); color: inherit; cursor: pointer; }
+  .agent-chip small { color: var(--text-muted); margin-left: 0.3rem; }
+  .agent-chip.active { border-color: #6c8aff; background: rgba(108,138,255,0.18); }
+  .agent-log { flex-basis: 100%; font-family: monospace; font-size: 0.72rem; color: var(--text-muted); max-height: 9rem;
+    overflow: auto; white-space: pre-wrap; word-break: break-word; padding: 0.3rem 0.5rem; background: var(--surface2); border-radius: 6px; }
+  .agent-prompt { font-style: italic; margin-bottom: 0.2rem; }
   .popup { position: absolute; bottom: 100%; left: max(1rem, calc((100% - 1000px) / 2)); right: 1rem; max-width: 520px; background: var(--surface2);
            border: 1px solid var(--border); border-radius: var(--radius); max-height: 220px; overflow-y: auto;
            display: none; z-index: 10; }

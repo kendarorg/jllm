@@ -10,7 +10,6 @@ import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.context.mnemonic.FileMnemonicStore;
 import org.kendar.llm.harness.context.mnemonic.MnemonicStore;
 import org.kendar.llm.harness.llm.ModelClient;
-import org.kendar.llm.harness.llm.ModelClientFactory;
 import org.kendar.llm.harness.sandbox.ChatDirLayout;
 import org.kendar.llm.harness.sandbox.DisabledSandboxExecutor;
 import org.kendar.llm.harness.sandbox.RoutedSandboxExecutor;
@@ -46,9 +45,26 @@ public final class HarnessFactory {
     }
 
 
-    public static ModelClient modelClient(JllmProperties p, ObjectMapper mapper) {
-        return ModelClientFactory.create(p.providerOrDefault(), p.apiKey(), p.baseUrl(), p.model(),
-                p.maxTokensOrDefault(), mapper);
+    /**
+     * The session entry of {@code jllm.apiKey}, {@code jllm.baseUrl} and {@code jllm.model}: the provider {@code
+     * jllm.provider} with those fields replaced, without the user logins of the original. Null when none is set.
+     *
+     * @throws IllegalArgumentException for an unknown provider
+     */
+    static org.kendar.llm.harness.llm.ProviderSettings sessionProvider(JllmProperties p, HarnessSettings settings,
+                                                                       ObjectMapper mapper) {
+        var catalog = new org.kendar.llm.harness.llm.ProviderCatalog(settings.providers(), mapper,
+                p.maxTokensOrDefault(), org.kendar.llm.harness.auth.OAuthCredentialResolver.none());
+        var base = catalog.find(p.providerOrDefault());
+        if (base == null) {
+            throw new IllegalArgumentException("Unknown provider '" + p.providerOrDefault() + "' (known: "
+                    + String.join(", ", catalog.names()) + ")");
+        }
+        if (JllmProperties.blankToNull(p.apiKey()) == null && JllmProperties.blankToNull(p.baseUrl()) == null
+                && JllmProperties.blankToNull(p.model()) == null) {
+            return null;
+        }
+        return base.overridden(p.apiKey(), p.baseUrl(), p.model(), p.maxTokensOrDefault());
     }
 
     public static HarnessPricing pricing(JllmProperties p) {
@@ -59,6 +75,9 @@ public final class HarnessFactory {
     }
 
     /**
+     * @param modelClient    a main model client the application built itself; null: the harness builds the provider
+     *                       {@code jllm.provider} (with the {@code jllm.apiKey}, {@code baseUrl} and {@code model}
+     *                       overrides) in its catalog, so it authenticates the user of each call
      * @param provider       where the configuration comes from: a {@link VirtualConfigProvider} (database or
      *                       server-only directory); anything else, or none, stops the start. No file of a working or chat
      *                       directory is ever read
@@ -156,8 +175,14 @@ public final class HarnessFactory {
         else if (java.nio.file.Files.isDirectory(Path.of("plugins"))) builder.pluginDir(Path.of("plugins"));
         // the sandbox is built before the harness: it asks the chat store, later, whose chat a container belongs to
         var harnessRef = new java.util.concurrent.atomic.AtomicReference<AgentHarness>();
+        if (modelClient != null) {
+            builder.modelClient(modelClient);
+        } else {
+            var session = sessionProvider(p, settings, mapper);
+            builder.activeProvider(session != null ? org.kendar.llm.harness.llm.ProviderCatalog.CUSTOM
+                    : p.providerOrDefault()).sessionProvider(session);
+        }
         AgentHarness harness = builder
-                .modelClient(modelClient)
                 .config(config)
                 .systemPrompt(promptAppend)
                 .systemPromptReplace(promptReplace)

@@ -82,7 +82,10 @@ public class ContextManager {
     /** Rewrites {@code messages} in place when over budget. @return true if anything changed. */
     public boolean compactIfNeeded(String chatId, ArrayNode messages, Usage lastUsage,
                                    EventSink sink, BooleanSupplier cancelled) {
-        return compactIfNeeded(chatId, messages, lastUsage, sink, cancelled, metrics::tokens);
+        return compactIfNeeded(chatId, messages, lastUsage, sink, cancelled, u -> {
+            var caller = org.kendar.llm.harness.auth.CallerScope.current();
+            metrics.tokens(caller == null ? null : caller.id(), u);
+        });
     }
 
     /** @param usageSink receives the tokens spent by summarization calls (so they count towards session usage) */

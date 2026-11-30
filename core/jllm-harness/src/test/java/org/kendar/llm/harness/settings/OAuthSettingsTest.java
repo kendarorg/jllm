@@ -57,7 +57,7 @@ class OAuthSettingsTest {
     @Test
     void oauthBlockIsReadWithItsDefaults() throws Exception {
         write(home.resolve(".jllm/settings.json"), API.formatted("${CRM_SECRET}"));
-        RestApiSettings.OAuth o = load(FolderTrust.Prompt.NONE).restApis().get(0).oauth();
+        OAuthSettings o = load(FolderTrust.Prompt.NONE).restApis().get(0).oauth();
         assertEquals("authorization_code", o.effectiveFlow());
         assertEquals("s3", o.clientSecret());
         assertTrue(o.effectivePerUser());

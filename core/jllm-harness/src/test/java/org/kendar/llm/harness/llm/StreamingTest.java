@@ -434,8 +434,8 @@ class StreamingTest {
     void fallbackOnlyBeforeTheFirstDelta() {
         Stub broken = new Stub(true);
         Stub good = new Stub(false);
-        FallbackModelClient f = new FallbackModelClient(List.of(new FallbackModelClient.Candidate("a", () -> broken),
-                new FallbackModelClient.Candidate("b", () -> good)));
+        FallbackModelClient f = new FallbackModelClient(List.of(new FallbackModelClient.Candidate("a", () -> broken, c -> true),
+                new FallbackModelClient.Candidate("b", () -> good, c -> true)));
         assertThrows(ModelException.class, () -> f.stream(request(), CancelToken.NONE, new Recorder()));
         assertEquals(0, good.streams);
 
@@ -445,8 +445,8 @@ class StreamingTest {
                 throw new ModelException("down");
             }
         };
-        FallbackModelClient g = new FallbackModelClient(List.of(new FallbackModelClient.Candidate("a", () -> failsEarly),
-                new FallbackModelClient.Candidate("b", () -> good)));
+        FallbackModelClient g = new FallbackModelClient(List.of(new FallbackModelClient.Candidate("a", () -> failsEarly, c -> true),
+                new FallbackModelClient.Candidate("b", () -> good, c -> true)));
         assertEquals("ok", g.stream(request(), CancelToken.NONE, new Recorder()).content().get(0).path("text").asText());
         assertEquals(1, good.streams);
     }
@@ -460,7 +460,7 @@ class StreamingTest {
         assertEquals(ThinkingLevel.HIGH, s.last.thinkingLevel());
         new LimitedModelClient(s, 1).stream(request(), CancelToken.NONE, StreamListener.NONE);
         new ModelSwitch(s, "x", null).stream(request(), CancelToken.NONE, StreamListener.NONE);
-        new FallbackModelClient(List.of(new FallbackModelClient.Candidate("x", () -> s)))
+        new FallbackModelClient(List.of(new FallbackModelClient.Candidate("x", () -> s, c -> true)))
                 .stream(request(), CancelToken.NONE, StreamListener.NONE);
         assertEquals(5, s.streams);
     }

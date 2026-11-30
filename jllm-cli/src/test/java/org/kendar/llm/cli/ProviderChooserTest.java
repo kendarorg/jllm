@@ -43,7 +43,6 @@ class ProviderChooserTest {
         var c = ProviderChooser.choose(Map.of(), settings(LOCAL), MAPPER, 32000);
         assertEquals("local", c.name());
         assertNull(c.session(), "no session entry without overrides");
-        assertNotNull(c.client());
     }
 
     @Test

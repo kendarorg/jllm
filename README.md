@@ -83,6 +83,7 @@ with fallback chains and an optional fast model for summaries and classification
 
 Built-in tools (files in a path jail, shell, web, sub-agents, skills) are also there and can be switched on and off.
 See [MCP and REST](docs/guides/mcp.md) and [TOOLS](docs/guides/tools.md).
+Per-user LLM keys and OAuth logins for providers: [Provider authentication](docs/guides/provider-auth.md).
 
 ## Where it fits
 

@@ -22,6 +22,6 @@ record HarnessParts(AgentService service, ChatSessionService sessions, HarnessTo
                     ExternalSources sources, SkillCatalog skills, SandboxExecutor sandbox,
                     SubAgentRunLog subAgentRuns, ContextStrategy context, HarnessConfig config,
                     HarnessPricing pricing, PermissionRules permissionRules, ContentWarnings contentWarnings,
-                    ServiceRegistry services, ProviderCatalog providers, ModelSwitch modelSwitch, int maxParallel,
+                    ServiceRegistry services, ProviderCatalog providers, ModelSwitch modelSwitch, ModelSwitch fastSwitch, int maxParallel,
                     Checkpoints checkpoints, StorageQuota quota, HarnessAuth auth, Hooks hooks) {
 }

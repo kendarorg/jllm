@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.agent;
 
+import org.kendar.llm.harness.auth.CallerScope;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -44,8 +45,8 @@ final class ToolRound {
         run.scope.intent = intent;
         List<Future<ObjectNode>> futures = new ArrayList<>();
         for (JsonNode use : toolUses) {
-            futures.add(threads.submit(() -> executor.execute(use, byName, refused, run.toolContext, req.mode(),
-                    req.sink(), req.cancelled(), req.attendance(), intent, req.label())));
+            futures.add(threads.submit(CallerScope.wrapCallable(() -> executor.execute(use, byName, refused, run.toolContext, req.mode(),
+                    req.sink(), req.cancelled(), req.attendance(), intent, req.label()))));
         }
         // cancel interrupts the running tool threads; every tool_use still gets a tool_result below
         Runnable unhook = run.token.onCancel(() -> futures.forEach(f -> f.cancel(true)));

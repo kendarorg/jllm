@@ -85,6 +85,11 @@ public class ChatController {
         return Responses.entity(chat.send(id, body, user));
     }
 
+    @PostMapping("/api/chat/{id}/steer")
+    public ResponseEntity<Map<String, Object>> steer(@PathVariable String id, @RequestBody Map<String, String> body) {
+        return Responses.entity(chat.steer(id, body));
+    }
+
     @PostMapping("/api/chat/{id}/cancel")
     public Map<String, Object> cancel(@PathVariable String id, @RequestParam(defaultValue = "false") boolean kill) {
         return chat.cancel(id, kill);

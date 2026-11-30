@@ -165,7 +165,7 @@ class AgentServiceEventsTest {
         assertTrue(inTool.await(5, TimeUnit.SECONDS));
         assertThrows(AgentService.RunAlreadyActiveException.class, () -> service.start(chat, "again"));
         assertEquals(1, turns.get(), "a start refused because the chat is busy opens no turn");
-        service.steer(chat, "steered");
+        service.steer(chat, null, "steered");
         service.followUp(chat, "later");
         release.countDown();
 

@@ -168,10 +168,10 @@ public final class HarnessTestSupport {
             return tokens.getOrDefault(type, 0L);
         }
 
-        @Override public void modelCall(Duration d, String outcome) { }
+        @Override public void modelCall(String user, Duration d, String outcome) { }
 
         @Override
-        public void tokens(Usage u) {
+        public void tokens(String user, Usage u) {
             if (u == null) return;
             tokens.merge("input", u.inputTokens(), Long::sum);
             tokens.merge("output", u.outputTokens(), Long::sum);

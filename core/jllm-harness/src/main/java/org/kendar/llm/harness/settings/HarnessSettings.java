@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import org.kendar.llm.harness.context.scope.ScopeStrategy;
 import org.kendar.llm.harness.instructions.ScopedInstructions;
-import org.kendar.llm.harness.llm.LlmSettings;
 import org.kendar.llm.harness.llm.ProviderSettings;
 import org.kendar.llm.harness.permission.PermissionRules;
 import org.kendar.llm.harness.sandbox.LocalShell;
@@ -25,7 +24,6 @@ import java.util.List;
  * @param execution        optional concurrency settings
  * @param sandbox          optional scratch directory and shell timeout
  * @param context          optional context window and compaction settings
- * @param fastModel        optional small model for the auto-mode classifier, summaries and tool-group selection
  * @param smallModel       the main model is small: the system prompt gets the stricter small-model rules
  *                         (default false)
  * @param plugins          raw {@code plugins} section: {@code <id>: {enabled, settings}}; only listed and enabled
@@ -47,7 +45,7 @@ import java.util.List;
 public record HarnessSettings(List<McpServerSettings> mcpServers, List<RestApiSettings> restApis,
                               List<SkillSettings> skills, List<String> instructionFiles,
                               List<AgentSettings> agents, ExecutionSettings execution, SandboxSettings sandbox,
-                              ContextSettings context, LlmSettings fastModel, OutputSettings output,
+                              ContextSettings context, OutputSettings output,
                               Boolean smallModel, PermissionSettings permissions,
                               List<ProviderSettings> providers, String defaultProvider,
                               Integer chatRetentionLimit, JsonNode plugins, StorageSettings storage,

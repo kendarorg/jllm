@@ -126,12 +126,10 @@ ignored.
   "instructionFiles": ["KENDAR.md", "~/KENDAR.md"],
   "agents":     [{"name": "scout", "description": "Looks around", "tools": ["read_file", "grep"],
                   "readOnly": true, "prompt": "Only report facts.", "inheritContext": false}],
-  "fastModel":  {"name": "ollama", "baseUrl": "http://localhost:11434/v1", "apiKey": "", "model": "qwen3:4b",
-                 "maxTokens": 4096, "maxRetries": 2, "timeoutSeconds": 600,
-                 "requireApiKey": false, "useMaxCompletionTokens": false},
   "providers":  [{"name": "claude-sonnet", "type": "anthropic", "model": "claude-sonnet-5-5", "apiKey": "${ANTHROPIC_API_KEY}", "order": 1},
                  {"name": "local-qwen", "type": "openai", "baseUrl": "http://localhost:8080/v1", "model": "local",
-                  "requireApiKey": false, "contextTokens": 32000, "smallModel": true, "temperature": 0.2, "order": 2}],
+                  "requireApiKey": false, "contextTokens": 32000, "smallModel": true, "temperature": 0.2, "order": 2},
+                 {"name": "helper", "type": "ollama", "model": "qwen3:4b", "fast": true}],
   "defaultProvider": "claude-sonnet",
   "permissions": {"deny": ["bash(rm -rf .*)", "write_file(.*\\.env)", "web_fetch"],
                   "ask": ["bash(.*curl.*)"], "allow": ["bash(mvn .*)"]},
@@ -159,7 +157,7 @@ ignored.
 | `agents` | [EXTENDING §6](../guides/extending.md#6-sub-agent-types) |
 | `providers`, `defaultProvider` | named model providers, see [Providers](#providers-and-temperature) |
 | `permissions` | regex deny/ask/allow rules, see [Permission rules](#permission-rules) |
-| `fastModel` | small model for compaction summaries, tool-group selection and the `auto` classifier |
+| `providers[].fast` | `true` on one provider: it serves the helper calls (compaction summaries, tool-group selection, the `auto` classifier). Two providers marked fast are a startup error. Replaces the removed `fastModel` key (and the inline `model` of an agent, now `provider`): a settings file that still has either one does not start |
 | `execution.maxParallel` | default `1`: one model call in flight, sub-agents run depth-first. `N`: at most N model calls and N chat runs at once (chat runs need `serializeRuns`); `N != 1` lets read-only sub-agents run in parallel. `-1`: unlimited |
 | `execution.useContextStack` | default `true`: a sub-agent continues the parent's request prefix (same system prompt and tool list, role text and task as a message), so a prefix-caching server reuses the parent's KV cache and the parent's cache is intact when the sub-agent returns. Tool restrictions of the agent type are enforced when a call is made (a refused call returns "Tool unavailable for agent"). `false`: the sub-agent builds its own system text and filtered tool list |
 | `chatRetentionLimit` | default unlimited: keep at most this many saved chats, deleting the oldest at startup (never the opened one) |
@@ -269,7 +267,7 @@ own login (the reply is a link to open); other logins are reserved to the admini
 
 `providers` is a list of named model definitions (`name`, `type` = `anthropic` | `openai` | `openaiGpt62` | `gemini` | `grok` | `qwen` | `llamacpp` |
 `ollama`, `baseUrl`, `apiKey`, `model`, `maxTokens`, `maxRetries`, `timeoutSeconds`, `requireApiKey`,
-`useMaxCompletionTokens`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`). The old names `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`,
+`useMaxCompletionTokens`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`, `fast`, and for per-user credentials `userAuth`, `oauth`, `allowGlobalFallback`, `headers`: see [Provider authentication](../guides/provider-auth.md)). The old names `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`,
 `llamacpp`, `ollama` stay valid without a definition. `gemini` uses Google's OpenAI-compatible endpoint
 (`https://generativelanguage.googleapis.com/v1beta/openai`, default model `gemini-2.5-pro`, key from
 `GEMINI_API_KEY`); native Gemini features (image input, Vertex) are not supported.
@@ -328,7 +326,7 @@ the character-based size estimate; the per-agent calibration against measured us
   never stream. OpenAI-compatible servers that send no usage in the stream leave the usage of that call empty.
   A call is retried, or passed to a fallback provider, only before its first delta; a stream that breaks after it
   is retried as a whole (`text_reset` event first).
-- An agent type may set `"provider": "<name>"` (wins over an inline `model`), `"temperature"` and `"thinking"`.
+- An agent type may set `"provider": "<name>"`, `"temperature"` and `"thinking"`. The inline `model` of an agent was removed: define the model under `providers` and name it here.
 - `temperature` (0 to 2) is resolved agent type, then provider, then unset; unset means nothing is sent.
   `explore` uses 0.2 and `plan` 0.3. OpenAI-compatible clients send it, and retry once without it if the server
   rejects it. `openaiGpt62` never sends it. **The Anthropic client never sends it:** current Claude models and the current API version reject
@@ -398,7 +396,7 @@ them in a row would be a loop. List such tools in `polling`: their successful ca
 (a step made only of them is not recorded). A failing call of a polling tool still counts, so the same error three
 times is still `same_error`. The turn limit still bounds an agent that polls forever.
 
-Confirmation. With `confirm: true` and a fast model configured (`fastModel`), every detection is first shown to the
+Confirmation. With `confirm: true` and a fast model configured (a provider with `"fast": true`), every detection is first shown to the
 fast model: the detector's sentence and the last 12 messages of the run (text, tool calls and results, each clipped
 to 400 characters). When it answers `progress`, the detection is dropped and does not count toward the stop
 (`action: "dismissed"`, with its `reason`); otherwise, or on a timeout (20 s), an error or an unclear answer, the

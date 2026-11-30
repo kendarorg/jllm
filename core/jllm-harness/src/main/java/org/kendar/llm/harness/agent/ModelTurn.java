@@ -13,6 +13,7 @@ import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.llm.CancelToken;
 import org.kendar.llm.harness.llm.ModelCancelledException;
+import org.kendar.llm.harness.auth.LoginRequiredException;
 import org.kendar.llm.harness.llm.ModelException;
 import org.kendar.llm.harness.llm.ModelRequest;
 import org.kendar.llm.harness.llm.ModelResponse;
@@ -82,6 +83,8 @@ final class ModelTurn {
         metrics.turn();
         ModelResponse resp;
         long modelStart = System.nanoTime();
+        org.kendar.llm.harness.auth.HarnessPrincipal caller = org.kendar.llm.harness.auth.CallerScope.current();
+        String user = caller == null ? null : caller.id();
         HookResult calling = deps.hooks().run(HookContext.before(HookEvent.PRE_LLM, req.chatId(), req.agent(), null));
         if (calling.denied()) {
             // nothing was appended for this turn, so the message log stays consistent
@@ -101,11 +104,15 @@ final class ModelTurn {
             // the main agent's are shown (a sub-agent's events stay out of the chat stream)
             DeltaCoalescer deltas = req.label() == null ? new DeltaCoalescer(sink, mapper, null) : null;
             try {
-                resp = deltas == null ? req.client().complete(request, token) : req.client().stream(request, token, deltas);
+                ModelRequest sent = request;
+                resp = org.kendar.llm.harness.llm.FallbackNotice.call(
+                        provider -> sink.emit("warning", mapper.createObjectNode().put("message",
+                                "The model provider failed or is not connected for you: now using '" + provider + "'")),
+                        () -> deltas == null ? req.client().complete(sent, token) : req.client().stream(sent, token, deltas));
             } finally {
                 if (deltas != null) deltas.flush();
             }
-            metrics.modelCall(Duration.ofNanos(System.nanoTime() - modelStart), "ok");
+            metrics.modelCall(user, Duration.ofNanos(System.nanoTime() - modelStart), "ok");
             deps.hooks().run(HookContext.afterLlm(req.chatId(), req.agent(), responseText(resp), false,
                     (System.nanoTime() - modelStart) / 1_000_000L, resp.usage()));
         } catch (RuntimeException e) { // boundary: model call boundary: reported to the hooks, handled below
@@ -113,10 +120,19 @@ final class ModelTurn {
                     (System.nanoTime() - modelStart) / 1_000_000L, null));
             if (e instanceof ModelCancelledException || cancelled.getAsBoolean()) {
                 // nothing was appended for this turn, so the message log stays consistent; the turn did not happen
-                metrics.modelCall(Duration.ofNanos(System.nanoTime() - modelStart), "cancelled");
+                metrics.modelCall(user, Duration.ofNanos(System.nanoTime() - modelStart), "cancelled");
                 run.budget.refundTurn();
                 sink.emit("cancelled", mapper.createObjectNode());
                 return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.CANCELLED), false);
+            }
+            if (e instanceof LoginRequiredException login) {
+                // the user has no credential for the model: the turn ends with the way to connect, no retry
+                metrics.modelCall(user, Duration.ofNanos(System.nanoTime() - modelStart), "error");
+                var event = mapper.createObjectNode().put("source", login.source());
+                if (run.contextKey != null) event.put("agent", run.contextKey);
+                sink.emit("login_required", event);
+                sink.emit("error", mapper.createObjectNode().put("message", connectMessage(login)));
+                return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.FAILED), false);
             }
             if (!run.overflowRetried && ModelException.isContextOverflow(e)) {
                 // rejected as too long: let the strategy shrink the request once; a second rejection is an error
@@ -129,17 +145,28 @@ final class ModelTurn {
                     return new Reply(null, null, true);
                 }
             }
-            metrics.modelCall(Duration.ofNanos(System.nanoTime() - modelStart), "error");
+            metrics.modelCall(user, Duration.ofNanos(System.nanoTime() - modelStart), "error");
             log.warn("Model call failed: {}", e.getMessage());
             sink.emit("error", mapper.createObjectNode().put("message", String.valueOf(e.getMessage())));
             return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.FAILED), false);
         }
         run.overflowRetried = false;
         run.last = resp.usage();
-        metrics.tokens(resp.usage());
+        metrics.tokens(user, resp.usage());
         if (req.persist()) deps.sessions().addUsage(req.chatId(), resp.usage());
         sink.emit("usage", mapper.valueToTree(resp.usage()));
         return new Reply(resp, null, false);
+    }
+
+    /** What the user sees when the model call needs a login: the way to connect, never a credential. */
+    static String connectMessage(LoginRequiredException e) {
+        String source = e.source();
+        if (e instanceof org.kendar.llm.harness.auth.SharedCredentialUnavailableException) return e.getMessage();
+        if (source != null && source.startsWith("provider:")) {
+            return "Connect your account for " + source.substring("provider:".length()) + " to use this model: /login "
+                    + source;
+        }
+        return e.getMessage();
     }
 
     /** The final answer is not a valid result: asks for it again, a bounded number of times, then fails the run. */

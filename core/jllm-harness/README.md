@@ -278,9 +278,11 @@ The other strategies offer them too unless `context.todos: false` (saved the sam
 
 ## Fast model and the auto-mode classifier
 
-`"fastModel": {"name": "ollama", "baseUrl": "...", "apiKey": "", "model": "...", ...}` in the settings file (or
-`new AgentHarnessBuilder().fastModelClient(..)`) adds a small model used for compaction summaries, tool-group selection and
-the classifier. In `auto` mode, with a fast model configured, each tool call that is not read-only is classified as
+A provider of the settings marked `"fast": true` (only one may be; two are a startup error) or
+`new AgentHarnessBuilder().fastModelClient(..)` adds a small model used for compaction summaries, tool-group selection and
+the classifier. It is a standard provider: it gets the same `userAuth`, `oauth`, `allowGlobalFallback` and type defaults,
+and the helper calls of a chat use the credential of the chat owner. The old `fastModel` key of a settings file is a
+startup error that names this replacement. In `auto` mode, with a fast model configured, each tool call that is not read-only is classified as
 safe or unsafe from the tool name, its input, the working directory and the user's request only (never tool output).
 Safe runs; unsafe, unsure, low confidence (under 0.8), timeout or error asks the user. Without a fast model `auto` asks
 nothing. A `classifier` event reports each verdict.

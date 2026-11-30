@@ -9,7 +9,9 @@ export default {
     let fileTimer;
 
     const disabled = computed(() => !store.chatId);
-    const canSend = computed(() => store.chatId && !store.running);
+    const canSend = computed(() => !!store.chatId);   // during a run a message steers it
+
+    const selected = computed(() => store.agents.find(a => a.id === store.target));
 
     const hide = () => { popup.value = { items: [], idx: 0, start: 0 }; };
 
@@ -75,7 +77,7 @@ export default {
     });
     watch(() => [store.chatId, store.tab], focusPrompt, { flush: 'post' });
     onMounted(focusPrompt);   // the composer only exists once a chat is open, so the watcher alone misses the first open
-    return { ta, text, popup, disabled, canSend, onInput, onKey, submit, pick };
+    return { store, selected, ta, text, popup, disabled, canSend, onInput, onKey, submit, pick };
   },
   template: `
   <div class="composer">
@@ -83,9 +85,23 @@ export default {
       <div v-for="(it, i) in popup.items" :key="it.label" role="option" :aria-selected="i === popup.idx"
            @mousedown.prevent="pick(i)">{{ it.label }}<small>{{ it.hint }}</small></div>
     </div>
+    <div class="agent-strip" v-if="store.running && store.agents.length" aria-label="Running agents">
+      <button class="agent-chip" :class="{ active: !store.target }" @click="store.target = ''">main agent</button>
+      <button v-for="a in store.agents" :key="a.id" class="agent-chip" :class="{ active: store.target === a.id }"
+              :title="a.prompt" @click="store.target = a.id">{{ a.id }} <small>{{ a.tool }}</small></button>
+      <div class="agent-log" v-if="selected">
+        <div class="agent-prompt">{{ selected.prompt }}</div>
+        <div v-for="(l, i) in selected.log.slice(-8)" :key="i">{{ l }}</div>
+        <div v-if="!selected.log.length" class="agent-prompt">No activity yet.</div>
+      </div>
+    </div>
     <div class="composer-row">
+      <select v-if="store.running && store.agents.length" v-model="store.target" aria-label="Send to">
+        <option value="">Main agent</option>
+        <option v-for="a in store.agents" :key="a.id" :value="a.id">{{ a.id }}</option>
+      </select>
       <textarea ref="ta" v-model="text" rows="2" aria-label="Message" :disabled="disabled"
-                placeholder="Message — / for commands, @ to reference a file, Enter to send, Shift+Enter for newline"
+                :placeholder="store.running ? 'Steer the running agent — applied after its current tool calls' : 'Message — / for commands, @ to reference a file, Enter to send, Shift+Enter for newline'"
                 @input="onInput" @keydown="onKey"></textarea>
       <button class="btn-primary" :disabled="!canSend" @click="submit">Send</button>
     </div>
