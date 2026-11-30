@@ -28,6 +28,20 @@
         <cve>CVE-2026-59313</cve>
     </suppress>
     <suppress until="2027-02-28Z">
+        <notes><![CDATA[Reviewed by Kendar on 2026-11-30 (OWASP report of that date): spring-core 6.2.19 is the latest 6.2.x, no fixed release exists yet. Checked in code: CVE-2026-47883 (UrlHandlerFilter) and CVE-2026-47887 (UrlFileNameViewController) - neither class is used; CVE-2026-59281 (Errors.getFieldError(s) with HTML escaping) - no Errors/BindingResult rendering, the API returns JSON; CVE-2026-59280 (FreeMarker view resolution) - no FreeMarker dependency or view resolver; CVE-2026-59314 (Content-Disposition from untrusted input) - the only use is Responses.download, whose safeFilename strips path parts and all control characters (no CR/LF), so no response splitting. Move to the next Spring Boot patch once it ships a fixed spring-core; re-check at expiry.]]></notes>
+        <packageUrl regex="true">^pkg:maven/org\.springframework/spring-core@6\.2\.19$</packageUrl>
+        <cve>CVE-2026-47883</cve>
+        <cve>CVE-2026-47887</cve>
+        <cve>CVE-2026-59280</cve>
+        <cve>CVE-2026-59281</cve>
+        <cve>CVE-2026-59314</cve>
+    </suppress>
+    <suppress until="2027-06-30Z">
+        <notes><![CDATA[Reviewed by Kendar on 2026-11-30: false CPE match. CVE-2026-54285 is about the JavaScript package @opentelemetry/core (fixed in 2.8.0); opentelemetry-api for Java has no W3CBaggagePropagator.extract() from that package.]]></notes>
+        <packageUrl regex="true">^pkg:maven/io\.opentelemetry/opentelemetry-api@.*$</packageUrl>
+        <cve>CVE-2026-54285</cve>
+    </suppress>
+    <suppress until="2027-02-28Z">
         <notes><![CDATA[Accepted 2026-11-27: httpcore5/httpclient5 are shaded inside docker-java-transport-zerodep, which comes only from Testcontainers (test helper, optional/test scope, never shipped) and cannot be overridden through Maven.]]></notes>
         <packageUrl regex="true">^pkg:maven/org\.apache\.httpcomponents\.(core5/httpcore5(-h2)?|client5/httpclient5)@5\.0\.\d$</packageUrl>
         <cve>CVE-2026-54399</cve>
