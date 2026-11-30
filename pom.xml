@@ -160,6 +160,14 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <!-- before spring-boot-dependencies (first BOM wins): Spring Boot manages opentelemetry 1.49.0, the plugins and starters are built against the pinned version -->
+            <dependency>
+                <groupId>io.opentelemetry</groupId>
+                <artifactId>opentelemetry-bom</artifactId>
+                <version>${opentelemetry-api.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-dependencies</artifactId>

@@ -261,6 +261,18 @@ public final class ProjectTrustFilter {
         java.util.Set<String> referenced = new java.util.LinkedHashSet<>();
         for (java.util.Map.Entry<String, JsonNode> e : (Iterable<java.util.Map.Entry<String, JsonNode>>) projectTree::fields) {
             if (e.getKey().equals("providers")) continue;
+            if (e.getKey().equals("restApis")) {
+                // the oauth block of an API that survived dropUntrustedProjectOAuth was approved with its question
+                for (JsonNode api : e.getValue()) {
+                    boolean kept = false;
+                    for (JsonNode m : merged.path("restApis")) kept |= m.path("name").equals(api.path("name"));
+                    for (java.util.Map.Entry<String, JsonNode> f : (Iterable<java.util.Map.Entry<String, JsonNode>>) api::fields) {
+                        if (kept && f.getKey().equals("oauth")) continue;
+                        EnvReferences.names(f.getValue(), referenced);
+                    }
+                }
+                continue;
+            }
             EnvReferences.names(e.getValue(), referenced);
         }
         if (referenced.isEmpty()) return;
@@ -530,6 +542,8 @@ public final class ProjectTrustFilter {
                 for (String k : List.of("issuer", "authorizationUrl", "tokenUrl")) {
                     if (o.hasNonNull(k)) where.append(", ").append(k).append(' ').append(o.get(k).asText());
                 }
+                java.util.Set<String> envNames = EnvReferences.names(o);
+                if (!envNames.isEmpty()) where.append(", reads the environment variables ").append(String.join(", ", envNames));
                 ok = prompt.ask(projectDir, name, where.toString());
                 if (ok != null) trust.remember(projectDir, name, a, ok);
             }

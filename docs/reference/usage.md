@@ -481,6 +481,12 @@ a diff, kept in the trust record, asked again when `.jllm/` changes; unattended 
 (added rules), `permissions.ask` (removed rules), `sandbox.*`, `output.taintGating`, `output.sanitize`, `web.*`,
 `whitelistedEnvVars`, `toolsWhitelistedEnvVars` and `.jllm/SYSTEM.md`. Tightening applies silently.
 
+Environment variables: a project settings file (an HTTP MCP server's `url`/`headers`, a REST API's `baseUrl`/`headers`, an
+agent's `prompt` or `description`, anything) may reference with `${NAME}` only the names that pass your
+`whitelistedEnvVars` (secret-looking names such as `*_KEY` or `*_TOKEN` never pass), the names your own settings layers
+reference too, and the names you approved for the folder (asked once per name, kept in the trust record). For any other
+name the reference is removed before the settings are expanded, so the value is never read; unattended runs deny it.
+
 In every permission mode, including `auto`, file tools writing to `.jllm/**`, `.git/**`, `AGENTS.md`, `CLAUDE.md`,
 `KENDAR.md` or `SYSTEM.md` ask first; with nobody to answer they are denied.
 

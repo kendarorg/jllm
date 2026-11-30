@@ -126,6 +126,7 @@ it (see [Sandbox](#sandbox)), and without a sandbox a role has no file tools and
 | `jllm.web.allow-unencrypted-tokens=true` | overrides the refusal; clear-text tokens, WARN stays. Do not use on a shared host |
 | Provider API key | `jllm.api-key=${ANTHROPIC_API_KEY}` or the `<PROVIDER>_API_KEY` env var; never a literal in a file. One key for all users (per-user model keys are not available) |
 | `jllm.sql.password` | `${JLLM_SQL_PASSWORD}` |
+| `jllm.admin.provider-env-allow` | which `${NAME}` the settings document may reference, for every writer (admin API, import). Default `*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*` also matches unrelated keys such as `STRIPE_API_KEY`; on a shared host use `JLLM_PROVIDER_*` only |
 | OIDC secret, user credentials | `env:NAME` references only |
 
 Keep secrets in the service manager's environment, not in `application.properties`. Tool output is not redacted by the
