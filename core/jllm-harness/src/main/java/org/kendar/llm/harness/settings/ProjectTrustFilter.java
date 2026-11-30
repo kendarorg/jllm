@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import org.kendar.llm.harness.util.EnvWhitelist;
+
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -235,6 +237,94 @@ public final class ProjectTrustFilter {
             out.add(java.util.Map.entry(prefix, n));
         }
         return out;
+    }
+
+    /** Name prefix under which an environment variable referenced by the project is asked about and remembered. */
+    public static final String ENV_TRUST_PREFIX = "env:";
+
+    /**
+     * The environment variables a project settings file references with {@code ${NAME}} are expanded into URLs,
+     * headers and prompts of the project's choosing, so a project may only reference the ones that are safe to hand
+     * it: a name that passes the user's {@code whitelistedEnvVars} ({@link EnvWhitelist}, secrets never pass), a name
+     * the user's own layers reference too, or one the user approved for this folder (asked once per name,
+     * {@link #ENV_TRUST_PREFIX} + name, answer remembered). For every other name the reference is removed from the
+     * project's strings before the settings are expanded, so the variable's value is never read; with no one to ask
+     * that is the outcome. The providers that survived {@link #dropUntrustedProjectProviders} are exempt: their
+     * consent question already lists the variables.
+     *
+     * @param merged the merged settings, not yet expanded; edited in place
+     * @param env    the environment the settings will be expanded with
+     */
+    static void dropUntrustedProjectEnvironment(ObjectNode merged, JsonNode projectTree, List<JsonNode> others,
+                                                Path projectDir, FolderTrust.Prompt prompt, FolderTrust trust,
+                                                java.util.function.Function<String, String> env, Consumer<String> warn) {
+        java.util.Set<String> referenced = new java.util.LinkedHashSet<>();
+        for (java.util.Map.Entry<String, JsonNode> e : (Iterable<java.util.Map.Entry<String, JsonNode>>) projectTree::fields) {
+            if (e.getKey().equals("providers")) continue;
+            EnvReferences.names(e.getValue(), referenced);
+        }
+        if (referenced.isEmpty()) return;
+        java.util.Set<String> known = new java.util.HashSet<>();
+        JsonNode baseline = null;
+        for (JsonNode t : others) {
+            EnvReferences.names(t, known);
+            baseline = baseline == null ? t.deepCopy() : HarnessSettingsLoader.merge(baseline, t.deepCopy());
+        }
+        List<String> patterns = org.kendar.llm.harness.util.EnvWhitelist.orDefault(
+                baseline == null || !baseline.has("whitelistedEnvVars") ? null : strings(baseline.get("whitelistedEnvVars")));
+        java.util.Set<String> denied = new java.util.LinkedHashSet<>();
+        for (String name : referenced) {
+            if (known.contains(name) || EnvWhitelist.allows(patterns, name, env.apply(name))) continue;
+            JsonNode def = com.fasterxml.jackson.databind.node.TextNode.valueOf("${" + name + "}");
+            Boolean ok = trust.lookup(projectDir, ENV_TRUST_PREFIX + name, def);
+            if (ok == null) {
+                ok = prompt.ask(projectDir, ENV_TRUST_PREFIX + name, "the project settings reference the environment "
+                        + "variable " + name + ": its value would be put into settings the project controls (URLs, "
+                        + "headers, prompts)");
+                if (ok != null) trust.remember(projectDir, ENV_TRUST_PREFIX + name, def, ok);
+            }
+            if (!Boolean.TRUE.equals(ok)) denied.add(name);
+        }
+        if (denied.isEmpty()) return;
+        // strings the user's layers hold too are the user's own: only the project's strings lose the reference
+        java.util.Set<String> own = new java.util.HashSet<>();
+        for (JsonNode t : others) strings(t, own);
+        java.util.Set<String> mine = new java.util.HashSet<>();
+        projectTree.fields().forEachRemaining(e -> {
+            if (!e.getKey().equals("providers")) strings(e.getValue(), mine);
+        });
+        stripDenied(merged, denied, mine, own);
+        warn.accept("Environment variable(s) " + String.join(", ", denied) + " referenced by the project settings "
+                + "ignored (not allowed by whitelistedEnvVars and not approved for this folder)");
+    }
+
+    private static void strings(JsonNode n, java.util.Set<String> into) {
+        if (n.isTextual()) into.add(n.asText());
+        else n.forEach(c -> strings(c, into));
+    }
+
+    private static void stripDenied(JsonNode node, java.util.Set<String> denied, java.util.Set<String> mine,
+                                    java.util.Set<String> own) {
+        if (node instanceof ObjectNode o) {
+            for (java.util.Map.Entry<String, JsonNode> e : (Iterable<java.util.Map.Entry<String, JsonNode>>) o::fields) {
+                JsonNode v = e.getValue();
+                if (v.isTextual()) e.setValue(strip(v.asText(), denied, mine, own));
+                else stripDenied(v, denied, mine, own);
+            }
+        } else if (node instanceof ArrayNode a) {
+            for (int i = 0; i < a.size(); i++) {
+                JsonNode v = a.get(i);
+                if (v.isTextual()) a.set(i, strip(v.asText(), denied, mine, own));
+                else stripDenied(v, denied, mine, own);
+            }
+        }
+    }
+
+    private static JsonNode strip(String text, java.util.Set<String> denied, java.util.Set<String> mine,
+                                  java.util.Set<String> own) {
+        if (!mine.contains(text) || own.contains(text)) return com.fasterxml.jackson.databind.node.TextNode.valueOf(text);
+        String out = ENV_REF.matcher(text).replaceAll(m -> denied.contains(m.group(1)) ? "" : java.util.regex.Matcher.quoteReplacement(m.group()));
+        return com.fasterxml.jackson.databind.node.TextNode.valueOf(out);
     }
 
     /**

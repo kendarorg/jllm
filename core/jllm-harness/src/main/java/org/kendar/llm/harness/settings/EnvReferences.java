@@ -23,7 +23,7 @@ public final class EnvReferences {
      */
     public static final List<String> DEFAULT_ALLOW = List.of("*_API_KEY", "*_API_TOKEN", "JLLM_PROVIDER_*");
 
-    private static final Pattern ENV = Pattern.compile("\$\{([A-Za-z_][A-Za-z0-9_]*)}");
+    private static final Pattern ENV = Pattern.compile("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}");
 
     private EnvReferences() {
     }
@@ -31,16 +31,17 @@ public final class EnvReferences {
     /** Every variable name referenced by a string anywhere in the tree, in order, without repeats. */
     public static Set<String> names(JsonNode tree) {
         Set<String> out = new LinkedHashSet<>();
-        collect(tree, out);
+        names(tree, out);
         return out;
     }
 
-    private static void collect(JsonNode node, Set<String> into) {
+    /** Adds to {@code into} every variable name referenced by a string anywhere in the tree. */
+    public static void names(JsonNode node, Set<String> into) {
         if (node == null) return;
         if (node.isTextual()) {
             names(node.asText(), into);
         } else {
-            node.forEach(c -> collect(c, into));
+            node.forEach(c -> names(c, into));
         }
     }
 
