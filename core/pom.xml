@@ -52,6 +52,9 @@
         <module>jllm-mcp-http</module>
         <module>jllm-mcp-stdio</module>
         <module>jllm-restapi</module>
+        <module>jllm-harness-llm-test</module>
+        <module>jllm-harness-sandbox-test</module>
+        <module>jllm-mcp-test</module>
         <module>jllm-test-support</module>
     </modules>
 </project>
