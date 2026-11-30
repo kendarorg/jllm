@@ -12,11 +12,26 @@ import java.util.List;
 public interface VirtualConfigProvider extends ConfigProvider {
 
     /**
-     * Replaces the global settings document.
+     * Replaces the global settings document, the one gate every writer goes through (the administration, the
+     * one-time import).
      *
-     * @throws IllegalArgumentException when it names a file ({@link PathSettings#check})
+     * @throws IllegalArgumentException when it names a file ({@link PathSettings#check}) or references an
+     *                                  environment variable that {@link #envAllow()} does not list
+     *                                  ({@link EnvReferences#check})
      */
-    void putSettings(JsonNode tree);
+    default void putSettings(JsonNode tree) {
+        EnvReferences.check(tree, envAllow());
+        storeSettings(tree);
+    }
+
+    /** Persists a settings document that {@link #putSettings} accepted. */
+    void storeSettings(JsonNode tree);
+
+    /** The environment variable names (exact, or with {@code *}) a stored settings document may reference. */
+    List<String> envAllow();
+
+    /** Replaces {@link #envAllow()}; from the host configuration, before any writer runs. */
+    void envAllow(List<String> patterns);
 
     /** The global settings document; an empty object when there is none. */
     JsonNode settingsDocument();
