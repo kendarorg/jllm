@@ -20,7 +20,7 @@ next to whichever runner is chosen.
 
 | Runner | Selected by | Isolation |
 |---|---|---|
-| `LocalSandboxExecutor` | `sandbox.backend: local` (default) | none: commands run as the JVM user. For testing and trusted single-user use only |
+| `LocalSandboxExecutor` | `sandbox.backend: local` (default) | none: commands run as the JVM user. For trusted single-user use only |
 | `SharedLocalSandbox` | `sandbox.backend: shared-local` | minimal environment; `bwrap` confinement on Linux, none on Windows and macOS ([details](#sharedlocalsandbox-confined-processes-on-the-host)) |
 | `RemoteExecSandboxExecutor` | `sandbox.backend: docker` | container, `standard` or `hardened` [profile](#profiles) |
 
@@ -39,7 +39,7 @@ the defaults of the containers.
 | Kind | Runner | What the role's users get |
 |---|---|---|
 | `none` (default) | `DisabledSandboxExecutor` | nothing: every file tool and `bash` fails with an error that the model sees |
-| `shared-local` | `SharedLocalSandbox` | files in the chat directory and `bash` on the server with a minimal environment, confined with `bwrap` on Linux (no network unless the role grants it); **not confined on Windows and macOS**, testing only. Plain `local` is not a role kind: it is rejected |
+| `shared-local` | `SharedLocalSandbox` | files in the chat directory and `bash` on the server with a minimal environment, confined with `bwrap` on Linux (no network unless the role grants it); **not confined on Windows and macOS**, trusted users only. Plain `local` is not a role kind: it is rejected |
 | `docker-isolated` | `RemoteExecSandboxExecutor`, `hardened` profile | a container with no network unless the role grants it, and resource limits; files and `bash` inside it |
 | `docker-open` | `RemoteExecSandboxExecutor`, `standard` profile | a container with docker's default network; files and `bash` inside it |
 
@@ -125,7 +125,7 @@ A command runs as `cmd /c` on Windows or `bash -c` elsewhere, with the chat's di
 network, memory, CPU or process limits: commands can reach everything the JVM user can reach, and only the file tools are
 jailed. A warning is logged at the first command.
 
-**The local runner is for testing and trusted single-user use only.**
+**The local runner is for trusted single-user use only.**
 
 A command on the host (no Docker) therefore sees the whole filesystem and the process environment, not just the work
 directory; command grants are remembered per chat and a prefix grant covers plain arguments, see
@@ -164,7 +164,7 @@ machine without docker. It extends the local runner with:
 - **Taint:** shell output counts as outside content when the sandbox has network access (the role grants it, or the
   system is unconfined), so a later side effect asks. A plain host shell is not tracked.
 - **Windows and macOS:** no confinement exists. The web refuses to start when `shared-local` is the backend or any role
-  uses it, unless `jllm.web.allow-missing-bwrap=true` (testing only). With the flag a warning is logged and only the
+  uses it, unless `jllm.web.allow-missing-bwrap=true` (unsafe, never on a shared host). With the flag a warning is logged and only the
   environment, HOME, TMPDIR and the limits that exist there (timeout, output cap, `ulimit -t` on macOS) apply: commands
   run as the server user on the host network.
 
@@ -228,7 +228,7 @@ Settings file (unset keys keep the defaults):
 | `sandbox.docker.user` | `1000:1000` | user in the container |
 | `sandbox.docker.remote` | `false` | the docker daemon is on another machine; upload and back up the workspace |
 | `sandbox.docker.remoteHost` | from `DOCKER_HOST` | address where the remote host's published ports are reached; `https://` prefix = TLS |
-| `sandbox.docker.allowInsecure` | `true` | accept plain http to a non-loopback remote host (WARN logged); `false` refuses it, recommended for shared deployments |
+| `sandbox.docker.allowInsecure` | `true` | accept plain http to a non-loopback remote host (WARN logged); `false` refuses it. Set `false` on every shared or production setup: see [Hardened configuration](../enterprise/hardened-config.md) |
 | `sandbox.docker.trustStore`, `trustStorePassword` | default JDK trust store | PKCS12/JKS file trusted for https daemon URLs |
 | `sandbox.docker.cleanup` | none | idle clean-up: `idleMinutes`, `action` (`stop`, `backup-remove`, `remove`), `retentionDays`, `maxWorkspaceBytes`; see [Clean-up policy](#clean-up-policy-and-backups) |
 
@@ -295,8 +295,13 @@ In `user` scope the chats of one user run commands in parallel in the same conta
 daemon takes the chat from the request header `X-Jllm-Chat` and roots the file tools at `/workspace/<chatId>` and its
 scratchpad.
 
-**`user` scope shares one container across a user's chats: untrusted chats should use `chat` scope.** In the web the
-scope is admin-only; the admin decides per group.
+> **`scope=user` is a shared workspace, not a per-chat boundary.** All of a user's chats run in one container. The file
+> tools are jailed to `/workspace/<chatId>`, but `bash` is not: a shell command can read or change any sibling chat
+> directory under `/workspace` with an absolute path, and shares installed packages, caches and processes. Containers
+> are still keyed by user, so this is no cross-user escape. Use `scope=chat` wherever one chat may handle untrusted
+> input (web pages, MCP output, uploaded files) while another holds sensitive work.
+
+In the web the scope is admin-only; the admin decides per group.
 
 CLI: there is a single OS user and the project is bind-mounted at `/workspace` when the container is created, so `user`
 scope is keyed by user plus project path (the work dir stays `/workspace`). `chat` scope (default) is one container per
@@ -388,7 +393,7 @@ What changes:
   - `remoteHost` may carry a scheme: `"https://docker.example.org"` makes the harness use TLS (JDK default trust store, or
     `sandbox.docker.trustStore` / `trustStorePassword`: a PKCS12 or `.jks` file). This needs a TLS-terminating proxy that
     forwards to the published port; the daemon does not do TLS.
-  - `sandbox.docker.allowInsecure` (default `true`): plain http to a non-loopback host is accepted and one WARN is logged.
+  - `sandbox.docker.allowInsecure` (default `true`, a quick-start convenience, not a recommendation): plain http to a non-loopback host is accepted and one WARN is logged.
     Set it to `false` on shared deployments: the harness then refuses such a host at start with a message naming the
     alternatives. Loopback (`127.0.0.1`, `localhost`, `::1`) http is always allowed.
   - Safe alternatives to https: an SSH tunnel (`ssh -L <port>:127.0.0.1:<port> host`, then `remoteHost` = `127.0.0.1`) or a
@@ -552,7 +557,7 @@ A real-container integration test, `DockerWslIntegrationTest`, runs only on requ
 distribution: `mvn test -DargLine="-Djllm.it.wsl=Ubuntu"`. It uses remote mode (Windows paths cannot be bind-mounted into
 WSL's docker) and removes the containers it creates.
 
-The Python tests (`python -m unittest core/jllm-harness/src/test/python/test_sandbox_agent.py`) cover the token, the
+The Python tests (`python -m unittest core/jllm-harness-sandbox-docker/src/test/python/test_sandbox_agent.py`) cover the token, the
 environment, execution, the jail and the endpoints; they need `python` and `sh`.
 
 ### Web application: file explorer

@@ -137,25 +137,25 @@ The release zip ships no GraalJS: `setup.sh` / `setup.ps1`, released next to it,
 > `scripts/setup` and accepted the license terms of the chosen edition. After a `graalvm.version` change, run
 > `scripts/setup` again.
 
-### Demo defaults are not secure on purpose
+### Quick-start defaults are permissive
 
-The quick start and the demo settings favour easy testing over safety: for example users start with a default
+The quick start favours getting going over strictness: for example users start with a default
 password equal to their login (`admin` / `admin`), and the sign-in, role, tool-approval and sandbox settings are left
-open enough to try everything without setup. They are meant for a single-user trial, in the web app or the CLI, on your
-own machine, not for a shared or exposed deployment.
+open enough to try everything without setup. They suit a single user, in the web app or the CLI, on your
+own machine. A shared or exposed deployment must change them; none of them is fixed.
 
 Each of them can be hardened with settings alone, no code change: bind address and TLS proxy, real or generated
 passwords (`jllm.web.use-real-password=true`) or OIDC only, a token encryption key, per-role approvals and Docker
 sandboxes, deny rules and web access limits. Follow
 [Securing a jllm-web deployment](docs/enterprise/securing-and-enterprise-setup.md) (ordered steps and a checklist) and
-the [security model](docs/enterprise/security-model.md) for the reasoning.
+the [security model](docs/enterprise/security-model.md) for the reasoning. The shipped defaults are not a security
+position: [Hardened configuration](docs/enterprise/hardened-config.md) lists the strictest value of each setting.
 
 
 ## Configurations
 
 Three ready-made configurations (`runConfigs/`, `configs/` in the release zip): `webSafe` and `cliSafe` for real use
-(random passwords, Docker sandbox, asking before writes and commands), and `unsafe`. **`unsafe` is for development and
-testing only**: no folder trust, a local shell with full host access, default or logged passwords, everything allowed. The
+(random passwords, Docker sandbox, asking before writes and commands), and `unsafe`. **`unsafe` is for development only**: no folder trust, a local shell with full host access, default or logged passwords, everything allowed. The
 model can read, change or destroy anything your user can. Never expose it on a network or use it on data you care about.
 The release scripts run the safe configuration by default; `unsafe` must be named. See [Configurations](docs/guides/configurations.md).
 

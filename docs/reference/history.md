@@ -194,10 +194,10 @@ New settings: `files.maxReadBytes`, `web.fetchMaxBytes`, `sandbox.outputLogMaxBy
 ## 10. Web commons
 `jllm-web` was split in two. `jllm-web-commons` holds the chat and file API, the harness wiring and the `jllm.*`
 properties, and asks the application for `WebAuthentication`, `ChatAccess` and `HarnessIdentity`. `jllm-web` keeps the
-startup, the UI and the sample sign-in and permissions that implement them.
+startup, the UI and the sign-in and permissions that implement them.
 
 ## 11. Users and administration
-`jllm-web` became a reference implementation of a multi-user front end; `jllm-web-commons` was not touched.
+`jllm-web` became a multi-user front end; `jllm-web-commons` was not touched.
 - **Real sign-in:** login and password instead of the picker. The default password was then the hex SHA-256 of the login (now the login itself);
   stored passwords are PBKDF2 hashes. The cookie holds a random in-memory session token instead of the user id, and
   repeated failures lock the login for a while.

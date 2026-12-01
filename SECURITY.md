@@ -19,5 +19,5 @@ The latest OWASP dependency-check result is in [docs/owasp_dc.md](docs/owasp_dc.
 ## Scope
 
 jllm runs a model that can execute tools. The `unsafe` configuration (see `docs/guides/configurations.md`) is for
-development and testing only; weaknesses that exist only because it is used outside that purpose are not
+development only; weaknesses that exist only because it is used outside that purpose are not
 vulnerabilities. Issues in the `webSafe` and `cliSafe` configurations are in scope.

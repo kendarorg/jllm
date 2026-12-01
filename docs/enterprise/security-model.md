@@ -3,6 +3,9 @@
 What JLLM protects, what it does not, and which control to use for which risk. Everything here is a property of the
 library; where the web application adds something, it says so.
 
+> **Shipped defaults favour a quick start.** They are chosen so the product runs on one trusted machine, not as a security
+> position. For anything shared or exposed apply [Hardened configuration](hardened-config.md).
+
 ## Threats and controls
 
 | Threat | Control | Where |
@@ -64,7 +67,7 @@ It does not protect against code already inside the container, and the daemon it
 - `web_search` and `wikipedia_search` call fixed hosts.
 - MCP servers and REST APIs are reachable only if listed in the settings.
 - To remove web access entirely, add `deny` rules for the web tools or leave them out of the role.
-- The `local` sandbox has no network, memory, CPU or process limits and is for testing and trusted single-user use only.
+- The `local` sandbox has no network, memory, CPU or process limits and is for trusted single-user use only.
   The `hardened` docker profile has no network by default (`sandbox.docker.network: none`); `standard` uses docker's default
   network ([SANDBOX](../guides/sandbox.md#profiles)).
 

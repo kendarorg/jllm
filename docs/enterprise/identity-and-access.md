@@ -16,7 +16,7 @@ implementation locks the application instead of opening it.
 
 A chat a user may not see answers 404, as if it did not exist.
 
-## The sample implementation (`jllm-web`)
+## The web application (`jllm-web`)
 
 ![Role editor in jllm-web](../images/roles_web.png)
 

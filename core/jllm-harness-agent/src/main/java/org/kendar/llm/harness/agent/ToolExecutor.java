@@ -373,7 +373,7 @@ public final class ToolExecutor {
             var o = deps.inputValidator().validate(tool, input, validationMode(ctx.chatId()));
             return o.input() == null ? new ToolInputValidator.Outcome(input, o.errors()) : o;
         } catch (RuntimeException e) { // boundary: a failing validator never blocks the call
-            log.debug("Input validator failed, the call goes on: {}", e.toString());
+            log.warn("Input validator failed for tool '{}', the call goes on unvalidated: {}", tool.name(), e.toString());
             return ToolInputValidator.Outcome.ok(input);
         }
     }

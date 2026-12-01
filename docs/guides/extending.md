@@ -592,7 +592,7 @@ public interface SandboxExecutor extends Layout, Exec, SandboxFiles, Lifecycle {
 
 | Runner | Isolation |
 |---|---|
-| `LocalSandboxExecutor(layout)` (default: `LocalSandboxExecutor.of(config)`; settings `sandbox.backend: local`) | none: plain processes as the JVM user, for testing and trusted single-user use only; plan mode is advisory |
+| `LocalSandboxExecutor(layout)` (default: `LocalSandboxExecutor.of(config)`; settings `sandbox.backend: local`) | none: plain processes as the JVM user, for trusted single-user use only; plan mode is advisory |
 | `RemoteExecSandboxExecutor` (settings `sandbox.backend: docker`) | a long-running container with an HTTP daemon, `standard` or `hardened` profile, `chat` or `user` scope, per-container token; the only isolated runner |
 
 Do not call the constructors for the container runner: `new SandboxFactory().runner(new ProcessDockerCommandRunner())

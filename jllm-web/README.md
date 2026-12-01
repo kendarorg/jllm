@@ -47,7 +47,7 @@ The file tools never follow a symlink or junction that leaves a chat's work dir:
 | `jllm.search-api-key` | `BRAVE_API_KEY` env var | Brave key for `web_search` |
 | `jllm.pricing.input-per-million`, `output-per-million`, `cache-read-per-million`, `cache-write-per-million` | 0 | USD per million tokens, for the cost estimate |
 | `jllm.web.public-url` | none | the externally visible base URL (`https://jllm.example.com`); OAuth logins redirect to `<public-url>/oauth/callback`. Required when a per-user OAuth source uses the authorization code flow |
-| `jllm.web.allow-missing-bwrap` | `false` | On Linux, `shared-local` (backend or any role) needs a working `bwrap`; without it the server refuses to start, and on Windows and macOS (no confinement exists) it always refuses. `true` (testing only): log an error and start anyway, unconfined on Windows and macOS; roles of kind `shared-local` then get no sandbox and their tool calls error |
+| `jllm.web.allow-missing-bwrap` | `false` | On Linux, `shared-local` (backend or any role) needs a working `bwrap`; without it the server refuses to start, and on Windows and macOS (no confinement exists) it always refuses. `true` (unsafe, never on a shared host): log an error and start anyway, unconfined on Windows and macOS; roles of kind `shared-local` then get no sandbox and their tool calls error |
 | `jllm.web.use-real-password` | `false` | `true`: at startup every user still on the default password gets a random 24-character one. The admin password is logged once at WARN; other users are only logged as generated, an admin resets them. Never regenerated afterwards. Users linked to an identity provider are skipped |
 | `jllm.web.allow-unencrypted-tokens` | `false`; **not set in the shipped properties**, which are local-only (`server.address=127.0.0.1`) | Without `JLLM_TOKEN_KEY` the users' OAuth tokens are stored in clear (file and SQL stores): a loud WARN while the server is local-only, a refusal to start when `jllm.web.use-real-password=true` or `server.address` is not loopback. `true` accepts clear text anyway; do not ship it. Encrypted tokens are bound to user id and source (AES-GCM associated data) |
 | `jllm.web.trusted-proxies` | none | reverse proxies whose `X-Forwarded-For` the sign-in throttle believes |
@@ -92,15 +92,14 @@ The sandbox, history and scratch directories are the same as in the CLI, under e
 The sandbox is set **per role** by an administrator (Administration, Roles, Sandbox): `none` (the default: no file tools and no `bash`;
 each attempt is a tool error the model sees, the server keeps running), `shared-local` (processes on the server in the chat
 directory with a minimal environment: `PATH`, `LANG`, `HOME` = chat dir; confined with `bwrap` on Linux, no network unless the role sets
-`network`; **not confined on Windows and macOS**, testing only; on Linux without a working `bwrap` the role gets no sandbox), `docker-isolated` (hardened container: no network unless granted, resource limits) or `docker-open`
+`network`; **not confined on Windows and macOS**, trusted users only; on Linux without a working `bwrap` the role gets no sandbox), `docker-isolated` (hardened container: no network unless granted, resource limits) or `docker-open`
 (standard container with network). Plain `local` is rejected. Scope (chat or user) and, for isolated or shared-local, network are per role; a docker role may set
 `localFallback` (default false, admin-only): when docker is unavailable the chat may continue in a shared-local sandbox, never as a host shell; image and the rest come from `jllm.docker-*`.
-`jllm.sandbox` is ignored on the web (a warning is logged). A chat without a user, or a role that cannot be read, is `none`. Sign-in is a
-simple reference implementation (below); bind the server to localhost or put it behind your own HTTPS proxy.
+`jllm.sandbox` is ignored on the web (a warning is logged). A chat without a user, or a role that cannot be read, is `none`. Sign-in is built in (below); bind the server to localhost or put it behind your own HTTPS proxy.
 
 ## Users, roles, skills and sign-in
 
-This module is a reference implementation of the multi-user mechanism of
+This module implements the multi-user mechanism of
 [jllm-web-commons](../web/jllm-web-commons/README.md); the common module and the
 [starter](../web/jllm-web-spring-starter/README.md) stay generic and know none of what follows.
 
@@ -117,7 +116,7 @@ use, so changes (by hand or from the UI) apply without a restart.
 | `webauth/user-skills/<id>/<name>.md` | a user's own skills |
 
 ### Sign-in
-- Login and password. A user file without `password` (the seeded demo users) has the **default password: the login
+- Login and password. A user file without `password` (the seeded users) has the **default password: the login
   itself**; the UI shows a banner until the user picks their own. Users made or reset in Administration never get it: an
   admin gives a password (8+ characters, not the login), or leaves it empty and a random one-time password is generated,
   shown once (`temporaryPassword`), and must be changed at the first sign-in (`403 password_change_required` until then).

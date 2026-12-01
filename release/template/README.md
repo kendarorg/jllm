@@ -23,9 +23,9 @@ Docker sandbox, so Docker must be installed. To expose it you still need a TLS r
 |---|---|---|
 | `webSafe` | web, real use (default of `run-web`) | loopback, random passwords, Docker sandbox per role (roles `admin`, `user`) |
 | `cliSafe` | terminal, real use (default of `run-cli`) | `--mode default` (asks before writes and commands), Docker sandbox, no fallback to the host shell |
-| `unsafe` | development and testing only | see below |
+| `unsafe` | development only | see below |
 
-**`unsafe` is for development and testing only.** No folder trust, a local shell with full host access, default
+**`unsafe` is for development only.** No folder trust, a local shell with full host access, default
 passwords (`admin/admin`, `poweru/poweru`, `guest/guest`, the password is the login until the user picks another one;
 requests from the local machine are exempt from the password change) and everything allowed. The model can read, change or
 destroy anything your user account can. Never expose it on a network and never run it on data you care about. It must be

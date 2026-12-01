@@ -603,7 +603,7 @@ String owner = h.sessions().principal(chat);                      // "alice"; re
 - A `UserPolicy` can also carry the user's own skills and a filter over the settings skills
   ([SKILLS](../guides/skills.md#per-user-skills)).
 
-The `jllm-web` module is a reference implementation of the wiring: password or OpenID Connect sign-in ([setup](../../jllm-web/README.md#sign-in-with-openid-connect)), roles, per-user tool and skill
+The `jllm-web` module wires it together: password or OpenID Connect sign-in ([setup](../../jllm-web/README.md#sign-in-with-openid-connect)), roles, per-user tool and skill
 settings and an administration page; see its README.
 
 ### Web application storage

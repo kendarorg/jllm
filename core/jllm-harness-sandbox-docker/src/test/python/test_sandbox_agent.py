@@ -1,7 +1,7 @@
 """Tests of sandbox-agent.py.
 
 Run from the repository root:
-    python -m unittest core/jllm-harness/src/test/python/test_sandbox_agent.py -v
+    python -m unittest core/jllm-harness-sandbox-docker/src/test/python/test_sandbox_agent.py -v
 
 The daemon runs as a subprocess on a random local port with a temporary workspace; `sh` must be on the PATH.
 """

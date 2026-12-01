@@ -4,16 +4,20 @@ Three ready-made configurations ship in the repository (`runConfigs/`) and in th
 
 | Name | For | Runners |
 |---|---|---|
-| `unsafe` | development and testing only | IntelliJ `Web *` and `CLI *`; `run-web unsafe`, `run-cli unsafe` |
+| `unsafe` | development only | IntelliJ `Web *` and `CLI *`; `run-web unsafe`, `run-cli unsafe` |
 | `webSafe` | web application, real use | IntelliJ `Web Safe Apple\|Cubi\|Haiku`; `run-web` (default) |
 | `cliSafe` | terminal, real use | IntelliJ `CLI Safe Apple\|Cubi\|Haiku`; `run-cli` (default) |
 
 In the release zip `run-web.sh|.cmd` and `run-cli.sh|.cmd` take the configuration name as an optional first argument. Without
 it the safe one runs; `unsafe` must be named explicitly.
 
+Even `webSafe` and `cliSafe` are a baseline for one trusted user, not a ceiling. For shared or exposed deployments go
+further with [Hardened configuration](../enterprise/hardened-config.md). `webSafe` runs `docker-isolated` with
+`scope=user`: the user's chats share one container (see [Scope](sandbox.md#scope-one-container-per-chat-or-per-user)).
+
 ## unsafe
 
-**Development and testing only.**
+**Development only.**
 
 - No folder trust.
 - A local shell with full host access: no isolation.

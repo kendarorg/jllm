@@ -1,5 +1,10 @@
 # Securing a jllm-web deployment
 
+> **Defaults favour a quick start, not a security position.** Several shipped defaults suit one
+> trusted machine (`sandbox.docker.allowInsecure=true`, default passwords unless `use-real-password`, `scope` per role,
+> `approval` modes, `web.blockLocalHost` as the only egress control). Nothing here is a law: every one is a setting.
+> A copy-paste configuration with the strictest value of each is in [Hardened configuration](hardened-config.md).
+
 A practical order of work for exposing `jllm-web` to more than one person. Every setting below exists in the code or the
 release template; the reasoning is in [Security model](security-model.md), [Deployment](deployment.md) and
 [Identity and access](identity-and-access.md). Property reference: [jllm-web README](../../jllm-web/README.md#configuration).
@@ -188,7 +193,7 @@ container). `jllm.sandbox` is ignored on the web.
 |---|---|
 | role kind | `none` (default), `shared-local`, `docker-isolated` (hardened profile: no network, limits; for temporary or untrusted users) or `docker-open` (standard profile: docker's default network) |
 | role network | `docker-isolated` only: `none` (default) or `default`; `docker-open` ignores it |
-| role scope | `chat` (default) or `user`; `user` shares one container across a user's chats, so untrusted chats use `chat` |
+| role scope | `chat` (default) or `user`. `user` is a **shared workspace**: one container for all of a user's chats, and `bash` can reach every chat directory in it by absolute path (only the file tools are jailed). Use `chat` for any isolation between chats |
 | `jllm.docker-image`, `sandbox.docker.*` | defaults of the containers: image, memory, cpus, clean-up |
 | remote daemon | `jllm.docker-remote=true`, `jllm.docker-remote-host`. The daemon protocol is plain HTTP by default |
 | `sandbox.docker.allowInsecure=false` | refuses plain http to a non-loopback remote host (default `true`: WARN only). Set it on shared setups |
@@ -246,6 +251,7 @@ Not available yet, from the other pages of this section:
 | Health and metrics endpoints | no `/api/health`; no shipped metrics module |
 | Backups with tested restore | not documented or tested beyond the notes above |
 | Dependency scanning in CI | not set up |
+| Tool-argument validator failure | the call runs unvalidated, WARN logged (`Input validator failed for tool ...`); alert on it |
 | SAML, SCIM | not available; one OIDC provider (IdP group to role mapping is available, off by default) |
 | Per-user model credentials | model key is global |
 | Plugin storage, workspace files | on disk, not in SQL |
