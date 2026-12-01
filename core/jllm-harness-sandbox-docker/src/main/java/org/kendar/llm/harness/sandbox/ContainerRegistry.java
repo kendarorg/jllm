@@ -47,6 +47,9 @@ final class ContainerRegistry {
         volatile long beat;
         /** End of the pinned certificate; null when there is none. */
         volatile java.time.Instant certExpiry;
+        /** Last expiry-warning check of an operator certificate (epoch millis), and whether it was warned about. */
+        volatile long certChecked;
+        volatile boolean certWarned;
         private final java.util.concurrent.atomic.AtomicInteger running = new java.util.concurrent.atomic.AtomicInteger();
 
         /** A command starts: the sweep leaves the container alone until {@link #end}. */
@@ -90,6 +93,11 @@ final class ContainerRegistry {
 
     /** The sweep rotates the certificate of an idle container this long before it lapses. */
     static final Duration CERT_SWEEP_MARGIN = Duration.ofHours(24);
+
+    /** An operator certificate with less than this left is warned about, once per container. */
+    static final Duration CERT_WARN_MARGIN = Duration.ofDays(14);
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
     private final HarnessConfig config;
     private final DockerCommandRunner runner;
@@ -213,6 +221,9 @@ final class ContainerRegistry {
 
     Container acquire(Placement p) throws IOException {
         Container c = containers.get(p.key());
+        if (c != null && System.currentTimeMillis() - c.certChecked > 300_000L && tlsMode(c.placement, c.endpoint) == TlsMode.OPERATOR) {
+            checkOperatorCert(c);
+        }
         if (c != null && !c.certExpiresWithin(CERT_ROTATION_MARGIN)) {
             c.lastUsed = System.currentTimeMillis();
             heartbeat(c, false);
@@ -247,6 +258,44 @@ final class ContainerRegistry {
      *
      * @return false when it could not be done (the caller recreates the container when idle)
      */
+    /**
+     * Operator certificate: reads the expiry from the daemon's health; within {@link #CERT_SWEEP_MARGIN} asks it to
+     * reload the files (the operator may have replaced them) and reads it again; warns once when still within
+     * {@link #CERT_WARN_MARGIN}. The container is never recreated for it.
+     */
+    void checkOperatorCert(Container c) {
+        c.certChecked = System.currentTimeMillis();
+        try {
+            java.time.Instant end = certNotAfter(c);
+            if (end == null) return;
+            if (!end.isAfter(java.time.Instant.now().plus(CERT_SWEEP_MARGIN))) {
+                DaemonClient.Response r = c.client.call("POST", "/rotate-cert", null, null, null, Duration.ofSeconds(30),
+                        DaemonClient.MAX_CONTROL_RESPONSE);
+                if (r.status() == 200) end = java.util.Objects.requireNonNullElse(certNotAfter(c), end);
+                else log.warn("Certificate reload of {} answered {}", c.name, r.status());
+            }
+            if (end.isAfter(java.time.Instant.now().plus(CERT_WARN_MARGIN))) {
+                c.certWarned = false;
+            } else if (!c.certWarned) {
+                c.certWarned = true;
+                warn.accept("The TLS certificate of sandbox container " + c.name + " expires at " + end
+                        + ". Replace the sandbox.docker.tlsCert / tlsKey files: the daemon reloads them without a restart.");
+            }
+        } catch (IOException | RuntimeException e) { // boundary: the check is best effort
+            log.warn("Certificate expiry check of {} failed: {}", c.name, e.toString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static java.time.Instant certNotAfter(Container c) throws IOException, InterruptedException {
+        DaemonClient.Response r = c.client.call("GET", "/health", null, null, null, Duration.ofSeconds(5),
+                DaemonClient.MAX_CONTROL_RESPONSE);
+        if (r.status() != 200) return null;
+        JsonNode n = JSON.readTree(r.text()).path("certNotAfter");
+        return n.isTextual() ? java.time.Instant.parse(n.asText()) : null;
+    }
+
     private boolean rotateInPlace(Container c) {
         if (tlsMode(c.placement, c.endpoint) != TlsMode.PINNED) return false;
         try {
@@ -648,6 +697,7 @@ final class ContainerRegistry {
     List<String> sweep(long now) {
         List<String> done = new ArrayList<>();
         for (Container c : all()) {
+            if (tlsMode(c.placement, c.endpoint) == TlsMode.OPERATOR) checkOperatorCert(c);
             if (c.certExpiresWithin(CERT_SWEEP_MARGIN)) {
                 synchronized (locks.computeIfAbsent(c.placement.key(), k -> new Object())) {
                     if (containers.get(c.placement.key()) == c) rotateInPlace(c);
