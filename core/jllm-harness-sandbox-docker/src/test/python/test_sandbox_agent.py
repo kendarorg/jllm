@@ -109,7 +109,7 @@ class TokenTest(Base):
     def test_right_token(self):
         self.assertEqual(200, self.call("GET", "/health")[0])
 
-    def test_rotate_cert_is_refused_without_a_generated_certificate(self):
+    def test_rotate_cert_is_refused_without_tls(self):
         self.assertEqual(409, self.call("POST", "/rotate-cert")[0])
 
     def raw_request(self, head):
@@ -687,6 +687,65 @@ class SelfTest(unittest.TestCase):
                 after = ssl.get_server_certificate(("127.0.0.1", port))
                 self.assertNotEqual(before, after)
                 self.assertEqual(after.strip(), (Path(state) / "cert.pem").read_text().strip())
+            finally:
+                proc.kill()
+                proc.wait()
+
+    def test_files_mode_reloads_the_replaced_certificate_and_reports_expiry(self):
+        import http.client
+        import shutil
+        import ssl
+        if not shutil.which("openssl"):
+            self.skipTest("openssl missing")
+        with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as ws, \
+                tempfile.TemporaryDirectory() as certs:
+            cert, key = os.path.join(certs, "c.pem"), os.path.join(certs, "k.pem")
+
+            def make(days):
+                subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                                "-nodes", "-keyout", key, "-out", cert, "-days", str(days), "-subj", "/CN=op"],
+                               check=True, capture_output=True)
+
+            make(5)
+            port = free_port()
+            env = dict(os.environ, JLLM_STATE_DIR=state, JLLM_PORT=str(port), JLLM_BIND="127.0.0.1", JLLM_WORKSPACE=ws,
+                       JLLM_TLS="files", JLLM_TLS_CERT=cert, JLLM_TLS_KEY=key)
+            proc = subprocess.Popen([sys.executable, str(AGENT)], env=env, stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(100):
+                    if (Path(state) / "token").exists() or proc.poll() is not None:
+                        break
+                    time.sleep(0.1)
+                self.assertIsNone(proc.poll())
+                token = (Path(state) / "token").read_text()
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+
+                def call(method, path):
+                    c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=20)
+                    c.request(method, path, headers={"X-Jllm-Token": token})
+                    r = c.getresponse()
+                    return r.status, json.loads(r.read() or b"{}")
+
+                import datetime
+                status, body = call("GET", "/health")
+                self.assertEqual(200, status)
+                left = datetime.datetime.strptime(body["certNotAfter"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=datetime.timezone.utc) - datetime.datetime.now(datetime.timezone.utc)
+                self.assertTrue(datetime.timedelta(days=4) < left <= datetime.timedelta(days=5, minutes=1), left)
+                before = ssl.get_server_certificate(("127.0.0.1", port))
+                make(300)
+                self.assertEqual(before, ssl.get_server_certificate(("127.0.0.1", port)))  # not reloaded by itself
+                self.assertEqual(200, call("POST", "/rotate-cert")[0])
+                self.assertNotEqual(before, ssl.get_server_certificate(("127.0.0.1", port)))
+                self.assertEqual(Path(cert).read_text().strip(), ssl.get_server_certificate(("127.0.0.1", port)).strip())
+                body = call("GET", "/health")[1]
+                self.assertGreater(datetime.datetime.strptime(body["certNotAfter"], "%Y-%m-%dT%H:%M:%SZ"),
+                                   datetime.datetime.utcnow() + datetime.timedelta(days=200))
+                Path(cert).write_text("garbage")  # a failed reload keeps the served certificate
+                self.assertEqual(500, call("POST", "/rotate-cert")[0])
+                self.assertEqual(200, call("GET", "/health")[0])
             finally:
                 proc.kill()
                 proc.wait()
