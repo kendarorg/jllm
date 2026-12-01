@@ -44,7 +44,7 @@ public class ProviderAdminApi {
     /** The fields the admin screen edits; any other key of a stored provider is kept as it is. */
     private static final Set<String> EDITABLE = Set.of("type", "baseUrl", "apiKey", "model", "maxTokens",
             "contextTokens", "order", "fast", "stream", "smallModel", "temperature", "userAuth", "oauth",
-            "allowGlobalFallback", "headers");
+            "allowGlobalFallback", "grounding", "headers");
 
     private final VirtualConfigProvider config;
     private final AgentHarness harness;
@@ -71,7 +71,7 @@ public class ProviderAdminApi {
         String name = p.path("name").asText();
         m.put("name", name);
         for (String k : List.of("type", "baseUrl", "model", "maxTokens", "contextTokens", "order", "fast", "stream",
-                "smallModel", "temperature", "userAuth", "allowGlobalFallback")) {
+                "smallModel", "temperature", "userAuth", "allowGlobalFallback", "grounding")) {
             if (p.hasNonNull(k)) m.put(k, MAPPER.convertValue(p.get(k), Object.class));
         }
         if (p.has("headers")) {

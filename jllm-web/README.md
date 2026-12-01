@@ -71,6 +71,7 @@ the file one (`jllm.store=file`, JSON files under `jllm.config-dir`, `RemoteFile
 | settings (MCP servers, plugins, `web.*`, ...) | the settings document | administrators, `PUT /api/admin/config/settings` |
 | system prompt (`replace`, `append`), global, role and user instructions | `instructions` | administrators, `/api/admin/config/instructions/{system\|global\|role\|user}/{name}?owner=` |
 | sub-agents, inline prompt | `agents` | administrators, `/api/admin/config/agents/{name}` |
+| sub-agent timeouts, turn extension | `execution.subAgentTimeoutSeconds`, `execution.subAgentBatchTimeoutSeconds`, `loop.turnExtension` of the settings document | administrators, Admin, Limits tab, `GET/PUT /api/admin/config/limits`: `{subAgentTimeoutSeconds?, subAgentBatchTimeoutSeconds?, turnExtension?: {enabled?, maxExtensions?, maxTurnsPerExtension?}}`; absent keys kept, `null` removes (default applies); timeouts 1 to 86400, `maxExtensions` 1 to 100, `maxTurnsPerExtension` 1 to 1000, else 400; each change is logged; read at each run, so a change applies to the next run with no restart. Per user: `PUT /api/admin/users/{id}/limits` with `{subAgentTimeoutSeconds?, subAgentBatchTimeoutSeconds?, turnExtensionEnabled?, maxExtensions?, maxTurnsPerExtension?}` (same ranges, 400 outside them; absent keys kept, `null` clears one so the global value applies), admin only (403 for anyone else; no user endpoint writes it); the user list rows carry `limits` (only the keys set); Users tab, Limits button, the global value as placeholder. Effective value of a run: the user's value, else the global one, else the default |
 | skills | `skills` | administrators (global), users (own) |
 
 A setting that names a file is refused when loaded and in the admin API: `promptFile` of an agent, the `path` of a skill,
@@ -110,8 +111,8 @@ use, so changes (by hand or from the UI) apply without a restart.
 
 | Path | Content |
 |---|---|
-| `webauth/users/<id>.json` | `{name, role, email?, externalId?, password?, credentials, disabledTools?, disabledSkills?}` |
-| `webauth/permissions/<role>.json` | `{tools, readOnly?, approval?, toolPermissions?, <settings>...}`: every other top-level key is a role setting (free JSON per feature, e.g. `sandbox`; unknown keys kept) |
+| `webauth/users/<id>.json` | `{name, role, email?, externalId?, password?, credentials, disabledTools?, disabledSkills?, limits?}` (`limits`: flat object of the per-user run limit overrides, set by an administrator only) |
+| `webauth/permissions/<role>.json` | `{tools, readOnly?, approval?, unattended?, toolPermissions?, <settings>...}`: every other top-level key is a role setting (free JSON per feature, e.g. `sandbox`; unknown keys kept) |
 | `webauth/global-skills/<name>.md` | skills written by the admin, offered to every user |
 | `webauth/user-skills/<id>/<name>.md` | a user's own skills |
 
@@ -197,13 +198,19 @@ jllm.auth.oidc.default-role=user                       # required (and must exis
 - `tools`: tool-name patterns, `*` matching any run of characters: `"read_file"`, `"mcp__docs__*"` (a whole MCP
   server, also tools it adds later), `"billing__*"` (a REST API), `["*"]` (everything).
 - `readOnly`: optional; `true` keeps only read-only tools. `approval`: optional; `"off"` turns approval prompts off,
-  `"ask"` (default) uses the harness policy, `"always"` asks like `ask` and no mode (`auto`, `edit`) waives a question.
+  `"ask"` (default) uses the harness policy, `"always"` asks like `ask` and no mode (`auto`, `edit`) waives a question,
+  `"whitelist"` runs the tools of `tools` without a question (hooks, `deny` rules and permissions, untrusted tool output and
+  writes to configuration still win; a tool outside the list is unavailable). Any other value makes the role fail to load;
+  `admin` cannot be a whitelist.
 - Role settings `allowed-modes` (array of `default`, `plan`, `edit`, `auto`; default all): the modes the role's users may
   select. `POST /api/chat/{id}/mode` and `/plan`, `/edit`, `/auto`, `/mode` answer 403 / an error for another one, and a
   run never uses a mode outside the list (it falls back to the first allowed of default, plan, edit, auto).
-- Role setting `unattended` (`true`, set by an administrator only like every role setting): nobody answers the role's
-  permission questions. Every call that would ask is denied automatically, the model gets
-  `denied: unattended run, no one can approve <tool>`; `allow` entries of `toolPermissions` still run. Flows marked
+- Role field `unattended` (`true`, default `false`; set by an administrator only): nobody answers the role's
+  permission questions. It needs `"approval": "whitelist"` and no question-asking tool in `tools` (the role is refused
+  otherwise, on save and on load). The listed tools run; every call that would still ask (a `toolPermissions: ask`, a
+  rule, untrusted tool output) is denied automatically and the model gets
+  `denied: unattended run, no one can approve <tool>`. It was a free setting before: a stored role with the old
+  `unattended` setting does not load, save it again with the field. Flows marked
   `"unattended": true` can be saved and run only by administrators and by users of such a role. Flagged tool output is
   rejected in an unattended chat; elsewhere the user chooses as it is, cleaned or reject in the approval dialog.
 - The web has no equivalent of the CLI `--dangerously-skip-permissions`: no property, role field or API.
@@ -233,6 +240,10 @@ MCP server and REST API the harness knows, also disabled or failing sources). Gl
   of the selected step below; further tabs for the error handler, tasks and flow settings; raw JSON as a fallback. The
   server validates before every save. Global flows: administrators see and edit all of them (and choose the roles they
   are shared with); other users see the ones shared with them, read only, and can start or copy them.
+- **Tools of a flow** (Tools tab of a flow, section of a task): the administrator ticks the tools the flow may use at most (`allowedTools`, saved with the flow, hidden as read only for everybody else); each user switches off, for their own runs, tools their role allows and that limit lets through (kept in their profile, saved with its own button). The result is role tools ∩ limit − switches; a task's own tools narrow it further.
+- **Tasks** (every user): the reusable task catalogue. Edit a task (version, `{{variable}}` slots, answer type: text, typed
+  fields or JSON Schema), validate it, save it (a changed task gets the next version) and run it on its own after filling
+  in its variables. Personal and global scopes follow the same rules as flows.
 - **Runs**: the user's runs, their open questions, history and cancel.
 
 ### Chats and credentials
@@ -311,7 +322,7 @@ Chat endpoints are under `/api/chat`; the other tables below list their own path
 | `POST /api/me/skills`, `PUT /api/me/skills/{name}`, `DELETE /api/me/skills/{name}` | `{name, description, content}` | own skills; 409 name taken, 413 too large, 403 not own |
 | `GET/POST /api/admin/users`, `PUT/DELETE /api/admin/users/{id}` | `{id, name, role, password?}` | admin only (403 otherwise); rows have `roleManagedByIdp` |
 | `POST /api/admin/users/{id}/password` | `{password?}` | set, or reset to the default when absent |
-| `GET/POST /api/admin/roles`, `PUT/DELETE /api/admin/roles/{name}` | `{name, tools, readOnly, approval, toolPermissions?, settings?: {<feature>: JSON}, sandbox?: {kind: none\|shared-local\|docker-isolated\|docker-open, scope?, network?, localFallback?}}` | `admin` 403; delete 409 while held; absent `settings` keeps them, `sandbox` replaces that key; 400 invalid (`sandbox` and `idp` are checked) |
+| `GET/POST /api/admin/roles`, `PUT/DELETE /api/admin/roles/{name}` | `{name, tools, readOnly, approval, unattended?, toolPermissions?, settings?: {<feature>: JSON}, sandbox?: {kind: none\|shared-local\|docker-isolated\|docker-open, scope?, network?, localFallback?}}` | `admin` 403; delete 409 while held; absent `settings` keeps them, `sandbox` replaces that key; 400 invalid (`sandbox` and `idp` are checked) |
 | `GET /api/admin/roles/{name}/settings`, `PUT/DELETE /api/admin/roles/{name}/settings/{feature}` | any JSON (PUT) | the settings map; 404 unknown role or feature, 400 invalid key or value |
 | `GET/PUT/DELETE /api/admin/auth/role-mapping` | `{enabled?, claim?, onNoMatch?, allowAdmin?, maxAge?}` (PUT; absent keys kept) | the role mapping options in force plus `stored`, `editable`, `defaultRole`, `properties`; DELETE drops the stored ones; 400 invalid |
 | `POST /api/admin/auth/role-mapping/preview` | `{groups: [..] or "a, b"}` | the role those groups give and why (`role`, `matches`, `outcome`); works while the mapping is off |
@@ -366,8 +377,9 @@ JavaScript objects with a `template` string, so nothing is compiled or transpile
 | `components/ChatComposer.js` | input, slash-command and `@file` completion |
 | `components/SignIn.js` | login and password |
 | `components/SettingsPanel.js` | the user's password, tools and skills |
-| `components/AdminPanel.js` | users (with the *managed by IdP* marker), roles, role mapping |
+| `components/AdminPanel.js` | users (with the *managed by IdP* marker), roles, role mapping, instructions and agents, providers, limits |
 | `components/RoleMappingPanel.js` | the role mapping options and the preview |
+| `components/LimitsPanel.js` | sub-agent timeouts and turn extension (Admin, Limits tab); per-user overrides are in the Users tab of `AdminPanel.js` |
 | `components/RoleEditor.js`, `components/ToolPicker.js` | the grouped tool / MCP / REST tree, shared by the role editor (grant) and the user settings (switch off) |
 | `components/SkillEditor.js` | name, description, markdown body of a skill |
 | `components/ApprovalDialog.js` | shows `approvals[0]`; approve, "Allow for this chat" (sends `remember: true`, tool approvals only), reject, edit a proposed context summary |

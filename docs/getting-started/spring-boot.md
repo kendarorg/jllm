@@ -1,13 +1,14 @@
 # JLLM in a Spring Boot application
 
 The harness has no Spring dependency, so it runs in any Spring Boot application as plain beans. Everything on this
-page is a **recipe** for your own code. The shipped Spring layer is the starter `jllm-web-spring-starter`
-(Path A), over the framework-free handlers of `jllm-web-commons`; it is what `jllm-web` uses.
+page is either a shipped starter (Paths A and B) or a **recipe** for your own code. The web layer is
+`jllm-web-spring-starter` (Path A), over the framework-free handlers of `jllm-web-commons`; it is what `jllm-web` uses.
+The harness alone is `jllm-harness-spring-starter` (Path B).
 
 | Path | You get | You write |
 |---|---|---|
 | **A. `jllm-web-spring-starter`** | chat REST + SSE API, file API, OAuth callbacks, `jllm.*` properties, plugin host | three small interfaces (identity) |
-| **B. Harness beans** | the agent inside your services, your own API or UI | the `AgentHarness` bean and your tools |
+| **B. `jllm-harness-spring-starter`** | the `AgentHarness` and its model client as beans, `jllm.harness.*` properties | your tools and your API or UI |
 
 Both can be combined: the web layer is itself a Spring bean configuration over the same harness. The handlers of
 `jllm-web-commons` know no web framework, so another one can mount them with its own thin layer.
@@ -73,40 +74,61 @@ Keep `/api/**` authenticated and CSRF-protected the way you do for any browser A
 Stores follow the same rule: declare a `ChatSessionStore`, `SubAgentRunLog`, `StateStore` or `SettingsSource` bean and
 it replaces the file default.
 
-## Path B: harness beans, no web layer
+## Path B: the harness beans, no web layer
 
-Add `org.kendar.llm:jllm-harness`.
+Add `org.kendar.llm:jllm-harness-spring-starter` (it brings `jllm-harness`) and configure it:
+
+```properties
+jllm.harness.provider=anthropic
+jllm.harness.model=claude-sonnet-4-5
+jllm.harness.max-turns=40
+jllm.harness.settings-file=/etc/myapp/harness.json
+```
+
+The API key is read from the environment variable `<PROVIDER>_API_KEY` (`ANTHROPIC_API_KEY`, ...). Keep it there or in
+a secret store; `jllm.harness.api-key` exists but a value in a properties file is easy to commit. A provider that needs a
+key and has none stops the start with a message naming the variable, never a value. `ollama` and `llamacpp` need none.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `jllm.harness.enabled` | `true` | `false` removes the auto-configuration |
+| `jllm.harness.provider` | `anthropic` | `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`, `llamacpp`, `ollama` |
+| `jllm.harness.api-key` | none | falls back to `<PROVIDER>_API_KEY`; never printed |
+| `jllm.harness.base-url`, `model` | provider default | endpoint and model override |
+| `jllm.harness.max-tokens` | `8192` | output limit of one response |
+| `jllm.harness.max-turns` | `0` | model calls per user turn; 0 = harness default |
+| `jllm.harness.system-prompt` | none | appended to the built-in prompt |
+| `jllm.harness.settings-file` | none | harness settings JSON (MCP servers, REST APIs, permissions); secrets as `${ENV_VAR}` |
+| `jllm.harness.standard-tools` | `true` | built-in tools (files, shell, ...); `false` leaves only your `HarnessTool` beans |
+| `jllm.harness.unattended` | `false` | no human answers approvals: a call that would ask is denied, not waited for |
+| `jllm.harness.pricing.input`, `output`, `cache-read`, `cache-write` | `0` | USD per million tokens, for the cost estimate |
+
+The auto-configuration (`JllmHarnessAutoConfiguration`, typed as `HarnessProperties`) registers a `ModelClient` and an
+`AgentHarness` (closed with the context, so sandbox containers are cleaned up). The harness picks up, when the context
+has them: every `HarnessTool` and `HarnessPlugin` bean, and one bean each of `HarnessMetrics`, `ToolApprovalPolicy`,
+`ChatSessionStore`, `SubAgentRunLog`, `StateStore`, `SandboxExecutor`, `CredentialResolver`, `TokenStore` and
+`UserPolicyResolver`; every `HarnessHookRegistration` bean is registered as a hook on its event, and a
+`HarnessPrincipalDirectory` bean maps a user id to its principal (roles, attributes). Declare your own `ModelClient`, `HarnessPricing` or `AgentHarness` bean and it replaces the default.
+A `Hook` has no event of its own, so a hook is a registration: `new HarnessHookRegistration(HookEvent.PRE_TOOL, ctx -> ...)`
+(a bare `Hook` bean is ignored; `@Order` sets the order). The principal directory is its own type because a plain
+`Function<String, HarnessPrincipal>` bean would match every function of the context:
 
 ```java
-@ConfigurationProperties("myapp.agent")
-record AgentProps(String apiKey, String systemPrompt, Path settings) {}
-
-@Configuration
-@EnableConfigurationProperties(AgentProps.class)
-class AgentConfig {
-
-    @Bean
-    ModelClient modelClient(AgentProps p, ObjectMapper mapper) {
-        return ModelClients.anthropic(AnthropicSettings.defaults(p.apiKey()), mapper);
-    }
-
-    @Bean(destroyMethod = "close")
-    AgentHarness agentHarness(ModelClient model, AgentProps p, ObjectProvider<HarnessTool> tools,
-                              ObjectProvider<HarnessMetrics> metrics) {
-        return new AgentHarnessBuilder()
-                .modelClient(model)
-                .tools(tools.orderedStream().toList())     // every HarnessTool bean in the context
-                .settings(p.settings())                    // MCP servers, REST APIs, permissions
-                .approvalPolicy(ToolApprovalPolicy.byKind())
-                .metrics(metrics.getIfAvailable(HarnessMetrics::noop))
-                .systemPrompt(p.systemPrompt())
-                .build();
-    }
+@Bean HarnessHookRegistration auditTools(AuditLog log) {
+    return new HarnessHookRegistration(HookEvent.PRE_TOOL, ctx -> { log.tool(ctx); return HookResult.allow(); });
+}
+@Bean HarnessPrincipalDirectory principals(UserRepo users) {
+    return id -> new HarnessPrincipal(id, users.rolesOf(id), Map.of());
 }
 ```
 
-`ObjectProvider` keeps the bean optional: with no `HarnessTool` or `HarnessMetrics` bean the harness gets an empty
-list and `HarnessMetrics.noop()`.
+Without further beans the chats are in memory and a tool that is not read-only asks for approval. The starter stands
+back if another `AgentHarness` bean exists, as with `jllm-web-spring-starter`.
+
+Safe defaults: approvals are asked (`ToolApprovalPolicy.byKind()`); there is no switch for skipping permissions; the
+key never appears in `toString()`, logs or the Actuator `configprops` endpoint (Actuator masks values whose name contains
+`key` unless you set `management.endpoint.configprops.show-values=ALWAYS`; leave that off in production). Put the
+settings file outside the web root and out of version control if it holds anything but `${ENV_VAR}` references.
 
 ## Your services as tools
 
@@ -162,9 +184,8 @@ contract is in [USAGE](../reference/usage.md).
 
 ## Configuration from `application.yml`
 
-The harness settings (MCP servers, REST APIs, permissions, sandbox) are a JSON file or a `SettingsSource`. To keep
-them in Spring configuration, bind your own properties and implement `SettingsSource` to return them as a layer; or
-keep a JSON file next to the application. Secrets use `${ENV_VAR}` references inside the file.
+The provider, model and limits are `jllm.harness.*` (Path B). The harness settings (MCP servers, REST APIs, permissions,
+sandbox) are a JSON file, named by `jllm.harness.settings-file`. Secrets use `${ENV_VAR}` references inside the file.
 
 ## Running next to Spring AI or LangChain4j
 

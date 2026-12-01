@@ -17,7 +17,8 @@ import org.kendar.llm.harness.llm.ModelException;
 import org.kendar.llm.harness.llm.OpenAiCompatModelClient;
 import org.kendar.llm.harness.llm.ProviderCatalog;
 import org.kendar.llm.harness.llm.ProviderSettings;
-import org.kendar.llm.harness.plugin.OneShotModel;
+import org.kendar.llm.harness.run.AgentRuns;
+import org.kendar.llm.harness.run.RunRequest;
 import org.kendar.llm.harness.settings.AgentSettings;
 import org.kendar.llm.harness.settings.HarnessSettings;
 import org.kendar.llm.harness.settings.HarnessSettingsLoader;
@@ -84,7 +85,7 @@ class ProviderClientAuthTest {
 
     private ProviderSettings provider(String name, String userAuth, String globalKey, Boolean fallback, Boolean fast) {
         return new ProviderSettings(name, "openai", url(), globalKey, "m", null, 0, 10, null, null, null, null, null,
-                null, null, null, userAuth, null, fallback, null, fast);
+                null, null, null, userAuth, null, fallback, null, fast, null);
     }
 
     private OAuthSources sources(ProviderSettings... providers) {
@@ -164,7 +165,7 @@ class ProviderClientAuthTest {
             OAuthSettings oauth = new OAuthSettings("device_code", srv.base(), null, null, srv.base() + "/device",
                     "cid", null, null, null, null, null, null, null);
             ProviderSettings p = new ProviderSettings("work", "openai", url(), null, "m", null, 0, 10, null, null,
-                    null, null, null, null, null, null, "oauth", oauth, null, null, null);
+                    null, null, null, null, null, null, "oauth", oauth, null, null, null, null);
             OAuthSources s = sources(p);
             OAuthToken t = s.logins().get("provider:work").login(new UserInteraction() {
                 @Override
@@ -196,7 +197,7 @@ class ProviderClientAuthTest {
             return () -> Map.of("Authorization", "Bearer for-" + (caller == null ? "none" : caller.id()));
         };
         OpenAiCompatModelClient c = new OpenAiCompatModelClient(new LlmSettings("openai", url(), "", "m", 100, 2, 10,
-                false, false), MAPPER, 1).authSource(source);
+                false, false, false), MAPPER, 1).authSource(source);
         as("alice", () -> c.simpleComplete("s", "u", 16));
         assertEquals(List.of("alice"), bound, "one bind for the call, the retry included");
         assertEquals(List.of("Bearer for-alice", "Bearer for-alice"), auths);
@@ -205,9 +206,9 @@ class ProviderClientAuthTest {
     @Test
     void theFallbackChainSkipsAProviderTheUserCannotAuthenticate() {
         ProviderSettings first = new ProviderSettings("first", "openai", url(), "g1", "m", null, 0, 10, null, null,
-                null, null, null, 1, null, null, "token", null, null, null, null);
+                null, null, null, 1, null, null, "token", null, null, null, null, null);
         ProviderSettings second = new ProviderSettings("second", "openai", url(), "g2", "m", null, 0, 10, null, null,
-                null, null, null, 2, null, null, null, null, null, null, null);
+                null, null, null, 2, null, null, null, null, null, null, null, null);
         ModelClient c = catalog(first, second).client("first");
         assertInstanceOf(FallbackModelClient.class, c);
         as("dora", () -> c.simpleComplete("s", "u", 16));
@@ -221,9 +222,9 @@ class ProviderClientAuthTest {
     @Test
     void whenNoProviderOfTheChainCanAuthenticateTheFirstPromptIsShown() {
         ProviderSettings first = new ProviderSettings("first", "openai", url(), null, "m", null, 0, 10, null, null,
-                null, null, null, 1, null, null, "token", null, null, null, null);
+                null, null, null, 1, null, null, "token", null, null, null, null, null);
         ProviderSettings second = new ProviderSettings("second", "openai", url(), null, "m", null, 0, 10, null, null,
-                null, null, null, 2, null, null, "token", null, null, null, null);
+                null, null, null, 2, null, null, "token", null, null, null, null, null);
         ModelClient c = catalog(first, second).client("first");
         LoginRequiredException e = assertThrows(LoginRequiredException.class,
                 () -> as("dora", () -> c.simpleComplete("s", "u", 16)));
@@ -255,6 +256,11 @@ class ProviderClientAuthTest {
         assertTrue(HarnessSettingsLoader.load(f).providers().get(0).isFast());
     }
 
+    private static RunRequest plainRun(String agent, String user) {
+        return new RunRequest(user, agent, "sys", "user", List.of(), null, null, null, null,
+                java.time.Duration.ofSeconds(30), null);
+    }
+
     private AgentHarness harness(HarnessSettings settings, String active) {
         return new AgentHarnessBuilder().settings(settings).activeProvider(active).config(config(tmp))
                 .withoutStandardTools().tokenStore(store).build();
@@ -267,7 +273,7 @@ class ProviderClientAuthTest {
         AgentHarness h = harness(HarnessSettings.builder().providers(List.of(main, helper)).build(), "main");
         key("alice", "helper", "key-alice");
         key("bob", "helper", "key-bob");
-        OneShotModel os = h.services().lookup(OneShotModel.class).orElseThrow();
+        AgentRuns os = h.services().lookup(AgentRuns.class).orElseThrow();
         os.classify("alice", "s", "u");
         os.classify("bob", "s", "u");
         assertEquals(List.of("Bearer key-alice", "Bearer key-bob"), auths);
@@ -284,11 +290,10 @@ class ProviderClientAuthTest {
         AgentHarness h = harness(HarnessSettings.builder().providers(List.of(main, other)).agents(List.of(agent))
                 .build(), "main");
         key("alice", "other", "key-alice");
-        OneShotModel os = h.services().lookup(OneShotModel.class).orElseThrow();
-        os.complete(new OneShotModel.Call("scout", "sys", "user", "alice", null, Set.of(), List.of(), false, null));
+        AgentRuns os = h.services().lookup(AgentRuns.class).orElseThrow();
+        os.execute(plainRun("scout", "alice"));
         assertEquals(List.of("Bearer key-alice"), auths);
-        assertThrows(LoginRequiredException.class, () -> os.complete(new OneShotModel.Call("scout", "sys", "user",
-                "bob", null, Set.of(), List.of(), false, null)));
+        assertThrows(LoginRequiredException.class, () -> os.execute(plainRun("scout", "bob")));
     }
 
     @Test
@@ -391,7 +396,7 @@ class ProviderClientAuthTest {
         AgentHarness h = harness(HarnessSettings.builder().providers(List.of(global)).build(), "p");
         ModelClient active = h.providers().client("p");
         key("alice", "p", "key-alice");
-        OneShotModel os = h.services().lookup(OneShotModel.class).orElseThrow();
+        AgentRuns os = h.services().lookup(AgentRuns.class).orElseThrow();
         assertEquals("hi", as("alice", () -> active.simpleComplete("s", "u", 16)));
         assertEquals(List.of("Bearer global"), auths, "before: the global key");
 
@@ -412,7 +417,7 @@ class ProviderClientAuthTest {
         ProviderSettings main = provider("main", null, "global", null, null);
         ProviderSettings helper = provider("helper", null, "global", null, true);
         AgentHarness h = harness(HarnessSettings.builder().providers(List.of(main, helper)).build(), "main");
-        OneShotModel os = h.services().lookup(OneShotModel.class).orElseThrow();
+        AgentRuns os = h.services().lookup(AgentRuns.class).orElseThrow();
         os.classify("alice", "s", "u");
         assertEquals(List.of("Bearer global"), auths);
 

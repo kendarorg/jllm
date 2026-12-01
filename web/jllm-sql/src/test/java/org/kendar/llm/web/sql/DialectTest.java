@@ -118,6 +118,12 @@ class DialectTest {
             }
         }
         assertEquals(Schema.STEPS.get(Schema.STEPS.size() - 1).version(), Schema.VERSION);
+        for (Dialect d : Dialect.values()) {
+            String users = Schema.statements(Schema.read(d)).stream()
+                    .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?users .*")).findFirst().orElseThrow();
+            assertTrue(users.matches("(?s).*\\brun_limits\\s+TEXT.*"), d + ": " + users);
+            assertTrue(users.matches("(?s).*\\bflow_tools\\s+TEXT.*"), d + ": " + users);
+        }
     }
 
     @Test

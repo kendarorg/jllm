@@ -1,15 +1,13 @@
 import {computed, ref, watch} from '../vendor/vue.esm-browser.prod.js';
 import {setOpt} from '../flowModel.js';
-import KeyValueTable from './KeyValueTable.js';
-
-const TYPES = ['string', 'number', 'boolean', 'array', 'object'];
+import AnswerEditor from './AnswerEditor.js';
 
 /**
- * The `tasks` map of a flow: a prompt with slots, the agent that runs it and the shape the answer must have. Answer
- * fields are written as `name: type`; a name ending in `?` is optional.
+ * The `tasks` map of a flow: a prompt with slots, the agent that runs it and the shape the answer must have (text,
+ * typed fields written as `name: type` with `?` for optional, or a JSON Schema).
  */
 export default {
-  components: {KeyValueTable},
+  components: {AnswerEditor},
   props: {
     doc: {type: Object, required: true},
     catalog: {type: Object, default: () => ({actions: []})},
@@ -55,13 +53,9 @@ export default {
       else if (t === '*') task.value.tools = '*';
       else task.value.tools = t.split(',').map(x => x.trim()).filter(Boolean);
     };
-    const isText = computed(() => task.value && (task.value.answer === undefined || task.value.answer === 'text'));
-    const setShape = mode => { task.value.answer = mode === 'text' ? 'text' : {field: 'string'}; };
-    const fields = computed(() => (isText.value ? {} : task.value.answer));
-    const setFields = o => { task.value.answer = Object.keys(o).length ? o : {field: 'string'}; };
     const appendSlot = slot => { if (slot) task.value.prompt = (task.value.prompt || '') + slot; };
-    return {toolsText, setTools, current, names, task, usedBy, add, rename, remove, isText, setShape, fields, setFields, appendSlot, setOpt,
-      TYPES, actions: computed(() => props.catalog.actions)};
+    return {toolsText, setTools, current, names, task, usedBy, add, rename, remove, appendSlot, setOpt,
+      actions: computed(() => props.catalog.actions)};
   },
   template: `
   <div class="tf">
@@ -96,12 +90,7 @@ export default {
           <textarea id="tf-prompt" rows="5" v-model="task.prompt" :readonly="readOnly"></textarea>
           <select v-if="!readOnly" class="sf-slot" aria-label="Insert slot" @change="appendSlot($event.target.value); $event.target.value = ''">
             <option value="">insert slot…</option><option v-for="s in slots" :key="s" :value="s">{{ s }}</option></select></div>
-        <div class="field"><label for="tf-shape">Answer</label>
-          <select id="tf-shape" :value="isText ? 'text' : 'fields'" :disabled="readOnly" @change="setShape($event.target.value)">
-            <option value="text">free text</option><option value="fields">JSON object with fields</option></select></div>
-        <div v-if="!isText" class="field"><label>Fields (name → type; end the name with ? for optional)</label>
-          <KeyValueTable :model-value="fields" key-label="Field" value-label="Type" :value-options="TYPES" new-key="field"
-                         :read-only="readOnly" @update:model-value="setFields" /></div>
+        <AnswerEditor :task="task" :read-only="readOnly" id-prefix="tf" />
         <div class="sf-row">
           <div v-for="role in ['before', 'after', 'instead']" :key="role" class="field">
             <label :for="'tf-' + role">{{ role === 'instead' ? 'Instead of the model (action)' : role === 'before' ? 'Before (action)' : 'After (action)' }}</label>

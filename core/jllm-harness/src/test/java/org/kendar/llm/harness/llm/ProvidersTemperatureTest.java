@@ -21,7 +21,7 @@ class ProvidersTemperatureTest {
 
     private static ProviderSettings local(String name, Integer ctx, Double temp) {
         return new ProviderSettings(name, "llamacpp", "http://localhost:1/v1", null, "m", null, null, null, null, null,
-                ctx, null, temp, null, null, null, null, null, null, null, null);
+                ctx, null, temp, null, null, null, null, null, null, null, null, null);
     }
 
     private AgentHarness harness(List<ProviderSettings> providers) {

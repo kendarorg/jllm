@@ -237,6 +237,26 @@ public record HarnessSettings(List<McpServerSettings> mcpServers, List<RestApiSe
         return n < 0 ? -1 : Math.max(1, n);
     }
 
+    /** Per sub-agent timeout; a configured value that is not positive is an error. */
+    public java.time.Duration subAgentTimeout() {
+        return positiveSeconds("execution.subAgentTimeoutSeconds",
+                execution == null ? null : execution.subAgentTimeoutSeconds(),
+                ExecutionSettings.DEFAULT_SUB_AGENT_TIMEOUT_SECONDS);
+    }
+
+    /** Timeout of a whole {@code task} call; a configured value that is not positive is an error. */
+    public java.time.Duration subAgentBatchTimeout() {
+        return positiveSeconds("execution.subAgentBatchTimeoutSeconds",
+                execution == null ? null : execution.subAgentBatchTimeoutSeconds(),
+                ExecutionSettings.DEFAULT_SUB_AGENT_BATCH_TIMEOUT_SECONDS);
+    }
+
+    private static java.time.Duration positiveSeconds(String key, Integer value, int dflt) {
+        if (value == null) return java.time.Duration.ofSeconds(dflt);
+        if (value <= 0) throw new IllegalArgumentException(key + " must be positive, got " + value);
+        return java.time.Duration.ofSeconds(value);
+    }
+
     public boolean isSmallModel() {
         return Boolean.TRUE.equals(smallModel);
     }

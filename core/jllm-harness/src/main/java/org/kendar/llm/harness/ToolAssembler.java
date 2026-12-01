@@ -38,6 +38,8 @@ final class ToolAssembler {
             all.addAll(new ShellAgentTools(box, config, addresses, checkpoints,
                     settings.undoShellChanges()).tools());
             all.addAll(new WebAgentTools(config, mapper, quota, settings.webFetchMaxBytes(), addresses).tools());
+            // run by Google, off until a person turns them on; the native Gemini client is what gives them effect
+            all.addAll(new GoogleNativeTools().tools());
         }
         all.removeIf(t -> plugins.removedTools.contains(t.name()));
         all.addAll(plugins.tools);

@@ -32,11 +32,17 @@ Every tool call goes through one pipeline ([FLOW](../reference/flow.md), [TOOLS]
 | Tool kind `READ_ONLY` / `FILE_EDIT` / `OTHER` | `OTHER` (shell, network writes) asks except in `auto`. The kind is a promise made by the tool author: mark custom tools honestly |
 | Modes `default`, `plan`, `edit`, `auto` | what runs without asking. `plan` confines writes to a scratch directory |
 | `permissions.deny` regex rules | apply in **every** mode and cannot be overridden by a chat grant; the model sees the rule that fired |
-| unattended runs (CLI `--prompt`, piped input, CI; web role `unattended`; flows `"unattended": true`) | every permission question is denied (`denied: unattended run, no one can approve <tool>`), `allow` rules still run; flagged tool output is rejected. Role `allowed-modes` limit the modes a user can select. The CLI-only `--dangerously-skip-permissions` allows every question except explicit `deny` rules; the web has no such switch |
+| unattended runs (CLI `--prompt`, piped input, CI; web role field `unattended`; flows `"unattended": true`) | every permission question is denied (`denied: unattended run, no one can approve <tool>`), `allow` rules still run; flagged tool output is rejected. Role `allowed-modes` limit the modes a user can select. The CLI-only `--dangerously-skip-permissions` allows every question except explicit `deny` rules; the web has no such switch |
 | Visibility lists (`allowList`/`denyList`, `allowedPaths`/`denyPaths`) | hidden MCP tools and REST operations never reach the model and cannot be called |
 | `auto`-mode classifier | a fast model judges non-read-only calls; anything not judged safe asks |
 | Tool grants | per chat, given by the user. A host that was not granted still asks, even after the chat has read untrusted output |
 | Non-interactive runs | an `ASK` becomes a refusal. Flows marked `unattended` never ask |
+| Role `approval: whitelist` | a tool the role grants (`tools`) runs without a question. It is an approval mode, not an unattended switch, and it never widens: hooks, `deny` rules, `toolPermissions: deny` and `ask`, settings rules that ask, untrusted tool output in the chat and writes to configuration (`.jllm/`, `.git/`, instruction files) still win; a tool the role does not grant is unavailable (not offered, and refused at dispatch). Sub-agents and `run_js` inner calls go through the same check of the same user. `"*"` in `tools` whitelists everything the role can reach: reserve it for roles you would give `approval: off`. Unknown `approval` values and `whitelist` on `admin` are refused |
+| Flow tool limit (`allowedTools` in a flow or task, plus the user's own per-flow switches) | a run of a flow uses role tools ∩ `allowedTools` − the user's switched-off tools, and a task's own `tools` only narrows it further. The same enforcement point as the role's tools: not offered, refused at dispatch, not offered to the run's sub-agents, refused for `run_js` inner calls; the Google tools too. A child flow never widens its parent. Only an administrator may add, change or remove `allowedTools` (every save is compared with the stored definition, so editing the flow does not clear it); the user's switches are their own, narrow only, and are dropped when the flow is deleted. Hooks, deny rules, taint and whitelist approval are unchanged |
+| Role `unattended` (typed field) | needs `approval: whitelist` and no question-asking tool in `tools`; every question that remains is denied. An unattended role is never linked to an identity provider account by email |
+| Synchronous runs (`AgentHarness.execute`) | nobody can answer: a call that would ask is denied, the model gets the denial and goes on. A wall-clock timeout cancels the run, its sub-agents and scripts. The result lists each tool call as `ok`, `error` or `denied` |
+| `task` fan-out | each sub-agent and each call has a required, positive timeout (`execution.subAgentTimeoutSeconds`, `subAgentBatchTimeoutSeconds`); a stuck sub-agent is cancelled and cannot hold the working-directory lock of a serial writer |
+| `request_more_turns` (off by default) | extensions of the turn budget are capped in number and size; a caller's explicit budget is fixed; scripts cannot call it |
 
 For your own tools, validate inside the tool as you would any user-supplied input. The model is an untrusted caller.
 
@@ -100,6 +106,8 @@ to loopback, no forwarding header is present and `jllm.web.enforce-password-chan
 `Content-Security-Policy` (`jllm.web.content-security-policy`), `X-Content-Type-Options` and `Referrer-Policy`; chat
 ownership is checked on the id the framework matched (not on the raw URI), and the chat list is filtered in the store. See
 [Identity and access](identity-and-access.md) and [Deployment](deployment.md).
+
+Run limits (sub-agent and `task` timeouts, `request_more_turns`) are a resource control: global values plus an optional per-user override, both written only through the admin endpoints (403 for others), range-checked (timeouts at most 86400 s, extensions at most 100, turns per extension at most 1000), and resolved per run from the chat owner's policy, so a user cannot raise their own and a change applies without a restart.
 
 Web sign-in hardening (see `jllm-web/README.md`): admin-made passwords are checked or one-time generated; 3 failed
 sign-ins lock a login for 30 minutes (admin unlock), atomic and bounded; `X-Forwarded-For` only from `jllm.web.trusted-proxies`;

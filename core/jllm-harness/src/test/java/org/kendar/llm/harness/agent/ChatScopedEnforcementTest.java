@@ -48,7 +48,7 @@ class ChatScopedEnforcementTest {
                 tool("beta", "Misc", ToolKind.READ_ONLY, (c, i) -> { runs.incrementAndGet(); return "b"; }));
         String chat = rig.newChat();
         String other = rig.newChat();
-        rig.sessions.setChatToolSet(chat, ChatToolSet.capture(List.of("alpha", "beta"), null, null, null)
+        rig.sessions.setChatToolSet(chat, ChatToolSet.capture(List.of("alpha", "beta"), null, null, null, null)
                 .with(ChatToolSet.Kind.TOOL, "beta", false));
         rig.model.enqueue(toolUse("t1", "beta", "{}"), text("done"), toolUse("t2", "beta", "{}"), text("done"));
 
@@ -82,7 +82,7 @@ class ChatScopedEnforcementTest {
         Rig rig = new Rig(base);
         rig.register(skill);
         String chat = rig.newChat();
-        rig.sessions.setChatToolSet(chat, ChatToolSet.capture(List.of("skill"), null, null, List.of("a", "b"))
+        rig.sessions.setChatToolSet(chat, ChatToolSet.capture(List.of("skill"), null, null, null, List.of("a", "b"))
                 .with(ChatToolSet.Kind.SKILL, "b", false));
         rig.model.enqueue(toolUse("t1", "skill", "{\"name\":\"b\"}"), toolUse("t2", "skill", "{\"name\":\"a\"}"),
                 text("done"));
@@ -103,7 +103,7 @@ class ChatScopedEnforcementTest {
                         new org.kendar.llm.harness.safety.ContentWarnings())),
                 tool("alpha", "Misc", ToolKind.READ_ONLY, (c, i) -> ""));
         String chat = rig.newChat();
-        rig.sessions.setChatToolSet(chat, ChatToolSet.capture(List.of("skill", "alpha"), null, null, List.of("a"))
+        rig.sessions.setChatToolSet(chat, ChatToolSet.capture(List.of("skill", "alpha"), null, null, null, List.of("a"))
                 .with(ChatToolSet.Kind.SKILL, "a", false));
         rig.model.enqueue(text("done"));
 

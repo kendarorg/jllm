@@ -194,7 +194,7 @@ class SubAgentFanOutTest {
         when(loop.run(argThat(r -> r != null && "a".equals(r.prompt())))).thenReturn("A!");
         when(loop.run(argThat(r -> r != null && "b".equals(r.prompt())))).thenThrow(new IllegalStateException("b exploded"));
         when(loop.run(argThat(r -> r != null && "c".equals(r.prompt())))).thenReturn("C!");
-        SubAgentTool tool = new SubAgentTool(() -> loop, MAPPER);
+        SubAgentTool tool = new SubAgentTool(() -> loop, MAPPER, new AgentCatalog(List.of()), true, id -> org.kendar.llm.harness.auth.RunLimits.defaults());
 
         String out = tool.execute(new ToolContext("c1", base), json("{'prompts':['a','b','','c',5]}"));
 
@@ -211,7 +211,7 @@ class SubAgentFanOutTest {
     void toolRejectsEmptyAndCapsPromptCount() throws Exception {
         SubAgentRunner loop = mock(SubAgentRunner.class);
         when(loop.run(any())).thenReturn("ok");
-        SubAgentTool tool = new SubAgentTool(() -> loop, MAPPER);
+        SubAgentTool tool = new SubAgentTool(() -> loop, MAPPER, new AgentCatalog(List.of()), true, id -> org.kendar.llm.harness.auth.RunLimits.defaults());
         ToolContext ctx = new ToolContext("c1", base);
 
         assertThrows(IllegalArgumentException.class, () -> tool.execute(ctx, json("{'prompts':[]}")));

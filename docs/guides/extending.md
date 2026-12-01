@@ -44,6 +44,7 @@ repository; JDK 21).
 |---|---|---|
 | `jllm-commons` | `HarnessTool`, `ToolContext`, `ToolKind`, `HarnessPlugin`, hooks, shared records | writing a plugin (scope `provided`: the host supplies it) |
 | `jllm-harness` | `AgentHarness`, `AgentLoop`, model clients, sessions, settings, context, sandbox | embedding the harness (brings `jllm-commons`, `jllm-fs`, `jllm-webbrowse` and the `jllm-harness-*`, `jllm-mcp*`, `jllm-restapi` modules, all shaded into its jar) |
+| `jllm-harness-llm-anthropic`, `-llm-openai`, `-llm-openai-responses`, `-llm-google` | the model clients (`ModelClientProvider`); `-llm-google` is the native Gemini client and also holds the `Google` tools, [README](../../core/jllm-harness-llm-google/README.md) | brought by `jllm-harness` |
 | `jllm-fs` | file tools (read, write, edit, grep, remote files) | only with the tools and no harness |
 | `jllm-webbrowse` | web search and fetch tools | only with the tools and no harness |
 | `jllm-mcp`, `jllm-mcp-http`, `jllm-mcp-stdio`, `jllm-restapi` | MCP and REST API tool providers | only with the tools and no harness |
@@ -284,6 +285,20 @@ A plugin can also register a `DocumentReader` for `read_file` (`r.documentReader
 [TOOLS](tools.md#document-readers)). Plugins listed in `META-INF/services/org.kendar.llm.harness.plugin.HarnessPlugin`
 are found by `builder.discoverPlugins()`.
 
+A plugin that needs the agent loop for a task (the flow engine does) looks up the host's `AgentRuns` service:
+
+```java
+AgentRuns runs = r.services().lookup(AgentRuns.class).orElseThrow();
+RunResult res = runs.execute(new RunRequest(user, "reviewer", null, "Review the diff", null, null,
+        RunRequest.Approvals.COLLECT, "my-plugin: review", null, Duration.ofMinutes(10), null));
+if (res.status() == RunStatus.DENIED) askTheUser(res.approvalsNeeded());   // then run again with them in `approved`
+```
+
+The run goes through the same loop, role, permissions and `CallerScope` as a chat turn of `user`; the timeout is
+required, cancels sub-agents and scripts, and ends the run as `TIMEOUT`. `runs.classify(user, system, question)` is one
+short answer from the cheap model. See [embedding](../getting-started/embed-in-java.md#run-one-task-and-wait) for the
+statuses.
+
 Every plugin has an id, returned by `id()` (pattern `[a-z][a-z0-9-]{1,31}`, unique); a plugin without one fails startup.
 `install(registrar, settings)` receives `plugins.<id>.settings` (an empty object when absent); a plugin overrides
 whichever `install` it needs. Plugins passed with `builder.plugin(...)` are installed at `build()` and need no settings
@@ -415,7 +430,8 @@ sequenceDiagram
         S-->>U: approval_request "[reviewer #3] bash" via parent sink
     end
     S->>S: transcript to SubAgentRunLog, usage billed to the chat
-    T-->>M: [{prompt, runId, status ok|failed, result}]
+    T-->>M: [{prompt, runId, status ok|timeout|cancelled|failed|partial|stuck|refused|unverified, result}]
+    Note over T,S: a sub-agent over execution.subAgentTimeoutSeconds, or still running at<br/>subAgentBatchTimeoutSeconds, is cancelled and reported timeout
 ```
 
 Sub-agents inherit the caller's hooks, permission policy and chat grants; their transcript stays out of the chat log.

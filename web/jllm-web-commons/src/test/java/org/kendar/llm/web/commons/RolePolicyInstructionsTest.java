@@ -20,7 +20,7 @@ class RolePolicyInstructionsTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static Role role(Map<String, com.fasterxml.jackson.databind.JsonNode> settings) {
-        return new Role("dev", List.of("*"), false, "ask", Map.of(), settings);
+        return new Role("dev", List.of("*"), false, "ask", false, Map.of(), settings);
     }
 
     @Test

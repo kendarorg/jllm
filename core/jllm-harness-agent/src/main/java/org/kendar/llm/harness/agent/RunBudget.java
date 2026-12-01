@@ -10,6 +10,8 @@ final class RunBudget {
     private int limit;
     private int turns;
     private long inner;
+    private int extensions;
+    private boolean fixed;
 
     /**
      * @param limit            turns allowed before the user is asked to continue
@@ -51,6 +53,37 @@ final class RunBudget {
     /** Raises the limit by {@code turns} when the user agreed to go on. */
     synchronized void extend(int more) {
         limit += more;
+    }
+
+    /** The limit is the caller's own and the model may not raise it ({@link #grantExtension}). */
+    synchronized void fix() {
+        fixed = true;
+    }
+
+    /**
+     * The model asked for more turns. A fixed budget refuses; so does a run that used its extensions; a request over
+     * the per-extension cap is cut to it.
+     *
+     * @return the turns added; 0 when refused, with the reason in {@code refusal[0]}
+     */
+    synchronized int grantExtension(int requested, int maxExtensions, int maxTurnsPerExtension, String[] refusal) {
+        if (fixed) {
+            refusal[0] = "The turn budget of this run is fixed by its caller";
+        } else if (extensions >= maxExtensions) {
+            refusal[0] = "No more extensions: this run already got " + extensions + " of at most " + maxExtensions;
+        } else if (requested <= 0) {
+            refusal[0] = "Ask for a positive number of turns";
+        } else {
+            int granted = Math.min(requested, maxTurnsPerExtension);
+            extensions++;
+            limit += granted;
+            return granted;
+        }
+        return 0;
+    }
+
+    synchronized int extensions() {
+        return extensions;
     }
 
     synchronized int turns() {

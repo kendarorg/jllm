@@ -100,7 +100,7 @@ With `auto-provision` use a least-privilege `default-role`. Mode `oidc` disables
 
 ### Roles and permissions
 
-Roles are `permissions/<role>.json` (files) or rows (SQL): `{tools, readOnly?, approval?, toolPermissions?, <settings>...}`.
+Roles are `permissions/<role>.json` (files) or rows (SQL): `{tools, readOnly?, approval?, unattended?, toolPermissions?, <settings>...}`.
 Every other top-level key is a role setting: free JSON per feature (`sandbox` is one; unknown keys are kept), key
 `[a-z0-9_-]{1,64}`, at most 64 KB and 16 levels in all (`roles.settings` in SQL).
 One role per user; `admin` always has every tool and cannot be deleted. `sandbox` is `none` unless an administrator sets
@@ -114,6 +114,10 @@ it (see [Sandbox](#sandbox)), and without a sandbox a role has no file tools and
 | `reader` | `run_js`, read-only file tools |
 
 - `tools` accept patterns (`mcp__docs__*`, `billing__*`). `toolPermissions` sets `allow`, `ask` or `deny` per tool.
+- `approval: "whitelist"` is the safe way to run a role without a human: the tools in `tools` run without a question,
+  everything else is unavailable, and hooks, `deny` rules and permissions, untrusted tool output and writes to
+  configuration still stop or ask. Add `"unattended": true` (needs `whitelist`) so that whatever would still ask is denied
+  instead of waiting. List tools explicitly: `"*"` whitelists everything the role can reach. `admin` cannot be a whitelist.
 - `approval: "off"` removes approval prompts for the role. Never set it on `admin` or on any role with `bash`, write or
   web tools. The template admin has no `approval` key; keep it that way.
 - Users can switch tools off for themselves (`disabledTools`), never on. Give `bash` only to roles that need it.

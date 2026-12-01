@@ -3,6 +3,7 @@ CREATE TABLE roles (
     name      TEXT PRIMARY KEY,
     read_only INTEGER NOT NULL DEFAULT 0,
     approval  TEXT NOT NULL DEFAULT 'ask',
+    unattended INTEGER NOT NULL DEFAULT 0,
     settings TEXT
 );
 CREATE TABLE role_tools (
@@ -28,7 +29,9 @@ CREATE TABLE users (
     password_hash TEXT,
     external_id   TEXT,
     email         TEXT,
-    settings      TEXT
+    settings      TEXT,
+    run_limits    TEXT,
+    flow_tools    TEXT
 );
 CREATE INDEX idx_users_external ON users(external_id);
 CREATE INDEX idx_users_email ON users(email);

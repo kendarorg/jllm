@@ -15,10 +15,10 @@ class ClarifyTest {
     }
 
     private static Registry model(List<String> prompts, String firstReply, String verdict, List<String> verdicts) {
-        return new Registry().model(c -> {
-            prompts.add(c.user());
+        return new Registry().model(Models.text(c -> {
+            prompts.add(c.prompt());
             return prompts.size() == 1 ? firstReply : "done";
-        }).classifier((p, s, u) -> {
+        })).classifier((p, s, u) -> {
             verdicts.add(u);
             return verdict;
         });
@@ -68,7 +68,7 @@ class ClarifyTest {
     @Test
     void theClassifierIsAskedForTheUserOfTheRun() {
         var users = new ArrayList<String>();
-        var reg = new Registry().model(c -> users.size() == 0 ? "Should I use tabs?" : "done")
+        var reg = new Registry().model(Models.text(c -> users.size() == 0 ? "Should I use tabs?" : "done"))
                 .classifier((p, s, u) -> {
                     users.add(p);
                     return "proceed";
@@ -83,7 +83,7 @@ class ClarifyTest {
 
     @Test
     void aMissingLoginInTheClassifierFailsTheRunInsteadOfBeingTakenAsNone() {
-        var reg = new Registry().model(c -> "Should I use tabs?")
+        var reg = new Registry().model(Models.text(c -> "Should I use tabs?"))
                 .classifier((p, s, u) -> {
                     throw new org.kendar.llm.harness.auth.LoginRequiredException("provider:fast");
                 });

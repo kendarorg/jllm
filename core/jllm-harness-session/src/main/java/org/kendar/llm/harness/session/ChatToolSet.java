@@ -36,10 +36,17 @@ public final class ChatToolSet {
         }
     }
 
-    /** The set captured when the chat starts: everything given is on. */
-    public static ChatToolSet capture(Collection<String> tools, Collection<String> mcp, Collection<String> apis,
-                                      Collection<String> skills) {
+    /**
+     * The set captured when the chat starts: everything given is on, except the tools of {@code optIn}, which are in
+     * the set but start switched off (the chat turns them on with {@code /tools}).
+     */
+    public static ChatToolSet capture(Collection<String> tools, Collection<String> optIn, Collection<String> mcp,
+                                      Collection<String> apis, Collection<String> skills) {
         ChatToolSet s = new ChatToolSet();
+        if (optIn != null) {
+            s.base.get(Kind.TOOL).addAll(optIn);
+            s.off.get(Kind.TOOL).addAll(optIn);
+        }
         if (tools != null) s.base.get(Kind.TOOL).addAll(tools);
         if (mcp != null) s.base.get(Kind.MCP).addAll(mcp);
         if (apis != null) s.base.get(Kind.API).addAll(apis);

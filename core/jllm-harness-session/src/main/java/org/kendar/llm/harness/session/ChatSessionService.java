@@ -280,7 +280,40 @@ public class ChatSessionService {
      */
     public boolean chatAllowsTool(String chatId, String toolName) {
         ChatToolSet s = chatToolSet(chatId);
-        return s == null || s.allowsTool(toolName);
+        boolean optIn = optInTools.contains(toolName);
+        if (s == null) return !optIn || optInOn.contains(toolName);
+        return s.allowsTool(toolName) && (!optIn || s.isOn(ChatToolSet.Kind.TOOL, toolName));
+    }
+
+    private final Set<String> optInTools = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Set<String> optInOn = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * The tools that are off until a person turns them on ({@link org.kendar.llm.harness.tools.HarnessTool#enabledByDefault()}):
+     * a chat with its own tool set needs them on in that set, any other chat needs them turned on for the whole
+     * harness with {@link #setOptInEnabled}.
+     */
+    public void optInTools(java.util.Collection<String> names) {
+        optInTools.clear();
+        optInTools.addAll(names);
+        optInOn.retainAll(optInTools);
+    }
+
+    /** True for a tool registered with {@link #optInTools}. */
+    public boolean isOptIn(String toolName) {
+        return optInTools.contains(toolName);
+    }
+
+    /** Turns an opt-in tool on or off for the chats without a tool set of their own (the CLI's {@code /tools}). */
+    public void setOptInEnabled(String toolName, boolean on) {
+        if (!optInTools.contains(toolName)) return;
+        if (on) optInOn.add(toolName);
+        else optInOn.remove(toolName);
+    }
+
+    /** Whether the tool is on for the chats without a tool set of their own; true for a tool that is not opt-in. */
+    public boolean optInEnabled(String toolName) {
+        return !optInTools.contains(toolName) || optInOn.contains(toolName);
     }
 
     /** As {@link #chatAllowsTool} for a skill. */

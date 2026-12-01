@@ -78,6 +78,11 @@
         </dependency>
         <dependency>
             <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-llm-google</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-harness-sandbox</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -236,6 +241,7 @@
                                     <include>org.kendar.llm:jllm-harness-llm-anthropic</include>
                                     <include>org.kendar.llm:jllm-harness-llm-openai</include>
                                     <include>org.kendar.llm:jllm-harness-llm-openai-responses</include>
+                                    <include>org.kendar.llm:jllm-harness-llm-google</include>
                                     <include>org.kendar.llm:jllm-harness-sandbox</include>
                                     <include>org.kendar.llm:jllm-harness-sandbox-local</include>
                                     <include>org.kendar.llm:jllm-harness-sandbox-docker</include>

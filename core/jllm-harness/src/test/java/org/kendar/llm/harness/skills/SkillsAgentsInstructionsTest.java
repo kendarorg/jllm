@@ -180,7 +180,7 @@ class SkillsAgentsInstructionsTest {
         AgentCatalog catalog = new AgentCatalog(List.of());
         when(loop.run(argThat(r -> r != null && "q".equals(r.prompt()) && catalog.get("explore").equals(r.agentType())))).thenReturn("typed");
         when(loop.run(argThat(r -> r != null && "q".equals(r.prompt()) && catalog.get("general").equals(r.agentType())))).thenReturn("plain");
-        SubAgentTool tool = new SubAgentTool(() -> loop, MAPPER, catalog);
+        SubAgentTool tool = new SubAgentTool(() -> loop, MAPPER, catalog, true, id -> org.kendar.llm.harness.auth.RunLimits.defaults());
         ToolContext ctx = new ToolContext("c1", base);
 
         assertTrue(tool.execute(ctx, json("{'prompts':['q'],'subagent_type':'explore'}")).contains("typed"));

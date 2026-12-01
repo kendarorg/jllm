@@ -168,6 +168,10 @@ public final class HarnessFactory {
         services.publish(org.kendar.llm.harness.plugin.PluginStorages.class, virtual.pluginStorages());
         // flows may be marked unattended only by administrators and by roles that have the flag
         services.publish(org.kendar.llm.harness.workflows.UnattendedRoles.class, identity::mayRunUnattended);
+        // the tools a user switched off per flow are kept in the user profile, in whichever store the users are
+        if (identity.flowToolSwitches() != null) {
+            services.publish(org.kendar.llm.harness.workflows.FlowToolSwitchService.class, identity.flowToolSwitches());
+        }
         AgentHarnessBuilder builder = new AgentHarnessBuilder().services(services)
                 .scopedInstructionFiles(HarnessSettings.DEFAULT_INSTRUCTION_FILES);
         plugins.forEach(builder::plugin);
@@ -197,6 +201,7 @@ public final class HarnessFactory {
                 .mnemonicStore(mnemonicStore != null ? mnemonicStore : new FileMnemonicStore(sandbox::historyRoot))
                 .stateStore(stateStore != null ? stateStore : new FileStateStore(sandbox::historyRoot))
                 .settings(settings)
+                .globalLimits(() -> org.kendar.llm.harness.settings.GlobalLimits.of(virtual.settingsDocument()))
                 .pricing(pricing)
                 .objectMapper(mapper)
                 .credentialResolver(identity.credentials())

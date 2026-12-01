@@ -64,12 +64,12 @@ class ChecklistTest {
     @Test
     void everyItemRunsInAFreshContextAndIsTickedByTheChecks() {
         List<String> titles = new ArrayList<>(), prompts = new ArrayList<>();
-        Registry reg = new Registry().model(c -> {
+        Registry reg = new Registry().model(Models.text(c -> {
             titles.add(c.title());
-            prompts.add(c.user());
-            create(itemOf(c.user()) + ".txt");
+            prompts.add(c.prompt());
+            create(itemOf(c.prompt()) + ".txt");
             return "all done, trust me";
-        });
+        }));
         var r = FlowEngine.simple(reg).run(flow(""), j("{}"), "u");
         assertEquals(FlowEngine.Status.COMPLETED, r.status(), String.valueOf(r.error()));
         assertEquals("3", r.result().path("n").asText());
@@ -82,11 +82,11 @@ class ChecklistTest {
     @Test
     void theModelsClaimIsNotACheck() {
         List<String> prompts = new ArrayList<>();
-        Registry reg = new Registry().model(c -> {
-            prompts.add(c.user());
-            if (!itemOf(c.user()).equals("a") || prompts.size() > 1) create(itemOf(c.user()) + ".txt");
+        Registry reg = new Registry().model(Models.text(c -> {
+            prompts.add(c.prompt());
+            if (!itemOf(c.prompt()).equals("a") || prompts.size() > 1) create(itemOf(c.prompt()) + ".txt");
             return "done"; // always claims success; the first try of item a did nothing
-        });
+        }));
         var r = FlowEngine.simple(reg).run(flow(""), j("{}"), "u");
         assertEquals(FlowEngine.Status.COMPLETED, r.status(), String.valueOf(r.error()));
         assertTrue(prompts.get(1).contains("did not pass the checks run by the harness"), prompts.get(1));
@@ -98,10 +98,10 @@ class ChecklistTest {
     @Test
     void anItemThatNeverPassesFailsTheStepAfterMaxAttempts() {
         List<String> prompts = new ArrayList<>();
-        Registry reg = new Registry().model(c -> {
-            prompts.add(c.user());
+        Registry reg = new Registry().model(Models.text(c -> {
+            prompts.add(c.prompt());
             return "done";
-        });
+        }));
         var r = FlowEngine.simple(reg).run(flow(""), j("{}"), "u");
         assertEquals(FlowEngine.Status.FAILED, r.status());
         assertEquals("LIMIT", r.error().path("kind").asText());
@@ -113,13 +113,11 @@ class ChecklistTest {
     void aResumeContinuesAtTheFirstUntickedItem() {
         List<String> calls = new ArrayList<>();
         Registry reg = new Registry().model(c -> {
-            String it = itemOf(c.user());
+            String it = itemOf(c.prompt());
             calls.add(it);
-            if (it.equals("b") && !c.approved().contains("pay")) {
-                throw new Registry.ApprovalNeededException("needs pay", List.of("pay"));
-            }
+            if (it.equals("b") && !c.approved().contains("pay")) return Models.needsApproval("pay");
             create(it + ".txt");
-            return "done";
+            return Models.ok("done");
         });
         var e = FlowEngine.simple(reg);
         var r = e.run(flow(""), j("{}"), "u");
@@ -132,10 +130,10 @@ class ChecklistTest {
 
     @Test
     void theCommitIsOffUnlessConfigured() {
-        Registry reg = new Registry().model(c -> {
-            create(itemOf(c.user()) + ".txt");
+        Registry reg = new Registry().model(Models.text(c -> {
+            create(itemOf(c.prompt()) + ".txt");
             return "done";
-        });
+        }));
         FlowEngine.simple(reg).run(flow(""), j("{}"), "u");
         assertFalse(Files.exists(dir.resolve("commit-a.txt")));
         String off = ",'commit':{'enabled':false,'command':'" + touch("commit-{{item.title}}.txt") + "','cwd':'"
@@ -159,11 +157,11 @@ class ChecklistTest {
     @Test
     void itemsCanComeFromTheInput() {
         List<String> seen = new ArrayList<>();
-        Registry reg = new Registry().model(c -> {
-            seen.add(itemOf(c.user()));
-            create(itemOf(c.user()) + ".txt");
+        Registry reg = new Registry().model(Models.text(c -> {
+            seen.add(itemOf(c.prompt()));
+            create(itemOf(c.prompt()) + ".txt");
             return "ok";
-        });
+        }));
         FlowDef f = FlowDef.parse(("""
                 {'name':'l','start':'w','tasks':{'t':{'agent':'dev','prompt':'Do: {{item.title}}'}},
                  'steps':{'w':{'type':'checklist','task':'t','itemsFrom':'input.todo',
@@ -190,11 +188,11 @@ class ChecklistTest {
         Path md = dir.resolve("todo.md");
         Files.writeString(md, "# Todo\n- [x] a\n- [ ] b\n* [ ] c\nnotes\n");
         List<String> seen = new ArrayList<>();
-        Registry reg = new Registry().model(c -> {
-            seen.add(itemOf(c.user()));
-            create(itemOf(c.user()) + ".txt");
+        Registry reg = new Registry().model(Models.text(c -> {
+            seen.add(itemOf(c.prompt()));
+            create(itemOf(c.prompt()) + ".txt");
             return "ok";
-        });
+        }));
         String f = "'file':'" + md.toString().replace("\\", "\\\\") + "','tick':'file'";
         var r = FlowEngine.simple(reg).run(custom(f), j("{}"), "u");
         assertEquals(FlowEngine.Status.COMPLETED, r.status(), String.valueOf(r.error()));
@@ -204,10 +202,10 @@ class ChecklistTest {
 
     @Test
     void onFailureSkipGoesOnAndReportsTheSkipped() {
-        Registry reg = new Registry().model(c -> {
-            if (!itemOf(c.user()).equals("b")) create(itemOf(c.user()) + ".txt");
+        Registry reg = new Registry().model(Models.text(c -> {
+            if (!itemOf(c.prompt()).equals("b")) create(itemOf(c.prompt()) + ".txt");
             return "ok";
-        });
+        }));
         var r = FlowEngine.simple(reg).run(custom("'items':['a','b','c'],'onFailure':'skip'"), j("{}"), "u");
         assertEquals(FlowEngine.Status.COMPLETED, r.status(), String.valueOf(r.error()));
         assertEquals("2", r.result().path("n").asText());
@@ -217,18 +215,18 @@ class ChecklistTest {
     @Test
     void freshContextOffSharesOneChat() {
         List<String> titles = new ArrayList<>();
-        Registry reg = new Registry().model(c -> {
+        Registry reg = new Registry().model(Models.text(c -> {
             titles.add(c.title());
-            create(itemOf(c.user()) + ".txt");
+            create(itemOf(c.prompt()) + ".txt");
             return "ok";
-        });
+        }));
         FlowEngine.simple(reg).run(custom("'items':['a','b'],'freshContext':false"), j("{}"), "u");
         assertEquals(1, titles.stream().distinct().count(), titles.toString());
     }
 
     @Test
     void perItemChecksOverrideTheGlobalOnes() {
-        Registry reg = new Registry().model(c -> "ok"); // creates nothing: only the item's own check can pass
+        Registry reg = new Registry().model(Models.text(c -> "ok")); // creates nothing: only the item's own check can pass
         String own = "'items':[{'title':'a','checks':[{'command':'" + (WINDOWS ? "exit 0" : "true") + "'}]}]";
         var r = FlowEngine.simple(reg).run(custom(own), j("{}"), "u");
         assertEquals(FlowEngine.Status.COMPLETED, r.status(), String.valueOf(r.error()));

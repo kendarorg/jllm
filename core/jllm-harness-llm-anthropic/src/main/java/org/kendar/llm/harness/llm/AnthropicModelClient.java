@@ -425,7 +425,7 @@ public class AnthropicModelClient implements ConfigurableModelClient {
                 String t = b.path("type").asText();
                 boolean thinking = "thinking".equals(t) || "redacted_thinking".equals(t);
                 // reasoning of another provider (GPT-6.2) has no Anthropic signature: never sent
-                boolean foreign = thinking && b.has(ProviderNames.REASONING_FIELD);
+                boolean foreign = thinking && (b.has(ProviderNames.REASONING_FIELD) || b.has(ProviderNames.GOOGLE_SIGNATURE_FIELD));
                 anyForeign |= foreign;
                 if (!(thinking && (i < cut || foreign))) kept.add(b);
             }

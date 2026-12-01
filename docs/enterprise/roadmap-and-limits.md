@@ -4,14 +4,20 @@
 
 | Area | Limit |
 |---|---|
-| Identity | one OpenID Connect provider; IdP group to role mapping (off by default) applies at sign-in only, from the ID token only (no Graph or userinfo call); no SAML or SCIM ([Identity and access](identity-and-access.md), [IdP role mapping](idp-role-mapping.md)) |
-| Web application | a reference front end: no TLS termination, sign-in lockout is the only rate limit; run behind a proxy |
-| Stores | memory and files in the library; `jllm-web` ships SQL stores (SQLite, MySQL, PostgreSQL); no importer of an existing `webauth/` folder; one instance only (file mode), no shared run state |
-| Network guard | `web.blockLocalHost` / `web.blockExtraAddresses` cover only `web_fetch` and `web_download` (checked address pinned for the connection); MCP, REST, OIDC and model traffic is not guarded (use an egress proxy). If another `InetAddressResolverProvider` is installed in the JVM the pin is off and a warning is logged. The remote Docker daemon accepts plain http unless `sandbox.docker.allowInsecure=false`; the in-container daemon speaks plain HTTP only (https needs a TLS-terminating proxy in front of it; native TLS is a TODO) |
-| Integrations | no Spring Boot starter for the harness itself (`jllm-web-spring-starter` covers only the web REST and SSE API) and no Micrometer or OpenTelemetry module: [recipes](../getting-started/spring-boot.md) only |
-| Model credentials | a global key, or each user's own key or OAuth login, per provider ([Provider authentication](../guides/provider-auth.md)); the shared OAuth login cannot be limited to chosen users or roles; no OAuth login for a vendor subscription |
-| Flows | the `who` label of a question is shown, not enforced |
+| Identity | one OpenID Connect provider; no native SAML: a SAML-only IdP is reached through a broker (Keycloak or similar) that speaks OIDC to jllm; IdP group to role mapping (off by default) applies at sign-in only, from the ID token only (no Graph or userinfo call); no SCIM ([Identity and access](identity-and-access.md), [IdP role mapping](idp-role-mapping.md)) |
+| Web application | a reference front end: no TLS termination, sign-in lockout is the only rate limit (no per-user or per-address request limits); run behind a proxy |
+| Deployment | one web node: the sandbox registry, the idle sweep and the DNS pins live in one JVM; no shared run state ([Deployment](deployment.md)) |
+| Stores | memory and files in the library; `jllm-web` ships SQL stores (SQLite, MySQL, PostgreSQL); no importer of an existing `webauth/` folder; file mode is one instance only |
+| Backup | no backup or restore of the web settings (users, roles, providers, skills) or of chat workspaces and files; back up the database and the data folder with your own tools |
+| User removal | deleting a user (admin or expiry) does not remove the user's sandbox containers and storage, revoke open sessions or delete provider keys |
+| Network guard | `web.blockLocalHost` / `web.blockExtraAddresses` cover only `web_fetch` and `web_download` (checked address pinned for the connection); MCP, REST, OIDC and model traffic is not guarded (use an egress proxy); `curl` in `bash` inside `docker-open` is not guarded either (firewall the sandbox network). If another `InetAddressResolverProvider` is installed in the JVM the pin is off and a warning is logged. The remote Docker daemon accepts plain http unless `sandbox.docker.allowInsecure=false`; the in-container daemon speaks plain HTTP only (use an SSH tunnel or a trusted network, or a TLS-terminating proxy in front of it; native TLS is not implemented) |
+| Integrations | Spring Boot starters for the web API (`jllm-web-spring-starter`), the harness alone (`jllm-harness-spring-starter`), Micrometer (`jllm-micrometer-spring-starter`) and OpenTelemetry (`jllm-otel-spring-starter`) ([Spring Boot](../getting-started/spring-boot.md)); no messaging-app gateway |
+| Model credentials | a global key, or each user's own key or OAuth login, per provider, plus a shared OAuth login or service token ([Provider authentication](../guides/provider-auth.md)); the shared OAuth login cannot be limited to chosen users or roles; no OAuth login for a vendor subscription; no LiteLLM key provisioning and no per-user or per-role budget or token cap |
+| Model input | text only: no image input in the model clients |
+| Flows | the `who` label of a question is shown, not enforced; agent-level model overrides are not pinned on resume |
 | Isolation | the web gives a role no sandbox by default (no files, no shell); the `shared-local` sandbox is confined only on Linux with `bwrap`; on the CLI, MCP stdio servers run as the JVM user (the web ignores them) |
+| Docker sandbox | one Docker host for the whole web application (no per-user host); no per-role resource limits, clean-up policy or quotas; no allowed-image list per role and no digest pinning of the default image; rootless Docker is a deployment requirement; shell-change undo works only on host work dirs, not inside Docker ([Sandbox](../guides/sandbox.md)) |
+| Verification drift | the frozen verification config and its drift report are wired in the CLI only, not in `jllm-web` |
 | Path jail | on Windows, and on file systems without secure directory streams, a junction swapped in between check and use is a residual race (accepted: creating one needs a host shell, which has no jail); the shell tools are not covered ([tools guide](../guides/tools.md#links-that-leave-the-work-dir-filesexternallinks)) |
 | `run_js` | the limits are guesses to tune with eval data (`maxInnerCalls` 200, `loop.innerCallsPerTurn` 10); GraalJS is not shipped in the jars and must be fetched ([JS guide](../guides/js.md)) |
 | Assurance | no external security audit, no certification ([security model](security-model.md#6-what-it-does-not-cover)) |
@@ -19,8 +25,9 @@
 ## Future work
 
 Features jllm does not have yet, taken from the gaps in [HARNESSES-COMPARE](../comparisons/harnesses-compare.md). Nothing here is
-scheduled. Each item says what it is and how it could fit the harness. Model streaming, stuck detection and
-verify-on-stop are implemented (see [HISTORY](../reference/history.md#12-loop-guards-and-streaming)).
+scheduled. Each item says what it is and how it could fit the harness. Model streaming, stuck detection,
+verify-on-stop, plan-first mode, structured completion results, opt-in shell-change undo and tracing
+(`jllm-trace`, `jllm-otel`, `jllm-micrometer`) are implemented (see [HISTORY](../reference/history.md#12-loop-guards-and-streaming)).
 
 ## Messaging gateway (chat apps)
 

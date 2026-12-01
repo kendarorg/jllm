@@ -8,6 +8,7 @@ import org.kendar.llm.harness.tools.ToolContext;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -55,7 +56,7 @@ class SubAgentWorkDirLockTest {
     @Test
     void differentWorkDirsDoNotWaitForEachOther() throws Exception {
         Blocking b = new Blocking(2);
-        SubAgentTool tool = new SubAgentTool(() -> b.loop, MAPPER);
+        SubAgentTool tool = new SubAgentTool(() -> b.loop, MAPPER, new AgentCatalog(List.of()), true, id -> org.kendar.llm.harness.auth.RunLimits.defaults());
         Path a = Files.createDirectories(base.resolve("a"));
         Path c = Files.createDirectories(base.resolve("c"));
         ExecutorService ex = Executors.newFixedThreadPool(2);
@@ -75,7 +76,7 @@ class SubAgentWorkDirLockTest {
     @Test
     void sameWorkDirRunsOneAtATime() throws Exception {
         Blocking b = new Blocking(1);
-        SubAgentTool tool = new SubAgentTool(() -> b.loop, MAPPER);
+        SubAgentTool tool = new SubAgentTool(() -> b.loop, MAPPER, new AgentCatalog(List.of()), true, id -> org.kendar.llm.harness.auth.RunLimits.defaults());
         Path a = Files.createDirectories(base.resolve("same"));
         ExecutorService ex = Executors.newFixedThreadPool(2);
         try {
@@ -96,7 +97,7 @@ class SubAgentWorkDirLockTest {
     @Test
     void waitingForTheLockStopsOnCancel() throws Exception {
         Blocking b = new Blocking(1);
-        SubAgentTool tool = new SubAgentTool(() -> b.loop, MAPPER);
+        SubAgentTool tool = new SubAgentTool(() -> b.loop, MAPPER, new AgentCatalog(List.of()), true, id -> org.kendar.llm.harness.auth.RunLimits.defaults());
         Path a = Files.createDirectories(base.resolve("cancel"));
         AtomicBoolean cancelled = new AtomicBoolean();
         AgentRun run = new AgentRun(EventSink.NOOP, cancelled::get);

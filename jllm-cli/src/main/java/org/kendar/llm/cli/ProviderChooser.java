@@ -38,7 +38,7 @@ final class ProviderChooser {
                     + String.join(", ", catalog.names()) + "); give --base-url and --model to define a session entry");
         }
         ProviderSettings from = base != null ? base : new ProviderSettings(name, "openai", null, null, null,
-                maxTokens, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                maxTokens, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         catalog.setCustom(from.overridden(a.get("api-key"), a.get("base-url"), a.get("model"), maxTokens));
         return new ProviderChoice(ProviderCatalog.CUSTOM, catalog.find(ProviderCatalog.CUSTOM));
     }

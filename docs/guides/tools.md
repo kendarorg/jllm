@@ -109,6 +109,11 @@ server, each REST API). Every change publishes a new immutable snapshot sorted b
 - Duplicate names are rejected at `build()`, and when a source is enabled later (nothing changes then).
 - Names must match `[a-zA-Z0-9_-]{1,64}`; MCP and REST names are sanitized and cut to 64 characters.
 - `/tools disable <name|group>` hides tools from the next request; the snapshot is kept.
+- A tool with `enabledByDefault() == false` (the `Google` group, see [Google Gemini](../reference/usage.md#google-gemini-native-client))
+  is listed but **off until a person turns it on**: `/tools enable <name>` in the CLI (the whole run), or in a web chat's own tool
+  set (`ChatToolSet`: in the set, switched off at capture; a set captured before the tool existed never offers it).
+  `ChatSessionService.chatAllowsTool` enforces it when the tools are offered and at dispatch; the group selector
+  always keeps its group so the choice is not lost to the shortlist.
 
 ## 4. Tool set of a chat
 

@@ -51,7 +51,7 @@ class UnattendedAndPermissionsTest {
 
     private static UserPolicy policy(java.util.function.Function<org.kendar.llm.harness.tools.HarnessTool, ToolPermission> perm,
                                      Set<PermissionMode> modes, boolean unattended, boolean alwaysAsk) {
-        return new UserPolicy(null, null, null, null, perm, null, UserPolicy.Scoped.ON, modes, unattended, alwaysAsk);
+        return new UserPolicy(null, null, null, null, perm, null, UserPolicy.Scoped.ON, modes, unattended, alwaysAsk, false, null);
     }
 
     private static Identity identity(UserPolicy p) {

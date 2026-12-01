@@ -20,6 +20,6 @@ class OpenAiResponsesModelClientContractTest extends ModelClientContract {
     @Override
     protected ModelClient newClient(String baseUrl, String key, int maxRetries) {
         return new OpenAiResponsesModelClient(new LlmSettings(ProviderNames.OPENAI_RESPONSES, baseUrl + "/v1", key,
-                "gpt-6.2-sol", 777, maxRetries, 10, true, true), new ObjectMapper(), 1);
+                "gpt-6.2-sol", 777, maxRetries, 10, true, true, false), new ObjectMapper(), 1);
     }
 }

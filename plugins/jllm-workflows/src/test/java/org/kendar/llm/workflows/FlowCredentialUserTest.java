@@ -33,13 +33,13 @@ class FlowCredentialUserTest {
         List<String> taskUsers = Collections.synchronizedList(new ArrayList<>());
         List<String> classifierUsers = Collections.synchronizedList(new ArrayList<>());
         java.util.Map<String, java.util.concurrent.atomic.AtomicInteger> calls = new java.util.concurrent.ConcurrentHashMap<>();
-        Registry reg = new Registry().model(c -> {
-            taskUsers.add(c.owner());
+        Registry reg = new Registry().model(Models.text(c -> {
+            taskUsers.add(c.user());
             // per user, so the interleaving of the two runs does not matter: the first call asks, the second is done
-            int n = calls.computeIfAbsent(String.valueOf(c.owner()), k -> new java.util.concurrent.atomic.AtomicInteger())
+            int n = calls.computeIfAbsent(String.valueOf(c.user()), k -> new java.util.concurrent.atomic.AtomicInteger())
                     .incrementAndGet();
             return n % 2 == 1 ? "Should I use tabs?" : "done";
-        }).classifier((p, s, u) -> {
+        })).classifier((p, s, u) -> {
             classifierUsers.add(p);
             return "proceed";
         });
@@ -77,10 +77,10 @@ class FlowCredentialUserTest {
     @Test
     void aResumedRunUsesTheUserOfTheRunNotWhoResumesIt() {
         List<String> users = new ArrayList<>();
-        Registry reg = new Registry().model(c -> {
-            users.add(c.owner());
+        Registry reg = new Registry().model(Models.text(c -> {
+            users.add(c.user());
             return "done";
-        });
+        }));
         var first = new FlowEngine(reg, new RunStore.Files(dir), FlowLibrary.empty());
         var r1 = first.run(flow(TWO_TASKS), Json.parse("{}"), "alice");
         assertEquals(FlowEngine.Status.WAITING, r1.status());
@@ -95,7 +95,7 @@ class FlowCredentialUserTest {
     void aClassifierAfterAResumeStillUsesTheUserOfTheRun() {
         List<String> classifierUsers = new ArrayList<>();
         AtomicInteger n = new AtomicInteger();
-        Registry reg = new Registry().model(c -> n.incrementAndGet() == 1 ? "Which database should I use?" : "done")
+        Registry reg = new Registry().model(Models.text(c -> n.incrementAndGet() == 1 ? "Which database should I use?" : "done"))
                 .classifier((p, s, u) -> {
                     classifierUsers.add(p);
                     return "ask";
@@ -113,10 +113,10 @@ class FlowCredentialUserTest {
     @Test
     void aMissingLoginInATaskFailsTheTaskWithTheConnectMessageWithoutRetrying() {
         AtomicInteger calls = new AtomicInteger();
-        Registry reg = new Registry().model(c -> {
+        Registry reg = new Registry().model(Models.text(c -> {
             calls.incrementAndGet();
             throw new LoginRequiredException("provider:claude");
-        });
+        }));
         FlowDef f = flow("{'name':'c','start':'a','tasks':{'t':{'agent':'x','prompt':'work','answer':'text'}},"
                 + "'steps':{'a':{'type':'task','task':'t','retries':3,'next':'end'},"
                 + "'end':{'type':'finish','result':{'r':'ok'}}}}");

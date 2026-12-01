@@ -15,7 +15,7 @@ class OpenAiToolChoiceTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final OpenAiCompatModelClient client = new OpenAiCompatModelClient(
-            new LlmSettings("t", "http://x/v1", "k", "m", 100, 0, 5, true, false), mapper, 1);
+            new LlmSettings("t", "http://x/v1", "k", "m", 100, 0, 5, true, false, false), mapper, 1);
 
     private HarnessTool tool() {
         return new HarnessTool() {

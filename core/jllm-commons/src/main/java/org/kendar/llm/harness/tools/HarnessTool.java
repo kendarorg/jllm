@@ -33,6 +33,15 @@ public interface HarnessTool {
         return TruncationMode.HEAD;
     }
 
+    /**
+     * False for a tool that is registered and listed but switched off until a person turns it on (for the CLI user
+     * with {@code /tools}, for a web chat in that chat's own tool set): tools with a cost, a privacy impact or a side
+     * effect that no administrator or user asked for yet. Default true.
+     */
+    default boolean enabledByDefault() {
+        return true;
+    }
+
     String execute(ToolContext ctx, JsonNode input) throws Exception;
 
     /** Human-readable preview shown in the approval dialog (e.g. a diff). */

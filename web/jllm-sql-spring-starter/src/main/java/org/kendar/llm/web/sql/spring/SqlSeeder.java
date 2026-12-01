@@ -34,9 +34,9 @@ public final class SqlSeeder {
             roles.save(Role.admin("ask", Map.of(), Map.of()));
             roles.save(new Role("poweru", List.of("run_js", "bash", "read_file", "write_file", "edit_file", "ls", "glob",
                     "grep", "grep_code", "web_search", "wikipedia_search", "web_fetch", "web_download", "web_allowed"), false, "ask",
-                    Map.of(), Map.of()));
+                    false, Map.of(), Map.of()));
             roles.save(new Role("guest", List.of("run_js", "web_search", "wikipedia_search", "web_fetch", "web_download", "web_allowed"),
-                    false, "ask", Map.of("bash", ToolPermission.DENY), Map.of()));
+                    false, "ask", false, Map.of("bash", ToolPermission.DENY), Map.of()));
             boolean created = false;
             created |= createIfAbsent(users, "admin", "Admin");
             created |= createIfAbsent(users, "poweru", "Power user");

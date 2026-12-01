@@ -1,5 +1,7 @@
 package org.kendar.llm.web.users;
 
+import org.kendar.llm.harness.auth.FlowToolSwitches;
+import org.kendar.llm.harness.auth.UserLimits;
 import org.kendar.llm.harness.identity.RoleRepository;
 import org.kendar.llm.harness.identity.UnknownRoleException;
 import org.kendar.llm.harness.identity.User;
@@ -150,6 +152,24 @@ public final class FileUserRepository implements UserRepository {
     }
 
     @Override
+    public User setLimits(String id, UserLimits limits) {
+        UserLimits l = limits == null ? UserLimits.NONE : limits;
+        return update(id, n -> {
+            if (l.isEmpty()) n.remove("limits");
+            else n.set("limits", l.toJson());
+        });
+    }
+
+    @Override
+    public User setFlowTools(String id, FlowToolSwitches flowTools) {
+        FlowToolSwitches f = flowTools == null ? FlowToolSwitches.NONE : flowTools;
+        return update(id, n -> {
+            if (f.isEmpty()) n.remove("flowTools");
+            else n.set("flowTools", f.toJson());
+        });
+    }
+
+    @Override
     public User setName(String id, String name) {
         return update(id, n -> n.put("name", name == null || name.isBlank() ? id : name.strip()));
     }
@@ -218,6 +238,28 @@ public final class FileUserRepository implements UserRepository {
         return out;
     }
 
+    /** A stored override that is not valid is ignored (the global values apply): it never makes the user unreadable. */
+    private static UserLimits limits(String id, JsonNode n) {
+        try {
+            return UserLimits.fromJson(n);
+        } catch (IllegalArgumentException e) {
+            org.slf4j.LoggerFactory.getLogger(FileUserRepository.class)
+                    .warn("User {}: the stored limits are ignored: {}", id, e.getMessage());
+            return UserLimits.NONE;
+        }
+    }
+
+    /** Stored switches that are not valid are ignored (nothing is off): they never make the user unreadable. */
+    private static FlowToolSwitches flowTools(String id, JsonNode n) {
+        try {
+            return FlowToolSwitches.fromJson(n);
+        } catch (IllegalArgumentException e) {
+            org.slf4j.LoggerFactory.getLogger(FileUserRepository.class)
+                    .warn("User {}: the stored flow tool switches are ignored: {}", id, e.getMessage());
+            return FlowToolSwitches.NONE;
+        }
+    }
+
     private static User parse(String fileId, JsonNode n) {
         Map<String, Map<String, String>> creds = new LinkedHashMap<>();
         JsonNode c = n.path("credentials");
@@ -231,6 +273,7 @@ public final class FileUserRepository implements UserRepository {
                 strings(n.path("disabledTools")), strings(n.path("disabledSkills")),
                 n.path("externalId").isTextual() ? n.path("externalId").asText() : null,
                 n.path("email").isTextual() ? n.path("email").asText() : null,
-                n.path("settings").isObject() ? n.path("settings").toString() : null);
+                n.path("settings").isObject() ? n.path("settings").toString() : null, limits(fileId, n.get("limits")),
+                flowTools(fileId, n.get("flowTools")));
     }
 }

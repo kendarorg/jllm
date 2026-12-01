@@ -7,6 +7,9 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import org.kendar.llm.harness.agent.ActiveSubAgent;
 import org.kendar.llm.harness.agent.AgentEvent;
 import org.kendar.llm.harness.agent.AgentService;
+import org.kendar.llm.harness.agent.RunExecutor;
+import org.kendar.llm.harness.run.RunRequest;
+import org.kendar.llm.harness.run.RunResult;
 import org.kendar.llm.harness.agent.SubAgentRunner;
 import org.kendar.llm.harness.commands.SlashCommands;
 import org.kendar.llm.harness.context.CompactResult;
@@ -68,6 +71,7 @@ public final class AgentHarness {
     private final ServiceRegistry services;
     private final HarnessAuth auth;
     private final Hooks hooks;
+    private final RunExecutor runs;
     private final SlashCommands commands = new SlashCommands(this);
 
     AgentHarness(HarnessParts parts) {
@@ -92,6 +96,7 @@ public final class AgentHarness {
         this.services = parts.services();
         this.auth = parts.auth();
         this.hooks = parts.hooks();
+        this.runs = parts.runs();
         service.onTurnStart(this::beginTurn);
         // a login started from the web ended: tell the chat it was started from
         commands.onLoginFinished((chatId, msg) -> service.notify(chatId, "login",
@@ -103,6 +108,17 @@ public final class AgentHarness {
     public void start(String chatId, String text) {
         // the checkpoint of the turn is opened by the run itself (beginTurn), once the run was accepted
         service.start(chatId, text);
+    }
+
+    /**
+     * Runs one task to its end in a fresh chat and returns what happened. The chat belongs to {@code request.user()},
+     * with that user's role (tools, permissions, unattended whitelist). Nobody can answer a question during the run: a
+     * call that would ask is denied and the model goes on. The timeout cancels the run, sub-agents and scripts included.
+     *
+     * @throws IllegalArgumentException when the named agent is unknown
+     */
+    public RunResult execute(RunRequest request) {
+        return runs.execute(request);
     }
 
     /** Opens the checkpoint of a new user turn: the first message of a run and every queued, steered or follow-up one. */

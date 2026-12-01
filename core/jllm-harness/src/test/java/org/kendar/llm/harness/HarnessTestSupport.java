@@ -1,5 +1,6 @@
 package org.kendar.llm.harness;
 
+import org.kendar.llm.harness.agent.AgentCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -279,7 +280,7 @@ public final class HarnessTestSupport {
             }
             selector = new ToolSelector(config, model, MAPPER);
             AgentLoop[] ref = new AgentLoop[1];
-            subAgentTool = new SubAgentTool(() -> ref[0].subAgents(), MAPPER);
+            subAgentTool = new SubAgentTool(() -> ref[0].subAgents(), MAPPER, new AgentCatalog(List.of()), true, id -> org.kendar.llm.harness.auth.RunLimits.defaults());
             loop = loopWith(model);
             ref[0] = loop;
         }
@@ -295,7 +296,7 @@ public final class HarnessTestSupport {
             return new AgentLoop(new AgentLoop.Deps(config, client, context, selector, gate, approvals, sessions,
                     sandbox, registry, subAgentTool, null, runLog, MAPPER, metrics, "", hooks, classifier, identity,
                     harnessTools, builtinFileTools, scopedInstructions, null, null, stuckJudge, runPolicy, () -> documentExtensions,
-                    verificationDigest));
+                    verificationDigest, null));
         }
 
         /** The extensions a document reader handles (for {@code output.taintDocuments}); rebuilds the loop. */

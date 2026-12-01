@@ -1,5 +1,8 @@
 package org.kendar.llm.harness.identity;
 
+import org.kendar.llm.harness.auth.FlowToolSwitches;
+import org.kendar.llm.harness.auth.UserLimits;
+
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -123,6 +126,23 @@ public interface UserRepository {
      * @throws NoSuchElementException   when the user does not exist
      */
     User setSettings(String id, String json);
+
+    /**
+     * Replaces the user's override of the run limits; only the user administration calls it.
+     *
+     * @param limits null or {@link UserLimits#NONE} = no override
+     * @throws NoSuchElementException when the user does not exist
+     */
+    User setLimits(String id, UserLimits limits);
+
+    /**
+     * Replaces the tools the user switched off per flow. The user's own switches only; the administrator's limit of a
+     * flow lives in the flow definition.
+     *
+     * @param flowTools null = none
+     * @throws NoSuchElementException when the user does not exist
+     */
+    User setFlowTools(String id, FlowToolSwitches flowTools);
 
     /** Longest accepted settings text. */
     int MAX_SETTINGS = 64_000;

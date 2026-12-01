@@ -14,4 +14,12 @@ public record AnthropicSettings(String apiKey, String baseUrl, String model, int
         return new AnthropicSettings(apiKey, "https://api.anthropic.com", "claude-sonnet-5-5", 8192, 5, "1h", 0, 600,
                 true);
     }
+
+    /** Never shows the API key. */
+    @Override
+    public String toString() {
+        return "AnthropicSettings[baseUrl=" + baseUrl + ", apiKey=" + (apiKey == null || apiKey.isBlank() ? "<none>" : "<redacted>")
+                + ", model=" + model + ", maxTokens=" + maxTokens + ", maxRetries=" + maxRetries
+                + ", timeoutSeconds=" + timeoutSeconds + "]";
+    }
 }

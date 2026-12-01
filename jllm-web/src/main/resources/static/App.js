@@ -16,17 +16,18 @@ import AdminPanel from './components/AdminPanel.js';
 import WorkflowsPanel from './components/WorkflowsPanel.js';
 import SkillsPanel from './components/SkillsPanel.js';
 import FlowsPanel from './components/FlowsPanel.js';
+import TasksPanel from './components/TasksPanel.js';
 import {initWorkflows, workflows} from './workflows.js';
 
 const TABS = [['chat', 'Chat'], ['files', 'Files'], ['history', 'History']];
 
 export default {
   components: { ForcedPassword, SignIn, SessionList, ChatToolbar, MessageStream, ChatComposer, ApprovalDialog, FilesPanel, HistoryPanel,
-    SettingsPanel, AdminPanel, WorkflowsPanel, SkillsPanel, FlowsPanel },
+    SettingsPanel, AdminPanel, WorkflowsPanel, SkillsPanel, FlowsPanel, TasksPanel },
   setup() {
     // undefined: checking; null: signed out (show the picker); otherwise the signed-in user
     const me = ref(undefined);
-    // chat | settings | skills | flows | runs | admin; the chat view stays mounted underneath
+    // chat | settings | skills | flows | tasks | runs | admin; the chat view stays mounted underneath
     const view = ref('chat');
     const focusRun = ref(null);
     // a default or one-time password: only the full-screen change form is reachable
@@ -88,6 +89,8 @@ export default {
       <button class="btn-sm" :class="{ active: view === 'skills' }" @click="show('skills')">Skills</button>
       <button v-if="workflows.available" class="btn-sm" :class="{ active: view === 'flows' }"
               @click="show('flows')">Flows</button>
+      <button v-if="workflows.available" class="btn-sm" :class="{ active: view === 'tasks' }"
+              @click="show('tasks')">Tasks</button>
       <button v-if="workflows.available" class="btn-sm" :class="{ active: view === 'runs' }"
               @click="focusRun = null; show('runs')">Runs<span v-if="workflows.count" class="wf-badge"
               :aria-label="workflows.count + ' waiting'">{{ workflows.count }}</span></button>
@@ -106,6 +109,7 @@ export default {
   <AdminPanel v-if="me && me.role === 'admin' && view === 'admin'" :me="me" />
   <SkillsPanel v-if="me && view === 'skills'" :me="me" />
   <FlowsPanel v-if="me && workflows.available && view === 'flows'" :me="me" @started="onStarted" />
+  <TasksPanel v-if="me && workflows.available && view === 'tasks'" :me="me" @started="onStarted" />
   <WorkflowsPanel v-if="me && workflows.available && view === 'runs'" :me="me" :focus-run="focusRun" />
   <div v-if="me" v-show="view === 'chat'" class="chat-layout">
     <SessionList />

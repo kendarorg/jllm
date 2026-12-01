@@ -19,7 +19,7 @@ end remain.
 | `jllm.web.use-real-password` | `false`: `admin/admin` style passwords | `true`, or OIDC only |
 | `jllm.sql.seed` | `true`: seeded users, password = name | `false`, create users yourself |
 | `server.address` | `0.0.0.0` when unset | `127.0.0.1` behind a TLS proxy |
-| role `approval` | ask | never `off` |
+| role `approval` | ask | never `off`; `whitelist` (with explicit `tools`) for roles that run without a human |
 | `jllm.admin.provider-env-allow` | `*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*` | `JLLM_PROVIDER_*` |
 | `web.blockLocalHost` | `true`, but only for `web_fetch` / `web_download` | `true` plus an egress proxy for everything else |
 | tool input validator failure | the call goes on unvalidated (WARN in the log) | watch the log, see [limits](#what-this-does-not-give-you) |

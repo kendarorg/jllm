@@ -13,7 +13,9 @@ import org.kendar.llm.harness.llm.TemperatureModelClient;
 import org.kendar.llm.harness.llm.ThinkingModelClient;
 import org.kendar.llm.harness.llm.Usage;
 import org.kendar.llm.harness.permission.PermissionMode;
-import org.kendar.llm.harness.plugin.OneShotModel;
+import org.kendar.llm.harness.run.RunRequest;
+import org.kendar.llm.harness.run.RunResult;
+import org.kendar.llm.harness.run.RunStatus;
 import org.kendar.llm.harness.safety.ContentWarnings;
 import org.kendar.llm.harness.session.ChatSessionData;
 import org.kendar.llm.harness.session.SubAgentRunData;
@@ -117,47 +119,103 @@ public class SubAgentRunner {
      * stays out of the chat log and goes to the run audit trail; its token usage is billed to the chat.
      */
     public String run(SubAgentRequest request) {
-        return runAgent(request, deps.attendanceOf(request.chatId()), null, null);
+        return runAgent(request, deps.attendanceOf(request.chatId()), null, null).answer();
+    }
+
+    /** How one run of an agent ended: nothing is thrown for a failed or incomplete run, the caller decides. */
+    private record Ran(String text, AgentLoop.Outcome outcome, String failure, SubAgentIncompleteException incomplete,
+                       Usage usage) {
+        /** The answer; a failed or incomplete run throws, as the fan-out tool reports it. */
+        String answer() {
+            if (failure != null) throw new IllegalStateException(failure);
+            if (incomplete != null) throw incomplete;
+            return text;
+        }
     }
 
     /**
-     * One task for an outside caller (a flow step) in the loop of the given agent type, with that agent's tools,
-     * permissions and approvals. With {@code unattended} false a call that would need an approval is not asked
-     * about and not run: the task fails with {@link OneShotModel.ApprovalRequiredException}. With {@code unattended}
-     * true nobody can approve anything: the call is denied, the model gets {@code denied: unattended run, no one can
-     * approve <tool>} as its result, the task goes on, and each denied tool is reported to {@code onDenied}.
-     *
-     * @param onDenied receives the tool of every call denied in an unattended task; null = ignored
+     * One synchronous run for the caller of {@code AgentHarness.execute}: one task in a chat, in the loop of {@code agentType}
+     * with the user's tools, permissions and role. Nobody can answer: a call that would ask is denied, or collected (see {@link RunRequest.Approvals}). The wall
+     * clock timeout cancels the run, which cascades to its sub-agents and scripts.
      */
-    public String runAgentTask(String chatId, String prompt, AgentDefinition agentType, boolean unattended,
-                               Set<String> approved, java.util.function.Consumer<String> onDenied) {
-        return deps.inChatScope(chatId, () -> runAgentTaskInScope(chatId, prompt, agentType, unattended, approved, onDenied));
+    public RunResult execute(String chatId, RunRequest request, AgentDefinition agentType) {
+        return offer.limited(chatId, request.toolLimit(),
+                () -> deps.inChatScope(chatId, () -> executeInScope(chatId, request, agentType)));
     }
 
-    private String runAgentTaskInScope(String chatId, String prompt, AgentDefinition agentType, boolean unattended,
-                                       Set<String> approved, java.util.function.Consumer<String> onDenied) {
-        approved.forEach(t -> deps.approvals().grant(chatId, t));
-        List<String> denied = new ArrayList<>();
-        String answer;
+    private RunResult executeInScope(String chatId, RunRequest request, AgentDefinition agentType) {
+        org.kendar.llm.harness.llm.CancelToken token = new org.kendar.llm.harness.llm.CancelToken();
+        RunTrace trace = new RunTrace();
+        RunAttendance attendance = request.approvals() == RunRequest.Approvals.COLLECT ? RunAttendance.COLLECT
+                : RunAttendance.UNATTENDED;
+        request.approved().forEach(t -> deps.approvals().grant(chatId, t));
+        String prompt = request.system() == null ? request.prompt()
+                : request.system() + "\n\n" + request.prompt();
+        java.util.concurrent.atomic.AtomicBoolean timedOut = new java.util.concurrent.atomic.AtomicBoolean();
+        SubAgentRequest sub = new SubAgentRequest(chatId, null, prompt, agentType, PermissionMode.DEFAULT,
+                new AgentRun(EventSink.NOOP, token), Uuids.v7String());
+        java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
         try {
-            answer = runAgent(new SubAgentRequest(chatId, null, prompt, agentType, PermissionMode.DEFAULT, null,
-                    Uuids.v7String()), unattended ? RunAttendance.UNATTENDED : RunAttendance.COLLECT, denied, onDenied);
-        } catch (RuntimeException e) { // boundary: rethrown after reporting the denied tools
-            if (!denied.isEmpty()) throw approvalRequired(denied);
-            throw e;
+            java.util.concurrent.Future<Ran> f = worker.submit(org.kendar.llm.harness.auth.CallerScope.wrapCallable(
+                    () -> runAgent(sub, attendance, request.maxTurns(), trace)));
+            Ran ran = null;
+            Throwable crash = null;
+            try {
+                ran = f.get(request.timeout().toNanos(), java.util.concurrent.TimeUnit.NANOSECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                timedOut.set(true);
+                token.kill();
+                try { // the cancel reaches the model call, sub-agents and scripts: give them a moment to end
+                    ran = f.get(TIMEOUT_GRACE.toNanos(), java.util.concurrent.TimeUnit.NANOSECONDS);
+                } catch (java.util.concurrent.TimeoutException late) {
+                    f.cancel(true);
+                } catch (java.util.concurrent.ExecutionException | InterruptedException ended) {
+                    // the cancelled run ended with a failure: reported as the timeout it is
+                    if (ended instanceof InterruptedException) Thread.currentThread().interrupt();
+                }
+            } catch (java.util.concurrent.ExecutionException e) {
+                crash = e.getCause() != null ? e.getCause() : e;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                token.kill();
+                f.cancel(true);
+                crash = e;
+            }
+            // a missing login is not an outcome of the run: the caller has to connect, then run again
+            if (crash instanceof org.kendar.llm.harness.auth.LoginRequiredException login) throw login;
+            return result(ran, crash, timedOut.get(), trace);
+        } finally {
+            worker.shutdownNow();
         }
-        if (!denied.isEmpty()) throw approvalRequired(denied);
-        return answer;
     }
 
-    private static OneShotModel.ApprovalRequiredException approvalRequired(List<String> denied) {
-        List<String> tools = denied.stream().distinct().toList();
-        return new OneShotModel.ApprovalRequiredException(
-                "Approval needed for " + String.join(", ", tools) + " and no interactive approver is attached", tools);
+    /** How long a cancelled (timed out) run gets to wind down before the result is returned anyway. */
+    private static final java.time.Duration TIMEOUT_GRACE = java.time.Duration.ofSeconds(5);
+
+    private static RunResult result(Ran ran, Throwable crash, boolean timedOut, RunTrace trace) {
+        List<RunResult.ToolCall> calls = trace.calls();
+        String text = ran == null ? "" : ran.text();
+        Usage usage = ran == null ? Usage.ZERO : ran.usage();
+        if (timedOut) return new RunResult(text, RunStatus.TIMEOUT, usage, trace.turns, calls);
+        if (calls.stream().anyMatch(c -> c.outcome() == RunResult.Outcome.APPROVAL_REQUIRED)) {
+            return new RunResult(text, RunStatus.DENIED, usage, trace.turns, calls); // the caller asks, then runs again
+        }
+        if (crash != null || ran.failure() != null) {
+            String why = crash != null ? String.valueOf(crash.getMessage()) : ran.failure();
+            return new RunResult(text.isBlank() ? why : text, RunStatus.ERROR, usage, trace.turns, calls);
+        }
+        boolean completed = ran.outcome() == AgentLoop.Outcome.COMPLETED;
+        boolean lastDenied = !calls.isEmpty() && calls.get(calls.size() - 1).outcome() == RunResult.Outcome.DENIED;
+        boolean anyRan = calls.stream().anyMatch(c -> c.outcome() == RunResult.Outcome.OK);
+        RunStatus status;
+        if (lastDenied && (!completed || !anyRan)) status = RunStatus.DENIED;
+        else if (completed) status = RunStatus.OK;
+        else if (ran.outcome() == AgentLoop.Outcome.MAX_TURNS) status = RunStatus.TURN_LIMIT;
+        else status = RunStatus.ERROR;
+        return new RunResult(text, status, usage, trace.turns, calls);
     }
 
-    private String runAgent(SubAgentRequest request, RunAttendance attendance, List<String> denied,
-                            java.util.function.Consumer<String> onDenied) {
+    private Ran runAgent(SubAgentRequest request, RunAttendance attendance, Integer maxTurns, RunTrace trace) {
         String chatId = request.chatId();
         String toolUseId = request.toolUseId();
         String prompt = request.prompt();
@@ -204,7 +262,7 @@ public class SubAgentRunner {
             extra = deps.systemPromptFor(chatId) + modeNote.of(pm, pctx);
             pinned = sessions.pinnedPrefix(session);
             Set<String> contextTools = new HashSet<>();
-            offer.fixedTools().forEach(t -> contextTools.add(t.name()));
+            offer.fixedTools(chatId).forEach(t -> contextTools.add(t.name()));
             frame = new StackFrame(extra, t -> {
                 if (contextTools.contains(t.name())) return true;
                 if (t == deps.subAgentTool() || t == deps.requestToolGroup()) return false;
@@ -218,11 +276,12 @@ public class SubAgentRunner {
                             .filter(t -> agentType == null || agentType.tools().isEmpty()
                                     || agentType.tools().contains(t.name()))
                             .toList()));
-            tools.addAll(offer.fixedTools());
+            tools.addAll(offer.fixedTools(chatId));
             // the user's tool filter, as for the main agent (the stack branch inherits the filtered list)
             UserPolicy policy = deps.identity().policyOf(chatId);
             tools.removeIf(t -> !policy.allows(t));
             tools.removeIf(t -> !sessions.chatAllowsTool(chatId, t.name()));
+            tools.removeIf(t -> !offer.runAllows(chatId, t.name()));
             offer.chatSkills(chatId, tools, policy);
             extra = deps.systemPromptFor(chatId) + "\n\n" + roleNote;
             pinned = "chatId=" + chatId + "; subagent";
@@ -236,12 +295,10 @@ public class SubAgentRunner {
         EventSink parentSink = run == null ? EventSink.NOOP : run.sink();
         BooleanSupplier cancelled = run == null ? () -> false : run.cancelled();
         EventSink errors = (type, data) -> {
+            if (trace != null) trace.event(type, data);
             if ("approval_unavailable".equals(type)) {
-                if (denied != null) denied.add(data.path("tool").asText("a tool"));
-            } else if ("permission_denied".equals(type)) {
-                if (onDenied != null) onDenied.accept(data.path("tool").asText("a tool"));
-                parentSink.emit(type, data);
-            } else if ("approval_request".equals(type) || "login_required".equals(type)
+                // recorded by the trace of a synchronous run, nothing for the parent
+            } else if ("permission_denied".equals(type) || "approval_request".equals(type) || "login_required".equals(type)
                     || ContentWarnings.EVENT.equals(type)) parentSink.emit(type, data);
             else if ("tool_call".equals(type)) {
                 // the panel of running agents shows what each one is doing now
@@ -291,7 +348,7 @@ public class SubAgentRunner {
                 .put("agent", agentName).put("prompt", prompt));
         try {
             result = loop.apply(new LoopRequest(chatId, messages, () -> subTools, pinned, extra, mode, errors,
-                    cancelled, false, attendance, agentName, client, inherited, label, inbox, frame));
+                    cancelled, false, attendance, agentName, client, inherited, label, inbox, frame, maxTurns, trace));
             if (failure[0] == null) incomplete = incomplete(result, warning[0]);
         } catch (RuntimeException e) { // boundary: sub-agent boundary: remember the failure, rethrown unchanged
             if (failure[0] == null) failure[0] = String.valueOf(e.getMessage());
@@ -313,9 +370,7 @@ public class SubAgentRunner {
             record(request.runId(), chatId, toolUseId, prompt, messages, outcome,
                     failure[0] != null ? "failed" : incomplete != null ? incomplete.status() : "ok", used[0]);
         }
-        if (failure[0] != null) throw new IllegalStateException(failure[0]);
-        if (incomplete != null) throw incomplete;
-        return result.text();
+        return new Ran(result.text(), result.outcome(), failure[0], incomplete, used[0]);
     }
 
     /** The exception that reports a sub-agent run that ended without a final answer; null when it completed. */

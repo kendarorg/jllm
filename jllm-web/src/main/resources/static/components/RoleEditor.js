@@ -6,11 +6,13 @@ import ToolPicker from './ToolPicker.js';
  * servers / REST APIs. The admin role's tools are fixed.
  */
 const MODES = ['default', 'plan', 'edit', 'auto'];
+/** Tools that ask the user a question: an unattended role cannot grant them (the server enforces it too). */
+const QUESTION_TOOLS = ['ask_user', 'ask_user_question'];
 
 export default {
   components: {ToolPicker},
   props: {
-    role: {type: Object, required: true},     // {name, tools, readOnly, approval, sandbox, fixed, users}
+    role: {type: Object, required: true},     // {name, tools, readOnly, approval, unattended, sandbox, fixed, users}
     catalog: {type: Object, required: true},
     mappingEnabled: {type: Boolean, default: false},   // whether the identity provider role mapping is on
   },
@@ -31,12 +33,17 @@ export default {
       form.idpPriority = idp.priority ?? 100;
       const allowed = (r.settings || {})['allowed-modes'];
       form.modes = Array.isArray(allowed) && allowed.length ? [...allowed] : [...MODES];
-      form.unattended = !!(r.settings || {}).unattended;
+      form.unattended = !!r.unattended;
       form.scopedInstructions = !!(r.settings || {})['scoped-instructions'];
       form.ownProviderKeys = (r.settings || {})['own-provider-keys'] !== false;
       form.dirty = false;
     }, {immediate: true});
     const touch = () => { form.dirty = true; };
+    // an unattended role must be a whitelist: leaving the whitelist clears the flag, the server refuses the rest
+    const onApproval = () => { if (form.approval !== 'whitelist') form.unattended = false; touch(); };
+    const globMatch = (pattern, name) => new RegExp('^' + pattern.split('*')
+      .map(s => s.replace(/[.+?^${}()|[\]\]/g, '\$&')).join('.*') + '$').test(name);
+    const asksQuestions = () => form.tools.some(t => QUESTION_TOOLS.some(q => globMatch(t, q)));
     const onTools = v => { form.tools = v; touch(); };
     const addPerm = () => { form.perms.push({pattern: '', decision: 'allow'}); touch(); };
     const removePerm = i => { form.perms.splice(i, 1); touch(); };
@@ -48,18 +55,18 @@ export default {
       // all four modes = no limit: the setting is removed; the server refuses an empty list
       if (form.modes.length < MODES.length) settings['allowed-modes'] = MODES.filter(m => form.modes.includes(m));
       else delete settings['allowed-modes'];
-      if (form.unattended) settings.unattended = true; else delete settings.unattended;
       if (form.scopedInstructions) settings['scoped-instructions'] = true; else delete settings['scoped-instructions'];
       if (!form.ownProviderKeys) settings['own-provider-keys'] = false; else delete settings['own-provider-keys'];
       return settings;
     };
     const save = () => emit('save', {
-      tools: form.tools, readOnly: form.readOnly, approval: form.approval, settings: idpSettings(),
+      tools: form.tools, readOnly: form.readOnly, approval: form.approval, unattended: form.unattended,
+      settings: idpSettings(),
       sandbox: {kind: form.sandbox.kind, scope: form.sandbox.scope || null, network: form.sandbox.network || null,
                 localFallback: !!form.sandbox.localFallback},
       toolPermissions: Object.fromEntries(form.perms.filter(p => p.pattern.trim()).map(p => [p.pattern.trim(), p.decision])),
     });
-    return {MODES, form, touch, onTools, addPerm, removePerm, save, emit};
+    return {MODES, form, touch, onApproval, asksQuestions, onTools, addPerm, removePerm, save, emit};
   },
   template: `
   <div class="role-editor">
@@ -70,10 +77,11 @@ export default {
         Read-only tools only</label>
       <div class="field-sm">
         <label for="role-approval">Approval</label>
-        <select id="role-approval" v-model="form.approval" @change="touch">
+        <select id="role-approval" v-model="form.approval" @change="onApproval">
           <option value="ask">ask (harness policy)</option>
           <option value="always">always ask (no mode waives a question)</option>
           <option value="off">off (no prompts)</option>
+          <option value="whitelist" :disabled="role.fixed">whitelist (the granted tools run without asking)</option>
         </select>
       </div>
     </div>
@@ -122,15 +130,19 @@ export default {
     <fieldset class="role-modes">
       <legend>Permission modes and unattended runs</legend>
       <p class="muted">The permission modes this role's users may select (all four = no limit). <b>Unattended</b>: nobody
-        answers permission questions in this role's chats; anything that would ask is denied, only <code>allow</code>
-        rules run. Only administrators can set it, and flows of this role may then be marked unattended.</p>
+        answers permission questions in this role's chats; anything that would ask is denied. It needs the approval
+        <b>whitelist</b>: the granted tools run without a question, everything else is unavailable. Hooks, deny rules,
+        <b>deny</b> and <b>ask</b> permissions, and untrusted tool output still win over the whitelist. Only
+        administrators can set it, and flows of this role may then be marked unattended.</p>
       <div class="form-row">
         <label v-for="m in MODES" :key="m" class="tp-check"><input type="checkbox" :value="m" v-model="form.modes"
           @change="touch" /> {{ m }}</label>
       </div>
       <p v-if="!form.modes.length" class="banner banner-error">Select at least one mode.</p>
-      <label class="tp-check"><input type="checkbox" v-model="form.unattended" @change="touch" /> Unattended
-        (permission requests are denied automatically)</label>
+      <label class="tp-check"><input type="checkbox" v-model="form.unattended" :disabled="form.approval !== 'whitelist'"
+        @change="touch" /> Unattended (permission requests are denied automatically; needs approval whitelist)</label>
+      <p v-if="form.approval === 'whitelist' && form.unattended && asksQuestions()" class="banner banner-error">An
+        unattended role cannot grant a tool that asks the user a question.</p>
     </fieldset>
     <fieldset class="role-scoped">
       <legend>Scoped instructions</legend>

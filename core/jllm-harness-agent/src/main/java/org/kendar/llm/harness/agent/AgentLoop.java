@@ -10,6 +10,7 @@ import org.kendar.llm.harness.Prompts;
 import org.kendar.llm.harness.auth.CallerScope;
 import org.kendar.llm.harness.auth.HarnessPrincipal;
 import org.kendar.llm.harness.auth.Identity;
+import org.kendar.llm.harness.auth.RunLimits;
 import org.kendar.llm.harness.context.CompactResult;
 import org.kendar.llm.harness.context.ContextStrategy;
 import org.kendar.llm.harness.context.ContextTurn;
@@ -95,7 +96,8 @@ public class AgentLoop {
                        Collection<HarnessTool> builtinFileTools, ScopedInstructions scopedInstructions,
                        ToolInputValidator inputValidator, ToolResultPruner noisePruner, StuckJudge stuckJudge,
                        RunPolicy runPolicy, java.util.function.Supplier<List<String>> documentExtensions,
-                       java.util.function.Supplier<String> verificationDigest) {
+                       java.util.function.Supplier<String> verificationDigest,
+                       java.util.function.Supplier<RunLimits> globalLimits) {
         public Deps {
             systemPrompt = systemPrompt == null ? "" : systemPrompt;
             hooks = hooks == null ? Hooks.NONE : hooks;
@@ -107,6 +109,17 @@ public class AgentLoop {
             inputValidator = inputValidator == null ? new JsonSchemaToolInputValidator() : inputValidator;
             runPolicy = runPolicy == null ? RunPolicy.NORMAL : runPolicy;
             documentExtensions = documentExtensions == null ? List::of : documentExtensions;
+            if (globalLimits == null) {
+                RunLimits fixed = RunLimits.of(java.time.Duration.ofSeconds(RunLimits.DEFAULT_SUB_AGENT_TIMEOUT_SECONDS),
+                        java.time.Duration.ofSeconds(RunLimits.DEFAULT_SUB_AGENT_BATCH_TIMEOUT_SECONDS),
+                        config.loop().turnExtension());
+                globalLimits = () -> fixed;
+            }
+        }
+
+        /** The limits of the chat's run: the user's override over the live global ones, read at each call. */
+        public RunLimits limitsOf(String chatId) {
+            return identity.policyOf(chatId).limits().over(globalLimits.get());
         }
 
         /** Who can answer the permission questions of a chat: nobody when the process or the user's role is unattended. */
@@ -251,7 +264,7 @@ public class AgentLoop {
             LoopResult r = loop(new LoopRequest(chatId, messages, () -> offer.chatTools(chatId, userText),
                     sessions.pinnedPrefix(session), deps.systemPromptFor(chatId), mode, sink,
                     cancelled, true, deps.attendanceOf(chatId), HookContext.MAIN, deps.model(), new int[]{0}, null, inbox,
-                    null));
+                    null, null, null));
             answer = r.text();
             outcome = r.outcome();
             failed = false;
@@ -295,20 +308,23 @@ public class AgentLoop {
                 : SubAgentRunner.scratchId(agent.length() > 26 ? agent.substring(0, 26) : agent) + "-" + Uuids.v7String();
         // the main agent's context state lives as long as the chat; a sub-agent's only for this run
         String contextKey = req.persist() ? deps.sessions().get(chatId).agentId() : scratchId;
+        RunBudget budget = new RunBudget(req.maxTurns() != null ? req.maxTurns() : deps.config().maxTurns(),
+                deps.config().loop().innerCallsPerTurn());
         try {
-            return runLoop(req, scratchId, contextKey);
+            if (req.maxTurns() != null) budget.fix(); // the caller's own budget is not the model's to raise
+            return runLoop(req, scratchId, contextKey, budget);
         } finally {
+            if (req.trace() != null) req.trace().turns = budget.turns();
             if (!req.persist()) deps.context().release(chatId, contextKey);
         }
     }
 
-    private LoopResult runLoop(LoopRequest req, String scratchId, String contextKey) {
+    private LoopResult runLoop(LoopRequest req, String scratchId, String contextKey, RunBudget budget) {
         var sink = req.sink();
         var cancelled = req.cancelled();
         var messages = req.messages();
         var sandbox = deps.sandbox();
         String chatId = req.chatId();
-        RunBudget budget = new RunBudget(deps.config().maxTurns(), deps.config().loop().innerCallsPerTurn());
         LoopRunScope scope = toolExecutor.scope(req.mode(), sink, cancelled, req.attendance(), req.label(), budget);
         ToolContext tctx = new ToolContext(chatId, sandbox.workDir(chatId), sandbox.scratchDir(chatId, scratchId),
                 req.mode() == PermissionMode.PLAN, null, req.mode(), new AgentRun(sink, cancelled, contextKey),

@@ -244,9 +244,8 @@ class OidcTest {
 
     @Test
     void anUnattendedRoleIsNeverLinkedByEmailEither() throws Exception {
-        f.permissions.save(new org.kendar.llm.harness.identity.Role("batch", List.of(), false, "ask", Map.of(),
-                Map.of(org.kendar.llm.harness.identity.Role.UNATTENDED,
-                        WebauthFixture.MAPPER.getNodeFactory().booleanNode(true))));
+        f.permissions.save(new org.kendar.llm.harness.identity.Role("batch", List.of(), false, "whitelist", true,
+                Map.of(), Map.of()));
         f.users.create("bot", "Bot", "batch", null, "bot@example.com");
         MockMvc mvc = mvc(props("both", false, List.of("example.com")));
 

@@ -30,11 +30,15 @@ import java.util.function.Predicate;
  *                       rule); set per role by an administrator
  * @param alwaysAsk      role level "always ask": the permission mode never waives a question (auto and edit mode
  *                       included)
+ * @param whitelist      role level "whitelist": a tool the user may use (the tool filter passed) runs without a
+ *                       question; hooks, deny rules and decisions, rules that ask and untrusted content in the chat
+ *                       still apply, and with nobody to answer a call that would ask is denied
+ * @param limits         the user's override of the run limits (null = none, the global ones apply)
  */
 public record UserPolicy(Predicate<HarnessTool> toolFilter, ToolApprovalPolicy approval, List<UserSkill> skills,
                          Predicate<String> skillFilter, Function<HarnessTool, ToolPermission> toolPermission,
                          Supplier<String> instructions, Scoped scoped, Set<PermissionMode> allowedModes,
-                         boolean unattended, boolean alwaysAsk) {
+                         boolean unattended, boolean alwaysAsk, boolean whitelist, UserLimits limits) {
 
     /** The instruction files of the directories a file tool works in ({@code AGENTS.md} and the like). */
     public enum Scoped {
@@ -56,11 +60,12 @@ public record UserPolicy(Predicate<HarnessTool> toolFilter, ToolApprovalPolicy a
         skills = skills == null ? List.of() : List.copyOf(skills);
         scoped = scoped == null ? Scoped.ON : scoped;
         allowedModes = allowedModes == null ? null : Set.copyOf(allowedModes);
+        limits = limits == null ? UserLimits.NONE : limits;
     }
 
     /** No skills of the user's own, every harness skill. */
     public UserPolicy(Predicate<HarnessTool> toolFilter, ToolApprovalPolicy approval) {
-        this(toolFilter, approval, null, null, null, null, Scoped.ON, null, false, false);
+        this(toolFilter, approval, null, null, null, null, Scoped.ON, null, false, false, false, null);
     }
 
     /** Whether the user may select (and run in) the mode. */

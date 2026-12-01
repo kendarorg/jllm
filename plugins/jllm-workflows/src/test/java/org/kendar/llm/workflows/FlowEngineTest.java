@@ -34,10 +34,10 @@ class FlowEngineTest {
         Registry reg = new Registry()
                 .action("load", c -> j("{'name':'Ann'}"))
                 .action("check", c -> null)
-                .model(c -> {
-                    prompts.add(c.user());
+                .model(Models.text(c -> {
+                    prompts.add(c.prompt());
                     return "```json\n{'label':'refund'}\n```".replace('\'', '"');
-                });
+                }));
         var r = FlowEngine.simple(reg).run(flow(TASK_FLOW), j("{'msg':'money back'}"), "u");
         assertEquals(FlowEngine.Status.COMPLETED, r.status());
         assertEquals("refund", r.result().path("label").asText());
@@ -48,10 +48,10 @@ class FlowEngineTest {
     void wrongShapeIsRejectedThenFailsAfterRetries() {
         AtomicInteger calls = new AtomicInteger();
         Registry reg = new Registry().action("load", c -> j("{'name':'Ann'}")).action("check", c -> null)
-                .model(c -> {
+                .model(Models.text(c -> {
                     calls.incrementAndGet();
                     return "{\"label\": 5}";
-                });
+                }));
         var r = FlowEngine.simple(reg).run(flow(TASK_FLOW), j("{'msg':'x'}"), "u");
         assertEquals(FlowEngine.Status.FAILED, r.status());
         assertEquals("SHAPE", r.error().path("kind").asText());
@@ -66,7 +66,7 @@ class FlowEngineTest {
                     if (n.incrementAndGet() < 2) throw new IllegalStateException("wrong amount");
                     return null;
                 })
-                .model(c -> "{\"label\":\"ok\"}");
+                .model(Models.text(c -> "{\"label\":\"ok\"}"));
         var r = FlowEngine.simple(reg).run(flow(TASK_FLOW), j("{'msg':'x'}"), "u");
         assertEquals(FlowEngine.Status.COMPLETED, r.status());
         assertEquals(2, n.get());
@@ -137,10 +137,10 @@ class FlowEngineTest {
     @Test
     void modelChoiceIsClosedAndReplayReusesDecisions() {
         AtomicInteger asked = new AtomicInteger();
-        Registry reg = new Registry().model(c -> {
+        Registry reg = new Registry().model(Models.text(c -> {
             asked.incrementAndGet();
             return " approve ";
-        });
+        }));
         var f = flow(BRANCH.replace("'by':'java','chooser':'rule'", "'by':'llm','agent':'ag'"));
         var e = FlowEngine.simple(reg);
         var first = e.run(f, j("{}"), "u");

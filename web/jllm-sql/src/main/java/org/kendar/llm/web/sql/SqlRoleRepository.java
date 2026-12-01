@@ -52,8 +52,8 @@ public final class SqlRoleRepository implements RoleRepository {
     public void save(Role role) {
         if (!valid(role.name())) throw new IllegalArgumentException("Invalid role name: " + role.name());
         db.run(tx -> {
-            tx.upsert("roles", List.of("name"), List.of("read_only", "approval", "settings"), role.name(),
-                    role.readOnly(), role.approval(), settingsJson(role));
+            tx.upsert("roles", List.of("name"), List.of("read_only", "approval", "unattended", "settings"),
+                    role.name(), role.readOnly(), role.approval(), role.unattended(), settingsJson(role));
             tx.update("DELETE FROM role_tools WHERE role = ?", role.name());
             tx.update("DELETE FROM role_permissions WHERE role = ?", role.name());
             int ord = 0;
@@ -108,19 +108,26 @@ public final class SqlRoleRepository implements RoleRepository {
     }
 
     private static Optional<Role> load(Tx tx, String name) {
-        return tx.one("SELECT read_only, approval, settings FROM roles WHERE name = ?",
-                rs -> new Object[]{rs.getInt(1) != 0, rs.getString(2), rs.getString(3)}, name).map(r -> {
+        return tx.one("SELECT read_only, approval, unattended, settings FROM roles WHERE name = ?",
+                rs -> new Object[]{rs.getInt(1) != 0, rs.getString(2), rs.getInt(3) != 0, rs.getString(4)}, name).map(r -> {
             List<String> tools = tx.query("SELECT pattern FROM role_tools WHERE role = ? ORDER BY ord",
                     rs -> rs.getString(1), name);
             Map<String, ToolPermission> perms = new LinkedHashMap<>();
             tx.query("SELECT pattern, permission FROM role_permissions WHERE role = ? ORDER BY ord",
                     rs -> new String[]{rs.getString(1), rs.getString(2)}, name)
                     .forEach(p -> perms.put(p[0], ToolPermission.parse(p[1])));
+            Map<String, JsonNode> settings = settingsOf(name, (String) r[3]);
+            // a key the role owns (the old unattended setting): the stored role is of an older format, not a setting
+            settings.keySet().stream().filter(k -> !Role.settingKey(k)).findFirst().ifPresent(k -> {
+                throw new IllegalStateException("Stored role " + name + " has the setting '" + k
+                        + "', which is not a setting any more: save the role again");
+            });
             try {
-                return new Role(name, tools, (Boolean) r[0], (String) r[1], perms, settingsOf(name, (String) r[2]));
+                return new Role(name, tools, (Boolean) r[0], (String) r[1], (Boolean) r[2], perms, settings);
             } catch (IllegalArgumentException e) { // stored settings over the caps: keep the role, drop them
+                if (settings.isEmpty()) throw e;
                 log.warn("Settings of role {} ignored: {}", name, e.getMessage());
-                return new Role(name, tools, (Boolean) r[0], (String) r[1], perms, Map.of());
+                return new Role(name, tools, (Boolean) r[0], (String) r[1], (Boolean) r[2], perms, Map.of());
             }
         });
     }

@@ -41,6 +41,21 @@ public interface WorkflowApi {
     /** Names of the inputs a flow expects. */
     List<String> inputs(String user, Set<String> roles, String name, String scope);
 
+    /**
+     * The tool limit of a flow (or of a catalogue task, named {@code task:<name>}) the user may see:
+     * {@code {scope, name, allowedTools: [pattern] | null, disabledTools: [pattern], canEditAllowed}}.
+     * {@code allowedTools} is the administrator's limit stored in the definition (null = none); {@code disabledTools}
+     * are the tools this user switched off for themselves. A run may use the tools of the user's role that the limit
+     * lets through, minus the switched-off ones.
+     */
+    JsonNode toolSettings(String user, Set<String> roles, String name, String scope);
+
+    /**
+     * Replaces the tools the user switched off for the flow (or task, {@code task:<name>}): the user's own list only,
+     * the administrator's {@code allowedTools} is never touched. {@code disabledTools} is a list of tool name patterns.
+     */
+    void setDisabledTools(String user, Set<String> roles, String name, String scope, JsonNode disabledTools);
+
     /** Saves a flow in place after the save-time checks; global flows need the administrator role. */
     void save(String user, Set<String> roles, String scope, JsonNode flow);
 
@@ -48,6 +63,32 @@ public interface WorkflowApi {
 
     /** Copies a global flow into the user's own space. */
     JsonNode copy(String user, Set<String> roles, String name, String newName);
+
+    /**
+     * @return {@code [{scope, name, version, description, vars[], roles[], canEdit, sharedWithYou}]}: the reusable tasks
+     * of the catalogue the user may run, both scopes, labelled like {@link #list}.
+     */
+    JsonNode tasks(String user, Set<String> roles);
+
+    /** The definition of a catalogue task the user may see; {@code scope} may be null when the name is unambiguous. */
+    JsonNode task(String user, Set<String> roles, String name, String scope);
+
+    /** The save-time checks of a task without saving: {@code {errors:[text]}}. */
+    JsonNode validateTask(String user, Set<String> roles, String scope, JsonNode task);
+
+    /**
+     * Saves a catalogue task after the save-time checks; global tasks need the administrator role. A changed task must
+     * carry a higher {@code version} than the stored one.
+     */
+    void saveTask(String user, Set<String> roles, String scope, JsonNode task);
+
+    void deleteTask(String user, Set<String> roles, String scope, String name);
+
+    /**
+     * Stores a run of one catalogue task, with values for its declared variables, and returns its view (status pending)
+     * without walking it; {@link #proceed} walks it. {@code version} (may be null) is the version the caller expects.
+     */
+    JsonNode prepareTaskRun(String user, Set<String> roles, String name, String scope, Integer version, JsonNode vars);
 
     /** Starts a run as the user. {@code chatHistory} (may be null) is copied in as optional context. */
     JsonNode start(String user, Set<String> roles, String name, String scope, JsonNode input, JsonNode chatHistory);

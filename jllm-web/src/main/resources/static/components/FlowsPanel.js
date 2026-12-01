@@ -8,8 +8,9 @@ import FlowCanvas from './FlowCanvas.js';
 import FlowStepForm from './FlowStepForm.js';
 import FlowTasksForm from './FlowTasksForm.js';
 import FlowSettingsForm from './FlowSettingsForm.js';
+import FlowToolsForm from './FlowToolsForm.js';
 
-const TABS = [['main', 'Main flow'], ['handler', 'Error handler'], ['tasks', 'Tasks'], ['settings', 'Flow settings']];
+const TABS = [['main', 'Main flow'], ['handler', 'Error handler'], ['tasks', 'Tasks'], ['tools', 'Tools'], ['settings', 'Flow settings']];
 const SPLIT_KEY = 'jllm.flows.top';
 const copy = o => JSON.parse(JSON.stringify(o));
 
@@ -25,7 +26,7 @@ function readSplit() {
  * only; everybody else views them, starts them and copies them.
  */
 export default {
-  components: {FlowCanvas, FlowStepForm, FlowTasksForm, FlowSettingsForm},
+  components: {FlowCanvas, FlowStepForm, FlowTasksForm, FlowSettingsForm, FlowToolsForm},
   props: {me: {type: Object, required: true}},
   emits: ['started'],
   setup(props, {emit}) {
@@ -81,6 +82,7 @@ export default {
       if (t === 'main' || t === 'handler') {
         return Object.entries(problems.value.byStep).filter(([k, v]) => k.startsWith(t + '/') && v.some(m => !isWarning(m))).length;
       }
+      if (t === 'tools') return 0;
       return t === 'tasks' ? problems.value.flow.filter(m => m.startsWith('task ')).length
         : problems.value.flow.filter(m => !m.startsWith('task ') && !/steps|finish|start step/.test(m)).length;
     };
@@ -366,6 +368,10 @@ export default {
 
           <div v-else-if="tab === 'tasks'" role="tabpanel">
             <FlowTasksForm :doc="cur.doc" :catalog="catalog" :read-only="readOnly" :problems="taskProblems" :slots="slots" />
+          </div>
+          <div v-else-if="tab === 'tools'" role="tabpanel">
+            <FlowToolsForm :key="cur.scope + '/' + cur.name + (cur.isNew ? ':new' : '')" :doc="cur.doc" kind="flow"
+                           :scope="cur.scope" :name="cur.name" :is-new="cur.isNew" :is-admin="isAdmin" :read-only="readOnly" />
           </div>
           <div v-else role="tabpanel">
             <FlowSettingsForm :doc="cur.doc" :is-new="cur.isNew" :roles="roleNames" :catalog="catalog" :read-only="readOnly"

@@ -160,6 +160,8 @@ ignored.
 | `providers[].fast` | `true` on one provider: it serves the helper calls (compaction summaries, tool-group selection, the `auto` classifier). Two providers marked fast are a startup error. Replaces the removed `fastModel` key (and the inline `model` of an agent, now `provider`): a settings file that still has either one does not start |
 | `execution.maxParallel` | default `1`: one model call in flight, sub-agents run depth-first. `N`: at most N model calls and N chat runs at once (chat runs need `serializeRuns`); `N != 1` lets read-only sub-agents run in parallel. `-1`: unlimited |
 | `execution.useContextStack` | default `true`: a sub-agent continues the parent's request prefix (same system prompt and tool list, role text and task as a message), so a prefix-caching server reuses the parent's KV cache and the parent's cache is intact when the sub-agent returns. Tool restrictions of the agent type are enforced when a call is made (a refused call returns "Tool unavailable for agent"). `false`: the sub-agent builds its own system text and filtered tool list |
+| `execution.subAgentTimeoutSeconds` | default `900`: longest one sub-agent of the `task` tool may run, counted from the moment it starts (time waiting for the directory lock of a serial writer does not count). It is cancelled and reported with status `timeout`. Must be positive: `0` or less is an error, there is no "no timeout" |
+| `execution.subAgentBatchTimeoutSeconds` | default `1800`: longest one whole `task` call (all its prompts) may take; sub-agents still running are cancelled and reported `timeout`, finished ones keep their results. Must be positive In the web application: Admin, Limits tab (`GET/PUT /api/admin/config/limits`, admin only, 1 to 86400 seconds); read at each run, so a change applies to the next run without a restart; an administrator can give a user their own value (Users tab, Limits: `PUT /api/admin/users/{id}/limits`), which wins over this one |
 | `chatRetentionLimit` | default unlimited: keep at most this many saved chats, deleting the oldest at startup (never the opened one) |
 | `whitelistedEnvVars` | default `["PATH","HOME","LANG","TERM"]`: the environment variables of the harness process that a shell command (`bash`, local sandbox) inherits. Names matching `JLLM_*`, `*API_KEY*`, `*SECRET*`, `*PASSWORD*`, `*KEY*` never pass, even when listed; there is no all value. Patterns use `*` for any run of characters, case-insensitive: `"PATH"`, `"*key*test"`, `"JAVA_*"`; `[]` passes none. `GIT_AUTHOR_*` and `GIT_COMMITTER_*` are not inherited by default (a commit made by a shell command uses the git config) and are not treated as secrets: list them to pass them. A docker backend ignores it: its container has its own environment. On Windows `cmd` adds a few variables itself (`COMSPEC`, `PATHEXT`, `PROMPT`, `SystemRoot`) |
 | `toolsWhitelistedEnvVars` | default `["PATH","HOME","LANG","TERM"]`: the same (secrets stripped too) for the processes of tools, i.e. MCP stdio servers; the `env` of a server in the settings is always added on top. The model keys (`<PROVIDER>_API_KEY`), `BRAVE_API_KEY` and the `${ENV_VAR}` of the settings file are read by the harness itself and are not affected |
@@ -189,8 +191,23 @@ ignored.
 | `loop.completion.*` | structured completion, see [Structured completion](#structured-completion). `structured` (default `false`), `maxRetries` (default `2`) |
 | `files.undoShellChanges` | default `false`: `/undo` also restores the files `bash` created, changed or deleted, see [Undo of shell changes](#undo-of-shell-changes) |
 | `loop.innerCallsPerTurn` | default `10`: how many tool calls made from inside a `run_js` script count as one model turn against `maxTurns`; zero or less turns the counting off. See [JS limits](../guides/js.md#limits) |
+| `loop.turnExtension.*` | the opt-in tool `request_more_turns`, see [Turn extension](#turn-extension). `enabled` (default `false`), `maxExtensions` (default `3`: extensions one run may get), `maxTurnsPerExtension` (default `20`: a larger request is cut to it). Both caps must be positive. In the web application: Admin, Limits tab (`maxExtensions` 1 to 100, `maxTurnsPerExtension` 1 to 1000; applies to the next run, and a user can have their own values, see above) |
 | `plugins.js.*` | `run_js` plugin: `enabled` and `settings` (`engine`, `policy`, `statementLimit`, `maxTimeoutSeconds`, `maxWallSeconds`, `gracefulSeconds`, `maxInnerCalls` (default `200`), `maxConcurrentRuns`, `maxHeapMemory`, `maxIsolateMemory`, `maxStackFrames`); defaults and meaning in [the JS guide](../guides/js.md#limits) |
 | `hooks.stop` | command hooks run when an agent is about to finish, see [Verify on stop](#verify-on-stop). Only from the user settings or `--settings`; one from the project file runs only once trusted, like a project stdio MCP server |
+
+### Turn extension
+
+Off by default. With `loop.turnExtension.enabled` the model gets the tool `request_more_turns` (`turns`, `reason`): when
+its turn budget is nearly used and the work is going somewhere it can ask for more. Each request adds at most
+`maxTurnsPerExtension` turns (a larger one is cut down) and a run gets at most `maxExtensions` extensions; after that the
+reply says so and the model is told to finish with what it has. Every reply names the turns used and the limit, and an
+extension is reported as a `turns_extended` event. A human's answer to the "continue" question is a separate path and is
+not counted. In the web application the effective values of a run are the user's own override when an administrator set one, else the global ones (a user with `turnExtensionEnabled: true` gets the tool even when it is off globally, and one with `false` does not get it). Limits that stay:
+
+- A run started with an explicit turn budget (`RunRequest.maxTurns`, see [Embed in Java](../getting-started/embed-in-java.md#run-one-task-and-wait))
+  is fixed: the model cannot raise it.
+- A sub-agent has its own budget and its own extensions.
+- The tool is in the `Agents` group: scripts (`run_js`) cannot call it, and a role must list it in `tools` like any tool.
 
 ### System prompt files
 
@@ -267,11 +284,39 @@ own login (the reply is a link to open); other logins are reserved to the admini
 
 `providers` is a list of named model definitions (`name`, `type` = `anthropic` | `openai` | `openaiGpt62` | `gemini` | `grok` | `qwen` | `llamacpp` |
 `ollama`, `baseUrl`, `apiKey`, `model`, `maxTokens`, `maxRetries`, `timeoutSeconds`, `requireApiKey`,
-`useMaxCompletionTokens`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`, `fast`, and for per-user credentials `userAuth`, `oauth`, `allowGlobalFallback`, `headers`: see [Provider authentication](../guides/provider-auth.md)). The old names `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`,
-`llamacpp`, `ollama` stay valid without a definition. `gemini` uses Google's OpenAI-compatible endpoint
-(`https://generativelanguage.googleapis.com/v1beta/openai`, default model `gemini-2.5-pro`, key from
-`GEMINI_API_KEY`); native Gemini features (image input, Vertex) are not supported.
+`useMaxCompletionTokens`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`, `fast`, `grounding` (gemini only), and for per-user credentials `userAuth`, `oauth`, `allowGlobalFallback`, `headers`: see [Provider authentication](../guides/provider-auth.md)). The old names `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`,
+`llamacpp`, `ollama` stay valid without a definition. `gemini` uses the native Gemini API
+(`https://generativelanguage.googleapis.com/v1beta`, `generateContent` and `streamGenerateContent` with server-sent
+events; default model `gemini-2.5-pro`, key from `GEMINI_API_KEY`). Image input and Vertex are not supported. See
+[Google Gemini](#google-gemini-native-client) below.
 `grok` uses xAI's OpenAI-compatible endpoint (`https://api.x.ai/v1`, default model `grok-4`, key from `GROK_API_KEY`).
+
+#### Google Gemini (native client)
+
+Module `jllm-harness-llm-google`, provider type `gemini`. The conversation is translated to `contents` / `parts`
+(`functionCall`, `functionResponse`, thought signatures kept), the system prompt goes to `systemInstruction`, tool
+schemas to `parametersJsonSchema`. The API key is sent **only** in the `x-goog-api-key` header (also for a per-user
+`userAuth: token` key): never in the URL, a log line, an error message or a `toString`.
+
+- `"grounding": true` on a `gemini` provider (default off, refused on other types; also a checkbox in the web provider
+  editor) adds Google Search grounding (`googleSearch`) to every request of that provider: the search queries leave to
+  Google and are billed extra there. Only the http(s) source URLs of the returned `groundingMetadata` are kept (max 10,
+  300 chars each, no whitespace or control characters, no titles, queries or snippets) and appended as a `Sources` text
+  block marked as untrusted data; nothing from the metadata is acted on.
+- **Google tools**, a group `Google` in the tool list (`/tools` in the CLI, the tool picker and `/tools` in a web
+  chat), all **off until a person turns them on** (`/tools enable google_search` in the CLI, for the whole run; in the web
+  per chat, in that chat's own tool set; the role's tool patterns, the user's own filter and `toolPermissions` apply as
+  to any tool): `google_search` (grounding as above, per chat), `google_url_context` (Gemini fetches the pages named in
+  the prompt; the URLs leave to Google) and `google_code_execution` (Python in Google's sandbox; nothing runs locally).
+  With the Gemini client they become native entries of the request, not function declarations, so the harness
+  gets no call to run. They are listed whatever the active provider is; with any other provider a call of one fails
+  with a clear message ("server-side tool of the Google Gemini provider ... the active model is not one").
+- What Google ran comes back as a `server_tool` event (`tool`, `input`, `result`, cleaned and capped to 500 chars) in the
+  trace; it also **taints the chat** like any outside content (`output.taintGating`), so writes and shell runs that follow
+  ask for approval. The block is removed from the log: it cannot be replayed to another provider and nothing in it can
+  grant a permission.
+- Not verified against the live API (tests use a local mock): the combination of function declarations with the
+  native tools in one request, which Google restricts on some models.
 
 #### `openaiGpt62` (OpenAI Responses API)
 

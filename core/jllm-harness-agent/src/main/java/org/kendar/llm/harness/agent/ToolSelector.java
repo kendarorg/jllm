@@ -40,6 +40,8 @@ public class ToolSelector {
         if (chosen == null || chosen.isEmpty()) return null;
         Set<String> out = new TreeSet<>(chosen);
         out.addAll(config.coreGroups());
+        // tools that are off until a person turns them on: the person's choice decides, not the shortlist
+        for (HarnessTool t : tools) if (!t.enabledByDefault() && t.group() != null) out.add(t.group());
         return out;
     }
 

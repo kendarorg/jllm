@@ -78,13 +78,16 @@ final class MenuController {
 
     /** What is globally enabled now: the chat's set when it starts. */
     ChatToolSet captureNow() {
-        List<String> tools = harness.tools().all().stream().map(HarnessTool::name).toList();
+        List<String> tools = harness.tools().all().stream().filter(t -> t.enabledByDefault())
+                .map(HarnessTool::name).toList();
+        List<String> optIn = harness.tools().all().stream().filter(t -> !t.enabledByDefault())
+                .map(HarnessTool::name).toList();
         List<String> mcp = harness.sources().list(Kind.MCP).stream().filter(ExternalSources.Status::enabled)
                 .map(ExternalSources.Status::name).toList();
         List<String> apis = harness.sources().list(Kind.API).stream().filter(ExternalSources.Status::enabled)
                 .map(ExternalSources.Status::name).toList();
         List<String> skills = harness.skills().enabled().stream().map(SkillCatalog.Skill::name).toList();
-        return ChatToolSet.capture(tools, mcp, apis, skills);
+        return ChatToolSet.capture(tools, optIn, mcp, apis, skills);
     }
 
     private ChatToolSet chatSet(String chatId) {
@@ -389,10 +392,10 @@ final class MenuController {
         }
         List<Entry> out = new ArrayList<>();
         byGroup.forEach((group, tools) -> {
-            long on = tools.stream().filter(t -> harness.tools().isEnabled(t.name())).count();
+            long on = tools.stream().filter(t -> toolOn(t.name())).count();
             out.add(new Entry(group, true, group, on == tools.size(), on + "/" + tools.size() + " on"));
             for (HarnessTool t : tools) {
-                boolean enabled = harness.tools().isEnabled(t.name());
+                boolean enabled = toolOn(t.name());
                 out.add(new Entry(t.name(), false, t.name(), enabled, enabled ? "on" : "off"));
             }
         });
@@ -433,9 +436,15 @@ final class MenuController {
                 .map(HarnessTool::name).toList();
     }
 
+    /** Enabled in the registry and, for a tool that is off until turned on, turned on. */
+    private boolean toolOn(String name) {
+        return harness.tools().isEnabled(name) && harness.sessions().optInEnabled(name);
+    }
+
     private void toggle(List<String> names, boolean enable) {
         if (enable) harness.tools().enable(names);
         else harness.tools().disable(names);
+        for (String n : names) harness.sessions().setOptInEnabled(n, enable);
     }
 
     /** Runs an action and returns the message shown above the refreshed list. */

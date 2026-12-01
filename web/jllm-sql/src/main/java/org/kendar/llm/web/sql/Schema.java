@@ -28,7 +28,10 @@ final class Schema {
             new Step(3, "settings_section table (the stored settings)", Schema::settingsSections),
             new Step(4, "not_after column of login_sessions (hard end of a sign-in)", Schema::sessionNotAfter),
             new Step(5, "instructions and agents tables, mcp_trust dropped (virtual configuration)",
-                    Schema::virtualConfiguration));
+                    Schema::virtualConfiguration),
+            new Step(6, "unattended column of roles", Schema::roleUnattended),
+            new Step(7, "run_limits column of users (per-user override of the run limits)", Schema::userRunLimits),
+            new Step(8, "flow_tools column of users (the tools a user switched off per flow)", Schema::userFlowTools));
 
     /** The version {@code schema.sql} creates: that of the last step. */
     static final int VERSION = STEPS.get(STEPS.size() - 1).version();
@@ -129,6 +132,24 @@ final class Schema {
             db.run(tx -> tx.update(create));
         }
         db.run(tx -> tx.update("DROP TABLE IF EXISTS mcp_trust"));
+    }
+
+    /** Version 6: {@code roles.unattended}, 1 when nobody answers the role's questions (needs approval whitelist). */
+    private static void roleUnattended(Database db) {
+        if (columnExists(db, "roles", "unattended")) return;
+        db.run(tx -> tx.update("ALTER TABLE roles ADD COLUMN unattended INTEGER NOT NULL DEFAULT 0"));
+    }
+
+    /** Version 7: {@code users.run_limits}, the JSON of the user's {@code UserLimits} (null = no override). */
+    private static void userRunLimits(Database db) {
+        if (columnExists(db, "users", "run_limits")) return;
+        db.run(tx -> tx.update("ALTER TABLE users ADD COLUMN run_limits TEXT"));
+    }
+
+    /** Version 8: {@code users.flow_tools}, the JSON of the user's {@code FlowToolSwitches} (null = nothing switched off). */
+    private static void userFlowTools(Database db) {
+        if (columnExists(db, "users", "flow_tools")) return;
+        db.run(tx -> tx.update("ALTER TABLE users ADD COLUMN flow_tools TEXT"));
     }
 
     private static boolean columnExists(Database db, String table, String column) {

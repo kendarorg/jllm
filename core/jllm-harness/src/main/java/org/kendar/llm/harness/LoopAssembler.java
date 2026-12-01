@@ -19,7 +19,7 @@ import org.kendar.llm.harness.llm.LimitedModelClient;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.ProviderCatalog;
 import org.kendar.llm.harness.permission.*;
-import org.kendar.llm.harness.plugin.OneShotModel;
+import org.kendar.llm.harness.run.AgentRuns;
 import org.kendar.llm.harness.plugin.ServiceRegistry;
 import org.kendar.llm.harness.safety.ContentWarnings;
 import org.kendar.llm.harness.safety.ToolOutputSanitizer;
@@ -59,13 +59,22 @@ final class LoopAssembler {
                 ToolAssembler.Tools tools, Identity identity, List<String> scopedInstructionFiles,
                 org.kendar.llm.harness.agent.RunPolicy runPolicy,
                 java.util.function.Supplier<List<String>> documentExtensions,
-                java.util.function.Supplier<String> verificationDigest) {
+                java.util.function.Supplier<String> verificationDigest,
+                java.util.function.Supplier<org.kendar.llm.harness.auth.RunLimits> globalLimits) {
     }
 
-    record Wired(AgentLoop loop, AgentService service, ContextStrategy context) {
+    record Wired(AgentLoop loop, AgentService service, ContextStrategy context, RunExecutor runs) {
     }
 
     private LoopAssembler() {
+    }
+
+    /** The global limits of the settings loaded at start, for a host that does not change them while running. */
+    private static java.util.function.Supplier<org.kendar.llm.harness.auth.RunLimits> fixedLimits(
+            HarnessSettings settings, HarnessConfig config) {
+        var limits = org.kendar.llm.harness.auth.RunLimits.of(settings.subAgentTimeout(),
+                settings.subAgentBatchTimeout(), config.loop().turnExtension());
+        return () -> limits;
     }
 
     static Wired assemble(Spec s) {
@@ -93,11 +102,14 @@ final class LoopAssembler {
         int maxParallel = s.models().maxParallel();
         AgentCatalog catalog = agentCatalog(settings, maxParallel, s.models().providers(),
                 s.contentWarnings());
-        if (s.services().lookup(OneShotModel.class).isEmpty()) {
-            s.services().publish(OneShotModel.class,
-                    new AgentOneShotModel(catalog, model, fast, () -> ref[0].subAgents(), sessions));
-        }
-        SubAgentTool subAgentTool = new SubAgentTool(() -> ref[0].subAgents(), mapper, catalog, maxParallel != 1);
+        RunExecutor runs = new RunExecutor(catalog, sessions, () -> ref[0].subAgents(), model, fast);
+        if (s.services().lookup(AgentRuns.class).isEmpty()) s.services().publish(AgentRuns.class, runs);
+        // the global limits are read per run (a change applies to the next run), the user's override laid over them
+        java.util.function.Supplier<org.kendar.llm.harness.auth.RunLimits> globalLimits = s.globalLimits() != null
+                ? s.globalLimits()
+                : fixedLimits(settings, config);
+        SubAgentTool subAgentTool = new SubAgentTool(() -> ref[0].subAgents(), mapper, catalog, maxParallel != 1,
+                chatId -> s.identity().policyOf(chatId).limits().over(globalLimits.get()));
         List<InstructionLoader.Loaded> instructionFiles = InstructionLoader.read(settings.instructionFiles());
         instructionFiles.forEach(l -> s.contentWarnings().report(l.path().toString(), l.findings()));
         // SYSTEM.md / APPEND_SYSTEM.md / --system-prompt*: the embedder joined them, the files are not known here
@@ -121,7 +133,7 @@ final class LoopAssembler {
                 fast == null ? null : new ToolClassifier(fast, mapper), s.identity(), todoTools,
                 s.tools().fileTools(), scopedInstructions, inputValidator(s), noisePruner,
                 fast == null ? null : new StuckJudge(fast, mapper), s.runPolicy(), s.documentExtensions(),
-                s.verificationDigest()));
+                s.verificationDigest(), globalLimits));
         ref[0] = loop;
         stopHooks(s, loop);
         AgentService service = new AgentService(loop, sessions, approvals, mapper, config, maxParallel);
@@ -134,7 +146,7 @@ final class LoopAssembler {
             loop.injections().forgetContentWarnings(id);
             quota.forget(id);
         });
-        return new Wired(loop, service, context);
+        return new Wired(loop, service, context, runs);
     }
 
     private static ToolInputValidator inputValidator(Spec s) {

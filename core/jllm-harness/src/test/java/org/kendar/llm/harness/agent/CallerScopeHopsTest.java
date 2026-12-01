@@ -11,7 +11,7 @@ import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.ModelRequest;
 import org.kendar.llm.harness.llm.ModelResponse;
 import org.kendar.llm.harness.permission.ToolClassifier;
-import org.kendar.llm.harness.plugin.OneShotModel;
+import org.kendar.llm.harness.run.RunRequest;
 import org.kendar.llm.harness.tools.ToolKind;
 
 import java.nio.file.Path;
@@ -83,13 +83,17 @@ class CallerScopeHopsTest {
         assertEquals(List.of("ann"), m.users);
     }
 
+    private static RunRequest plainRun(String user, String agent) {
+        return new RunRequest(user, agent, "S", "U", List.of(), null, null, "t", null, java.time.Duration.ofSeconds(30), null);
+    }
+
     @Test
     void plainOneShotAndClassifyUseThePrincipalOfTheCall() throws Exception {
         var m = new Recording("ok");
         var fast = new Recording("ok");
-        var o = new AgentOneShotModel(new AgentCatalog(List.of()), m, fast, null, null);
-        o.complete(new OneShotModel.Call(null, "S", "U", "ann", "t", Set.of(), null, false, null));
-        o.complete(new OneShotModel.Call(null, "S", "U", null, "t", Set.of(), null, false, null));
+        var o = new RunExecutor(new AgentCatalog(List.of()), null, null, m, fast);
+        o.execute(plainRun("ann", null));
+        o.execute(plainRun(null, "general"));
         o.classify("bob", "S", "U");
         assertEquals(List.of("ann", "none"), m.users);
         assertEquals(List.of("bob"), fast.users);
@@ -141,10 +145,9 @@ class CallerScopeHopsTest {
             return text("done");
         };
         var def = new AgentDefinition("a", "d", List.of("x"), "p");
-        var o = new AgentOneShotModel(new AgentCatalog(List.of(def)), rig.model, null, () -> rig.loop.subAgents(),
-                rig.sessions);
-        CallerScope.run(HarnessPrincipal.of("bob"), () ->
-                o.complete(new OneShotModel.Call("a", "", "go", "ann", "t", Set.of(), List.of("*"), false, null)));
+        var o = new RunExecutor(new AgentCatalog(List.of(def)), rig.sessions, () -> rig.loop.subAgents(), rig.model, null);
+        CallerScope.run(HarnessPrincipal.of("bob"), () -> o.execute(new RunRequest("ann", "a", null, "go",
+                List.of("*"), null, null, "t", null, java.time.Duration.ofSeconds(30), null)));
         assertEquals("ann", seen.get());
     }
 }

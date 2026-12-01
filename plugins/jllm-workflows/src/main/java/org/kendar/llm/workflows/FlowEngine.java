@@ -369,7 +369,8 @@ public final class FlowEngine {
                 String type = s.path("type").asText();
                 if (type.equals("finish")) {
                     final String at = cur;
-                    JsonNode res = runner.guard(cur, () -> runner.render(s.path("result")));
+                    JsonNode res = runner.guard(cur, () -> s.has("resultFrom")
+                            ? runner.resolve(s.get("resultFrom").asText()) : runner.render(s.path("result")));
                     log(at, "finish", s.path("outcome").asText(""), res);
                     return new Finish(s.path("outcome").asText("completed"), res, s.path("retryStep").asText(null));
                 }

@@ -1,6 +1,7 @@
 package org.kendar.llm.harness.agent;
 
 import org.kendar.llm.harness.auth.CallerScope;
+import org.kendar.llm.harness.auth.RunLimits;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -32,25 +33,28 @@ public class SubAgentTool implements HarnessTool {
     private final ObjectMapper mapper;
     private final AgentCatalog agents;
     private final boolean parallel;
+    private final java.util.function.Function<String, RunLimits> limitsOf;
     /** Serial writer sub-agents: one at a time per working directory (chats with their own directory do not wait). */
     private static final java.util.concurrent.ConcurrentHashMap<Object, java.util.concurrent.locks.ReentrantLock>
             WORK_DIR_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
-    public SubAgentTool(Supplier<SubAgentRunner> loop, ObjectMapper mapper) {
-        this(loop, mapper, new AgentCatalog(List.of()));
-    }
-
-    public SubAgentTool(Supplier<SubAgentRunner> loop, ObjectMapper mapper, AgentCatalog agents) {
-        this(loop, mapper, agents, true);
-    }
-
-    /** @param parallel false runs the prompts one after the other, in order */
-    public SubAgentTool(Supplier<SubAgentRunner> loop, ObjectMapper mapper, AgentCatalog agents, boolean parallel) {
+    /**
+     * @param parallel     false runs the prompts one after the other, in order
+     * @param limitsOf     chat id to the limits of its run, read at each {@code task} call: the sub-agent timeout (longest
+     *                     a sub-agent may run, from the moment it starts; time waiting for the directory lock does
+     *                     not count; it is cancelled and reported as {@code timeout}) and the batch timeout (longest
+     *                     the whole call may take; sub-agents still running are cancelled and reported as
+     *                     {@code timeout})
+     */
+    public SubAgentTool(Supplier<SubAgentRunner> loop, ObjectMapper mapper, AgentCatalog agents, boolean parallel,
+                        java.util.function.Function<String, RunLimits> limitsOf) {
+        if (limitsOf == null) throw new IllegalArgumentException("limitsOf is required");
         this.loop = loop;
         this.mapper = mapper;
         this.agents = agents;
         this.parallel = parallel;
+        this.limitsOf = limitsOf;
     }
 
     @Override public String name() { return "task"; }
@@ -111,10 +115,13 @@ public class SubAgentTool implements HarnessTool {
                 k -> new java.util.concurrent.locks.ReentrantLock(true)) : null;
         java.util.function.BooleanSupplier cancelled = ctx.run() == null ? () -> false : ctx.run().cancelled();
         List<Future<String>> futures = new ArrayList<>();
+        List<java.util.concurrent.atomic.AtomicLong> started = new ArrayList<>();
         List<String> runIds = new ArrayList<>();
         for (String prompt : prompts) {
             String runId = Uuids.v7String();
             runIds.add(runId);
+            java.util.concurrent.atomic.AtomicLong startedAt = new java.util.concurrent.atomic.AtomicLong();
+            started.add(startedAt);
             futures.add(batchExecutor.submit(CallerScope.wrapCallable(() -> {
                 // serial: a sub-agent runs to its end before any other in the same directory starts, even across
                 // `task` calls and chats; waiting stops on cancel or interrupt
@@ -127,6 +134,7 @@ public class SubAgentTool implements HarnessTool {
                     }
                 }
                 try {
+                    startedAt.set(System.nanoTime());
                     return runner.run(new SubAgentRequest(ctx.chatId(), ctx.toolUseId(), prompt, type, mode, ctx.run(), runId));
                 } finally {
                     if (dirLock != null) dirLock.unlock();
@@ -134,13 +142,17 @@ public class SubAgentTool implements HarnessTool {
             })));
         }
         ArrayNode results = mapper.createArrayNode();
+        RunLimits limits = limitsOf.apply(ctx.chatId());
+        java.time.Duration agentTimeout = limits.subAgentTimeout();
+        java.time.Duration batchTimeout = limits.subAgentBatchTimeout();
+        long batchDeadline = System.nanoTime() + batchTimeout.toNanos();
         try {
             for (int i = 0; i < futures.size(); i++) {
                 ObjectNode r = results.addObject();
                 r.put("prompt", prompts.get(i));
                 r.put("runId", runIds.get(i));
                 try {
-                    String answer = futures.get(i).get();
+                    String answer = await(futures.get(i), started.get(i), batchDeadline, agentTimeout, batchTimeout);
                     r.put("status", "ok");
                     r.put("result", answer);
                 } catch (InterruptedException e) {
@@ -149,6 +161,11 @@ public class SubAgentTool implements HarnessTool {
                     futures.forEach(f -> f.cancel(true));
                     r.put("status", "cancelled");
                     r.put("result", "");
+                } catch (java.util.concurrent.TimeoutException e) {
+                    futures.get(i).cancel(true);
+                    r.put("status", "timeout");
+                    r.put("result", "");
+                    r.put("warning", e.getMessage());
                 } catch (java.util.concurrent.CancellationException e) {
                     r.put("status", "cancelled");
                     r.put("result", "");
@@ -169,6 +186,44 @@ public class SubAgentTool implements HarnessTool {
             if (batchExecutor != executor) batchExecutor.shutdownNow();
         }
         return mapper.writeValueAsString(results);
+    }
+
+    /**
+     * Waits for one sub-agent: until it ends, its own timeout (counted from its start) or the batch deadline.
+     *
+     * @throws java.util.concurrent.TimeoutException when either limit passes first
+     */
+    private String await(Future<String> f, java.util.concurrent.atomic.AtomicLong startedAt, long batchDeadline,
+                         java.time.Duration agentTimeout, java.time.Duration batchTimeout) throws Exception {
+        while (true) {
+            if (f.isDone()) return f.get(); // finished results are kept even when the deadline has passed
+            long now = System.nanoTime();
+            long begun = startedAt.get();
+            if (now - batchDeadline >= 0) {
+                throw new java.util.concurrent.TimeoutException("Sub-agent batch timeout of " + fmt(batchTimeout)
+                        + " reached");
+            }
+            long limit = batchDeadline;
+            if (begun != 0) {
+                long own = begun + agentTimeout.toNanos();
+                if (now - own >= 0) {
+                    throw new java.util.concurrent.TimeoutException("Sub-agent timeout of " + fmt(agentTimeout)
+                            + " reached");
+                }
+                if (own - limit < 0) limit = own;
+            }
+            long waitNanos = Math.min(limit - now, java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(100));
+            try {
+                return f.get(Math.max(1, waitNanos), java.util.concurrent.TimeUnit.NANOSECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                // poll again: the start time and the deadlines are re-read
+            }
+        }
+    }
+
+    private static String fmt(java.time.Duration d) {
+        long ms = d.toMillis();
+        return ms < 1000 || ms % 1000 != 0 ? ms + "ms" : (ms / 1000) + "s";
     }
 
     /** The working directory the sub-agents write into: the key of the serial lock. */

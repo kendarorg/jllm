@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import org.kendar.llm.harness.auth.FlowToolSwitches;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -31,6 +33,7 @@ public final class Workflows {
 
     private final FlowEngine engine;
     private final FlowStore flows;
+    private final TaskStore tasks;
     private final Registry registry;
     private final Function<String, Set<String>> rolesOf;
     private final String adminRole;
@@ -43,11 +46,13 @@ public final class Workflows {
      * @param mayRunUnattended whether a user holding these roles may own an unattended flow (administrators always
      *                  may); null: every user may (single user)
      */
-    public Workflows(Registry registry, RunStore runs, FlowStore flows, Function<String, Set<String>> rolesOf,
+    public Workflows(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks,
+                     Function<String, Set<String>> rolesOf,
                      String adminRole, java.util.function.Predicate<Set<String>> mayRunUnattended) {
         this.mayRunUnattended = mayRunUnattended;
         this.registry = registry;
         this.flows = flows;
+        this.tasks = tasks;
         this.rolesOf = rolesOf;
         this.adminRole = adminRole;
         this.engine = new FlowEngine(registry, runs, library);
@@ -128,13 +133,42 @@ public final class Workflows {
                 "Flow '" + name + "' does not exist or is not allowed"));
     }
 
+    private static final String ONLY_ADMIN_LIMIT = "Only administrators set, change or remove the tool limit "
+            + "(allowedTools) of a flow or task";
+
+    /**
+     * Whether the save would change the {@code allowedTools} stored for the flow or task: added, changed or removed.
+     * Only an administrator may; everybody else must send the stored list back unchanged.
+     */
+    private static boolean limitChanged(java.util.List<String> stored, java.util.List<String> given) {
+        return !java.util.Objects.equals(stored, given);
+    }
+
+    private java.util.List<String> storedLimit(String scope, String user, String name) {
+        return flows.get(scope, user, name).map(FlowDef::allowedTools).orElse(null);
+    }
+
     /** Saves a flow in place after the save-time checks. Global flows need the admin role. */
     public void save(String user, String scope, FlowDef flow) {
+        save(user, scope, flow, false);
+    }
+
+    /**
+     * @param copy a copy of a global flow: it keeps the limit of the original, which is allowed when the flow it
+     *             replaces has none or the same one (never when it would replace another limit)
+     */
+    private void save(String user, String scope, FlowDef flow, boolean copy) {
         if (FlowLibrary.GLOBAL.equals(scope) && !isAdmin(user)) {
             throw new FlowException(FlowException.Kind.PERMISSION, "Only administrators manage global flows");
         }
         if (unattended(flow) && !mayOwnUnattended(user)) {
             throw new FlowException(FlowException.Kind.PERMISSION, UNATTENDED_DENIED);
+        }
+        if (!isAdmin(user)) {
+            java.util.List<String> stored = storedLimit(scope, user, flow.name());
+            if (copy ? stored != null && limitChanged(stored, flow.allowedTools()) : limitChanged(stored, flow.allowedTools())) {
+                throw new FlowException(FlowException.Kind.PERMISSION, ONLY_ADMIN_LIMIT);
+            }
         }
         ObjectNode doc = flow.doc().deepCopy();
         doc.put("scope", scope);
@@ -153,6 +187,9 @@ public final class Workflows {
         List<String> problems = problems(user, scope, FlowDef.parse(doc.toString()));
         if (FlowLibrary.GLOBAL.equals(scope) && !isAdmin(user)) problems.add(0, "Only administrators manage global flows");
         if (unattended(flow) && !mayOwnUnattended(user)) problems.add(0, UNATTENDED_DENIED);
+        if (!isAdmin(user) && limitChanged(storedLimit(scope, user, flow.name()), flow.allowedTools())) {
+            problems.add(0, ONLY_ADMIN_LIMIT);
+        }
         return problems;
     }
 
@@ -173,6 +210,8 @@ public final class Workflows {
             throw new FlowException(FlowException.Kind.PERMISSION, "Only administrators manage global flows");
         }
         flows.delete(scope, user, name);
+        // the switches of the flow go with it; a global flow was shared, so every user's go
+        registry.switches().forget(FlowLibrary.GLOBAL.equals(scope) ? null : user, FlowToolSwitches.key(scope, name));
     }
 
     /** Copies a global flow into the user's space; independent from then on. */
@@ -183,7 +222,7 @@ public final class Workflows {
         doc.put("scope", FlowLibrary.PERSONAL);
         doc.remove("roles");
         FlowDef c = FlowDef.parse(doc.toString());
-        save(user, FlowLibrary.PERSONAL, c);
+        save(user, FlowLibrary.PERSONAL, c, true);
         return c;
     }
 
@@ -217,6 +256,204 @@ public final class Workflows {
             JsonNode s = it.next().getValue();
             if ("action".equals(s.path("type").asText())) out.add(s.path("action").asText());
         }
+    }
+
+    // ---- the task catalogue: same ownership rules as flows (personal: the owner; global: roles, managed by administrators)
+
+    /**
+     * One line of a task listing.
+     *
+     * @param vars the declared variable names
+     */
+    public record TaskEntry(String scope, String name, int version, String description, List<String> vars,
+                            List<String> roles, boolean canEdit, boolean sharedWithYou) {
+    }
+
+    private boolean mayRun(TaskDef t, String user) {
+        return isAdmin(user) || sharedWith(t, user);
+    }
+
+    /** A global task without {@code roles} is for everybody. */
+    private boolean sharedWith(TaskDef t, String user) {
+        JsonNode r = t.doc().path("roles");
+        if (!r.isArray() || r.isEmpty()) return true;
+        Set<String> mine = rolesOf.apply(user);
+        for (JsonNode n : r) if (mine.contains(n.asText())) return true;
+        return false;
+    }
+
+    private TaskEntry entry(TaskDef t, String scope, String user) {
+        List<String> roles = new ArrayList<>();
+        t.doc().path("roles").forEach(n -> roles.add(n.asText()));
+        boolean global = FlowLibrary.GLOBAL.equals(scope);
+        return new TaskEntry(scope, t.name(), t.version(), t.doc().path("description").asText(""),
+                List.copyOf(t.vars().keySet()), global ? roles : List.of(), !global || isAdmin(user),
+                !global || sharedWith(t, user));
+    }
+
+    public List<TaskEntry> listTasks(String user) {
+        List<TaskEntry> out = new ArrayList<>();
+        for (TaskDef t : tasks.listGlobal()) if (mayRun(t, user)) out.add(entry(t, FlowLibrary.GLOBAL, user));
+        for (TaskDef t : tasks.listPersonal(user)) out.add(entry(t, FlowLibrary.PERSONAL, user));
+        return out;
+    }
+
+    private static String scopeOf(String scope) {
+        if (!FlowLibrary.GLOBAL.equals(scope) && !FlowLibrary.PERSONAL.equals(scope)) {
+            throw new FlowException(FlowException.Kind.INVALID_FLOW, "Scope must be global or personal");
+        }
+        return scope;
+    }
+
+    private Optional<TaskDef> findTask(String scope, String name, String user) {
+        TaskDef.checkName(name);
+        return FlowLibrary.GLOBAL.equals(scopeOf(scope)) ? tasks.get(FlowLibrary.GLOBAL, null, name).filter(t -> mayRun(t, user))
+                : tasks.get(FlowLibrary.PERSONAL, user, name);
+    }
+
+    /** When the name exists in both scopes the caller must say which one. */
+    public TaskDef resolveTask(String user, String name, String scope) {
+        if (scope != null) {
+            return findTask(scope, name, user).orElseThrow(() -> new FlowException(FlowException.Kind.PERMISSION,
+                    "Task '" + name + "' (" + scope + ") does not exist or is not allowed"));
+        }
+        Optional<TaskDef> g = findTask(FlowLibrary.GLOBAL, name, user);
+        Optional<TaskDef> p = findTask(FlowLibrary.PERSONAL, name, user);
+        if (g.isPresent() && p.isPresent()) {
+            throw new FlowException(FlowException.Kind.INVALID_FLOW, "Task '" + name + "' exists as global and personal; state the scope");
+        }
+        return g.or(() -> p).orElseThrow(() -> new FlowException(FlowException.Kind.PERMISSION,
+                "Task '" + name + "' does not exist or is not allowed"));
+    }
+
+    private static TaskDef withScope(TaskDef t, String scope) {
+        ObjectNode doc = t.doc().deepCopy();
+        doc.put("scope", scopeOf(scope));
+        return TaskDef.parse(doc.toString());
+    }
+
+    private static final String ONLY_ADMIN_TASKS = "Only administrators manage global tasks";
+
+    /** The checks a save makes, without saving; the same list a save would refuse with. */
+    public List<String> validateTask(String user, String scope, TaskDef task) {
+        TaskDef t = withScope(task, scope);
+        List<String> problems = new ArrayList<>();
+        if (FlowLibrary.GLOBAL.equals(scope) && !isAdmin(user)) problems.add(ONLY_ADMIN_TASKS);
+        if (t.doc().path("unattended").asBoolean(false) && !mayOwnUnattended(user)) problems.add(UNATTENDED_DENIED);
+        List<String> own = t.check();
+        problems.addAll(own);
+        if (own.isEmpty() && !isAdmin(user)
+                && limitChanged(tasks.get(scope, user, t.name()).map(TaskDef::allowedTools).orElse(null), t.allowedTools())) {
+            problems.add(0, ONLY_ADMIN_LIMIT);
+        }
+        if (own.isEmpty()) {
+            java.util.Map<String, String> dummy = new java.util.LinkedHashMap<>();
+            t.vars().keySet().forEach(k -> dummy.put(k, "x"));
+            problems.addAll(problems(user, scope, t.toFlow(dummy)));
+            if (problems.isEmpty()) {
+                tasks.get(scope, user, t.name()).ifPresent(old -> {
+                    if (t.version() < old.version()) {
+                        problems.add("version " + t.version() + " is lower than the stored version " + old.version());
+                    } else if (t.version() == old.version() && !withScope(old, scope).doc().equals(t.doc())) {
+                        problems.add("the task changed; raise its version above " + old.version());
+                    }
+                });
+            }
+        }
+        return problems;
+    }
+
+    /** Saves a task after the save-time checks. A changed task must carry a higher version than the stored one. */
+    public void saveTask(String user, String scope, TaskDef task) {
+        List<String> problems = validateTask(user, scope, task);
+        if (!problems.isEmpty()) {
+            boolean denied = problems.get(0).equals(ONLY_ADMIN_TASKS) || problems.get(0).equals(UNATTENDED_DENIED)
+                    || problems.get(0).equals(ONLY_ADMIN_LIMIT);
+            throw new FlowException(denied ? FlowException.Kind.PERMISSION : FlowException.Kind.INVALID_FLOW,
+                    denied ? problems.get(0) : "Task '" + task.name() + "' is invalid: " + problems);
+        }
+        tasks.save(scope, user, withScope(task, scope));
+    }
+
+    public void deleteTask(String user, String scope, String name) {
+        if (FlowLibrary.GLOBAL.equals(scopeOf(scope)) && !isAdmin(user)) {
+            throw new FlowException(FlowException.Kind.PERMISSION, ONLY_ADMIN_TASKS);
+        }
+        tasks.delete(scope, user, TaskDef.checkName(name));
+        registry.switches().forget(FlowLibrary.GLOBAL.equals(scope) ? null : user,
+                FlowToolSwitches.key(scope, TASK_FLOW + name));
+    }
+
+    /** The name of the one-step flow that runs a catalogue task: its tool switches are kept under it. */
+    static final String TASK_FLOW = "task:";
+
+    /**
+     * The tool limit of a flow and what the user switched off for it.
+     *
+     * @param allowedTools   the administrator's limit stored in the definition; null = none
+     * @param disabledTools  the patterns the user switched off for themselves
+     * @param canEditAllowed whether the user may change {@code allowedTools} (administrators only)
+     */
+    public record ToolSettings(String scope, String name, List<String> allowedTools, List<String> disabledTools,
+                               boolean canEditAllowed) {
+    }
+
+    /** The limit and switches of a flow the user may see; {@code name} is {@code task:<x>} for a catalogue task. */
+    public ToolSettings toolSettings(String user, String name, String scope) {
+        String[] where = new String[2];
+        List<String> allowed = limitOf(user, name, scope, where);
+        return new ToolSettings(where[0], name, allowed, registry.switches().disabled(user, FlowToolSwitches.key(where[0], name)),
+                isAdmin(user));
+    }
+
+    /** Replaces the user's own switched-off tools of a flow the user may see; the administrator's limit is untouched. */
+    public void setDisabledTools(String user, String name, String scope, List<String> patterns) {
+        String[] where = new String[2];
+        limitOf(user, name, scope, where);
+        registry.switches().setDisabled(user, FlowToolSwitches.key(where[0], name), patterns);
+    }
+
+    private List<String> limitOf(String user, String name, String scope, String[] where) {
+        if (name != null && name.startsWith(TASK_FLOW)) {
+            TaskDef t = resolveTask(user, name.substring(TASK_FLOW.length()), scope);
+            where[0] = t.scope();
+            return t.allowedTools();
+        }
+        FlowDef f = resolve(user, name, scope);
+        where[0] = f.scope();
+        return f.allowedTools();
+    }
+
+    /**
+     * The one-step flow that runs a catalogue task, and its variables as the flow input. A global task runs as the
+     * starting user; an unattended one only for a user who may own one.
+     *
+     * @param version null, or the version the caller expects; a different stored version refuses the run
+     */
+    private Map.Entry<FlowDef, ObjectNode> taskRun(String user, String name, String scope, Integer version, JsonNode vars) {
+        TaskDef t = resolveTask(user, name, scope);
+        if (version != null && version != t.version()) {
+            throw new FlowException(FlowException.Kind.INVALID_FLOW,
+                    "Task '" + name + "' is at version " + t.version() + ", not " + version);
+        }
+        List<String> problems = t.check();
+        if (!problems.isEmpty()) throw new FlowException(FlowException.Kind.INVALID_FLOW, "Task '" + name + "' is invalid: " + problems);
+        java.util.Map<String, String> values = t.bind(vars);
+        ObjectNode in = Json.M.createObjectNode();
+        values.forEach(in::put);
+        return Map.entry(runnable(user, t.toFlow(values)), in);
+    }
+
+    /** Stores a run of one catalogue task without walking it; {@link #proceed} walks it. Returns the run id. */
+    public String prepareTask(String user, String name, String scope, Integer version, JsonNode vars) {
+        var r = taskRun(user, name, scope, version, vars);
+        return engine.prepare(r.getKey(), r.getValue(), user, Map.of()).runId;
+    }
+
+    /** Runs one catalogue task to its end or its first question, on the calling thread. */
+    public FlowEngine.RunResult startTask(String user, String name, String scope, Integer version, JsonNode vars) {
+        var r = taskRun(user, name, scope, version, vars);
+        return engine.run(r.getKey(), r.getValue(), user);
     }
 
     // ---- runs: always the starter's
