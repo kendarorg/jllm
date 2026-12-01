@@ -5,8 +5,9 @@ import RoleEditor from './RoleEditor.js';
 import RoleMappingPanel from './RoleMappingPanel.js';
 import ConfigPanel from './ConfigPanel.js';
 import ProvidersPanel from './ProvidersPanel.js';
+import LimitsPanel from './LimitsPanel.js';
 
-const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers']];
+const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers'], ['limits', 'Limits']];
 const enc = encodeURIComponent;
 
 /**
@@ -14,7 +15,7 @@ const enc = encodeURIComponent;
  * (skills live in the Skills screen).
  */
 export default {
-  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel},
+  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel, LimitsPanel},
   props: {me: {type: Object, required: true}},
   setup(props) {
     const tab = ref('users');
@@ -70,6 +71,44 @@ export default {
       pwFor.value = null; pwValue.value = '';
       await loadUsers();
     });
+    // per-user override of the run limits (an empty field = the global value applies; the global one is the placeholder)
+    const limFor = ref(null);      // user id whose limits row is open
+    const limGlobal = ref(null);   // the effective global limits: {subAgentTimeoutSeconds, ..., turnExtension: {...}}, and the maximums
+    const limForm = reactive({subAgentTimeoutSeconds: '', subAgentBatchTimeoutSeconds: '', turnExtensionEnabled: 'default',
+      maxExtensions: '', maxTurnsPerExtension: ''});
+    const limText = v => v === null || v === undefined ? '' : String(v);
+    const limNum = v => v === '' || v === null ? null : Number(v);
+    const openLimits = guard(async u => {
+      if (limFor.value === u.id) { limFor.value = null; return; }
+      const l = await api('/api/admin/config/limits');
+      const t = l.turnExtension || {};
+      const d = l.defaults;
+      const pick = (stored, dflt) => stored === null || stored === undefined ? dflt : stored;
+      limGlobal.value = {
+        subAgentTimeoutSeconds: pick(l.subAgentTimeoutSeconds, d.subAgentTimeoutSeconds),
+        subAgentBatchTimeoutSeconds: pick(l.subAgentBatchTimeoutSeconds, d.subAgentBatchTimeoutSeconds),
+        enabled: pick(t.enabled, d.turnExtension.enabled),
+        maxExtensions: pick(t.maxExtensions, d.turnExtension.maxExtensions),
+        maxTurnsPerExtension: pick(t.maxTurnsPerExtension, d.turnExtension.maxTurnsPerExtension),
+        maximums: l.maximums};
+      const o = u.limits || {};
+      Object.assign(limForm, {subAgentTimeoutSeconds: limText(o.subAgentTimeoutSeconds),
+        subAgentBatchTimeoutSeconds: limText(o.subAgentBatchTimeoutSeconds),
+        turnExtensionEnabled: o.turnExtensionEnabled === true ? 'on' : o.turnExtensionEnabled === false ? 'off' : 'default',
+        maxExtensions: limText(o.maxExtensions), maxTurnsPerExtension: limText(o.maxTurnsPerExtension)});
+      limFor.value = u.id;
+    });
+    const saveLimits = guard(async u => {
+      await put('/api/admin/users/' + enc(u.id) + '/limits', {
+        subAgentTimeoutSeconds: limNum(limForm.subAgentTimeoutSeconds),
+        subAgentBatchTimeoutSeconds: limNum(limForm.subAgentBatchTimeoutSeconds),
+        turnExtensionEnabled: limForm.turnExtensionEnabled === 'on' ? true : limForm.turnExtensionEnabled === 'off' ? false : null,
+        maxExtensions: limNum(limForm.maxExtensions), maxTurnsPerExtension: limNum(limForm.maxTurnsPerExtension)});
+      toast('Limits of ' + u.id + ' saved; they apply from the next run', 'success');
+      limFor.value = null;
+      await loadUsers();
+    });
+    const hasLimits = u => !!u.limits && Object.keys(u.limits).length > 0;
     const removeUser = guard(async u => {
       if (!confirm('Delete user ' + u.id + '? Their own skills are deleted too; their chats stay.')) return;
       await del('/api/admin/users/' + enc(u.id));
@@ -116,7 +155,7 @@ export default {
     onMounted(() => select('users'));
 
     return {TABS, tab, select, onKey, users, roles, catalog, nu, createUser, setRole, rename, setEmail,
-      pwFor, pwValue, setPassword, temp, unlock, removeUser, lastAdmin, current, newRole, selectedRole, pick, createRole, saveRole,
+      pwFor, pwValue, setPassword, limFor, limGlobal, limForm, openLimits, saveLimits, hasLimits, temp, unlock, removeUser, lastAdmin, current, newRole, selectedRole, pick, createRole, saveRole,
       deleteRole, mappingEnabled, loadMapping};
   },
   template: `
@@ -156,9 +195,32 @@ export default {
                 <td class="row-actions">
                   <button v-if="u.lockedFor > 0" class="btn-sm" @click="unlock(u)"
                           :title="'Locked after failed sign-ins for ' + Math.ceil(u.lockedFor / 60) + ' more minute(s)'">Unlock</button>
+                  <button class="btn-sm" @click="openLimits(u)" :aria-expanded="limFor === u.id"
+                          :title="hasLimits(u) ? 'This user has their own limits' : 'The global limits apply'">Limits<span v-if="hasLimits(u)" class="badge">own</span></button>
                   <button v-if="u.source !== 'oidc'" class="btn-sm" @click="pwFor = pwFor === u.id ? null : u.id; pwValue = ''">Password</button>
                   <button class="btn-danger" @click="removeUser(u)" :disabled="u.id === me.id || lastAdmin(u)"
                           :title="u.id === me.id ? 'You cannot delete your own account' : ''">Delete</button>
+                </td>
+              </tr>
+              <tr v-if="limFor === u.id && limGlobal" class="subrow">
+                <td colspan="7">
+                  <form class="inline-form" @submit.prevent="saveLimits(u)">
+                    <p class="muted small">Limits of <code>{{ u.id }}</code>. An empty field uses the global value (shown as the placeholder).</p>
+                    <input type="number" min="1" :max="limGlobal.maximums.timeoutSeconds" step="1" v-model="limForm.subAgentTimeoutSeconds"
+                           :placeholder="'sub-agent timeout s: ' + limGlobal.subAgentTimeoutSeconds" :aria-label="'Sub-agent timeout of ' + u.id" />
+                    <input type="number" min="1" :max="limGlobal.maximums.timeoutSeconds" step="1" v-model="limForm.subAgentBatchTimeoutSeconds"
+                           :placeholder="'task call timeout s: ' + limGlobal.subAgentBatchTimeoutSeconds" :aria-label="'Task call timeout of ' + u.id" />
+                    <select v-model="limForm.turnExtensionEnabled" :aria-label="'Extra turns on request for ' + u.id">
+                      <option value="default">extra turns: global ({{ limGlobal.enabled ? 'on' : 'off' }})</option>
+                      <option value="on">extra turns: on</option>
+                      <option value="off">extra turns: off</option>
+                    </select>
+                    <input type="number" min="1" :max="limGlobal.maximums.maxExtensions" step="1" v-model="limForm.maxExtensions"
+                           :placeholder="'extensions per run: ' + limGlobal.maxExtensions" :aria-label="'Extensions per run of ' + u.id" />
+                    <input type="number" min="1" :max="limGlobal.maximums.maxTurnsPerExtension" step="1" v-model="limForm.maxTurnsPerExtension"
+                           :placeholder="'turns per extension: ' + limGlobal.maxTurnsPerExtension" :aria-label="'Turns per extension of ' + u.id" />
+                    <button type="submit">Save limits</button>
+                  </form>
                 </td>
               </tr>
               <tr v-if="pwFor === u.id" class="subrow">
@@ -201,8 +263,10 @@ export default {
                   @click="pick(r.name)">
             <code>{{ r.name }}</code> <small class="muted">{{ r.users }}</small>
             <span v-if="r.fixed" class="badge">fixed</span>
+            <span v-if="r.approval === 'whitelist'" class="badge" title="The granted tools run without asking">whitelist</span>
+            <span v-if="r.unattended" class="badge" title="Nobody answers this role's questions">unattended</span>
             <span v-if="Object.values(r.toolPermissions || {}).includes('allow')" class="badge"
-                  title="Has tools that run unattended">unattended: {{ Object.values(r.toolPermissions).filter(d => d === 'allow').length }}</span>
+                  title="Has tools that run without a question">allow: {{ Object.values(r.toolPermissions).filter(d => d === 'allow').length }}</span>
           </button>
           <form class="inline-form" @submit.prevent="createRole">
             <input type="text" v-model="newRole" placeholder="new role" pattern="[a-z0-9_-]{1,64}" aria-label="New role name" />
@@ -225,6 +289,9 @@ export default {
       </div>
       <div v-if="tab === 'providers'" role="tabpanel">
         <ProvidersPanel />
+      </div>
+      <div v-if="tab === 'limits'" role="tabpanel">
+        <LimitsPanel />
       </div>
     </div>
   </section>

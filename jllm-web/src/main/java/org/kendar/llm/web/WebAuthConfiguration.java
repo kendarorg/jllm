@@ -183,6 +183,11 @@ public class WebAuthConfiguration {
             }
 
             @Override
+            public org.kendar.llm.harness.workflows.FlowToolSwitchService flowToolSwitches() {
+                return new org.kendar.llm.web.commons.users.UserFlowToolSwitches(users);
+            }
+
+            @Override
             public boolean usesSharedLocal() {
                 return permissions.usesSharedLocal();
             }

@@ -47,7 +47,7 @@ class UserSkillsTest {
                 .userPolicyResolver(user -> user == null ? UserPolicy.ALL
                         : new UserPolicy(null, null, own.getOrDefault(user.id(), List.of()),
                         name -> !hidden.getOrDefault(user.id(), Set.of()).contains(name), null,
-                        null, UserPolicy.Scoped.ON, null, false, false))
+                        null, UserPolicy.Scoped.ON, null, false, false, false, null))
                 .principalDirectory(id -> new HarnessPrincipal(id, Set.of("user"), Map.of()))
                 .build();
     }

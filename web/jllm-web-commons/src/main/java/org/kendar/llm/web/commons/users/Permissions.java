@@ -158,6 +158,6 @@ public final class Permissions {
                 role.toolPermissions().isEmpty() ? null : role::permissionOf,
                 () -> instructions.renderFor(role.name(), user.id()),
                 role.scopedInstructions() ? UserPolicy.Scoped.USER_CONTENT : UserPolicy.Scoped.OFF, role.allowedModes(),
-                role.unattended(), role.alwaysAsk());
+                role.unattended(), role.alwaysAsk(), role.whitelist(), user.limits());
     }
 }

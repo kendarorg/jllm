@@ -70,8 +70,10 @@
 .kv-table input, .kv-table select { margin-top: 0; }
 .accepts-row { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-bottom: 0.4rem; }
 .accepts-row input, .accepts-row select { width: auto; margin-top: 0; }
-.fs-roles { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; }
-.fs-roles legend { font-size: 0.8rem; color: var(--text-muted); padding: 0 0.3rem; }
+.fs-roles, .ft-limit, .ft-switch { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.75rem; }
+.ft-limit, .ft-switch { margin-bottom: 0.75rem; }
+.ft-effective { margin-top: 0.5rem; }
+.fs-roles legend, .ft-limit legend, .ft-switch legend { font-size: 0.8rem; color: var(--text-muted); padding: 0 0.3rem; }
 .tf { display: flex; gap: 1rem; }
 .tf-list { width: 180px; flex: none; display: flex; flex-direction: column; gap: 0.35rem; }
 .tf-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.6rem; }

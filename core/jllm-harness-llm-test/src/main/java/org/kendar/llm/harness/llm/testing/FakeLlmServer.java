@@ -35,7 +35,9 @@ public final class FakeLlmServer implements AutoCloseable {
             int n = calls.getAndIncrement();
             bodies.add(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             authorizations.add(String.valueOf(ex.getRequestHeaders().getFirst("Authorization")));
-            apiKeys.add(String.valueOf(ex.getRequestHeaders().getFirst("x-api-key")));
+            String key = ex.getRequestHeaders().getFirst("x-api-key");
+            if (key == null) key = ex.getRequestHeaders().getFirst("x-goog-api-key");
+            apiKeys.add(String.valueOf(key));
             int st = statuses[Math.min(n, statuses.length - 1)];
             byte[] out = (st == 200 ? okBody : "{\"error\":\"boom\"}").getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("content-type", st == 200 ? contentType : "application/json");

@@ -170,7 +170,10 @@ private FlowEngine.RequestOutcome applyRequest(RunRecord rec, JsonNode decl, Str
     }
 }
 
-/** Enforced answer shapes: {@code "text"} or an object of field name to type (a trailing {@code ?} = optional). */
+/**
+ * Enforced answer shapes: {@code "text"}, an object of field name to type (a trailing {@code ?} = optional), or
+ * {@code {"jsonSchema": {...}}} (see {@link AnswerSchema}).
+ */
 static final class AnswerShape {
     private AnswerShape() {
     }
@@ -179,6 +182,7 @@ static final class AnswerShape {
         if (shape.isMissingNode() || "text".equals(shape.asText())) {
             return Json.M.getNodeFactory().textNode(raw == null ? "" : raw.trim());
         }
+        if (AnswerSchema.isSchema(shape)) return AnswerSchema.validate(shape.get("jsonSchema"), raw);
         JsonNode n = Json.parse(stripFences(raw));
         if (!n.isObject()) throw new FlowException(FlowException.Kind.SHAPE, "Answer is not a JSON object");
         for (Iterator<Map.Entry<String, JsonNode>> it = shape.fields(); it.hasNext(); ) {
@@ -207,7 +211,7 @@ static final class AnswerShape {
         return n;
     }
 
-    private static String stripFences(String raw) {
+    static String stripFences(String raw) {
         String t = raw == null ? "" : raw.trim();
         if (t.startsWith("```")) {
             int nl = t.indexOf('\n');

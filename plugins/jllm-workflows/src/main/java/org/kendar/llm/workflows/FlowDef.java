@@ -2,10 +2,13 @@ package org.kendar.llm.workflows;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.auth.FlowToolSwitches;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * A flow as written in its configuration file (JSON). Thin typed view over the document; the document itself is
@@ -15,6 +18,8 @@ public final class FlowDef {
     public static final int DEFAULT_RETRIES = 3;
     public static final int DEFAULT_QUESTIONS = 5;
     public static final int DEFAULT_DEPTH = 4;
+    /** Field of the definition with the administrator's tool limit. */
+    public static final String ALLOWED_TOOLS = "allowedTools";
 
     private final JsonNode doc;
 
@@ -80,6 +85,29 @@ public final class FlowDef {
 
     public JsonNode handler() {
         return doc.path("onError");
+    }
+
+    /**
+     * The tools an administrator allows the flow to use (patterns, {@code *} = any run of characters), or null when the
+     * flow has no limit. Stored in the definition itself, wherever the definition lives; only an administrator may set,
+     * change or remove it. A flow can only use the tools of the role of whoever runs it that this list lets through.
+     */
+    public List<String> allowedTools() {
+        return allowedToolsOf(doc);
+    }
+
+    /** The {@code allowedTools} of a flow document; null when absent. */
+    static List<String> allowedToolsOf(JsonNode doc) {
+        JsonNode a = doc.path(ALLOWED_TOOLS);
+        if (!a.isArray()) return null;
+        List<String> out = new ArrayList<>();
+        a.forEach(n -> out.add(n.asText()));
+        return out;
+    }
+
+    /** The key under which a user's switched-off tools of the flow are kept: scope and name. */
+    public String switchKey() {
+        return FlowToolSwitches.key(scope(), name());
     }
 
     /** A step's value wins over the flow's, and the flow's over the built-in default. */

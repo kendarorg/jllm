@@ -21,7 +21,11 @@ import java.util.regex.Pattern;
  * @param tools    tool name patterns ({@code *} = any run of characters); ["*"] = all
  * @param readOnly only READ_ONLY tools
  * @param approval {@code off}: no approval prompts; {@code ask} (default): the harness policy; {@code always}: the
- *                 harness policy, and no mode (auto, edit) waives a question
+ *                 harness policy, and no mode (auto, edit) waives a question; {@code whitelist}: a tool matched by
+ *                 {@code tools} runs without a question (hooks, deny rules, {@code deny} permissions and untrusted
+ *                 content in the chat still win). Any other value is rejected
+ * @param unattended nobody answers the permission questions of the role's chats: a call that would ask is denied.
+ *                 Only with {@code approval: whitelist}, and with no question-asking tool in {@code tools}
  * @param toolPermissions tool name pattern ({@code *} = any run of characters) to {@code allow} (runs unattended,
  *                        no question ever), {@code ask} or {@code deny}; deny wins over ask over allow, then the
  *                        approval above applies
@@ -29,7 +33,7 @@ import java.util.regex.Pattern;
  *                        kept as they are. Keys: 1-64 of a-z, 0-9, '_' and '-', not one of the role's own fields;
  *                        at most {@value #MAX_SETTINGS_BYTES} bytes as JSON and {@value #MAX_SETTINGS_DEPTH} levels deep
  */
-public record Role(String name, List<String> tools, boolean readOnly, String approval,
+public record Role(String name, List<String> tools, boolean readOnly, String approval, boolean unattended,
                    Map<String, ToolPermission> toolPermissions, Map<String, JsonNode> settings) {
 
     /** Largest settings map, as compact JSON. */
@@ -42,29 +46,52 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
     public static final String SANDBOX = "sandbox";
     /** Setting key: the permission modes the role's users may select, an array of mode names (default: all). */
     public static final String ALLOWED_MODES = "allowed-modes";
-    /** Setting key: {@code true} when nobody answers the permission questions of the role's chats (admin-only). */
-    public static final String UNATTENDED = "unattended";
+    /** The approval values. */
+    public static final String APPROVAL_ASK = "ask";
+    public static final String APPROVAL_ALWAYS = "always";
+    public static final String APPROVAL_OFF = "off";
+    public static final String APPROVAL_WHITELIST = "whitelist";
+    /** Tools that ask the person a question: an unattended role cannot list them (patterns that match one count). */
+    public static final Set<String> QUESTION_TOOLS = Set.of("ask_user", "ask_user_question");
     /** Setting key: {@code false} stops the role's users from entering their own LLM provider key (default: allowed). */
     public static final String OWN_PROVIDER_KEYS = "own-provider-keys";
 
     private static final Pattern KEY = Pattern.compile("[a-z0-9_-]{1,64}");
     /** The role's own fields: a file store keeps settings beside them, so a setting cannot take their name. */
-    private static final Set<String> RESERVED = Set.of("name", "tools", "readonly", "approval", "toolpermissions",
-            "settings");
+    private static final Set<String> RESERVED = Set.of("name", "tools", "readonly", "approval", "unattended",
+            "toolpermissions", "settings");
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /** The administrator role: every tool; only its approval, tool permissions and settings can be changed (default: ask, no settings). */
-    public static final Role ADMIN = admin("ask", Map.of(), Map.of());
+    public static final Role ADMIN = admin(APPROVAL_ASK, Map.of(), Map.of());
 
     public static Role admin(String approval, Map<String, ToolPermission> toolPermissions, Map<String, JsonNode> settings) {
-        return new Role(User.ADMIN_ROLE, List.of("*"), false, approval, toolPermissions, settings);
+        return new Role(User.ADMIN_ROLE, List.of("*"), false, approval, false, toolPermissions, settings);
     }
 
     public Role {
         tools = tools == null ? List.of() : List.copyOf(tools);
-        approval = approval == null ? "ask" : approval;
-        if (!"ask".equals(approval) && !"off".equals(approval) && !"always".equals(approval)) {
-            throw new IllegalArgumentException("'approval' of role " + name + " must be \"ask\", \"always\" or \"off\"");
+        approval = approval == null ? APPROVAL_ASK : approval;
+        if (!APPROVAL_ASK.equals(approval) && !APPROVAL_OFF.equals(approval) && !APPROVAL_ALWAYS.equals(approval)
+                && !APPROVAL_WHITELIST.equals(approval)) {
+            throw new IllegalArgumentException("'approval' of role " + name
+                    + " must be \"ask\", \"always\", \"off\" or \"whitelist\"");
+        }
+        if (User.ADMIN_ROLE.equals(name) && APPROVAL_WHITELIST.equals(approval)) {
+            throw new IllegalArgumentException("The admin role has every tool: its approval cannot be \"whitelist\"");
+        }
+        if (unattended) {
+            if (!APPROVAL_WHITELIST.equals(approval)) {
+                throw new IllegalArgumentException("Role " + name + " is unattended: its approval must be \"whitelist\"");
+            }
+            for (String pattern : tools) {
+                for (String q : QUESTION_TOOLS) {
+                    if (Wildcard.matches(pattern, q)) {
+                        throw new IllegalArgumentException("Role " + name + " is unattended: its tools cannot include "
+                                + "a tool that asks a question (" + pattern + " matches " + q + ")");
+                    }
+                }
+            }
         }
         toolPermissions = toolPermissions == null ? Map.of() : java.util.Collections.unmodifiableMap(
                 new java.util.LinkedHashMap<>(toolPermissions));
@@ -125,7 +152,7 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
         Map<String, JsonNode> next = new LinkedHashMap<>(settings);
         if (value == null || value.isNull()) next.remove(key);
         else next.put(key, value);
-        return new Role(name, tools, readOnly, approval, toolPermissions, next);
+        return new Role(name, tools, readOnly, approval, unattended, toolPermissions, next);
     }
 
     /** The sandbox of the role's users ({@code settings.sandbox}); {@link RoleSandbox#NONE} when absent or invalid. */
@@ -180,11 +207,6 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
         return a;
     }
 
-    /** Whether nobody answers the permission questions of the role's chats ({@link #UNATTENDED}). */
-    public boolean unattended() {
-        return settings.containsKey(UNATTENDED) && settings.get(UNATTENDED).asBoolean(false);
-    }
-
     /** Whether the role's users may enter their own key for a provider with {@code userAuth: token} ({@link #OWN_PROVIDER_KEYS}). */
     public boolean mayOwnProviderKeys() {
         return !settings.containsKey(OWN_PROVIDER_KEYS) || settings.get(OWN_PROVIDER_KEYS).asBoolean(true);
@@ -202,7 +224,12 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
 
     /** Role level "always ask" ({@code approval: always}). */
     public boolean alwaysAsk() {
-        return "always".equals(approval);
+        return APPROVAL_ALWAYS.equals(approval);
+    }
+
+    /** Role level "whitelist" ({@code approval: whitelist}): the tools of the role run without a question. */
+    public boolean whitelist() {
+        return APPROVAL_WHITELIST.equals(approval);
     }
 
     public boolean fixed() {
@@ -224,9 +251,9 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
     }
 
     public UserPolicy policy() {
-        ToolApprovalPolicy approvals = "off".equals(approval) ? tool -> false : null;
+        ToolApprovalPolicy approvals = APPROVAL_OFF.equals(approval) ? tool -> false : null;
         return new UserPolicy(this::allows, approvals, null, null, toolPermissions.isEmpty() ? null : this::permissionOf,
                 null, scopedInstructions() ? UserPolicy.Scoped.USER_CONTENT : UserPolicy.Scoped.OFF, allowedModes(),
-                unattended(), alwaysAsk());
+                unattended, alwaysAsk(), whitelist(), null);
     }
 }

@@ -26,7 +26,7 @@ class ProviderAuthTest {
 
     private static ProviderSettings provider(String name, String type, String userAuth, OAuthSettings oauth) {
         return new ProviderSettings(name, type, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, userAuth, oauth, null, null, null);
+                null, null, userAuth, oauth, null, null, null, null);
     }
 
     private OAuthSources sources(TokenStore store, ProviderSettings... providers) {

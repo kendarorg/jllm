@@ -24,7 +24,10 @@ import java.util.stream.Stream;
  * {
  *   "tools": ["read_file", "mcp__docs__*"],    tool name patterns ({@code *} = any run of characters); ["*"] = all
  *   "readOnly": true,                          only READ_ONLY tools (optional, default false)
- *   "approval": "off",                         no approval prompts (optional; default "ask" = the harness policy)
+ *   "approval": "off",                         no approval prompts (optional; default "ask" = the harness policy;
+ *                                              "always"; "whitelist" = the listed tools run without a question)
+ *   "unattended": true,                        nobody answers the role's questions; needs "approval": "whitelist"
+ *                                              and no question-asking tool (optional, default false)
  *   "toolPermissions": {"send_mail": "allow",  per tool pattern: allow = runs unattended, never asked;
  *                       "bash": "deny"},       ask = always asked; deny = never runs (deny, ask, allow order)
  *   "sandbox": {"kind": "docker-isolated",     none (default: no files, no shell), shared-local, docker-isolated
@@ -41,7 +44,8 @@ public final class FileRoleRepository implements RoleRepository {
 
     private static final Logger log = LoggerFactory.getLogger(FileRoleRepository.class);
     /** The role's own fields; every other top-level key is a setting ({@link Role#settings()}). */
-    private static final java.util.Set<String> FIELDS = java.util.Set.of("tools", "readOnly", "approval", "toolPermissions");
+    private static final java.util.Set<String> FIELDS = java.util.Set.of("tools", "readOnly", "approval", "unattended",
+            "toolPermissions");
     private static final java.util.regex.Pattern SETTING_KEY = java.util.regex.Pattern.compile("[a-z0-9_-]{1,64}");
 
     private final Path dir;
@@ -95,6 +99,8 @@ public final class FileRoleRepository implements RoleRepository {
             role.tools().forEach(tools::add);
             n.put("readOnly", role.readOnly());
             n.put("approval", role.approval());
+            n.remove("unattended");
+            if (role.unattended()) n.put("unattended", true);
             n.remove("toolPermissions");
             if (!role.toolPermissions().isEmpty()) {
                 var perms = n.putObject("toolPermissions");
@@ -136,15 +142,20 @@ public final class FileRoleRepository implements RoleRepository {
             }
             settings.put(e.getKey(), e.getValue());
         });
+        JsonNode un = n.path("unattended");
+        if (!un.isMissingNode() && !un.isBoolean()) {
+            throw new IllegalArgumentException("'unattended' of role " + role + " must be true or false");
+        }
+        boolean unattended = un.asBoolean(false);
         try {
             return new Role(role, names(tools), n.path("readOnly").asBoolean(false), n.path("approval").asText("ask"),
-                    perms, settings);
+                    unattended, perms, settings);
         } catch (IllegalArgumentException e) {
             if (settings.isEmpty()) throw e;
             // settings over the caps: keep the role, drop them (the file must not stop the server)
             log.warn("Settings of role {} ignored: {}", role, e.getMessage());
             return new Role(role, names(tools), n.path("readOnly").asBoolean(false), n.path("approval").asText("ask"),
-                    perms, java.util.Map.of());
+                    unattended, perms, java.util.Map.of());
         }
     }
 }

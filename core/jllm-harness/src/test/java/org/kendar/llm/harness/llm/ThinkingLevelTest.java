@@ -68,7 +68,7 @@ class ThinkingLevelTest {
     }
 
     private OpenAiCompatModelClient openAi(String name) {
-        return new OpenAiCompatModelClient(new LlmSettings(name, url() + "/v1", "k", "m", 100, 0, 10, false, false),
+        return new OpenAiCompatModelClient(new LlmSettings(name, url() + "/v1", "k", "m", 100, 0, 10, false, false, false),
                 mapper, 1);
     }
 
@@ -243,7 +243,7 @@ class ThinkingLevelTest {
     @Test
     void providerCatalogAppliesTheProviderDefault() throws Exception {
         ProviderSettings p = new ProviderSettings("q", "llamacpp", url() + "/v1", null, "m", null, 0, null, null, null,
-                null, null, null, null, ThinkingLevel.LOW, null, null, null, null, null, null);
+                null, null, null, null, ThinkingLevel.LOW, null, null, null, null, null, null, null);
         new ProviderCatalog(List.of(p), mapper, 4096, org.kendar.llm.harness.auth.OAuthCredentialResolver.none()).client("q").complete(req());
         assertEquals("low", body(0).path("reasoning_effort").asText());
     }

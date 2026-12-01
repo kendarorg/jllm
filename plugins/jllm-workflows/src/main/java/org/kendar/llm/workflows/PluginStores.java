@@ -54,6 +54,50 @@ public final class PluginStores {
         }
     }
 
+    /** The task catalogue over the plugin storage, collection {@code tasks}. */
+    public static final class Tasks implements TaskStore {
+        private static final String C = "tasks";
+        private final PluginStorage st;
+
+        public Tasks(PluginStorage st) {
+            this.st = st;
+        }
+
+        private static String owner(String scope, String user) {
+            return FlowLibrary.GLOBAL.equals(scope) ? PluginStorage.GLOBAL : user;
+        }
+
+        private List<TaskDef> all(String owner) {
+            return st.ids(owner, C).stream().map(id -> st.get(owner, C, id).orElse(null))
+                    .filter(java.util.Objects::nonNull).map(n -> TaskDef.parse(n.toString())).toList();
+        }
+
+        @Override
+        public List<TaskDef> listGlobal() {
+            return all(PluginStorage.GLOBAL);
+        }
+
+        @Override
+        public List<TaskDef> listPersonal(String user) {
+            return all(user);
+        }
+
+        @Override
+        public Optional<TaskDef> get(String scope, String user, String name) {
+            return st.get(owner(scope, user), C, TaskDef.checkName(name)).map(n -> TaskDef.parse(n.toString()));
+        }
+
+        @Override
+        public void save(String scope, String user, TaskDef task) {
+            st.put(owner(scope, user), C, TaskDef.checkName(task.name()), task.doc());
+        }
+
+        @Override
+        public void delete(String scope, String user, String name) {
+            st.delete(owner(scope, user), C, TaskDef.checkName(name));
+        }
+    }
+
     public static final class Runs implements RunStore {
         private static final String C = "runs", IDX = "runindex";
         private final PluginStorage st;

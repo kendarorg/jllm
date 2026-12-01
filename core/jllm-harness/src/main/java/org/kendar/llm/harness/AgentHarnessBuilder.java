@@ -206,6 +206,7 @@ public final class AgentHarnessBuilder {
         return pluginSummary;
     }
 
+    private java.util.function.Supplier<org.kendar.llm.harness.auth.RunLimits> globalLimits;
     private org.kendar.llm.harness.agent.RunPolicy runPolicy = org.kendar.llm.harness.agent.RunPolicy.NORMAL;
     private java.util.function.Supplier<String> verificationDigest;
 
@@ -219,6 +220,16 @@ public final class AgentHarnessBuilder {
     public AgentHarnessBuilder verificationSource(org.kendar.llm.harness.settings.SettingsSource source) {
         this.verificationDigest = source == null ? null
                 : () -> org.kendar.llm.harness.settings.HarnessSettingsLoader.verificationDigest(source);
+        return this;
+    }
+
+    /**
+     * Where the global run limits (sub-agent timeouts, turn extension) are read from, at each run, so that a change
+     * applies to the next run without a restart; the user's override is laid over them. Default: the values of the
+     * settings loaded at build.
+     */
+    public AgentHarnessBuilder globalLimits(java.util.function.Supplier<org.kendar.llm.harness.auth.RunLimits> limits) {
+        this.globalLimits = limits;
         return this;
     }
 
@@ -462,6 +473,8 @@ public final class AgentHarnessBuilder {
         ToolAssembler.Tools tools = ToolAssembler.assemble(settings, cfg, mapper, box, standardTools, plugins,
                 approvalPolicy, contentWarnings, userPolicies != null);
         ChatSessionService sessions = new ChatSessionService(sessionStore, cfg.agentId(), mapper);
+        sessions.optInTools(tools.registry().every().stream().filter(t -> !t.enabledByDefault())
+                .map(org.kendar.llm.harness.tools.HarnessTool::name).toList());
         AuthAssembler.Auth auth = AuthAssembler.assemble(authSources, credentials, userPolicies, principalDirectory,
                 sessions);
         ExternalSources sources = new ExternalSources(tools.registry(), settings, auth.http(), mapper,
@@ -472,7 +485,7 @@ public final class AgentHarnessBuilder {
                     stateStore, contextStrategy, mnemonicStore, scopeOptions, systemPrompt, systemPromptReplace,
                     smallModel, inputValidators, defaultInputValidator, models, box, sessions, tools,
                     auth.identity(), scopedInstructionFiles, runPolicy, plugins.documentReaders::extensions,
-                    verificationDigest));
+                    verificationDigest, globalLimits));
             sessions.policies(auth.identity()::policyOf);
             HarnessAuth facade = new HarnessAuth(auth.tokenStore(), auth.oauth(), auth.multiUser(),
                     AuthAssembler.discoveredLogins(), sources, wired.service());
@@ -480,7 +493,7 @@ public final class AgentHarnessBuilder {
                     sources, tools.skills(), box, subAgentRunLog, wired.context(), cfg, pricing,
                     tools.permissionRules(), contentWarnings, plugins.services, models.providers(),
                     models.modelSwitch(), models.fastSwitch(), models.maxParallel(), tools.checkpoints(), tools.quota(), facade,
-                    plugins.hooks));
+                    plugins.hooks, wired.runs()));
             plugins.commands.forEach(c -> harness.commands().register(c.name(), c.description(), c.command()));
             return harness;
         } catch (RuntimeException | Error e) { // boundary: close the MCP processes, rethrown unchanged

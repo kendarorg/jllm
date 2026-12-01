@@ -38,6 +38,7 @@ import java.util.Optional;
  */
 public class AdminApi {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AdminApi.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final com.fasterxml.jackson.core.type.TypeReference<LinkedHashMap<String, Object>> OBJECT =
             new com.fasterxml.jackson.core.type.TypeReference<>() {
@@ -81,6 +82,8 @@ public class AdminApi {
         m.put("ownSkills", skills.own(u.id()).size());
         m.put("disabledTools", u.disabledTools());
         m.put("disabledSkills", u.disabledSkills());
+        m.put("limits", u.limits().toJson()); // only the keys that override the global limits
+        m.put("flowTools", u.flowTools().toJson()); // what the user switched off per flow (read only here)
         m.put("lockedFor", throttle.lockedForUser(u.id())); // seconds; 0 = not locked
         return m;
     }
@@ -161,6 +164,32 @@ public class AdminApi {
     }
 
     /**
+     * {@code PUT /api/admin/users/{id}/limits}: sets the user's override of the run limits
+     * ({@code subAgentTimeoutSeconds}, {@code subAgentBatchTimeoutSeconds} 1..86400, {@code turnExtensionEnabled},
+     * {@code maxExtensions} 1..100, {@code maxTurnsPerExtension} 1..1000). An absent key is kept, {@code null} removes it
+     * (the global value applies). Administrators only (the admin gate); the user's own endpoints never write it. Takes
+     * effect from the user's next run.
+     */
+    public Map<String, Object> setLimits(String id, JsonNode body) {
+        Optional<User> found = users.find(id);
+        if (found.isEmpty()) throw new ApiException(404, "Unknown user " + id);
+        if (body == null || !body.isObject()) throw new ApiException(400, "The limits must be a JSON object");
+        com.fasterxml.jackson.databind.node.ObjectNode merged = found.get().limits().toJson();
+        body.fields().forEachRemaining(e -> {
+            if (e.getValue().isNull()) merged.remove(e.getKey());
+            else merged.set(e.getKey(), e.getValue());
+        });
+        org.kendar.llm.harness.auth.UserLimits limits;
+        try {
+            limits = org.kendar.llm.harness.auth.UserLimits.fromJson(merged);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, e.getMessage());
+        }
+        log.info("Admin set the run limits of user {}: {}", id, limits.toJson());
+        return row(users.setLimits(id, limits));
+    }
+
+    /**
      * Sets a new password, or generates a one-time one when none is given (returned once as
      * {@code temporaryPassword}; the user must change it at the first sign-in). Signs the user out everywhere.
      */
@@ -217,6 +246,7 @@ public class AdminApi {
         m.put("tools", r.tools());
         m.put("readOnly", r.readOnly());
         m.put("approval", r.approval());
+        m.put("unattended", r.unattended());
         Map<String, String> perms = new LinkedHashMap<>();
         r.toolPermissions().forEach((pattern, p) -> perms.put(pattern, p.name().toLowerCase()));
         m.put("toolPermissions", perms);
@@ -267,8 +297,11 @@ public class AdminApi {
         boolean readOnly = body != null && Boolean.TRUE.equals(body.get("readOnly"));
         String approval = Api.text(body, "approval");
         try {
+            Object un = body == null ? null : body.get("unattended");
+            if (un != null && !(un instanceof Boolean)) throw new ApiException(400, "'unattended' must be true or false");
+            boolean unattended = un == null ? permissions.role(name).map(Role::unattended).orElse(false) : (Boolean) un;
             Role saved = permissions.save(new Role(name, tools.stream().distinct().toList(),
-                    readOnly, approval, toolPermissions(body),
+                    readOnly, approval, unattended, toolPermissions(body),
                     settings(body, permissions.role(name).map(Role::settings).orElse(Map.of()))));
             return row(saved, users.all());
         } catch (IllegalArgumentException e) {
@@ -305,10 +338,6 @@ public class AdminApi {
         if (sb != null && !sb.isNull()) settings.put(Role.SANDBOX, RoleSandbox.parse(sb).toJson());
         JsonNode modes = settings.get(Role.ALLOWED_MODES);
         if (modes != null && !modes.isNull()) settings.put(Role.ALLOWED_MODES, Role.modesJson(Role.modes(modes)));
-        JsonNode unattended = settings.get(Role.UNATTENDED);
-        if (unattended != null && !unattended.isNull() && !unattended.isBoolean()) {
-            throw new IllegalArgumentException("'" + Role.UNATTENDED + "' must be true or false");
-        }
         JsonNode ownKeys = settings.get(Role.OWN_PROVIDER_KEYS);
         if (ownKeys != null && !ownKeys.isNull() && !ownKeys.isBoolean()) {
             throw new IllegalArgumentException("'" + Role.OWN_PROVIDER_KEYS + "' must be true or false");
@@ -337,7 +366,7 @@ public class AdminApi {
             next.put(feature, MAPPER.valueToTree(value));
             validate(next);
             return settingsView(permissions.save(new Role(role.name(), role.tools(), role.readOnly(), role.approval(),
-                    role.toolPermissions(), next)));
+                    role.unattended(), role.toolPermissions(), next)));
         } catch (IllegalArgumentException e) {
             throw new ApiException(400, e.getMessage());
         }

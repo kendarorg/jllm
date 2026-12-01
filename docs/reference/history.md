@@ -270,8 +270,8 @@ SQL, can be plugged in without touching controllers or the harness. File impleme
 ## 16. Workflows, web plugin host and OIDC
 - **`jllm-workflows` plugin:** a flow engine with run, resume and wait-for-input, nested flows, clarify and classify
   steps, task approvals, ownership and unattended runs; a flow store, run store and validator; a CLI and slash
-  commands. Flows use an agentic task path in `AgentLoop` (`AgentOneShotModel`).
-- **Plugin API in core:** `OneShotModel`, `PluginEvents`, `PluginStorage`, `ServiceRegistry`, `WebContext`, `WebRequest`,
+  commands. Flow tasks run through the synchronous run API (`AgentRuns.execute(RunRequest)`).
+- **Plugin API in core:** `AgentRuns`, `RunRequest`, `RunResult`, `PluginEvents`, `PluginStorage`, `ServiceRegistry`, `WebContext`, `WebRequest`,
   `WebResponse`, `WorkflowApi`.
 - **Web plugin host:** `WebPlugin`, `WebPluginHost`, `PluginController` (starter; `PluginApi` in web-commons) and file-backed `PluginStorage`. The
   `jllm-workflow-web` module exposes the API only; all UI lives in `jllm-web`.
@@ -442,9 +442,33 @@ public API are unchanged, and `jllm-cli`, `jllm-web`, plugins and eval needed no
   importing the assembly, and the source-scanning tests read all modules.
 - **Tests:** about 50 tests moved with the code they test; the cross-domain ones stay in `jllm-harness`.
 
+## 25. Gemini, synchronous runs, flow limits and task catalogue
+Branch `17-parity-with-existing-auto-harness`. No backward compatibility was kept: `OneShotModel` and
+`AgentOneShotModel` were removed and the callers fixed.
+- **Gemini native client:** new module `jllm-harness-llm-google` (`GoogleModelClient`, provider type `gemini`) on
+  `generateContent` / `streamGenerateContent`, thought signatures kept, key only in the `x-goog-api-key` header. Optional
+  `grounding` (Google Search, source URLs kept as untrusted data) and a `Google` tool group. The OpenAI-compatible
+  Gemini provider was dropped.
+- **Synchronous run API:** `AgentRuns.execute(RunRequest)` returns a `RunResult` (`RunStatus`, `ToolLimit`, approvals
+  `DENY` or `COLLECT`, mandatory timeout, optional turn budget). Implemented by `RunExecutor`, with `RunBudget` and
+  `RunTrace` in `jllm-harness-agent`. `SubAgentRunner` and `SubAgentTool` got a per-agent and per-batch timeout.
+- **Turn extension:** the opt-in tool `request_more_turns` (`loop.turnExtension.*`), capped per run.
+- **Limits:** global `RunLimits` and per-user `UserLimits` (administrator only), in `jllm-web` (Admin, Limits tab,
+  `GET/PUT /api/admin/config/limits`, `PUT /api/admin/users/{id}/limits`), file and SQL stores (new schema columns).
+- **Flow tool limits:** `FlowToolSwitches` and `FlowToolSwitchService`: an administrator limits the tools of a flow or
+  task (`allowedTools`); the limit holds for sub-agents and `run_js` calls; users can switch flow tools off for
+  themselves (`UserFlowToolSwitches`).
+- **Workflows:** answers as a JSON Schema (`AnswerSchema`, own validator, no `$ref` outside the schema, bounded
+  checks); a task catalogue (`TaskDef`, `TaskStore`, versioned, `vars`, run on its own, roles); a wall-clock limit on
+  every task (`timeoutSeconds`, `taskTimeoutSeconds`); tasks run through `AgentRuns`; flow editor additions
+  (`AnswerEditor`, `FlowToolsForm`, `TasksPanel`).
+- **Spring:** new `jllm-harness-spring-starter` (`jllm.harness.*`: `AgentHarness` and model client as beans, no web
+  layer).
+- **Docs:** workflow guide, usage, Spring Boot and embed-in-Java guides, README module table.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
-  plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar.
+  plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share.
 - **Model target:** Anthropic, then local llama.cpp/Qwen, then small models, then OpenAI's Responses API (GPT-6.2).
 - **Context management:** three-tier compaction, then opencode-style compaction, then a second strategy that never
   rewrites the log, then a budgeted one with offloading and a task list.

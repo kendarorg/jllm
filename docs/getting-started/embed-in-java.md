@@ -34,6 +34,37 @@ h.start(chatId, "Why was invoice 4711 charged twice?");
 `start` returns at once; the run is on a virtual thread and reports through events. Any front end (a web socket, a
 desktop UI, a queue) can follow it, answer approvals and cancel.
 
+### Run one task and wait
+
+`start` is for chats with a front end. A service that only wants an answer calls `execute`:
+
+```java
+RunResult r = h.execute(RunRequest.of("batch-bot", null, "Summarize the open invoices", 20, Duration.ofMinutes(5)));
+// r.status(): OK, TURN_LIMIT, TIMEOUT, DENIED or ERROR; r.text(), r.usage(), r.turns(), r.toolCalls()
+```
+
+`RunRequest.of(user, agent, prompt, maxTurns, timeout)` names a user (their role's tools and permissions apply; the chat
+is theirs) or an agent definition from the settings, or both; `maxTurns` null takes the harness `maxTurns`; the timeout
+is required and positive. `execute` starts a fresh chat, waits and returns `RunResult(text, status, usage, turns,
+toolCalls)`. The full constructor adds `system` (text before the prompt), `tools` (null = the agent's own, `[]` = one
+plain completion, `["*"]` = every tool the role allows), `approved` (tools the user already allowed), `approvals`
+(`DENY`, the default, or `COLLECT`), `title` (runs of one user and title share a chat) and `toolLimit` (a `ToolLimit`: tool name patterns the run is further narrowed to and tools switched off, on top of the role; enforced for the run's sub-agents and script calls too; null = none; the flow engine sets it from a flow's `allowedTools`). The same call is the
+`AgentRuns` service that plugins find in `registrar.services()`; flow tasks run through it.
+
+- Nobody can answer a question during the run: with `Approvals.DENY` a tool call that would ask is denied, the model gets
+  `denied: unattended run, no one can approve <tool>` and goes on. Use a role with `approval: whitelist` for the tools
+  the task may use without a question ([roles](../enterprise/identity-and-access.md)). With `Approvals.COLLECT` the call
+  is not run and is listed with outcome `APPROVAL_REQUIRED`; the run ends `DENIED`, `r.approvalsNeeded()` names the tools,
+  and the caller asks its user and runs again with them in `approved`.
+- `OK`: the agent gave its final answer; denials it recovered from are listed in `toolCalls` (outcome `DENIED`).
+  `DENIED`: the run ended because of a denial (its last call was denied and it did not complete, or it never got a call
+  through). `TURN_LIMIT`: `maxTurns` ran out; the model cannot raise a budget the caller set. `TIMEOUT`: the wall clock
+  passed; the run is cancelled, sub-agents and scripts included. `ERROR`: failure, cut-off, refusal or a stuck loop
+  (`text` holds the failure message when the agent produced none). A user without a credential for the model is not a
+  status: `execute` throws `LoginRequiredException`.
+- Each entry of `toolCalls` is `(tool, OK|ERROR|DENIED|APPROVAL_REQUIRED, inner)`; `inner` marks a call a `run_js`
+  script made.
+
 ## 4. Give it tools
 
 | Source | You write |

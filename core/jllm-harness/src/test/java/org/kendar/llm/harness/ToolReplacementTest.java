@@ -46,7 +46,7 @@ class ToolReplacementTest {
 
         assertFalse(names(h).contains("bash"));
         assertNull(h.tools().get("bash"));
-        assertEquals(12, names(h).size());
+        assertEquals(15, names(h).size()); // the other 12 standard tools and the 3 Google tools
     }
 
     @Test

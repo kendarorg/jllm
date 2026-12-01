@@ -36,6 +36,7 @@
         <module>jllm-harness-llm-anthropic</module>
         <module>jllm-harness-llm-openai</module>
         <module>jllm-harness-llm-openai-responses</module>
+        <module>jllm-harness-llm-google</module>
         <module>jllm-harness-sandbox</module>
         <module>jllm-harness-sandbox-local</module>
         <module>jllm-harness-sandbox-docker</module>

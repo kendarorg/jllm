@@ -20,10 +20,10 @@ public final class WorkflowApiImpl implements WorkflowApi {
     }
 
     /** Builds the facade and the API together; the host's roles arrive with every call. */
-    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, String adminRole,
+    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks, String adminRole,
                                          java.util.function.Predicate<Set<String>> mayRunUnattended) {
         ConcurrentHashMap<String, Set<String>> roles = new ConcurrentHashMap<>();
-        return new WorkflowApiImpl(new Workflows(registry, runs, flows,
+        return new WorkflowApiImpl(new Workflows(registry, runs, flows, tasks,
                 u -> roles.getOrDefault(u, Set.of()), adminRole, mayRunUnattended), roles);
     }
 
@@ -91,6 +91,36 @@ public final class WorkflowApiImpl implements WorkflowApi {
     }
 
     @Override
+    public JsonNode toolSettings(String user, Set<String> r, String name, String scope) {
+        who(user, r);
+        Workflows.ToolSettings s = workflows.toolSettings(user, name, scope);
+        ObjectNode o = Json.M.createObjectNode().put("scope", s.scope()).put("name", s.name());
+        if (s.allowedTools() == null) o.putNull("allowedTools");
+        else {
+            ArrayNode a = o.putArray("allowedTools");
+            s.allowedTools().forEach(a::add);
+        }
+        ArrayNode d = o.putArray("disabledTools");
+        s.disabledTools().forEach(d::add);
+        o.put("canEditAllowed", s.canEditAllowed());
+        return o;
+    }
+
+    @Override
+    public void setDisabledTools(String user, Set<String> r, String name, String scope, JsonNode disabledTools) {
+        who(user, r);
+        if (disabledTools == null || !disabledTools.isArray()) {
+            throw new IllegalArgumentException("'disabledTools' must be a list of tool name patterns");
+        }
+        List<String> l = new java.util.ArrayList<>();
+        for (JsonNode n : disabledTools) {
+            if (!n.isTextual()) throw new IllegalArgumentException("A tool pattern must be text");
+            l.add(n.asText());
+        }
+        workflows.setDisabledTools(user, name, scope, l);
+    }
+
+    @Override
     public void save(String user, Set<String> r, String scope, JsonNode flow) {
         who(user, r);
         workflows.save(user, scope, FlowDef.parse(flow.toString()));
@@ -106,6 +136,59 @@ public final class WorkflowApiImpl implements WorkflowApi {
     public JsonNode copy(String user, Set<String> r, String name, String newName) {
         who(user, r);
         return workflows.copyToPersonal(user, name, newName).doc();
+    }
+
+    @Override
+    public JsonNode tasks(String user, Set<String> r) {
+        who(user, r);
+        ArrayNode a = Json.M.createArrayNode();
+        for (Workflows.TaskEntry e : workflows.listTasks(user)) {
+            ObjectNode o = a.addObject().put("scope", e.scope()).put("name", e.name()).put("version", e.version());
+            o.put("description", e.description());
+            ArrayNode vs = o.putArray("vars");
+            e.vars().forEach(vs::add);
+            ArrayNode rl = o.putArray("roles");
+            e.roles().forEach(rl::add);
+            o.put("canEdit", e.canEdit()).put("sharedWithYou", e.sharedWithYou());
+        }
+        return a;
+    }
+
+    @Override
+    public JsonNode task(String user, Set<String> r, String name, String scope) {
+        who(user, r);
+        return workflows.resolveTask(user, name, scope).doc();
+    }
+
+    @Override
+    public JsonNode validateTask(String user, Set<String> r, String scope, JsonNode task) {
+        who(user, r);
+        ObjectNode o = Json.M.createObjectNode();
+        ArrayNode errs = o.putArray("errors");
+        try {
+            workflows.validateTask(user, scope, TaskDef.parse(task.toString())).forEach(errs::add);
+        } catch (FlowException e) {
+            errs.add(e.getMessage());
+        }
+        return o;
+    }
+
+    @Override
+    public void saveTask(String user, Set<String> r, String scope, JsonNode task) {
+        who(user, r);
+        workflows.saveTask(user, scope, TaskDef.parse(task.toString()));
+    }
+
+    @Override
+    public void deleteTask(String user, Set<String> r, String scope, String name) {
+        who(user, r);
+        workflows.deleteTask(user, scope, name);
+    }
+
+    @Override
+    public JsonNode prepareTaskRun(String user, Set<String> r, String name, String scope, Integer version, JsonNode vars) {
+        who(user, r);
+        return view(workflows.run(user, workflows.prepareTask(user, name, scope, version, vars)));
     }
 
     @Override

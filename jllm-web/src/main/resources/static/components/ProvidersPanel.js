@@ -23,7 +23,7 @@ export default {
     const load = guard(async () => { providers.value = await api('/api/admin/providers'); });
 
     const blank = () => reactive({
-      name: '', type: 'openai', baseUrl: '', apiKey: '', model: '', contextTokens: null, order: null, fast: false,
+      name: '', type: 'openai', baseUrl: '', apiKey: '', model: '', contextTokens: null, order: null, fast: false, grounding: false,
       userAuth: '', allowGlobalFallback: false, forgetAll: false, oldUserAuth: '', connectedUsers: 0,
       oauth: {flow: 'authorization_code', issuer: '', authorizationUrl: '', tokenUrl: '', clientId: '', clientSecret: '', scopes: ''},
       headers: ''});
@@ -31,7 +31,7 @@ export default {
     const edit = p => {
       const f = blank();
       Object.assign(f, {name: p.name, type: p.type || p.name, baseUrl: p.baseUrl || '', apiKey: p.apiKey || '',
-        model: p.model || '', contextTokens: p.contextTokens ?? null, order: p.order ?? null, fast: !!p.fast,
+        model: p.model || '', contextTokens: p.contextTokens ?? null, order: p.order ?? null, fast: !!p.fast, grounding: !!p.grounding,
         userAuth: p.userAuth || '', oldUserAuth: p.userAuth || '', connectedUsers: p.connectedUsers || 0,
         allowGlobalFallback: !!p.allowGlobalFallback,
         headers: Object.entries(p.headers || {}).map(([k, v]) => k + ': ' + v).join('\n')});
@@ -48,6 +48,7 @@ export default {
     const body = f => {
       const b = {type: f.type, baseUrl: f.baseUrl.trim() || null, model: f.model.trim() || null,
         contextTokens: f.contextTokens || null, order: f.order === '' ? null : f.order, fast: f.fast || null,
+        grounding: f.type === 'gemini' && f.grounding ? true : null,
         userAuth: f.userAuth || null, allowGlobalFallback: f.userAuth && f.allowGlobalFallback ? true : null};
       // an empty key field keeps the stored one (it is never shown); only an ${ENV_VAR} reference is accepted
       if (f.apiKey.trim()) b.apiKey = f.apiKey.trim();
@@ -137,6 +138,7 @@ export default {
       <label for="pv-order">Fallback order (empty = never a fallback)</label>
       <input id="pv-order" type="number" min="0" v-model.number="editing.form.order" />
       <label><input type="checkbox" v-model="editing.form.fast" /> Serves the helper calls (only one provider can)</label>
+      <label v-if="editing.form.type === 'gemini'"><input type="checkbox" v-model="editing.form.grounding" /> Always ground with Google Search (every request; queries leave to Google; extra cost). Per-chat alternatives: the google_search, google_url_context and google_code_execution tools, off until turned on</label>
 
       <label for="pv-auth">Users</label>
       <select id="pv-auth" v-model="editing.form.userAuth">

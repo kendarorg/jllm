@@ -70,7 +70,7 @@ Untrusted tool output tagged, approvals inline (<a href="jllm-cli/README.md">jll
 | **Your infrastructure** | ports for chat stores, tokens, metrics, approvals and sandbox; OIDC sign-in and roles in the reference web app ([identity](docs/enterprise/identity-and-access.md), [governance](docs/enterprise/governance-and-audit.md)) |
 | **Open license** | Apache-2.0, small dependency footprint ([compliance](docs/enterprise/compliance-and-licensing.md)) |
 
-Model support: Anthropic and any OpenAI-compatible endpoint (OpenAI, Qwen, Grok, Gemini, llama.cpp, vLLM, Ollama),
+Model support: Anthropic, Google Gemini (native API, `jllm-harness-llm-google`) and any OpenAI-compatible endpoint (OpenAI, Qwen, Grok, llama.cpp, vLLM, Ollama),
 with fallback chains and an optional fast model for summaries and classification.
 
 ## Three ways to give the agent tools
@@ -99,6 +99,7 @@ act under approval and isolation. Comparison: [JVM landscape](docs/comparisons/j
 | [jllm-cli](jllm-cli) | terminal front end, one shaded jar | [README](jllm-cli/README.md) |
 | [jllm-web-commons](web/jllm-web-commons) | framework-free handlers of the web API (chat, files, sign-in, users) | [README](web/jllm-web-commons/README.md) |
 | [jllm-web-spring-starter](web/jllm-web-spring-starter) | REST + SSE web API as a Spring Boot starter | [README](web/jllm-web-spring-starter/README.md) |
+| [jllm-harness-spring-starter](web/jllm-harness-spring-starter) | `AgentHarness` and its model client as Spring beans from `jllm.harness.*` properties, no web layer | [README](web/jllm-harness-spring-starter/README.md) |
 | [jllm-sql](web/jllm-sql), [jllm-sql-spring-starter](web/jllm-sql-spring-starter) | SQL stores (SQLite, MySQL, PostgreSQL; plain JDBC) and their auto-configuration | [README](web/jllm-sql-spring-starter/README.md) |
 | [jllm-web](jllm-web) | reference web app: OIDC and password sign-in, roles, Vue chat UI, flow editor | [README](jllm-web/README.md) |
 | [jllm-workflows](plugins/jllm-workflows), [jllm-workflow-web](plugins/jllm-workflow-web) | optional flow engine and its web endpoints | [WORKFLOW](docs/guides/workflow.md) |
@@ -110,10 +111,10 @@ act under approval and isolation. Comparison: [JVM landscape](docs/comparisons/j
 
 ```sh
 mvn -pl jllm-cli -am package
-java -jar jllm-cli/target/jllm-cli-1.4.0-jllm.jar --provider anthropic --mode edit      # terminal
+java -jar jllm-cli/target/jllm-cli-2.1.0-jllm.jar --provider anthropic --mode edit      # terminal
 
 mvn -pl jllm-web -am package
-java -jar jllm-web/target/jllm-web-1.4.0-jllm.jar --provider anthropic                 # http://localhost:8080
+java -jar jllm-web/target/jllm-web-2.1.0-jllm.jar --provider anthropic                 # http://localhost:8080
 ```
 
 Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`, `GROK_API_KEY`, `QWEN_API_KEY`) first.

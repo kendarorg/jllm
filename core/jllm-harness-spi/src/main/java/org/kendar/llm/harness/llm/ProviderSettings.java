@@ -32,16 +32,27 @@ import java.util.Map;
  *                       for {@code userAuth: token} the global key, which it needs; default false
  * @param headers        extra static request headers
  * @param fast           the provider serves the fast helper calls (titles, summaries, classifiers)
+ * @param grounding      {@code gemini} only: always add Google Search grounding to the native request (the {@code googleSearch} tool;
+ *                       independent of the opt-in {@code google_search} tool; default false; a search
+ *                       sends the prompt's queries to Google and bills extra); rejected for other types
  */
 public record ProviderSettings(String name, String type, String baseUrl, String apiKey, String model,
                                Integer maxTokens, Integer maxRetries, Integer timeoutSeconds,
                                Boolean requireApiKey, Boolean useMaxCompletionTokens, Integer contextTokens,
                                Boolean smallModel, Double temperature, Integer order, ThinkingLevel thinking,
                                Boolean stream, String userAuth, OAuthSettings oauth, Boolean allowGlobalFallback,
-                               Map<String, String> headers, Boolean fast) {
+                               Map<String, String> headers, Boolean fast, Boolean grounding) {
 
     public static final String USER_AUTH_TOKEN = "token";
     public static final String USER_AUTH_OAUTH = "oauth";
+
+    /** Never shows the API key or the header values (they may carry credentials). */
+    @Override
+    public String toString() {
+        return "ProviderSettings[name=" + name + ", type=" + type + ", baseUrl=" + baseUrl + ", apiKey="
+                + (apiKey == null || apiKey.isBlank() ? "<none>" : "<redacted>") + ", model=" + model
+                + ", headers=" + (headers == null ? "[]" : headers.keySet()) + "]";
+    }
 
     /** False only when {@code stream} is set to false. */
     public boolean streams() {
@@ -80,6 +91,9 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
             throw new IllegalArgumentException("Provider '" + name
                     + "': allowGlobalFallback needs a global key (apiKey or the environment key of the type)");
         }
+        if (Boolean.TRUE.equals(grounding) && !"gemini".equals(effectiveType(type, name))) {
+            throw new IllegalArgumentException("Provider '" + name + "': grounding is only supported by type gemini");
+        }
         headers = headers == null ? Map.of() : Map.copyOf(headers);
     }
 
@@ -116,7 +130,7 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
                 blank(newApiKey) ? apiKey : newApiKey, blank(newModel) ? model : newModel,
                 maxTokens != null ? maxTokens : defaultMaxTokens, maxRetries, timeoutSeconds, requireApiKey,
                 useMaxCompletionTokens, contextTokens, smallModel, temperature, null, thinking, stream, null, null,
-                null, headers, null);
+                null, headers, null, grounding);
     }
 
     private static boolean blank(String s) {
@@ -125,8 +139,17 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
 
     /** The effective type: {@code type}, or the name when no type is given. */
     public String effectiveType() {
+        return effectiveType(type, name);
+    }
+
+    private static String effectiveType(String type, String name) {
         String t = type != null && !type.isBlank() ? type : name;
         return t == null ? "" : t.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** True only when {@code grounding} is set. */
+    public boolean grounded() {
+        return Boolean.TRUE.equals(grounding);
     }
 
     /** Connection settings for {@link ModelClients#from}; the client is picked by the type. */
@@ -135,7 +158,7 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
         boolean local = t.equals("ollama") || t.equals("llamacpp");
         String defUrl = switch (t) {
             case "anthropic" -> "https://api.anthropic.com";
-            case "gemini" -> "https://generativelanguage.googleapis.com/v1beta/openai";
+            case "gemini" -> "https://generativelanguage.googleapis.com/v1beta";
             case "grok" -> "https://api.x.ai/v1";
             case "qwen" -> "https://dashscope-intl.aliyuncs.com/compatible-mode/v1";
             case "ollama" -> ProviderNames.OLLAMA_URL;
@@ -158,6 +181,6 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
                 maxRetries != null ? maxRetries : local ? 2 : 5, timeoutSeconds != null ? timeoutSeconds : local ? 1800 : 600,
                 requireApiKey != null ? requireApiKey : !local,
                 useMaxCompletionTokens != null ? useMaxCompletionTokens
-                        : t.equals("openai") || t.equals(ProviderNames.OPENAI_RESPONSES));
+                        : t.equals("openai") || t.equals(ProviderNames.OPENAI_RESPONSES), grounded());
     }
 }

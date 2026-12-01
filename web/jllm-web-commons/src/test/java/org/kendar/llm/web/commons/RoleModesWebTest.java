@@ -34,7 +34,13 @@ class RoleModesWebTest {
     Path dir;
 
     private static Role role(String name, Map<String, JsonNode> settings) {
-        return new Role(name, List.of("*"), false, "ask", Map.of(), settings);
+        return new Role(name, List.of("*"), false, "ask", false, Map.of(), settings);
+    }
+
+    private static Role unattendedRole(String name, List<String> tools,
+                                       Map<String, org.kendar.llm.harness.permission.ToolPermission> perms,
+                                       Map<String, JsonNode> settings) {
+        return new Role(name, tools, false, "whitelist", true, perms, settings);
     }
 
     private AgentHarness harness(Role role) {
@@ -143,9 +149,10 @@ class RoleModesWebTest {
 
     @Test
     void aRoleMarkedUnattendedDeniesWhatWouldAskThroughTheChatApiButAllowRulesRun() throws Exception {
-        Role night = new Role("night", List.of("*"), false, "ask",
-                Map.of("safe", org.kendar.llm.harness.permission.ToolPermission.ALLOW),
-                Map.of(Role.UNATTENDED, MAPPER.readTree("true")));
+        // "pay" is listed but the administrator wants it asked: nobody can answer, so it is denied
+        Role night = unattendedRole("night", List.of("pay", "safe"),
+                Map.of("pay", org.kendar.llm.harness.permission.ToolPermission.ASK,
+                        "safe", org.kendar.llm.harness.permission.ToolPermission.ALLOW), Map.of());
         var runs = new java.util.concurrent.atomic.AtomicInteger();
         ScriptedModel model = new ScriptedModel("pay", "safe");
         AgentHarness harness = new AgentHarnessBuilder().modelClient(model)
@@ -172,8 +179,8 @@ class RoleModesWebTest {
 
     @Test
     void thePolicyOfAUserCarriesTheRoleLimits() throws Exception {
-        Role r = role("night", Map.of(Role.UNATTENDED, MAPPER.readTree("true"),
-                Role.ALLOWED_MODES, MAPPER.readTree("[\"default\"]")));
+        Role r = unattendedRole("night", List.of("read_file"), Map.of(),
+                Map.of(Role.ALLOWED_MODES, MAPPER.readTree("[\"default\"]")));
         var user = new org.kendar.llm.harness.identity.User("ann", "Ann", "night", Map.of());
         var p = Permissions.policyOf(r, user, null, org.kendar.llm.harness.settings.InstructionRepository.NONE);
         assertTrue(p.unattended());
@@ -183,7 +190,7 @@ class RoleModesWebTest {
     @Test
     void onlyRolesWithTheFlagMayOwnUnattendedFlows() throws Exception {
         var roles = new java.util.concurrent.ConcurrentHashMap<String, Role>();
-        roles.put("night", role("night", Map.of(Role.UNATTENDED, MAPPER.readTree("true"))));
+        roles.put("night", unattendedRole("night", List.of("read_file"), Map.of(), Map.of()));
         roles.put("day", role("day", Map.of()));
         var repo = new org.kendar.llm.harness.identity.RoleRepository() {
             public java.util.Optional<Role> find(String n) {

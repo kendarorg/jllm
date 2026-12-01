@@ -21,8 +21,9 @@ evaluated at sign-in only (bounded by `role-mapping.max-age`); no SCIM.
 
 Task 2 holds (no code). Task 3 done: role mapping implemented, broker group-claim setup documented in
 `docs/enterprise/idp-role-mapping.md`, and `identity-and-access.md` describes a broker in front of a SAML provider.
-Task 1 open: `identity-and-access.md:49` still says "No SAML or SCIM. Put an OIDC bridge ... in front",
-`roadmap-and-limits.md` (Identity row) and `securing-and-enterprise-setup.md` (gaps table) still say "no SAML"; the
+Task 1 open: `identity-and-access.md:51` still says "No SAML or SCIM. Put an OIDC bridge ... in front",
+`securing-and-enterprise-setup.md` (gaps table) still says "no SAML" (`roadmap-and-limits.md` Identity row updated
+2026-12-01); the
 Keycloak-as-broker setup note does not exist.
 
 ## Tasks

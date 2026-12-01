@@ -58,7 +58,7 @@ class ProviderAdminApiTest {
         config = new RemoteFileConfigProvider(root.resolve("config"), MAPPER, skills);
         store = new FileTokenStore(root.resolve("tokens"));
         ProviderSettings live = new ProviderSettings("work", "openai", "http://127.0.0.1:9/v1", "${WORK_KEY}", "m", null,
-                0, 1, null, null, null, null, null, null, null, null, "token", null, null, null, null);
+                0, 1, null, null, null, null, null, null, null, null, "token", null, null, null, null, null);
         AgentHarness harness = new AgentHarnessBuilder().modelClient(new ModelClient() {
                     @Override
                     public ModelResponse complete(ModelRequest request) {

@@ -100,14 +100,14 @@ class SampleUsersTest {
     @Test
     void roleSandboxIsStoredInTheRoleFileAndDefaultsToNone(@TempDir Path dir) {
         Permissions perms = new Permissions(new FileRoleRepository(dir, new ObjectMapper()));
-        perms.save(new org.kendar.llm.harness.identity.Role("ops", List.of("*"), false, "ask", Map.of(),
+        perms.save(new org.kendar.llm.harness.identity.Role("ops", List.of("*"), false, "ask", false, Map.of(),
                 Map.of("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-isolated", null, "default", false).toJson())));
         var sb = perms.role("ops").orElseThrow().sandbox();
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.DOCKER_ISOLATED, sb.kind());
         assertEquals("hardened", sb.profile());
         assertNull(sb.scope());
         assertEquals("default", sb.network());
-        perms.save(new org.kendar.llm.harness.identity.Role("plain", List.of("*"), false, "ask", Map.of(), null));
+        perms.save(new org.kendar.llm.harness.identity.Role("plain", List.of("*"), false, "ask", false, Map.of(), null));
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.NONE, perms.role("plain").orElseThrow().sandbox().kind());
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.NONE, perms.role("admin").orElseThrow().sandbox().kind());
     }
@@ -150,7 +150,7 @@ class SampleUsersTest {
     @Test
     void toolPermissionsAreStoredAndDecideDenyThenAskThenAllow(@TempDir Path dir) throws Exception {
         Permissions perms = new Permissions(new FileRoleRepository(dir, new ObjectMapper()));
-        perms.save(new org.kendar.llm.harness.identity.Role("ops", List.of("*"), false, "ask", Map.of(
+        perms.save(new org.kendar.llm.harness.identity.Role("ops", List.of("*"), false, "ask", false, Map.of(
                 "send_*", org.kendar.llm.harness.permission.ToolPermission.ALLOW,
                 "send_secret", org.kendar.llm.harness.permission.ToolPermission.DENY,
                 "bash", org.kendar.llm.harness.permission.ToolPermission.ASK),
@@ -206,5 +206,37 @@ class SampleUsersTest {
         assertTrue(resolver.resolve(new HarnessPrincipal("u", Set.of("reader"), Map.of())).allows(anyTool));
         var identity = new org.kendar.llm.harness.auth.Identity(null, resolver, null, chat -> null);
         assertFalse(identity.policyOf("c").allows(anyTool));
+    }
+
+    @Test
+    void whitelistAndUnattendedAreStoredAsFieldsAndAnOldFormatRoleFailsToLoad(@TempDir Path dir) throws Exception {
+        FileRoleRepository repo = new FileRoleRepository(dir, mapper);
+        repo.save(new org.kendar.llm.harness.identity.Role("night", List.of("read_file"), false, "whitelist", true,
+                Map.of(), Map.of("idp", mapper.readTree("{\"groups\":[\"g\"]}"))));
+
+        String file = Files.readString(dir.resolve("night.json"));
+        assertTrue(file.contains("\"unattended\" : true") || file.contains("\"unattended\":true"), file);
+        var back = repo.find("night").orElseThrow();
+        assertTrue(back.unattended());
+        assertTrue(back.whitelist());
+        assertEquals(List.of("idp"), List.copyOf(back.settings().keySet()), "unattended is a field, not a setting");
+
+        // saving again without it clears it
+        repo.save(new org.kendar.llm.harness.identity.Role("night", List.of("read_file"), false, "whitelist", false,
+                Map.of(), Map.of()));
+        assertFalse(repo.find("night").orElseThrow().unattended());
+        assertFalse(Files.readString(dir.resolve("night.json")).contains("unattended"));
+
+        // the old format (unattended with approval ask) and unknown or mistyped values do not load
+        Files.writeString(dir.resolve("old.json"), "{\"tools\":[\"*\"],\"approval\":\"ask\",\"unattended\":true}");
+        assertTrue(repo.find("old").isEmpty(), "old: skipped, the role has no valid file");
+        Files.writeString(dir.resolve("typo.json"), "{\"tools\":[\"*\"],\"approval\":\"whitelst\"}");
+        assertTrue(repo.find("typo").isEmpty(), "typo: skipped, the role has no valid file");
+        Files.writeString(dir.resolve("typed.json"), "{\"tools\":[\"x\"],\"approval\":\"whitelist\",\"unattended\":\"true\"}");
+        assertTrue(repo.find("typed").isEmpty(), "typed: skipped, the role has no valid file");
+        Files.writeString(dir.resolve("asker.json"), "{\"tools\":[\"ask_user\"],\"approval\":\"whitelist\",\"unattended\":true}");
+        assertTrue(repo.find("asker").isEmpty(), "asker: skipped, the role has no valid file");
+        Files.writeString(dir.resolve("admin.json"), "{\"approval\":\"whitelist\"}");
+        assertTrue(repo.find("admin").isEmpty(), "admin: skipped, the role has no valid file");
     }
 }

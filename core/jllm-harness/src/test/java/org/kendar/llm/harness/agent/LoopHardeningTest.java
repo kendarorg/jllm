@@ -44,11 +44,11 @@ class LoopHardeningTest {
 
     private static HarnessConfig.Loop structured(HarnessConfig.Loop l, int retries) {
         return new HarnessConfig.Loop(l.stuck(), l.verify(), l.innerCallsPerTurn(), l.planFirst(),
-                new HarnessConfig.Completion(true, retries));
+                new HarnessConfig.Completion(true, retries), l.turnExtension());
     }
 
     private static HarnessConfig.Loop planFirst(HarnessConfig.Loop l) {
-        return new HarnessConfig.Loop(l.stuck(), l.verify(), l.innerCallsPerTurn(), true, l.completion());
+        return new HarnessConfig.Loop(l.stuck(), l.verify(), l.innerCallsPerTurn(), true, l.completion(), l.turnExtension());
     }
 
     private AtomicInteger stopHook(HookResult result) {

@@ -2,9 +2,9 @@ package org.kendar.llm.workflows;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
-import org.kendar.llm.harness.plugin.OneShotModel;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.kendar.llm.harness.plugin.PluginStorages;
+import org.kendar.llm.harness.run.AgentRuns;
 import org.kendar.llm.harness.workflows.WorkflowApi;
 
 import java.nio.file.Path;
@@ -17,7 +17,8 @@ import java.util.Set;
  *
  * <p>Settings: {@code dir} (where flows and runs are kept; default {@code ~/.jllm-workflows}), {@code adminRole}
  * (default {@code admin}), {@code chatUser} (the user chat commands act as; default {@code local}) and
- * {@code chatRoles}. Flows and runs go to the host's {@link PluginStorages} when it publishes one. The model comes from the host's {@link OneShotModel} service when it publishes one.
+ * {@code chatRoles} and {@code taskTimeoutSeconds} (wall-clock limit of a model task whose task and flow name none;
+ * default 900, must be positive). Flows and runs go to the host's {@link PluginStorages} when it publishes one. The model comes from the host's {@link AgentRuns} service when it publishes one.
  */
 public final class WorkflowsPlugin implements HarnessPlugin {
 
@@ -38,24 +39,21 @@ public final class WorkflowsPlugin implements HarnessPlugin {
 
         Registry registry = ActionProvider.load(WorkflowsPlugin.class.getClassLoader());
         var services = registrar.services();
-        registry.model(c -> {
-            try {
-                return services.lookup(OneShotModel.class)
-                        .orElseThrow(() -> new IllegalStateException("The host offers no model for flows"))
-                        .complete(new OneShotModel.Call(c.agent(), c.system(), c.user(), c.owner(), c.title(), c.approved(), c.tools(),
-                                c.unattended(), c.onDenied()));
-            } catch (OneShotModel.ApprovalRequiredException e) { // the engine asks the user, or fails an unattended flow
-                throw new Registry.ApprovalNeededException(e.getMessage(), e.tools());
-            }
-        });
-        registry.settings(() -> services.lookup(OneShotModel.class).map(OneShotModel::settings).orElse(java.util.Map.of()));
-        registry.classifier((principal, sys, question) -> services.lookup(OneShotModel.class)
-                .orElseThrow(() -> new IllegalStateException("The host offers no model for flows")).classify(principal, sys, question));
+        double timeout = settings.path("taskTimeoutSeconds").asDouble(Registry.DEFAULT_TASK_TIMEOUT.toSeconds());
+        if (!(timeout > 0)) throw new IllegalArgumentException("taskTimeoutSeconds must be positive");
+        registry.taskTimeout(java.time.Duration.ofMillis(Math.max(1, Math.round(timeout * 1000))));
+        registry.model(r -> execute(runs(services), r));
+        registry.settings(() -> services.lookup(AgentRuns.class).map(AgentRuns::settings).orElse(java.util.Map.of()));
+        registry.classifier((principal, sys, question) -> runs(services).classify(principal, sys, question));
         // the web application publishes its plugin storage; without it flows live in files
         var storage = services.lookup(PluginStorages.class).map(s -> s.forPlugin(ID));
         RunStore runs = storage.<RunStore>map(PluginStores.Runs::new).orElseGet(() -> new RunStore.Files(dir.resolve("runs")));
         FlowStore flows = storage.<FlowStore>map(PluginStores.Flows::new).orElseGet(() -> new FlowStore.Files(dir.resolve("flows")));
-        WorkflowApiImpl api = WorkflowApiImpl.create(registry, runs, flows, admin,
+        TaskStore tasks = storage.<TaskStore>map(PluginStores.Tasks::new).orElseGet(() -> new TaskStore.Files(dir.resolve("tasks")));
+        // the web host keeps what users switched off per flow in the user profile; otherwise in files beside the flows
+        registry.switches(services.lookup(org.kendar.llm.harness.workflows.FlowToolSwitchService.class)
+                .orElseGet(() -> new FileFlowToolSwitches(dir.resolve("tool-switches"))));
+        WorkflowApiImpl api = WorkflowApiImpl.create(registry, runs, flows, tasks, admin,
                 services.lookup(org.kendar.llm.harness.workflows.UnattendedRoles.class)
                         .<java.util.function.Predicate<Set<String>>>map(u -> u::allowed).orElse(null));
         services.publish(WorkflowApi.class, api);
@@ -66,5 +64,22 @@ public final class WorkflowsPlugin implements HarnessPlugin {
         registrar.command("/flow-resume", "Answer a waiting run: /flow-resume RUN ANSWER", c::resume);
         registrar.command("/flow-request", "Send a request to a run: /flow-request RUN KIND [JSON]", c::request);
         registrar.command("/flow-cancel", "Cancel a run: /flow-cancel RUN", c::cancel);
+    }
+
+    /**
+     * A task runs the agent loop only when it sets a non-empty {@code tools} or its agent itself lists tools; any other
+     * task (no {@code tools}, agent without tools such as {@code general}; or {@code []}) is one plain completion.
+     */
+    static org.kendar.llm.harness.run.RunResult execute(AgentRuns runs, org.kendar.llm.harness.run.RunRequest r) {
+        if (r.tools() == null && !runs.agentListsTools(r.agent())) {
+            r = new org.kendar.llm.harness.run.RunRequest(r.user(), r.agent(), r.system(), r.prompt(), java.util.List.of(),
+                    r.approved(), r.approvals(), r.title(), r.maxTurns(), r.timeout(), r.toolLimit());
+        }
+        return runs.execute(r);
+    }
+
+    private static AgentRuns runs(org.kendar.llm.harness.plugin.ServiceRegistry services) {
+        return services.lookup(AgentRuns.class)
+                .orElseThrow(() -> new IllegalStateException("The host offers no model for flows"));
     }
 }

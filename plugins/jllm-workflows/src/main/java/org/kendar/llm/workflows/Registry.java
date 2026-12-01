@@ -1,6 +1,9 @@
 package org.kendar.llm.workflows;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.kendar.llm.harness.run.RunRequest;
+import org.kendar.llm.harness.run.RunResult;
+import org.kendar.llm.harness.workflows.FlowToolSwitchService;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -70,11 +73,11 @@ public final class Registry {
         }
     }
 
-    /** The model, seen as a plain function; the host supplies the real one (agents, tools, permissions). */
+    /** The host's agent loop, seen as a function: one task in, what happened out. */
     @FunctionalInterface
     public interface ModelGateway {
-        /** @throws ApprovalNeededException when a tool call needs the user's approval and was not run */
-        String complete(ModelCall call) throws Exception;
+        /** @throws org.kendar.llm.harness.auth.LoginRequiredException when the run's user has no credential */
+        RunResult execute(RunRequest request) throws Exception;
     }
 
     /** A short answer to a closed question from a cheap model. */
@@ -83,40 +86,28 @@ public final class Registry {
         String classify(String principal, String system, String user) throws Exception;
     }
 
-    /**
-     * @param owner    the user the run belongs to
-     * @param title    names the chat the host keeps for the tasks of one run
-     * @param approved tools the user has already allowed for this run
-     * @param tools    tools the task may use: null = the agent's own, empty = none, {@code ["*"]} = all of the user's role
-     * @param unattended the flow is unattended: a tool call that would need an approval is denied, the model gets the
-     *                 denial as the tool result and the task goes on
-     * @param onDenied receives the tool of every call denied in an unattended task (journaled by the engine); may be null
-     */
-    public record ModelCall(String agent, String system, String user, String owner, String title,
-                            java.util.Set<String> approved, java.util.List<String> tools, boolean unattended,
-                            java.util.function.Consumer<String> onDenied) {
-    }
-
-    /** The agent behind a task step wanted to call tools that need an approval; none of them ran. */
-    public static final class ApprovalNeededException extends RuntimeException {
-        private final java.util.List<String> tools;
-
-        public ApprovalNeededException(String message, java.util.List<String> tools) {
-            super(message);
-            this.tools = java.util.List.copyOf(tools);
-        }
-
-        public java.util.List<String> tools() {
-            return tools;
-        }
-    }
-
     private final Map<String, FlowAction> actions = new ConcurrentHashMap<>();
     private final Map<String, Chooser> choosers = new ConcurrentHashMap<>();
     private final Map<String, java.util.Set<String>> actionRoles = new ConcurrentHashMap<>();
     private volatile ModelGateway model;
     private volatile Classifier classifier;
+    private volatile FlowToolSwitchService switches = FlowToolSwitchService.NONE;
     private volatile java.util.function.Supplier<Map<String, String>> settings = Map::of;
+    private volatile java.time.Duration taskTimeout = DEFAULT_TASK_TIMEOUT;
+
+    /** Wall-clock limit of a model task of a flow that sets none itself. */
+    public static final java.time.Duration DEFAULT_TASK_TIMEOUT = java.time.Duration.ofMinutes(15);
+
+    /** The limit of a model task when neither the task nor its flow names one (a plugin setting); always positive. */
+    public Registry taskTimeout(java.time.Duration d) {
+        if (d == null || d.isZero() || d.isNegative()) throw new IllegalArgumentException("The task timeout must be positive");
+        this.taskTimeout = d;
+        return this;
+    }
+
+    public java.time.Duration taskTimeout() {
+        return taskTimeout;
+    }
 
     /** The host settings a run pins when it starts (model and similar), looked up when a run is made or resumed. */
     public Registry settings(java.util.function.Supplier<Map<String, String>> s) {
@@ -197,6 +188,16 @@ public final class Registry {
 
     public ModelGateway model() {
         return model;
+    }
+
+    /** Where the tools users switched off per flow are kept; by default nothing is ever off. */
+    public Registry switches(FlowToolSwitchService s) {
+        this.switches = s == null ? FlowToolSwitchService.NONE : s;
+        return this;
+    }
+
+    public FlowToolSwitchService switches() {
+        return switches;
     }
 
     public Registry classifier(Classifier c) {

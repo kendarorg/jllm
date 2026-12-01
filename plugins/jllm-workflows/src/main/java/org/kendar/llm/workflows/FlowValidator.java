@@ -33,7 +33,11 @@ public final class FlowValidator {
             if (ok) for (JsonNode n : doc.get("roles")) ok &= n.isTextual() && !n.asText().isBlank();
             if (!ok) errs.add("'roles' must be a list of role names");
         }
+        errs.addAll(checkAllowedTools(doc));
         if (doc.has("unattended") && !doc.get("unattended").isBoolean()) errs.add("'unattended' must be true or false");
+        if (doc.has("timeoutSeconds") && !positive(doc.get("timeoutSeconds"))) {
+            errs.add("'timeoutSeconds' must be a positive number");
+        }
         if (doc.has("onSettingsDrift") && !Set.of("warn", "fail").contains(doc.get("onSettingsDrift").asText())) {
             errs.add("'onSettingsDrift' must be warn or fail");
         }
@@ -63,6 +67,33 @@ public final class FlowValidator {
                 }
             }
             if (!anyFinish) errs.add("error handler has no finish step with an outcome");
+        }
+        return errs;
+    }
+
+    /** The tool limit of a flow or task: a list of tool name patterns within the same bounds as the user's switches. */
+    static List<String> checkAllowedTools(JsonNode doc) {
+        List<String> errs = new ArrayList<>();
+        if (!doc.has(FlowDef.ALLOWED_TOOLS)) return errs;
+        JsonNode a = doc.get(FlowDef.ALLOWED_TOOLS);
+        if (!a.isArray()) {
+            errs.add("'allowedTools' must be a list of tool name patterns");
+            return errs;
+        }
+        List<String> l = new ArrayList<>();
+        for (JsonNode n : a) {
+            if (!n.isTextual() || n.asText().isBlank()) {
+                errs.add("'allowedTools' must hold only non-blank tool name patterns");
+                return errs;
+            }
+            l.add(n.asText());
+        }
+        try {
+            if (!org.kendar.llm.harness.auth.FlowToolSwitches.check(l).equals(l)) {
+                errs.add("'allowedTools' must hold each pattern once, without blanks or surrounding spaces");
+            }
+        } catch (IllegalArgumentException e) {
+            errs.add("'allowedTools': " + e.getMessage());
         }
         return errs;
     }
@@ -107,12 +138,17 @@ public final class FlowValidator {
             }
             if (!t.has("instead") && !t.path("agent").isTextual()) errs.add(p + "no agent");
             if (t.has("clarify") && !t.get("clarify").isBoolean()) errs.add(p + "clarify must be true or false");
+            if (t.has("timeoutSeconds") && !positive(t.get("timeoutSeconds"))) {
+                errs.add(p + "timeoutSeconds must be a positive number");
+            }
             JsonNode tl = t.path("tools");
             boolean toolsOk = tl.isMissingNode() || tl.isTextual() && tl.asText().equals("*") || tl.isArray();
             if (tl.isArray()) for (JsonNode n : tl) toolsOk &= n.isTextual() && !n.asText().isBlank();
             if (!toolsOk) errs.add(p + "tools must be \"*\" (all tools of the role) or a list of tool names");
             JsonNode a = t.path("answer");
-            if (a.isObject()) {
+            if (AnswerSchema.isSchema(a)) {
+                AnswerSchema.check(a.get("jsonSchema")).forEach(m -> errs.add(p + "answer " + m));
+            } else if (a.isObject()) {
                 for (Iterator<Map.Entry<String, JsonNode>> f = a.fields(); f.hasNext(); ) {
                     var fe = f.next();
                     if (!SHAPE_TYPES.contains(fe.getValue().asText())) {
@@ -120,7 +156,7 @@ public final class FlowValidator {
                     }
                 }
             } else if (!a.isMissingNode() && !"text".equals(a.asText())) {
-                errs.add(p + "answer must be \"text\" or an object of field types");
+                errs.add(p + "answer must be \"text\", an object of field types or {\"jsonSchema\": {...}}");
             }
         }
     }
@@ -369,5 +405,9 @@ public final class FlowValidator {
         if (s.has("default") && !steps.has(s.get("default").asText())) {
             errs.add(id + "default leads to unknown step");
         }
+    }
+
+    private static boolean positive(JsonNode n) {
+        return n.isNumber() && n.asDouble() > 0;
     }
 }

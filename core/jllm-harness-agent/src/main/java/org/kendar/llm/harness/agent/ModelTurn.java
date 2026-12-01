@@ -189,6 +189,25 @@ final class ModelTurn {
         return Step.next();
     }
 
+    /**
+     * What the provider ran on its own side ({@code server_tool} blocks: Google Search, URL context, code execution)
+     * is reported as a {@code server_tool} event and taints the chat, as the output of any tool that reads outside
+     * content does; the blocks never enter the log, so they cannot be replayed to another provider. Nothing in them
+     * grants a permission: they are only shown.
+     */
+    private void serverTools(ModelResponse resp, String chatId, EventSink sink) {
+        ArrayNode content = resp.content();
+        List<JsonNode> found = new ArrayList<>();
+        for (int i = content.size() - 1; i >= 0; i--) {
+            if ("server_tool".equals(content.get(i).path("type").asText())) found.add(0, content.remove(i));
+        }
+        for (JsonNode b : found) {
+            sink.emit("server_tool", deps.mapper().createObjectNode().put("tool", b.path("tool").asText(""))
+                    .put("input", b.path("input").asText("")).put("result", b.path("result").asText("")));
+        }
+        if (!found.isEmpty() && deps.config().output().taintGating()) taint.taint(chatId, null);
+    }
+
     private static String responseText(ModelResponse resp) {
         StringBuilder text = new StringBuilder();
         for (JsonNode b : resp.content()) {
@@ -207,6 +226,7 @@ final class ModelTurn {
         var messages = req.messages();
         String chatId = req.chatId();
         boolean persist = req.persist();
+        serverTools(resp, chatId, sink);
         ObjectNode assistant = messages.addObject();
         assistant.put("role", "assistant");
         assistant.set("content", resp.content());

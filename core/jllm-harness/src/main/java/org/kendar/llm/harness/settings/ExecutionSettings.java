@@ -8,6 +8,15 @@ import org.kendar.llm.harness.HarnessConfig;
  *                    {@code 0} is treated as {@code 1}
  * @param useContextStack sub-agents continue the parent's request prefix (see
  *                    {@link HarnessConfig#withUseContextStack}); default {@code true}
+ * @param subAgentTimeoutSeconds longest one sub-agent may run, in seconds, counted from its start; must be positive,
+ *                    default {@value #DEFAULT_SUB_AGENT_TIMEOUT_SECONDS}
+ * @param subAgentBatchTimeoutSeconds longest one whole {@code task} call (all its sub-agents) may take, in seconds;
+ *                    must be positive, default {@value #DEFAULT_SUB_AGENT_BATCH_TIMEOUT_SECONDS}
  */
-public record ExecutionSettings(Integer maxParallel, Boolean useContextStack) {
+public record ExecutionSettings(Integer maxParallel, Boolean useContextStack, Integer subAgentTimeoutSeconds,
+                                Integer subAgentBatchTimeoutSeconds) {
+    public static final int DEFAULT_SUB_AGENT_TIMEOUT_SECONDS =
+            org.kendar.llm.harness.auth.RunLimits.DEFAULT_SUB_AGENT_TIMEOUT_SECONDS;
+    public static final int DEFAULT_SUB_AGENT_BATCH_TIMEOUT_SECONDS =
+            org.kendar.llm.harness.auth.RunLimits.DEFAULT_SUB_AGENT_BATCH_TIMEOUT_SECONDS;
 }

@@ -43,6 +43,12 @@ public class AdminController {
         return admin.updateUser(id, body);
     }
 
+    @PutMapping("/users/{id}/limits")
+    public Map<String, Object> setLimits(@PathVariable String id,
+                                         @RequestBody(required = false) com.fasterxml.jackson.databind.JsonNode body) {
+        return admin.setLimits(id, body);
+    }
+
     @PostMapping("/users/{id}/password")
     public Map<String, Object> setPassword(@PathVariable String id, @RequestBody(required = false) Map<String, Object> body) {
         return admin.setPassword(id, body);

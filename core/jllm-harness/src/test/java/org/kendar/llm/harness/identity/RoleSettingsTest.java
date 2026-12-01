@@ -20,7 +20,7 @@ class RoleSettingsTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private static Role role(Map<String, JsonNode> settings) {
-        return new Role("dev", List.of("*"), false, "ask", Map.of(), settings);
+        return new Role("dev", List.of("*"), false, "ask", false, Map.of(), settings);
     }
 
     @Test

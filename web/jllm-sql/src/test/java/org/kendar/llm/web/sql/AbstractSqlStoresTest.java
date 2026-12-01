@@ -122,6 +122,86 @@ abstract class AbstractSqlStoresTest {
     }
 
     @Test
+    void userRunLimitsRoundTrip() {
+        var u = s.users();
+        saveRoles(s, "dev");
+        assertTrue(u.create("amy", "Amy", "dev", null, null).limits().isEmpty());
+        var limits = new org.kendar.llm.harness.auth.UserLimits(120, null, true, 7, 40);
+        assertEquals(limits, u.setLimits("amy", limits).limits());
+        assertEquals(limits, u.find("amy").orElseThrow().limits());
+        assertEquals(limits, u.all().get(0).limits());
+        assertEquals(limits, u.setName("amy", "Amelia").limits(), "other updates keep it");
+        assertTrue(u.setLimits("amy", null).limits().isEmpty());
+        assertEquals(limits, u.setLimits("amy", limits).limits());
+        assertTrue(u.setLimits("amy", org.kendar.llm.harness.auth.UserLimits.NONE).limits().isEmpty());
+        assertThrows(NoSuchElementException.class, () -> u.setLimits("nobody", limits));
+        // a stored value that is out of range is ignored, never a user that cannot be read
+        s.database().run(tx -> tx.update("UPDATE users SET run_limits = ? WHERE id = ?", "{\"maxExtensions\":5000}", "amy"));
+        assertTrue(u.find("amy").orElseThrow().limits().isEmpty());
+    }
+
+    @Test
+    void versionSixDatabaseGetsTheRunLimitsColumnOfUsers() {
+        saveRoles(s, "dev");
+        s.users().create("bob", "Bob", "dev", null, null);
+        s.database().run(tx -> {
+            tx.update("ALTER TABLE users DROP COLUMN run_limits");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (6)");
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        assertTrue(s.users().find("bob").orElseThrow().limits().isEmpty(), "existing users have no override");
+        var limits = new org.kendar.llm.harness.auth.UserLimits(null, 600, null, null, null);
+        assertEquals(limits, s.users().setLimits("bob", limits).limits());
+        s.close();
+        s = SqlStores.open(config(), null); // reopening a migrated database changes nothing
+        assertEquals(limits, s.users().find("bob").orElseThrow().limits());
+    }
+
+    @Test
+    void userFlowToolSwitchesRoundTrip() {
+        var u = s.users();
+        saveRoles(s, "dev");
+        assertTrue(u.create("amy", "Amy", "dev", null, null).flowTools().isEmpty());
+        var sw = new org.kendar.llm.harness.auth.FlowToolSwitches(java.util.Map.of(
+                "personal/mine", List.of("bash", "google_*"), "global/shared", List.of("grep")));
+        assertEquals(sw, u.setFlowTools("amy", sw).flowTools());
+        assertEquals(sw, u.find("amy").orElseThrow().flowTools());
+        assertEquals(sw, u.all().get(0).flowTools());
+        assertEquals(sw, u.setName("amy", "Amelia").flowTools(), "other updates keep it");
+        u.setFlowTools("amy", u.find("amy").orElseThrow().flowTools().without("global/shared"));
+        assertEquals(List.of("bash", "google_*"), u.find("amy").orElseThrow().flowTools().of("personal/mine"));
+        assertTrue(u.find("amy").orElseThrow().flowTools().of("global/shared").isEmpty());
+        assertTrue(u.setFlowTools("amy", null).flowTools().isEmpty());
+        assertThrows(NoSuchElementException.class, () -> u.setFlowTools("nobody", sw));
+        // a stored value that is not valid is ignored, never a user that cannot be read
+        s.database().run(tx -> tx.update("UPDATE users SET flow_tools = ? WHERE id = ?", "{\"bad key\":[\"x\"]}", "amy"));
+        assertTrue(u.find("amy").orElseThrow().flowTools().isEmpty());
+    }
+
+    @Test
+    void versionSevenDatabaseGetsTheFlowToolsColumnOfUsers() {
+        saveRoles(s, "dev");
+        s.users().create("bob", "Bob", "dev", null, null);
+        s.database().run(tx -> {
+            tx.update("ALTER TABLE users DROP COLUMN flow_tools");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (7)");
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        assertTrue(s.users().find("bob").orElseThrow().flowTools().isEmpty(), "existing users have nothing switched off");
+        var sw = new org.kendar.llm.harness.auth.FlowToolSwitches(java.util.Map.of("personal/mine", List.of("bash")));
+        assertEquals(sw, s.users().setFlowTools("bob", sw).flowTools());
+        s.close();
+        s = SqlStores.open(config(), null); // reopening a migrated database changes nothing
+        assertEquals(sw, s.users().find("bob").orElseThrow().flowTools());
+    }
+
+    @Test
     void externalUsers() {
         var u = s.users();
         saveRoles(s, "dev");
@@ -138,14 +218,14 @@ abstract class AbstractSqlStoresTest {
     @Test
     void roleSandboxIsStoredAndDefaultsToNone() {
         var r = s.roles();
-        r.save(new Role("box", List.of("*"), false, "ask", Map.of(),
+        r.save(new Role("box", List.of("*"), false, "ask", false, Map.of(),
                 Map.of("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-isolated", "user", "none", false).toJson())));
         var sb = r.find("box").orElseThrow().sandbox();
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.DOCKER_ISOLATED, sb.kind());
         assertEquals("hardened", sb.profile());
         assertEquals("user", sb.scope());
         assertEquals("none", sb.network());
-        r.save(new Role("plain", List.of("*"), false, "ask", Map.of(), null));
+        r.save(new Role("plain", List.of("*"), false, "ask", false, Map.of(), null));
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.NONE, r.find("plain").orElseThrow().sandbox().kind());
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.NONE, r.find("admin").orElseThrow().sandbox().kind());
     }
@@ -156,7 +236,7 @@ abstract class AbstractSqlStoresTest {
         Map<String, JsonNode> settings = new LinkedHashMap<>();
         settings.put("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-open", "chat", null, false).toJson());
         settings.put("future-feature", MAPPER.readTree("{\"a\":[1,{\"b\":true}],\"c\":\"x\"}"));
-        r.save(new Role("feat", List.of("*"), false, "ask", Map.of(), settings));
+        r.save(new Role("feat", List.of("*"), false, "ask", false, Map.of(), settings));
         Role got = r.find("feat").orElseThrow();
         assertEquals(settings, got.settings());
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.DOCKER_OPEN, got.sandbox().kind());
@@ -192,7 +272,7 @@ abstract class AbstractSqlStoresTest {
         s.database().tx(tx -> tx.query("SELECT settings FROM users", rs -> rs.getString(1)));
         assertTrue(s.roles().find("dev").orElseThrow().settings().isEmpty());
         assertEquals("dev", s.users().find("bob").orElseThrow().role());
-        s.roles().save(new Role("dev", List.of("*"), false, "ask", Map.of(),
+        s.roles().save(new Role("dev", List.of("*"), false, "ask", false, Map.of(),
                 Map.of("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("shared-local", null, null, false).toJson())));
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.SHARED_LOCAL, s.roles().find("dev").orElseThrow().sandbox().kind());
         s.close();
@@ -218,7 +298,7 @@ abstract class AbstractSqlStoresTest {
         Map<String, ToolPermission> perms = new LinkedHashMap<>();
         perms.put("send_mail", ToolPermission.ALLOW);
         perms.put("bash", ToolPermission.DENY);
-        r.save(new Role("dev", List.of("read_file", "mcp__docs__*"), true, "off", perms, Map.of()));
+        r.save(new Role("dev", List.of("read_file", "mcp__docs__*"), true, "off", false, perms, Map.of()));
         Role got = r.find("dev").orElseThrow();
         assertEquals(List.of("read_file", "mcp__docs__*"), got.tools());
         assertTrue(got.readOnly());
@@ -226,11 +306,11 @@ abstract class AbstractSqlStoresTest {
         assertEquals(perms, got.toolPermissions());
         assertEquals(List.of("send_mail", "bash"), List.copyOf(got.toolPermissions().keySet()));
 
-        r.save(new Role("dev", List.of("*"), false, "ask", Map.of(), Map.of()));
+        r.save(new Role("dev", List.of("*"), false, "ask", false, Map.of(), Map.of()));
         got = r.find("dev").orElseThrow();
         assertEquals(List.of("*"), got.tools());
         assertTrue(got.toolPermissions().isEmpty());
-        r.save(new Role("a", List.of(), false, "ask", Map.of(), Map.of()));
+        r.save(new Role("a", List.of(), false, "ask", false, Map.of(), Map.of()));
         assertEquals(List.of("a", "admin", "dev"), r.all().stream().map(Role::name).toList());
         assertTrue(r.find("Bad Name").isEmpty());
         assertTrue(r.delete("dev"));
@@ -239,7 +319,7 @@ abstract class AbstractSqlStoresTest {
     }
 
     static void saveRoles(SqlStores st, String... names) {
-        for (String n : names) st.roles().save(new Role(n, List.of(), false, "ask", Map.of(), Map.of()));
+        for (String n : names) st.roles().save(new Role(n, List.of(), false, "ask", false, Map.of(), Map.of()));
     }
 
     @Test
@@ -457,7 +537,7 @@ abstract class AbstractSqlStoresTest {
     @Test
     void roleMappingIsStoredWithTheRoleAndAsAHostSection() throws Exception {
         JsonNode idp = MAPPER.readTree("{\"groups\":[\"eng\",\"team-*\"],\"priority\":10}");
-        s.roles().save(new Role("dev", List.of("*"), false, "ask", Map.of(), Map.of("idp", idp)));
+        s.roles().save(new Role("dev", List.of("*"), false, "ask", false, Map.of(), Map.of("idp", idp)));
         var sink = s.settingsSink();
         sink.put("web.roleMapping", MAPPER.readTree("{\"enabled\":true,\"claim\":\"groups\"}"));
         s.close();
@@ -686,6 +766,21 @@ abstract class AbstractSqlStoresTest {
         assertThrows(RuntimeException.class, () -> s.database().tx(tx -> tx.query("SELECT 1 FROM mcp_trust", rs -> 1)));
     }
 
+    @Test
+    void versionFiveDatabaseGetsTheUnattendedColumnOfRoles() {
+        s.database().run(tx -> {
+            tx.update("ALTER TABLE roles DROP COLUMN unattended");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (5)");
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        s.roles().save(new Role("night", List.of("read_file"), false, "whitelist", true, Map.of(), Map.of()));
+        assertTrue(s.roles().find("night").orElseThrow().unattended());
+        assertFalse(s.roles().find("admin").orElseThrow().unattended(), "existing rows are attended");
+    }
+
     static final class MutableClock extends Clock {
         private Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
@@ -707,5 +802,28 @@ abstract class AbstractSqlStoresTest {
         public Instant instant() {
             return now;
         }
+    }
+
+    @Test
+    void whitelistAndUnattendedRoundTripAndAnOldUnattendedSettingFailsToLoad() throws Exception {
+        var r = s.roles();
+        r.save(new Role("night", List.of("read_file"), false, "whitelist", true, Map.of(), Map.of()));
+        Role got = r.find("night").orElseThrow();
+        assertTrue(got.unattended());
+        assertTrue(got.whitelist());
+        r.save(new Role("night", List.of("read_file"), false, "whitelist", false, Map.of(), Map.of()));
+        assertFalse(r.find("night").orElseThrow().unattended());
+
+        // a row of the old format: approval ask and unattended in the settings JSON
+        s.database().run(tx -> {
+            tx.upsert("roles", List.of("name"), List.of("read_only", "approval", "unattended", "settings"), "old",
+                    false, "ask", false, "{\"unattended\":true}");
+            tx.update("INSERT INTO role_tools (role, ord, pattern) VALUES (?, ?, ?)", "old", 0, "*");
+        });
+        assertThrows(IllegalStateException.class, () -> r.find("old"));
+        // an unknown approval value in a row does not load either
+        s.database().run(tx -> tx.upsert("roles", List.of("name"), List.of("read_only", "approval", "unattended",
+                "settings"), "typo", false, "allow", false, null));
+        assertThrows(IllegalArgumentException.class, () -> r.find("typo"));
     }
 }

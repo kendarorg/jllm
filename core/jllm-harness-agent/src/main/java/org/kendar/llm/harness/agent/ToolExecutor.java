@@ -108,6 +108,7 @@ public final class ToolExecutor {
         sink.emit("tool_call", call);
 
         ObjectNode result;
+        boolean denied = false;
         long toolStart = System.nanoTime();
         HarnessTool tool = byName.get(name);
         ToolInputValidator.Outcome check = tool == null ? null : checkInput(tool, input, ctx);
@@ -126,6 +127,7 @@ public final class ToolExecutor {
                 Authz az = authorize(tool, name, input, ctx, mode, sink, cancelled, attendance, intent, label, false);
                 input = az.input();
                 if (az.denial() != null) {
+                    denied = true;
                     result = result(id, az.denial(), true);
                 } else {
                     if (tool.kind() != ToolKind.READ_ONLY) guards.markChanged(ctx.chatId(), label);
@@ -157,6 +159,7 @@ public final class ToolExecutor {
         ev.put("id", id);
         ev.put("name", name);
         ev.put("isError", result.path("is_error").asBoolean(false));
+        if (denied) ev.put("denied", true);
         String out = result.path("content").asText("");
         int eventMax = deps.config().output().eventMaxChars();
         ev.put("output", out.length() > eventMax ? out.substring(0, eventMax) + "…" : out);
@@ -213,6 +216,9 @@ public final class ToolExecutor {
         if (!sessions.chatAllowsTool(ctx.chatId(), name)) {
             return new Authz("Tool disabled for this chat: " + name, pre, input);
         }
+        if (!offer.runAllows(ctx.chatId(), name)) {
+            return new Authz("Not available in this flow: " + name, pre, input);
+        }
         if (planFirst && label == null && mode != PermissionMode.PLAN && tool.kind() != ToolKind.READ_ONLY
                 && !TodoTools.WRITE.equals(name) && !INTERNAL_GROUPS.contains(tool.group())
                 && !guards.planned(ctx.chatId(), label)) {
@@ -234,7 +240,7 @@ public final class ToolExecutor {
                 || approvals.dirGranted(ctx.chatId(), writeDirOf(tool, input, ctx));
         AuthorizeInput in = new AuthorizeInput(free, readOnly, adminPermission, mode, userGate.check(mode, tool),
                 rule == null ? null : rule.kind(), grant, taint.isTainted(ctx.chatId()), pre.denied(),
-                deps.classifier() != null, null, true, protectedWrite(tool, input, ctx));
+                deps.classifier() != null, null, true, protectedWrite(tool, input, ctx), policy.whitelist());
         if (in.consultsClassifier()) {
             // auto mode: the fast model may wave the call through; anything else goes to the user
             ToolClassifier.Verdict v = deps.classifier().classify(name, input, ctx.workDir(), intent);
@@ -301,11 +307,15 @@ public final class ToolExecutor {
      * @param protectedWrite the call writes configuration ({@code .jllm/**}, {@code .git/**}, instruction files):
      *                       always asked, in every mode, over grants, allow rules and the classifier; denied when no one
      *                       can answer
+     * @param whitelist      the user's role is a whitelist: the tool passed the role's tool filter, so the gate's
+     *                       question is waived. Everything that denies or forces a question after the gate stays:
+     *                       hooks, deny rules and decisions, rules that ask, untrusted content in the chat, protected
+     *                       writes
      */
     record AuthorizeInput(boolean free, boolean readOnly, ToolPermission admin, PermissionMode mode, Decision gate,
                           PermissionRules.Kind rule, boolean grant, boolean tainted, boolean hookDenied,
                           boolean classifierAvailable, ToolClassifier.Verdict classifier, boolean interactive,
-                          boolean protectedWrite) {
+                          boolean protectedWrite, boolean whitelist) {
         boolean effectiveFree() {
             return free && (readOnly || !tainted);
         }
@@ -316,13 +326,13 @@ public final class ToolExecutor {
 
         /** The classifier must be asked: only an unattended-by-gate side effect call in auto mode. */
         boolean consultsClassifier() {
-            return !effectiveFree() && !adminAllowed() && !(admin == ToolPermission.ASK) && gate == Decision.ALLOW
+            return !effectiveFree() && !adminAllowed() && !whitelist && !(admin == ToolPermission.ASK) && gate == Decision.ALLOW
                     && mode == PermissionMode.AUTO && classifierAvailable && !readOnly && !hookDenied;
         }
 
         AuthorizeInput withClassifier(ToolClassifier.Verdict v) {
             return new AuthorizeInput(free, readOnly, admin, mode, gate, rule, grant, tainted, hookDenied,
-                    classifierAvailable, v, interactive, protectedWrite);
+                    classifierAvailable, v, interactive, protectedWrite, whitelist);
         }
     }
 
@@ -334,11 +344,11 @@ public final class ToolExecutor {
     static AuthorizeOutcome decide(AuthorizeInput in) {
         boolean free = in.effectiveFree();
         boolean adminAllowed = in.adminAllowed();
-        Decision decision = free || adminAllowed ? Decision.ALLOW : in.gate();
+        Decision decision = free || adminAllowed || in.whitelist() ? Decision.ALLOW : in.gate();
         if (in.admin() == ToolPermission.ASK && !free) decision = Decision.ASK;
         if (!free && !adminAllowed && decision == Decision.ALLOW && in.mode() == PermissionMode.AUTO
                 && in.classifierAvailable() && !in.readOnly() && !in.hookDenied() && in.classifier() != null
-                && in.classifier() != ToolClassifier.Verdict.SAFE) {
+                && !in.whitelist() && in.classifier() != ToolClassifier.Verdict.SAFE) {
             decision = Decision.ASK;
         }
         // settings rules: deny wins in every mode and over any grant; ask forces the question; allow skips it

@@ -3,8 +3,8 @@
 Framework-free coding-agent harness for Java: a library to embed and a command-line agent. No Spring, JPA or
 Micrometer. Java 21, Jackson, the JDK `HttpClient`, jsoup, json-schema-validator, swagger-parser (with its transitive libraries) and `slf4j-api` (full list: `mvn dependency:tree -pl core/jllm-harness`).
 
-- **Models**: Anthropic (prompt caching, thinking, citations) and any OpenAI-compatible endpoint (OpenAI, Qwen,
-  llama.cpp, vLLM, Ollama); an optional fast model for summaries, tool-group selection and the auto-mode classifier;
+- **Models**: Anthropic (prompt caching, thinking, citations), Google Gemini (native API) and any OpenAI-compatible
+  endpoint (OpenAI, Qwen, Grok, llama.cpp, vLLM, Ollama); an optional fast model for summaries, tool-group selection and the auto-mode classifier;
   a stricter prompt for small models.
 - **Loop**: ReAct loop with per-chat sessions, cancel, continuation of cut-off responses and recovery of cut-off
   `write_file` calls.
@@ -54,7 +54,7 @@ h.start(chatId, "List the files in the workspace");
 ```
 
 Providers: `ModelClients.anthropic(...)`, `ModelClients.from(LlmSettings, mapper)` for any OpenAI-compatible endpoint
-(openai, gemini, grok, qwen, llamacpp, vLLM; `openaigpt62` gives `OpenAiResponsesModelClient`, the Responses API
+(openai, grok, qwen, llamacpp, vLLM; `gemini` gives `GoogleModelClient`, the native Gemini API client; `openaigpt62` gives `OpenAiResponsesModelClient`, the Responses API
 client GPT-6.2 needs for tool calls) and `ModelClients.ollama("llama3.1", mapper)` for a local Ollama
 (`http://localhost:11434/v1`, no key). On the command line: `--provider ollama --model qwen3:8b`
 (`--base-url` for a remote Ollama). Ollama's OpenAI endpoint cannot set the context size per request: if long chats
@@ -132,6 +132,10 @@ AgentHarness h = new AgentHarnessBuilder()
   ```json
   {"execution": {"maxParallel": 4}}
   ```
+- `execution.subAgentTimeoutSeconds` (default `900`) and `execution.subAgentBatchTimeoutSeconds` (default `1800`): the
+  per-sub-agent and per-`task`-call time limits. Both must be positive; a sub-agent over its limit is cancelled and
+  reported with status `timeout` next to `ok`, `cancelled`, `failed`, `partial`, `stuck`, `refused` and `unverified`. The
+  serial directory lock of a writer sub-agent is released when it is cancelled.
 - `sandbox.shell` (local backend): the shell the `bash` tool runs. Unset: the OS one (`cmd` on Windows, `zsh` on
   macOS, `bash` elsewhere). `cmd` runs `cmd /c`, `powershell`/`pwsh` run `-NoProfile -NonInteractive -Command`, any
   other name or path runs `<shell> -c`. The `bash` tool description tells the model which shell and syntax it has.

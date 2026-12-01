@@ -1,5 +1,7 @@
 package org.kendar.llm.web.sql;
 
+import org.kendar.llm.harness.auth.FlowToolSwitches;
+import org.kendar.llm.harness.auth.UserLimits;
 import org.kendar.llm.harness.identity.UnknownRoleException;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.identity.UserRepository;
@@ -15,7 +17,7 @@ import java.util.Optional;
 public final class SqlUserRepository implements UserRepository {
 
     private static final String COLS = "id, name, role, password_hash, external_id, email";
-    private static final String SELECT = COLS + ", settings";
+    private static final String SELECT = COLS + ", settings, run_limits, flow_tools";
 
     private final Database db;
 
@@ -106,6 +108,16 @@ public final class SqlUserRepository implements UserRepository {
     @Override
     public User setSettings(String id, String json) {
         return set(id, "settings", UserRepository.checkSettings(json));
+    }
+
+    @Override
+    public User setLimits(String id, UserLimits limits) {
+        return set(id, "run_limits", limits == null || limits.isEmpty() ? null : limits.toJson().toString());
+    }
+
+    @Override
+    public User setFlowTools(String id, FlowToolSwitches flowTools) {
+        return set(id, "flow_tools", flowTools == null || flowTools.isEmpty() ? null : flowTools.toJson().toString());
     }
 
     @Override
@@ -204,10 +216,34 @@ public final class SqlUserRepository implements UserRepository {
         }
     }
 
+    /** A stored override that is not valid is ignored (the global values apply): it never makes the user unreadable. */
+    private static UserLimits limits(String id, String json) {
+        if (json == null || json.isBlank()) return UserLimits.NONE;
+        try {
+            return UserLimits.fromJson(new com.fasterxml.jackson.databind.ObjectMapper().readTree(json));
+        } catch (java.io.IOException | IllegalArgumentException e) {
+            org.slf4j.LoggerFactory.getLogger(SqlUserRepository.class)
+                    .warn("User {}: the stored limits are ignored: {}", id, e.getMessage());
+            return UserLimits.NONE;
+        }
+    }
+
+    /** Stored switches that are not valid are ignored (nothing is off): they never make the user unreadable. */
+    private static FlowToolSwitches flowTools(String id, String json) {
+        if (json == null || json.isBlank()) return FlowToolSwitches.NONE;
+        try {
+            return FlowToolSwitches.fromJson(new com.fasterxml.jackson.databind.ObjectMapper().readTree(json));
+        } catch (java.io.IOException | IllegalArgumentException e) {
+            org.slf4j.LoggerFactory.getLogger(SqlUserRepository.class)
+                    .warn("User {}: the stored flow tool switches are ignored: {}", id, e.getMessage());
+            return FlowToolSwitches.NONE;
+        }
+    }
+
     private static Optional<User> load(Tx tx, String id) {
         return tx.one("SELECT " + SELECT + " FROM users WHERE id = ?", rs -> new String[]{
                 rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
-                rs.getString(7)
+                rs.getString(7), rs.getString(8), rs.getString(9)
         }, id).map(r -> {
             Map<String, Map<String, String>> creds = new LinkedHashMap<>();
             tx.query("SELECT source, header, value FROM user_credentials WHERE user_id = ? ORDER BY source, header",
@@ -219,7 +255,7 @@ public final class SqlUserRepository implements UserRepository {
                     rs -> rs.getString(1), id);
             List<String> skills = tx.query("SELECT name FROM user_disabled_skills WHERE user_id = ? ORDER BY ord",
                     rs -> rs.getString(1), id);
-            return new User(r[0], r[1], r[2], creds, r[3], tools, skills, r[4], r[5], r[6]);
+            return new User(r[0], r[1], r[2], creds, r[3], tools, skills, r[4], r[5], r[6], limits(r[0], r[7]), flowTools(r[0], r[8]));
         });
     }
 }

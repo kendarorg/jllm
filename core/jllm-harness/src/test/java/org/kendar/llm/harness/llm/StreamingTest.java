@@ -74,7 +74,7 @@ class StreamingTest {
     }
 
     private OpenAiCompatModelClient openai() {
-        return new OpenAiCompatModelClient(new LlmSettings("openai", url() + "/v1", "k", "m", 1024, 2, 10, true, false),
+        return new OpenAiCompatModelClient(new LlmSettings("openai", url() + "/v1", "k", "m", 1024, 2, 10, true, false, false),
                 M, 1);
     }
 

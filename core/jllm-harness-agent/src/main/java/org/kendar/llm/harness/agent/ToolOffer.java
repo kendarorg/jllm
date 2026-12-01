@@ -1,27 +1,64 @@
 package org.kendar.llm.harness.agent;
 
 import org.kendar.llm.harness.auth.UserPolicy;
+import org.kendar.llm.harness.run.ToolLimit;
 import org.kendar.llm.harness.skills.SkillTool;
 import org.kendar.llm.harness.tools.HarnessTool;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** The tools offered to the model of a chat: the fixed ones, the chat's groups, and the user's own filter. */
 final class ToolOffer {
     private final AgentLoop.Deps deps;
+    /** The opt-in tool that lets the model ask for more turns; offered to the users whose effective limits enable it. */
+    private final HarnessTool turnExtension;
+
+    /** The flow's narrowing of the run now going on in a chat (see {@link #limited}); absent = none. */
+    private final Map<String, ToolLimit> runLimits = new ConcurrentHashMap<>();
 
     ToolOffer(AgentLoop.Deps deps) {
         this.deps = deps;
+        this.turnExtension = new TurnExtensionTool(deps.config().maxTurns());
     }
 
-    /** Tools offered whatever the tool groups: the context strategy's and the harness's. */
-    List<HarnessTool> fixedTools() {
+    /**
+     * Runs {@code work} with the run's tool limit in force for the chat: the tools are offered and dispatched through
+     * the user's policy and, on top of it, through {@code limit} (sub-agents and script calls included, they run in the
+     * same chat). The previous limit of the chat is restored afterwards.
+     */
+    <T> T limited(String chatId, ToolLimit limit, java.util.function.Supplier<T> work) {
+        if (limit == null) return work.get();
+        ToolLimit before = runLimits.put(chatId, limit);
+        try {
+            return work.get();
+        } finally {
+            if (before == null) runLimits.remove(chatId);
+            else runLimits.put(chatId, before);
+        }
+    }
+
+    /** Whether the run now going on in the chat may use the tool: true when no run limit is in force. */
+    boolean runAllows(String chatId, String toolName) {
+        ToolLimit l = runLimits.get(chatId);
+        return l == null || l.allows(toolName);
+    }
+
+    /**
+     * Tools offered to the chat whatever the tool groups: the context strategy's and the harness's, and
+     * {@code request_more_turns} when the effective limits of the chat's user enable it (read now, so a change of the
+     * global setting applies to the next run).
+     */
+    List<HarnessTool> fixedTools(String chatId) {
         List<HarnessTool> ctx = deps.context().tools();
-        if (deps.harnessTools().isEmpty()) return ctx;
+        boolean ext = deps.limitsOf(chatId).turnExtensionEnabled();
+        if (deps.harnessTools().isEmpty() && !ext) return ctx;
         List<HarnessTool> all = new ArrayList<>(ctx);
         all.addAll(deps.harnessTools());
+        if (ext) all.add(turnExtension);
         return all;
     }
 
@@ -41,7 +78,7 @@ final class ToolOffer {
             if (!named.isEmpty()) sessions.addToolGroups(chatId, named);
         }
         List<HarnessTool> tools = new ArrayList<>(toolSelector.forGroups(sessions.toolGroups(chatId), registry.all()));
-        tools.addAll(fixedTools());
+        tools.addAll(fixedTools(chatId));
         if (deps.requestToolGroup() != null && deps.requestToolGroup().offered(chatId)) {
             tools.add(deps.requestToolGroup());
         }
@@ -51,6 +88,7 @@ final class ToolOffer {
         tools.removeIf(t -> !policy.allows(t));
         // the chat's own tool set (tools switched off for this chat only)
         tools.removeIf(t -> !sessions.chatAllowsTool(chatId, t.name()));
+        tools.removeIf(t -> !runAllows(chatId, t.name()));
         chatSkills(chatId, tools, policy);
         return tools;
     }

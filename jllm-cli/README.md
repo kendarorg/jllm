@@ -9,7 +9,7 @@ standard tools. Entry point `org.kendar.llm.cli.Main`, packaged as a shaded runn
 
 ```sh
 mvn -pl jllm-cli -am package
-java -jar jllm-cli/target/jllm-cli-1.4.0-jllm.jar --provider anthropic --mode edit
+java -jar jllm-cli/target/jllm-cli-2.1.0-jllm.jar --provider anthropic --mode edit
 ```
 
 The API key comes from `--api-key` or the `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GROK_API_KEY` / `QWEN_API_KEY` environment variable.
@@ -32,7 +32,7 @@ Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] 
 |---|---|---|
 | `--provider` | settings `defaultProvider`, else `anthropic` | a provider name from the settings `providers` list, or a built-in: `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`, `llamacpp`, `ollama` |
 | `--model` | per provider (`claude-sonnet-5-5`, `gpt-4.1`, `gpt-6.2-sol`, `gemini-2.5-pro`, `grok-4`, `qwen3-coder-plus`, `local`, `llama3.1`) | model name; overrides the named provider for this session only |
-| `--base-url` | per provider | endpoint (OpenAI-compatible URLs include `/v1`) |
+| `--base-url` | per provider | endpoint (OpenAI-compatible URLs include `/v1`; `gemini` uses the native API under `/v1beta`) |
 | `--api-key` | `<PROVIDER>_API_KEY` env var | `ASK_TOKEN` asks for it on startup |
 | `--mode` | `default` | initial [permission mode](../core/jllm-harness/README.md#modes-working-directory-and-scratch-directory) |
 | `--workdir` | current directory | project directory; the file tools are confined to it |
@@ -194,7 +194,7 @@ included.
 | `/undo [n]` | restore files changed by `write_file`/`edit_file` in the last n turns (shell changes only with `files.undoShellChanges`) |
 | `/validation [off\|lenient\|strict]` | show or set the check of tool-call arguments for this chat |
 | `/permissions` | list the permission rules from the settings (read-only) |
-| `/tools` | menu: enable/disable tools and groups; `/tools enable\|disable <tool\|group>` |
+| `/tools` | menu: enable/disable tools and groups; `/tools enable\|disable <tool\|group>`; the `Google` tools (`google_search`, `google_url_context`, `google_code_execution`, Gemini provider only) are off until enabled here |
 | `/mcp` | menu: MCP servers; `/mcp enable\|disable\|check <name>` |
 | `/apis` | menu: REST APIs; `/apis enable\|disable\|check <name>` |
 | `/skills` | menu: skills; `/skills enable\|disable <name>` |

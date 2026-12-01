@@ -11,6 +11,8 @@ public final class ProviderNames {
     public static final String OPENAI_RESPONSES_DEFAULT_MODEL = "gpt-6.2-sol";
     /** Field of a {@code thinking} block holding the raw Responses reasoning item. */
     public static final String REASONING_FIELD = "openai_reasoning";
+    /** Field of a {@code thinking} block holding the Gemini thought signature of the tool call named in its {@code for}. */
+    public static final String GOOGLE_SIGNATURE_FIELD = "google_thought_signature";
     /** Ollama's OpenAI-compatible endpoint; no API key. */
     public static final String OLLAMA_URL = "http://localhost:11434/v1";
     public static final String OLLAMA_DEFAULT_MODEL = "llama3.1";

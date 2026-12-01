@@ -20,8 +20,11 @@ import java.util.Set;
  * Command line for flows. Usage:
  * <pre>
  * [--dir D] [--user U] [--role R]... [--ask] [--scope S] command args
- * commands: list | inputs NAME | start NAME [JSON] | resume RUN ANSWER | request RUN KIND [JSON] | history RUN | cancel RUN
+ * commands: list | inputs NAME | tools NAME [off PATTERNS | on] | start NAME [JSON] | resume RUN ANSWER | request RUN KIND [JSON] | history RUN | cancel RUN
  * </pre>
+ * {@code tools NAME} shows the flow's {@code allowedTools} (the limit in the flow file, edited by an administrator) and the
+ * tools you switched off for it; {@code tools NAME off a,b*} replaces your own list (comma separated tool name patterns),
+ * {@code tools NAME on} switches everything back on. Add {@code task:} before a catalogue task's name.
  * With {@code --ask} a wait point is answered on the spot; otherwise the run id is printed and the run stays paused.
  */
 public final class WorkflowCli {
@@ -54,17 +57,19 @@ public final class WorkflowCli {
             }
         }
         if (rest.isEmpty()) {
-            out.println("commands: list | inputs NAME | start NAME [JSON] | resume RUN ANSWER | request RUN KIND [JSON] | history RUN | cancel RUN");
+            out.println("commands: list | inputs NAME | tools NAME [off PATTERNS | on] | start NAME [JSON] | resume RUN ANSWER | request RUN KIND [JSON] | history RUN | cancel RUN");
             return 2;
         }
         Path base = Path.of(dir);
+        registry.switches(new FileFlowToolSwitches(base.resolve("tool-switches")));
         Workflows w = new Workflows(registry, new RunStore.Files(base.resolve("runs")),
-                new FlowStore.Files(base.resolve("flows")), u -> roles, "admin", null);
+                new FlowStore.Files(base.resolve("flows")), new TaskStore.Files(base.resolve("tasks")), u -> roles, "admin", null);
         BufferedReader rd = new BufferedReader(new InputStreamReader(in));
         try {
             switch (rest.get(0)) {
                 case "list" -> w.list(user).forEach(e -> out.println(e.scope() + "\t" + e.name()));
                 case "inputs" -> Workflows.inputs(w.resolve(user, rest.get(1), scope)).forEach(out::println);
+                case "tools" -> tools(w, user, rest, scope, out);
                 case "start" -> show(w, user, w.start(user, rest.get(1), scope,
                         Json.parse(rest.size() > 2 ? rest.get(2) : "{}")), ask, rd, out);
                 case "resume" -> {
@@ -98,6 +103,30 @@ public final class WorkflowCli {
             out.println("error: " + e.getMessage());
             return 1;
         }
+    }
+
+    /** Shows or edits the user's own switched-off tools of a flow; the administrator's limit is only shown. */
+    private static void tools(Workflows w, String user, List<String> rest, String scope, PrintStream out) {
+        String name = rest.get(1);
+        if (rest.size() > 2) {
+            switch (rest.get(2)) {
+                case "off" -> {
+                    if (rest.size() < 4) throw new FlowException(FlowException.Kind.INVALID_FLOW, "tools NAME off PATTERN[,PATTERN...]");
+                    List<String> l = new ArrayList<>();
+                    for (String p : rest.get(3).split(",")) if (!p.isBlank()) l.add(p.strip());
+                    try {
+                        w.setDisabledTools(user, name, scope, l);
+                    } catch (IllegalArgumentException e) {
+                        throw new FlowException(FlowException.Kind.INVALID_FLOW, e.getMessage());
+                    }
+                }
+                case "on" -> w.setDisabledTools(user, name, scope, List.of());
+                default -> throw new FlowException(FlowException.Kind.INVALID_FLOW, "tools NAME [off PATTERNS | on]");
+            }
+        }
+        Workflows.ToolSettings s = w.toolSettings(user, name, scope);
+        out.println("allowedTools\t" + (s.allowedTools() == null ? "(no limit)" : String.join(",", s.allowedTools())));
+        out.println("off\t" + (s.disabledTools().isEmpty() ? "(none)" : String.join(",", s.disabledTools())));
     }
 
     /** Text stays text; single is the option value; multi is a JSON array or a comma list. */

@@ -42,6 +42,14 @@ public interface HarnessIdentity {
         return false;
     }
 
+    /**
+     * Where the tools a user switched off per flow are kept (their profile); none by default, then the workflows plugin
+     * keeps them in a file of its own.
+     */
+    default org.kendar.llm.harness.workflows.FlowToolSwitchService flowToolSwitches() {
+        return null;
+    }
+
     /** Whether any role has the {@code shared-local} sandbox: the host then refuses to start without a working one. */
     default boolean usesSharedLocal() {
         return false;

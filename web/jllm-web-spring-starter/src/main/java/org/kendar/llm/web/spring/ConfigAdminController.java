@@ -39,6 +39,16 @@ public class ConfigAdminController {
         return config.putSettings(body);
     }
 
+    @GetMapping("/limits")
+    public Map<String, Object> limits() {
+        return config.limits();
+    }
+
+    @PutMapping("/limits")
+    public Map<String, Object> putLimits(@RequestBody(required = false) JsonNode body) {
+        return config.putLimits(body);
+    }
+
     @GetMapping("/instructions/{scope}")
     public List<Map<String, Object>> instructionList(@PathVariable String scope,
                                                      @RequestParam(required = false) String owner) {

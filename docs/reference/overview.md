@@ -175,8 +175,8 @@ question. Details: [WORKFLOW](../guides/workflow.md).
 
 ## Models
 
-Anthropic (prompt caching, thinking, citations) and any OpenAI-compatible endpoint (OpenAI, Qwen, llama.cpp, vLLM,
-Ollama), selectable by name from a settings `providers` list and switchable with `/model`. An optional fast model handles summaries, tool-group selection and the `auto`-mode classifier. A stricter
+Anthropic (prompt caching, thinking, citations), Google Gemini (native API, optional server-side Google tools) and any
+OpenAI-compatible endpoint (OpenAI, Qwen, Grok, llama.cpp, vLLM, Ollama), selectable by name from a settings `providers` list and switchable with `/model`. An optional fast model handles summaries, tool-group selection and the `auto`-mode classifier. A stricter
 prompt for small local models is available. If a provider fails, the next one in the `order` chain is tried. Three
 context strategies for long chats: `compaction` (default), `mnemonic` (never rewrites the log) and `scope` (whole-request
 budget, large tool results offloaded to disk, pinned first message, a `todo_write` task list).
@@ -186,11 +186,11 @@ budget, large tool results offloaded to disk, pinned first message, a `todo_writ
 ```sh
 # terminal
 mvn -pl jllm-cli -am package
-java -jar jllm-cli/target/jllm-cli-1.4.0-jllm.jar --provider anthropic --mode edit
+java -jar jllm-cli/target/jllm-cli-2.1.0-jllm.jar --provider anthropic --mode edit
 
 # browser, http://localhost:8080
 mvn -pl jllm-web -am package
-java -jar jllm-web/target/jllm-web-1.4.0-jllm.jar --provider anthropic
+java -jar jllm-web/target/jllm-web-2.1.0-jllm.jar --provider anthropic
 ```
 
 Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`, `GROK_API_KEY`, `QWEN_API_KEY`) first. Embedding the library is shown above and in the
@@ -202,6 +202,7 @@ Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`, `GROK_API_KEY`, `QWEN_API_KEY`) fi
 |---|---|
 | [jllm-harness](../../core/jllm-harness/README.md) | embedding, settings file, hooks, plugins, modes, context strategies, fast model |
 | [jllm-cli](../../jllm-cli/README.md) | flags, directories, interactive session, slash commands, local models |
+| [jllm-harness-spring-starter](../getting-started/spring-boot.md#path-b-the-harness-beans-no-web-layer) | Spring Boot starter: `AgentHarness` and model client from `jllm.harness.*`, no web layer (`web/jllm-harness-spring-starter`) |
 | [jllm-trace / jllm-otel / jllm-micrometer](../guides/extending.md#tracing) | optional tracing plugins: per-run JSONL trace file with `/trace`, OpenTelemetry spans, Micrometer metrics (Spring starters: `web/jllm-otel-spring-starter`, `web/jllm-micrometer-spring-starter`) |
 | [jllm-pdf](../guides/tools.md#document-readers) / [jllm-docs](../guides/tools.md#document-readers) | optional `read_file` readers for pdf and docx (plugins: jar in the plugin directory, enabled under `plugins` in the settings) |
 | [jllm-js](../guides/js.md) | optional `run_js` tool: JavaScript (GraalJS, regex supported, synchronous `tools.*` calls without `await`) in a sandbox whose only view of the world is the harness tools; `bash` stays available to the roles that list it (plugin: jar in the plugin directory, enabled under `plugins`) |

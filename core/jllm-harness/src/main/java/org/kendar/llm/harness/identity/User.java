@@ -1,6 +1,8 @@
 package org.kendar.llm.harness.identity;
 
+import org.kendar.llm.harness.auth.FlowToolSwitches;
 import org.kendar.llm.harness.auth.HarnessPrincipal;
+import org.kendar.llm.harness.auth.UserLimits;
 
 import java.util.List;
 import java.util.Map;
@@ -20,10 +22,16 @@ import java.util.Set;
  * @param email          optional address, used to link a pre-created user to an identity provider account
  * @param settings       free-text JSON object of the user's own settings; {@code {}} when none. Validated when stored
  *                       ({@link UserRepository#setSettings}), so what is read back is always a JSON object
+ * @param limits         the administrator's override of the run limits for this user ({@link UserLimits}); null fields
+ *                       use the global value. Set through the user administration only ({@link UserRepository#setLimits}),
+ *                       never by the user
+ * @param flowTools      the tools the user switched off for their runs of each flow ({@link FlowToolSwitches}); only
+ *                       narrows. Set by the user for themselves ({@link UserRepository#setFlowTools}); the limit the
+ *                       administrator sets for a flow is in the flow itself
  */
 public record User(String id, String name, String role, Map<String, Map<String, String>> credentials,
                       String password, List<String> disabledTools, List<String> disabledSkills, String externalId, String email,
-                   String settings)
+                   String settings, UserLimits limits, FlowToolSwitches flowTools)
         implements Principal {
 
     public static final String ADMIN_ROLE = "admin";
@@ -41,10 +49,12 @@ public record User(String id, String name, String role, Map<String, Map<String, 
         externalId = externalId == null || externalId.isBlank() ? null : externalId;
         email = email == null || email.isBlank() ? null : email.strip();
         settings = settings == null || settings.isBlank() ? "{}" : settings;
+        limits = limits == null ? UserLimits.NONE : limits;
+        flowTools = flowTools == null ? FlowToolSwitches.NONE : flowTools;
     }
 
     public User(String id, String name, String role, Map<String, Map<String, String>> credentials) {
-        this(id, name, role, credentials, null, null, null, null, null, null);
+        this(id, name, role, credentials, null, null, null, null, null, null, null, null);
     }
 
     @Override

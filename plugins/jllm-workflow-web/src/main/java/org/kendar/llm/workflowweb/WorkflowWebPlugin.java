@@ -19,9 +19,17 @@ import org.kendar.llm.harness.workflows.WorkflowApi;
  * GET    /catalog                       registered actions and choosers, canManageGlobal
  * POST   /flows/validate                {scope, flow}: the save-time problems, nothing stored
  * GET    /flows/{scope}/{name}          definition        GET .../inputs   expected inputs
- * PUT    /flows/{scope}                 save (body = flow; global needs admin)
+ * PUT    /flows/{scope}                 save (body = flow; global needs admin; a changed allowedTools needs admin)
+ * GET    /flows/{scope}/{name}/tools    {allowedTools|null, disabledTools, canEditAllowed}: the limit and the user's switches
+ * PUT    /flows/{scope}/{name}/tools    {disabledTools}: the user's own switched-off tools (never the limit)
  * DELETE /flows/{scope}/{name}
  * POST   /flows/{name}/copy             copy a global flow to the user ({newName})
+ * GET    /tasks                         catalogue tasks the user may run ({scope,name,version,description,vars,roles,canEdit,sharedWithYou})
+ * POST   /tasks/validate               {scope, task}: the save-time problems, nothing stored
+ * GET    /tasks/{scope}/{name}          definition        GET|PUT .../tools  as for flows
+ * PUT    /tasks/{scope}                 save (body = task; global needs admin; a changed task needs a higher version)
+ * DELETE /tasks/{scope}/{name}
+ * POST   /tasks/{name}/run              {scope?, version?, vars?}: runs one task without a flow; answer it like any run
  * POST   /runs                          {name, scope?, input?}
  * GET    /runs, /runs/{id}, /runs/{id}/history
  * POST   /runs/{id}/answer              {answer}
@@ -59,6 +67,18 @@ public final class WorkflowWebPlugin implements WebPlugin {
             api.inputs(r.user(), r.roles(), r.param("name"), r.param("scope")).forEach(a::add);
             return ok(a);
         });
+        route(ctx, "GET", "/flows/{scope}/{name}/tools", r ->
+                ok(api.toolSettings(r.user(), r.roles(), r.param("name"), r.param("scope"))));
+        route(ctx, "PUT", "/flows/{scope}/{name}/tools", r -> {
+            api.setDisabledTools(r.user(), r.roles(), r.param("name"), r.param("scope"), need(r).path("disabledTools"));
+            return ok(api.toolSettings(r.user(), r.roles(), r.param("name"), r.param("scope")));
+        });
+        route(ctx, "GET", "/tasks/{scope}/{name}/tools", r ->
+                ok(api.toolSettings(r.user(), r.roles(), "task:" + r.param("name"), r.param("scope"))));
+        route(ctx, "PUT", "/tasks/{scope}/{name}/tools", r -> {
+            api.setDisabledTools(r.user(), r.roles(), "task:" + r.param("name"), r.param("scope"), need(r).path("disabledTools"));
+            return ok(api.toolSettings(r.user(), r.roles(), "task:" + r.param("name"), r.param("scope")));
+        });
         route(ctx, "PUT", "/flows/{scope}", r -> {
             api.save(r.user(), r.roles(), r.param("scope"), need(r));
             return ok(obj().put("saved", true));
@@ -69,6 +89,33 @@ public final class WorkflowWebPlugin implements WebPlugin {
         });
         route(ctx, "POST", "/flows/{name}/copy", r -> ok(api.copy(r.user(), r.roles(), r.param("name"),
                 text(r.body(), "newName"))));
+
+        route(ctx, "GET", "/tasks", r -> ok(api.tasks(r.user(), r.roles())));
+        route(ctx, "POST", "/tasks/validate", r -> {
+            JsonNode b = need(r);
+            if (!b.path("task").isObject()) throw new IllegalArgumentException("'task' must be an object");
+            String scope = text(b, "scope");
+            return ok(api.validateTask(r.user(), r.roles(), scope == null ? "personal" : scope, b.get("task")));
+        });
+        route(ctx, "GET", "/tasks/{scope}/{name}", r -> ok(api.task(r.user(), r.roles(), r.param("name"), r.param("scope"))));
+        route(ctx, "PUT", "/tasks/{scope}", r -> {
+            api.saveTask(r.user(), r.roles(), r.param("scope"), need(r));
+            return ok(obj().put("saved", true));
+        });
+        route(ctx, "DELETE", "/tasks/{scope}/{name}", r -> {
+            api.deleteTask(r.user(), r.roles(), r.param("scope"), r.param("name"));
+            return ok(obj().put("deleted", true));
+        });
+        route(ctx, "POST", "/tasks/{name}/run", r -> {
+            JsonNode b = r.body() == null || r.body().isNull() ? obj() : need(r);
+            JsonNode v = b.path("version");
+            if (!v.isMissingNode() && !v.isNull() && !v.isInt()) throw new IllegalArgumentException("'version' must be a whole number");
+            JsonNode run = api.prepareTaskRun(r.user(), r.roles(), r.param("name"), text(b, "scope"),
+                    v.isInt() ? v.asInt() : null, b.path("vars").isMissingNode() ? null : b.get("vars"));
+            changed(api, events, r.user(), r.roles(), run);
+            background(api, events, r.user(), r.roles(), run.path("runId").asText());
+            return ok(run);
+        });
 
         route(ctx, "POST", "/runs", r -> {
             JsonNode b = need(r);

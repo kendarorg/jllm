@@ -24,7 +24,7 @@ class RoleMappingTest {
     Path dir;
 
     private static Role role(String name, String idp) throws Exception {
-        Role r = name.equals("admin") ? Role.ADMIN : new Role(name, List.of("*"), false, "ask", Map.of(), Map.of());
+        Role r = name.equals("admin") ? Role.ADMIN : new Role(name, List.of("*"), false, "ask", false, Map.of(), Map.of());
         return idp == null ? r : r.withSetting(IdpSetting.KEY, MAPPER.readTree(idp));
     }
 

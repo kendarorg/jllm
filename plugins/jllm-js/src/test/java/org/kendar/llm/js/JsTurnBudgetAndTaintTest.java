@@ -77,7 +77,7 @@ class JsTurnBudgetAndTaintTest {
         HarnessTool ping = tool("ping", "G", ToolKind.READ_ONLY, (c, i) -> "pong");
         // two turns, one inner call worth a turn: the first call fits, the second is refused
         HarnessConfig cfg = config(base).withMaxTurns(2)
-                .withLoop(new HarnessConfig.Loop(null, null, 1, false, null));
+                .withLoop(new HarnessConfig.Loop(null, null, 1, false, null, null));
         String js = "let ok = 0, msg = '';"
                 + "for (let i = 0; i < 4; i++) { try { tools.ping({}); ok++; } catch (e) { msg = e.message; } }"
                 + "return {ok, msg};";
@@ -94,7 +94,7 @@ class JsTurnBudgetAndTaintTest {
     @Test
     void whenTheBudgetIsUsedTheLoopAsksToContinueAndReportsBothCounts() throws Exception {
         HarnessTool ping = tool("ping", "G", ToolKind.READ_ONLY, (c, i) -> "pong");
-        HarnessConfig cfg = config(base).withMaxTurns(2).withLoop(new HarnessConfig.Loop(null, null, 1, false, null));
+        HarnessConfig cfg = config(base).withMaxTurns(2).withLoop(new HarnessConfig.Loop(null, null, 1, false, null, null));
         String js = "try { tools.ping({}); tools.ping({}); } catch (e) {} return 1;";
         ScriptedModel model = new ScriptedModel().enqueue(jsUse("t1", js), text("done"));
 
@@ -109,7 +109,7 @@ class JsTurnBudgetAndTaintTest {
     @Test
     void zeroInnerCallsPerTurnDisablesTheCounting() throws Exception {
         HarnessTool ping = tool("ping", "G", ToolKind.READ_ONLY, (c, i) -> "pong");
-        HarnessConfig cfg = config(base).withMaxTurns(2).withLoop(new HarnessConfig.Loop(null, null, 0, false, null));
+        HarnessConfig cfg = config(base).withMaxTurns(2).withLoop(new HarnessConfig.Loop(null, null, 0, false, null, null));
         String js = "let ok = 0; for (let i = 0; i < 30; i++) { tools.ping({}); ok++; } return ok;";
         ScriptedModel model = new ScriptedModel().enqueue(jsUse("t1", js), text("done"));
 
@@ -154,5 +154,52 @@ class JsTurnBudgetAndTaintTest {
 
         assertEquals(1, approvals(events, "tool").size(), "only run_js asked");
         assertTrue(firstOutput(events).contains("missing"), firstOutput(events));
+    }
+
+    private AgentHarness asRole(ScriptedModel model, org.kendar.llm.harness.identity.Role role, List<HarnessTool> tools) {
+        var policy = role.policy();
+        return new AgentHarnessBuilder().modelClient(model).config(config(base)).tools(tools)
+                .userPolicyResolver(p -> policy).plugin(new JsPlugin()).build();
+    }
+
+    @Test
+    void anInnerCallOfAWhitelistedScriptToAToolOutsideTheListIsRefusedAndNeverRuns() throws Exception {
+        var ran = new java.util.concurrent.atomic.AtomicInteger();
+        HarnessTool ping = tool("ping", "G", ToolKind.READ_ONLY, (c, i) -> "pong");
+        HarnessTool pay = tool("pay", "G", ToolKind.FILE_EDIT, (c, i) -> {
+            ran.incrementAndGet();
+            return "paid";
+        });
+        var role = new org.kendar.llm.harness.identity.Role("job", List.of("run_js", "ping"), false, "whitelist", true,
+                java.util.Map.of(), java.util.Map.of());
+        String js = "let pong = tools.ping({}); let r;"
+                + "try { tools.pay({}); r = 'ran'; } catch (e) { r = 'blocked'; }"
+                + "return pong + ' ' + r;";
+        ScriptedModel model = new ScriptedModel().enqueue(jsUse("t1", js), text("done"));
+
+        List<AgentEvent> events = run(asRole(model, role, List.of(ping, pay)), e -> false);
+
+        assertEquals(0, ran.get(), "the tool outside the whitelist never ran");
+        assertTrue(approvals(events, "tool").isEmpty(), "run_js and its inner calls asked no one");
+        assertTrue(firstOutput(events).contains("pong blocked"), firstOutput(events));
+    }
+
+    @Test
+    void anInnerCallThatWouldAskIsDeniedWhenTheRoleIsUnattended() throws Exception {
+        var ran = new java.util.concurrent.atomic.AtomicInteger();
+        HarnessTool pay = tool("pay", "G", ToolKind.FILE_EDIT, (c, i) -> {
+            ran.incrementAndGet();
+            return "paid";
+        });
+        var role = new org.kendar.llm.harness.identity.Role("job", List.of("run_js", "pay"), false, "whitelist", true,
+                java.util.Map.of("pay", org.kendar.llm.harness.permission.ToolPermission.ASK), java.util.Map.of());
+        String js = "let r; try { tools.pay({}); r = 'ran'; } catch (e) { r = e.message; } return r;";
+        ScriptedModel model = new ScriptedModel().enqueue(jsUse("t1", js), text("done"));
+
+        List<AgentEvent> events = run(asRole(model, role, List.of(pay)), e -> true);
+
+        assertEquals(0, ran.get());
+        assertTrue(approvals(events, "tool").isEmpty(), "nobody is asked");
+        assertTrue(firstOutput(events).contains("denied: unattended run, no one can approve pay"), firstOutput(events));
     }
 }

@@ -1,6 +1,7 @@
 package org.kendar.llm.harness;
 
 import org.kendar.llm.harness.agent.AgentService;
+import org.kendar.llm.harness.agent.RunExecutor;
 import org.kendar.llm.harness.context.ContextStrategy;
 import org.kendar.llm.harness.hooks.Hooks;
 import org.kendar.llm.harness.integration.ExternalSources;
@@ -23,5 +24,5 @@ record HarnessParts(AgentService service, ChatSessionService sessions, HarnessTo
                     SubAgentRunLog subAgentRuns, ContextStrategy context, HarnessConfig config,
                     HarnessPricing pricing, PermissionRules permissionRules, ContentWarnings contentWarnings,
                     ServiceRegistry services, ProviderCatalog providers, ModelSwitch modelSwitch, ModelSwitch fastSwitch, int maxParallel,
-                    Checkpoints checkpoints, StorageQuota quota, HarnessAuth auth, Hooks hooks) {
+                    Checkpoints checkpoints, StorageQuota quota, HarnessAuth auth, Hooks hooks, RunExecutor runs) {
 }

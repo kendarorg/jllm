@@ -29,9 +29,14 @@ public final class ProviderTokenLogin implements OAuthLogin {
         this.clock = clock;
     }
 
-    /** The request headers of a key: {@code x-api-key} for Anthropic, else {@code Authorization: Bearer}. */
+    /**
+     * The request headers of a key: {@code x-api-key} for Anthropic, {@code x-goog-api-key} for Gemini (never the URL),
+     * else {@code Authorization: Bearer}.
+     */
     public static Map<String, String> header(String providerType, String key) {
-        return "anthropic".equals(providerType) ? Map.of("x-api-key", key) : Map.of("Authorization", "Bearer " + key);
+        if ("anthropic".equals(providerType)) return Map.of("x-api-key", key);
+        if ("gemini".equals(providerType)) return Map.of("x-goog-api-key", key);
+        return Map.of("Authorization", "Bearer " + key);
     }
 
     @Override

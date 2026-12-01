@@ -86,6 +86,7 @@ result: {"summary":"..."}
 | `tasks` | map of task name to task (see 4) |
 | `limits` | `retries`, `questions`, `depth` (see 11) |
 | `unattended` | `true` when nobody can answer questions (see 10) |
+| `allowedTools` | the administrator's tool limit of the flow (list of tool name patterns); absent = no extra limit (see "Tool limit of a flow" under 7) |
 | `accepts` | customer request kinds accepted at every stage (see 8) |
 | `helper` | name of a registered action that answers refused requests (see 8) |
 | `onError` | the error handler (see 9); a default one is added when missing |
@@ -147,28 +148,135 @@ A task is a prompt with slots and an enforced answer shape. Tasks live in the `t
 ```
 
 - `agent` is an existing agent definition of the harness.
-- `answer` is `"text"` (the default) or an object of field types: `string`, `number`, `boolean`, `array`, `object`. A
-  field ending in `?` is optional. The model must return a JSON object (code fences are stripped). A wrong shape raises
-  a SHAPE error, which is retried (see 11) before it reaches the error handler.
+- `answer` is `"text"` (the default), an object of field types (`string`, `number`, `boolean`, `array`, `object`; a
+  field ending in `?` is optional), or `{ "jsonSchema": { ... } }` (see "JSON Schema answers" below). The model must
+  return JSON (code fences are stripped). A wrong shape raises a SHAPE error, which is retried (see 11) before it
+  reaches the error handler. The three kinds share this one check and this one retry.
 - A task step can have Java actions attached to the task: `before` (prepare the slots), `after` (check, correct or
   reject the answer; returning a value replaces the answer) and `instead` (no model at all, pure logic).
-- If the agent lists tools, the task runs in the real agent loop once, with that agent's tools and permissions. A tool
-  call that needs approval stops the task and the engine asks the run's owner (single select: allow or refuse, one
+- A task runs in the real agent loop through the host's synchronous run API (the same call as
+  `AgentHarness.execute`), with that agent's tools and the permissions of the run's owner. A tool
+  call that needs approval is not run; the task ends and the engine asks the run's owner (single select: allow or refuse, one
   question per tool, counted in the step's question limit). On allow the task runs again with that tool allowed for the
   run; on refuse the step fails with a PERMISSION error. In an `unattended` flow nothing is asked: the call is denied, the
   agent gets `denied: unattended run, no one can approve <tool>` as the tool result and the step goes on (journal
   entry `denied` per call).
 - Tasks of one run share one chat, owned by the starting user and titled `flow: NAME RUNID`.
+- Every model call has a wall-clock limit, never "none": the task's `timeoutSeconds`, else the flow's `timeoutSeconds`,
+  else the plugin setting `taskTimeoutSeconds` (default 900). When it passes the run is cancelled (its sub-agents and
+  `run_js` scripts too) and the step fails with an ACTION error, so the retry rules apply. A value that is not a
+  positive number is refused when the flow is saved.
+
+### JSON Schema answers
+
+When field types are not enough (nested objects, arrays of objects, enums, ranges, alternatives), a task states its
+answer as a JSON Schema:
+
+```json
+"answer": {
+  "jsonSchema": {
+    "type": "object",
+    "required": ["category", "items"],
+    "additionalProperties": false,
+    "properties": {
+      "category": { "enum": ["refund", "exchange", "other"] },
+      "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/item" } }
+    },
+    "$defs": { "item": { "type": "object", "required": ["sku"], "properties": { "sku": { "type": "string", "pattern": "^[A-Z0-9-]{4,20}$" } } } }
+  }
+}
+```
+
+The answer may be any JSON value the schema describes (an array or a number at the root as well), is stored as the step
+result, and a violation raises the same SHAPE error as a wrong field type, with the JSON pointer of the first problem
+(`/items/0/sku does not match ...`), so the same retry applies. The engine does not tell the model the schema: describe
+the expected answer in the prompt. (An answer object whose only key is a field called `jsonSchema` of type `string` is
+still a field map; the schema form needs an object value.)
+
+The engine uses its own small validator, not a general library, so a schema can never fetch or run anything:
+
+- Keywords: `type` (also a list; `integer` included), `enum`, `const`, `properties`, `required`, `additionalProperties`,
+  `items`, `minItems`, `maxItems`, `uniqueItems`, `minProperties`, `maxProperties`, `minimum`, `maximum`,
+  `exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, `pattern`, `allOf`, `anyOf`, `oneOf`, `not`, `$ref`,
+  `$defs`/`definitions`; annotations (`title`, `description`, `default`, `examples`, `$comment`, `$schema`) are ignored.
+  Any other keyword is refused when the flow is saved, so a typo is never silently dropped.
+- `$ref` only points inside the schema (`#` or `#/...`). Remote and file references, `$id` and `$anchor` are refused;
+  nothing is ever fetched. A chain of references that never ends is refused.
+- Limits, checked when the flow is saved: 32 KB of schema text, 12 levels of nesting, 1000 schema parts, patterns of at
+  most 200 characters, at most 500 `enum` values. At run time an answer longer than 1,000,000 characters, nested deeper
+  than the check allows, or needing more than a fixed number of checks is refused (SHAPE), and a regular expression that
+  takes too long to evaluate ends the check the same way, so a hostile pattern or answer cannot hang a run.
+
+**Does plain chat need answer validation?** No. A chat turn is free text for a person, there is no consumer that needs a
+shape, and a retry loop in an interactive turn would change what the user sees. Validation belongs where a program consumes
+the answer: a flow task, a catalogue task, or a one-shot run that asks for JSON. Use a `jsonSchema` task for those.
 
 ### Tools and questions of a task
 
 - `tools`: `"*"` gives the task every tool its running user's role allows, a list names tools (still limited by the role),
-  `[]` is a plain completion. Absent: the agent's own tools. The role and the user's disabled tools can only narrow it.
+  `[]` is a plain completion. Absent: the agent's own tools. The agent loop runs only when the task sets a non-empty
+  `tools` or the named agent itself lists tools; otherwise the task is one plain completion (the agent's prompt,
+  temperature and model, no tools), as with the default agent `general`, which lists none. A task that needs tools from
+  such an agent sets `"tools": "*"` or a list. The role and the user's disabled tools can only narrow it.
 - `clarify` (default true): the reply is checked for a question. A cheap pre-filter looks at the end of the reply; only
   then the host's fast model (the main model when none is configured) sees the last reply, nothing else, and answers
   `none`, `proceed` or `ask`. `proceed` runs the task again telling it to decide itself; `ask` pauses the run with a
   free-text question for the owner and continues with the answer. At most 3 rounds. In an `unattended` flow `ask` is
   treated as `proceed`. Replies and verdicts are journaled while the run waits, so a resume never calls the model again.
+
+### Reusable tasks (the task catalogue)
+
+A flow task lives inside its flow file. A catalogue task lives outside any flow, is shared by name, has a version, and can
+be run on its own, without writing a flow.
+
+```json
+{
+  "name": "triage",
+  "version": 2,
+  "description": "Classify a support message",
+  "agent": "general",
+  "system": "You triage mail for {{team}}.",
+  "vars": { "message": {}, "team": { "default": "support" } },
+  "prompt": "Classify this message:\n{{message}}",
+  "answer": { "jsonSchema": { "type": "object", "required": ["category"], "properties": { "category": { "type": "string" } } } }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | 1 to 64 characters: letters, digits, `.`, `-`, `_`; starts with a letter or digit (it is a file name) |
+| `version` | whole number, 1 or more; required. A saved task that changed must carry a higher version; the same version with other content, or a lower one, is refused |
+| `vars` | the variables: name (letters, digits, `_`) to an object; `default` makes it optional, `description` is for people |
+| `prompt`, `system` | text with `{{name}}` slots, one per variable |
+| `agent`, `answer`, `tools`, `clarify`, `before`, `after`, `instead`, `unattended`, `timeoutSeconds` | exactly as for a flow task |
+| `allowedTools` | the administrator's tool limit, as for a flow (see "Tool limit of a flow" under 7); only an administrator may set, change or remove it |
+| `roles` | global tasks only: who may run it (empty: everybody) |
+| `description`, `scope` | free text for the list; `scope` is set by the save call |
+
+Any other field is refused when the task is saved.
+
+**Variables.** `{{name}}` is a plain text slot: only names declared in `vars` are accepted (no dotted paths, so a task
+cannot read `input`, `steps`, `user` or other run data); the slot is replaced once, and a value is never read again as a
+template, so a value that contains `{{...}}` stays literal; a value is text (numbers and booleans are written as text) of
+at most 20,000 characters; a variable without a default must be given; an unknown variable is refused. A variable is
+untrusted text inside a prompt, like any user input: it can steer the model but cannot reach engine data. Use `tools`
+and the role's limits for what the model may do, not the wording of the prompt.
+
+**Running a task.** A run turns the task into a one-step flow named `task:NAME` and hands it to the engine, so
+retries, typed and schema answers, clarification, tool approval, `unattended`, history, snapshots and resume are the
+engine's. The run is an ordinary run of the calling user (see it in the Runs screen); its result is the task's answer,
+typed (an object stays an object). The run records the task name and version in its snapshot. A caller may pass the
+version it expects; a different stored version refuses the run.
+
+**Ownership.** Same rules as flows. Personal tasks are seen and run only by their owner. Global tasks are created, changed
+and deleted by administrators only, are shared by `roles`, and run as the user who starts them; the actions they name must be
+allowed for every role they are shared with (checked at save time). The same name may exist in both scopes: state the
+scope. `unattended` tasks need a user who may own unattended flows. Files without host storage:
+`dir/tasks/global/<name>.json` and `dir/tasks/users/<user>/<name>.json`. Names are checked on every call that reaches
+a store, so no name can address another path.
+
+Java: `Workflows.saveTask`, `listTasks`, `resolveTask`, `startTask` (runs on the calling thread) and `prepareTask`, and the
+`WorkflowApi` methods `tasks`, `task`, `validateTask`, `saveTask`, `deleteTask`, `prepareTaskRun`.
 
 ### Turning points (`decide`)
 
@@ -491,6 +599,7 @@ java -cp ... org.kendar.llm.workflows.WorkflowCli [--dir D] [--user U] [--role R
 | `request RUN KIND [JSON]` | send a customer request |
 | `history RUN` | the recorded steps, decisions and requests |
 | `cancel RUN` | cancel |
+| `tools NAME [off PATTERNS \| on]` | show the flow's `allowedTools` and the tools you switched off for it; `off a,b*` replaces your own list (comma separated tool name patterns), `on` switches everything back on. Use `task:NAME` for a catalogue task |
 
 Without `--ask`, a wait point prints `paused RUN waiting for: ...` and the process ends; the run waits (days, if
 needed) and is resumed from another process. With `--ask`, the question is prompted on the spot: a text prompt, a
@@ -508,14 +617,24 @@ Creating and editing global flows is done in the web UI; it is not built on the 
 | `GET /flows`, `GET /flows/{scope}/{name}`, `GET .../inputs` | list, show, inputs |
 | `PUT /flows/{scope}`, `DELETE /flows/{scope}/{name}` | save and delete (global needs the admin role) |
 | `POST /flows/{name}/copy` | copy a global flow into the user's space |
+| `GET /flows/{scope}/{name}/tools`, `PUT /flows/{scope}/{name}/tools` | `{allowedTools, disabledTools, canEditAllowed}`; the `PUT` body `{disabledTools:[...]}` replaces the caller's own switched-off tools of that flow, never the limit (see "Tool limit of a flow" under 7) |
 | `POST /runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/history` | start, list, inspect |
 | `POST /runs/{id}/answer`, `POST /runs/{id}/requests`, `POST /runs/{id}/cancel` | answer, request, cancel |
 | `GET /waiting`, `GET /waiting/count` | open questions of the user, and their number |
 | `GET /catalog` | registered actions (`asks`, role limits) and choosers, `canManageGlobal`; feeds the editor pickers |
 | `POST /flows/validate` | `{scope, flow}`: the save-time problems as `{errors:[...]}`, nothing is stored |
+| `GET /tasks`, `GET /tasks/{scope}/{name}` | the task catalogue: list (`{scope, name, version, description, vars, roles, canEdit, sharedWithYou}`) and show |
+| `PUT /tasks/{scope}`, `DELETE /tasks/{scope}/{name}` | save and delete a task (global needs the admin role; a changed task needs a higher version) |
+| `POST /tasks/validate` | `{scope, task}`: the save-time problems as `{errors:[...]}`, nothing is stored |
+| `GET /tasks/{scope}/{name}/tools`, `PUT /tasks/{scope}/{name}/tools` | the same for a catalogue task |
+| `POST /tasks/{name}/run` | `{scope?, version?, vars?}`: run one task without a flow; returns the run like `POST /runs` |
 
 `GET /flows` returns `{scope, name, roles, canEdit, sharedWithYou}` per flow. `sharedWithYou` is false for a global flow an
 administrator sees only because administrators see everything.
+
+The Tasks screen of `jllm-web` edits the catalogue (list by scope, name, version, variables, prompt, answer type including
+JSON Schema, validate, save with an automatic version bump, delete) and runs a task after asking for its variables. The
+Flows screen's task editor offers the same answer types.
 
 The screens in `jllm-web` are a Flows screen (personal and global flows; a designer with the flow structure as a graph on
 top and the data of the selected step below, tabs for the error handler, tasks and flow settings, a JSON escape hatch,
@@ -535,6 +654,43 @@ answers and follow its live events. Skills have their own Skills screen, for eve
 - A run belongs to its starter: only that user sees its history and answers its questions.
 
 Files (when no host storage is used): `dir/flows/global/<name>.json` and `dir/flows/users/<user>/<name>.json`; runs are under `dir/runs`.
+
+### Tool limit of a flow
+
+A run may use only the tools of the role of the user who runs it. Two things narrow that for one flow (or catalogue task),
+and a task's own `tools` narrows it further:
+
+```
+tools of a run = role tools ∩ allowedTools − the user's switched-off tools     (then the task's own `tools`)
+```
+
+- **`allowedTools`** (the administrator's limit) is a list of tool name patterns, case-insensitive, `*` matching any run
+  of characters, the same as `tools` of a role. It is a field of the flow (or task) definition itself, so it is stored
+  wherever the definition lives (files, SQL, plugin storage) and a flow file carries it. Absent means no extra limit;
+  `[]` means no tool at all. It applies to personal and global flows and to catalogue tasks.
+  **Only an administrator can set, change or remove it.** The server compares every save (the PUT endpoints, the API,
+  the validation) with the stored definition and refuses a save by anyone else that adds, changes or removes it, so an
+  owner cannot clear the cap by editing the flow. Copying a global flow keeps its limit, and a copy can never replace a
+  flow that has another limit. A limit written by hand into a flow file is as binding as one saved through the API (the
+  files are the administrator's to place). A user who owns a personal flow can still delete it and write a new one, so
+  on a personal flow the limit is a convenience of the administrator; the role is the real boundary.
+- **The user's switches** are the tools a user turned off for their own runs of one flow, kept in the user profile (the
+  file store or the SQL store, whichever the web application is configured with; the command line keeps them under
+  `dir/tool-switches/<user>.json`). They are keyed by scope and name (`personal/mine`, `global/refund`, `global/task:greet`
+  for a catalogue task), edited only by the user for themselves, and can only narrow. When a flow is deleted its entries
+  go (every user's for a global flow); an entry of a flow that no longer exists is ignored at run time. Administrators
+  can read them in the user list.
+- **Enforcement** is where the role's tools are: a tool outside the result is not offered to the model, is refused if
+  the model names it anyway, is not offered to the sub-agents the run starts, and is refused for the calls a `run_js`
+  script makes. Hooks, deny rules, the untrusted-content rule and approvals are unchanged and still decide for what is
+  left. It covers every tool, including the Google tools (`google_search`, `google_url_context`, `google_code_execution`).
+  An unattended flow and a catalogue task run narrowed the same way. A child flow started with `call` is narrowed by its
+  own limit and switches and by those of every flow above it, so a call never widens its parent. The administrator's
+  limit is read from the snapshot the run keeps, so a running flow does not see a later change; the user's switches are
+  read when each task starts.
+- **Web**: the Flows and Tasks screens have a Tools section. The administrator ticks the limit with the same picker the
+  role editor uses; everybody else sees it read only and switches tools off below it, among the tools their role allows
+  and the limit lets through, with the list of tools their runs can use.
 
 ### Your own persistence (for example SQL)
 
@@ -690,7 +846,7 @@ only if the agent cannot finish without the tool. Tool output that looks like in
 the same way. Permissions the role or settings `allow` still run. The clarification rule ("ask" becomes "proceed") is
 unchanged: it concerns the task, not a permission.
 
-Only administrators and users whose role has the `unattended` setting can save or run an unattended personal flow
+Only administrators and users whose role is `unattended` (a role field, see [Roles](../enterprise/identity-and-access.md)) can save or run an unattended personal flow
 (checked at save and again at run); a global flow is saved by an administrator.
 
 ## 11. Limits

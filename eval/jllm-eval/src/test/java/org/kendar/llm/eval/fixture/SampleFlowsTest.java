@@ -11,6 +11,7 @@ import org.kendar.llm.harness.workflows.WorkflowApi;
 import org.kendar.llm.workflows.ActionProvider;
 import org.kendar.llm.workflows.FlowStore;
 import org.kendar.llm.workflows.RunStore;
+import org.kendar.llm.workflows.TaskStore;
 import org.kendar.llm.workflows.WorkflowApiImpl;
 
 import java.nio.file.Path;
@@ -32,7 +33,7 @@ class SampleFlowsTest {
     void setUp() {
         SampleFlows.install(dir);
         api = WorkflowApiImpl.create(ActionProvider.load(getClass().getClassLoader()),
-                new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")), "admin", null);
+                new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")), new TaskStore.Files(dir.resolve("tasks")), "admin", null);
     }
 
     private List<String> executions() {

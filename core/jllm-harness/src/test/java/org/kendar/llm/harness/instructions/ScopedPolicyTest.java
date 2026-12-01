@@ -36,7 +36,7 @@ class ScopedPolicyTest {
     }
 
     private static UserPolicy policy(UserPolicy.Scoped scoped, Supplier<String> instructions) {
-        return new UserPolicy(null, null, null, null, null, instructions, scoped, null, false, false);
+        return new UserPolicy(null, null, null, null, null, instructions, scoped, null, false, false, false, null);
     }
 
     /** Runs a chat that reads a file below a directory holding an AGENTS.md; the texts of the second request's last message. */

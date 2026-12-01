@@ -48,6 +48,23 @@ final class LoopRunScope implements RunScope {
         this.budget = budget;
     }
 
+    /** The model's request for more turns ({@code request_more_turns}); the result text is what it is told. */
+    String requestTurns(String chatId, int turns, String reason) {
+        var ext = deps.limitsOf(chatId);
+        String[] refusal = {null};
+        if (!ext.turnExtensionEnabled()) return "Extending the turn budget is not enabled for this run. Finish with what you have.";
+        int granted = budget.grantExtension(turns, ext.maxExtensions(), ext.maxTurnsPerExtension(), refusal);
+        if (granted == 0) {
+            return refusal[0] + " (" + budget.describe() + " used of " + budget.limit() + "). Finish with what you have.";
+        }
+        sink.emit("turns_extended", deps.mapper().createObjectNode().put("granted", granted)
+                .put("limit", budget.limit()).put("extension", budget.extensions())
+                .put("reason", reason == null ? "" : reason));
+        return "Granted " + granted + " more turns (extension " + budget.extensions() + " of at most "
+                + ext.maxExtensions() + "); the budget is now " + budget.limit() + " turns, " + budget.describe()
+                + " used.";
+    }
+
     private boolean scriptRefused(HarnessTool t) {
         return SCRIPT_REFUSED.contains(t.name()) || "Agents".equals(t.group()) || t == deps.subAgentTool()
                 || t == deps.requestToolGroup();
@@ -92,11 +109,12 @@ final class LoopRunScope implements RunScope {
         long start = System.nanoTime();
         String out = null;
         String error = null;
+        boolean denied = false;
         try {
             HarnessTool tool = byName.get(name);
             // the list is the agent's of this turn; a tool disabled or removed since (/tools, /mcp) is refused now
             if (tool == null || scriptRefused(tool)
-                    || !(deps.registry().all().contains(tool) || executor.offer.fixedTools().contains(tool))) {
+                    || !(deps.registry().all().contains(tool) || executor.offer.fixedTools(ctx.chatId()).contains(tool))) {
                 throw new ToolCatalog.ToolCallException("Unknown or unavailable tool '" + name + "'");
             }
             if (cancelled.getAsBoolean()) {
@@ -115,6 +133,7 @@ final class LoopRunScope implements RunScope {
             ToolExecutor.Authz az = executor.authorize(tool, name, check.input(), inner, mode, sink, cancelled,
                     attendance, intent, label, free);
             if (az.denial() != null) {
+                denied = true;
                 throw new ToolCatalog.ToolCallException(az.denial());
             }
             ObjectNode r;
@@ -144,6 +163,7 @@ final class LoopRunScope implements RunScope {
         } finally {
             ObjectNode ev = mapper.createObjectNode();
             ev.put("id", id).put("name", name).put("parent", parent).put("isError", error != null);
+            if (denied) ev.put("denied", true);
             String text = error != null ? error : out == null ? "" : out;
             ev.put("size", text.length());
             int eventMax = deps.config().output().eventMaxChars();

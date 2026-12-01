@@ -72,7 +72,7 @@ class CancellationTest {
 
     private OpenAiCompatModelClient openai(int retries, long backoff) {
         return new OpenAiCompatModelClient(new LlmSettings("t", baseUrl() + "/v1", "k", "m", 100, retries, 60,
-                true, true), mapper, backoff);
+                true, true, false), mapper, backoff);
     }
 
     private ModelRequest req() {

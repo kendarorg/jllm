@@ -3,6 +3,7 @@ CREATE TABLE roles (
     name      VARCHAR(64) NOT NULL PRIMARY KEY,
     read_only TINYINT(1) NOT NULL DEFAULT 0,
     approval  VARCHAR(16) NOT NULL DEFAULT 'ask',
+    unattended TINYINT(1) NOT NULL DEFAULT 0,
     settings TEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE role_tools (
@@ -31,6 +32,8 @@ CREATE TABLE users (
     external_id   VARCHAR(512) NULL,
     email         VARCHAR(320) NULL,
     settings      TEXT NULL,
+    run_limits    TEXT NULL,
+    flow_tools    TEXT NULL,
     INDEX idx_users_external (external_id),
     INDEX idx_users_email (email),
     FOREIGN KEY (role) REFERENCES roles(name) ON DELETE RESTRICT

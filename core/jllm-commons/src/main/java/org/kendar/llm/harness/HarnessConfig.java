@@ -358,19 +358,47 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
      * @param planFirst the main agent must call {@code todo_write} before the first tool that changes things
      *                  (default false; needs the todo tools)
      * @param completion structured completion result of the main agent
+     * @param turnExtension the model may ask for more turns (off by default)
      */
-    public record Loop(Stuck stuck, Verify verify, int innerCallsPerTurn, boolean planFirst, Completion completion) {
+    public record Loop(Stuck stuck, Verify verify, int innerCallsPerTurn, boolean planFirst, Completion completion,
+                       TurnExtension turnExtension) {
         public static final int DEFAULT_INNER_CALLS_PER_TURN = 10;
 
         public Loop {
             if (stuck == null) stuck = Stuck.defaults();
             if (verify == null) verify = Verify.defaults();
             if (completion == null) completion = Completion.defaults();
+            if (turnExtension == null) turnExtension = TurnExtension.defaults();
         }
 
         public static Loop defaults() {
             return new Loop(Stuck.defaults(), Verify.defaults(), DEFAULT_INNER_CALLS_PER_TURN, false,
-                    Completion.defaults());
+                    Completion.defaults(), TurnExtension.defaults());
+        }
+    }
+
+    /**
+     * The opt-in tool {@code request_more_turns}: when the turn budget of a run is used, the model may ask for more
+     * turns, within these caps. A run started with an explicit turn budget ({@code RunRequest.maxTurns}) is fixed and
+     * refuses it. A human's answer to the "continue" question is separate and not counted here.
+     *
+     * @param enabled              offer the tool (default false)
+     * @param maxExtensions        most extensions one run may get, positive
+     * @param maxTurnsPerExtension most turns one extension may add, positive; a larger request is cut to it
+     */
+    public record TurnExtension(boolean enabled, int maxExtensions, int maxTurnsPerExtension) {
+        public static final int DEFAULT_MAX_EXTENSIONS = 3;
+        public static final int DEFAULT_MAX_TURNS_PER_EXTENSION = 20;
+
+        public TurnExtension {
+            if (maxExtensions <= 0) throw new IllegalArgumentException("turnExtension.maxExtensions must be positive");
+            if (maxTurnsPerExtension <= 0) {
+                throw new IllegalArgumentException("turnExtension.maxTurnsPerExtension must be positive");
+            }
+        }
+
+        public static TurnExtension defaults() {
+            return new TurnExtension(false, DEFAULT_MAX_EXTENSIONS, DEFAULT_MAX_TURNS_PER_EXTENSION);
         }
     }
 

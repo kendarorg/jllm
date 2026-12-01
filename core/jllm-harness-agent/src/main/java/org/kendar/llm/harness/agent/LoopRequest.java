@@ -23,9 +23,11 @@ import java.util.function.Supplier;
  * @param label       names a sub-agent in its approval requests; null for the main agent
  * @param inbox       messages typed while the run is active; null = none
  * @param frame       request prefix of a sub-agent that continues its parent's (context stack); null otherwise
+ * @param maxTurns    turn budget of this run; null = the configured {@code maxTurns}
+ * @param trace       records the tool calls and turns of a synchronous run; null = nothing recorded
  */
 record LoopRequest(String chatId, ArrayNode messages, Supplier<List<HarnessTool>> toolSource, String pinned,
                    String extra, PermissionMode mode, EventSink sink, BooleanSupplier cancelled, boolean persist,
                    RunAttendance attendance, String agent, ModelClient client, int[] inherited, String label,
-                   AgentLoop.Inbox inbox, StackFrame frame) {
+                   AgentLoop.Inbox inbox, StackFrame frame, Integer maxTurns, RunTrace trace) {
 }

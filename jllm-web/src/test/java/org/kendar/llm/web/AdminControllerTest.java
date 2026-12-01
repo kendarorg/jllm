@@ -291,4 +291,46 @@ class AdminControllerTest {
         f.send(admin, "DELETE", "/api/admin/skills/style", null).andExpect(status().isNoContent());
         assertTrue(f.skills.global().isEmpty());
     }
+
+    @Test
+    void whitelistAndUnattendedAreValidatedByTheRoleApi() throws Exception {
+        WebauthFixture f = new WebauthFixture(dir);
+        Cookie admin = f.signIn("admin");
+
+        f.send(admin, "POST", "/api/admin/roles", Map.of("name", "night", "tools", List.of("read_file", "grep"),
+                "approval", "whitelist", "unattended", true)).andExpect(status().isCreated());
+        var night = f.permissions.role("night").orElseThrow();
+        assertTrue(night.unattended());
+        assertTrue(night.whitelist());
+        JsonNode row = null;
+        for (JsonNode r : json(f.get(admin, "/api/admin/roles"))) if ("night".equals(r.path("name").asText())) row = r;
+        assertTrue(row.path("unattended").asBoolean());
+        assertEquals("whitelist", row.path("approval").asText());
+
+        // unattended needs the whitelist, the whitelist excludes question-asking tools, unknown values fail
+        f.send(admin, "PUT", "/api/admin/roles/night", Map.of("tools", List.of("read_file"), "approval", "ask",
+                "unattended", true)).andExpect(status().isBadRequest());
+        f.send(admin, "PUT", "/api/admin/roles/night", Map.of("tools", List.of("read_file", "ask_user"),
+                "approval", "whitelist", "unattended", true)).andExpect(status().isBadRequest());
+        f.send(admin, "PUT", "/api/admin/roles/night", Map.of("tools", List.of("*"), "approval", "whitelist",
+                "unattended", true)).andExpect(status().isBadRequest());
+        f.send(admin, "PUT", "/api/admin/roles/night", Map.of("tools", List.of("read_file"), "approval", "Whitelist"))
+                .andExpect(status().isBadRequest());
+        f.send(admin, "PUT", "/api/admin/roles/night", Map.of("tools", List.of("read_file"), "approval", "whitelist",
+                "unattended", "yes")).andExpect(status().isBadRequest());
+        // leaving the whitelist while the role stays unattended (the flag is kept when absent) is refused too
+        f.send(admin, "PUT", "/api/admin/roles/night", Map.of("tools", List.of("read_file"), "approval", "off"))
+                .andExpect(status().isBadRequest());
+        assertTrue(f.permissions.role("night").orElseThrow().unattended(), "a refused save changes nothing");
+
+        // the old settings key is not accepted any more
+        f.send(admin, "PUT", "/api/admin/roles/night/settings/unattended", true).andExpect(status().isBadRequest());
+        f.send(admin, "POST", "/api/admin/roles", Map.of("name", "old", "tools", List.of("grep"),
+                "settings", Map.of("unattended", true))).andExpect(status().isBadRequest());
+
+        // the admin role has every tool: never a whitelist, never unattended
+        f.send(admin, "PUT", "/api/admin/roles/admin", Map.of("approval", "whitelist")).andExpect(status().isBadRequest());
+        assertEquals("ask", f.permissions.role("admin").orElseThrow().approval());
+        assertFalse(f.permissions.role("admin").orElseThrow().unattended());
+    }
 }

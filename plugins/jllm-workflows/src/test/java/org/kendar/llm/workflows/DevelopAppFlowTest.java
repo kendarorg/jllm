@@ -39,8 +39,8 @@ class DevelopAppFlowTest {
     void gatesUseStructuredValuesAndRealExitCodes() throws Exception {
         List<String> tasks = new ArrayList<>();
         int[] reviews = {0};
-        Registry reg = builtins().model(c -> {
-            String p = c.user();
+        Registry reg = builtins().model(Models.text(c -> {
+            String p = c.prompt();
             if (p.startsWith("Application to build")) return tag(tasks, "plan", "the plan");
             if (p.startsWith("Request:")) return tag(tasks, "implement", "implemented");
             if (p.contains("Review the code")) {
@@ -58,7 +58,7 @@ class DevelopAppFlowTest {
                 return tag(tasks, "fixtests", "fixed");
             }
             throw new AssertionError("unexpected prompt: " + p);
-        });
+        }));
         ObjectNode in = Json.M.createObjectNode();
         in.put("request", "a calculator").put("projectDir", project.toString());
         in.put("testCommand", WINDOWS ? "if exist fixed.txt (echo all tests passed) else (echo tests failed& exit 1)"

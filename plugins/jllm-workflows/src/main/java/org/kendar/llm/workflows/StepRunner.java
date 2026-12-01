@@ -1,5 +1,8 @@
 package org.kendar.llm.workflows;
 
+import org.kendar.llm.harness.run.RunRequest;
+import org.kendar.llm.harness.run.RunResult;
+import org.kendar.llm.harness.run.RunStatus;
 import org.kendar.llm.harness.workflows.WorkflowApi.QuestionKind;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -106,6 +109,12 @@ final class StepRunner {
             return o;
         }
         return template;
+    }
+
+    /** A value of the context as it is (typed, not as text): what a finish step with {@code resultFrom} returns. */
+    JsonNode resolve(String path) {
+        JsonNode v = ctx.resolve(path);
+        return v.isMissingNode() ? Json.M.nullNode() : v.deepCopy();
     }
 
     JsonNode render(JsonNode template) {
@@ -372,21 +381,59 @@ final class StepRunner {
                 + (titleSuffix == null ? "" : " " + titleSuffix);
         Set<String> approved = approvedTools(key);
         while (true) {
+            RunResult run;
             try {
-                return gw.complete(new Registry.ModelCall(task.path("agent").asText(), task.path("system").asText(""),
-                        prompt, rec.user, title, Set.copyOf(approved), taskTools(task), unattended(),
-                        tool -> deniedUnattended(id, tool)));
-            } catch (Registry.ApprovalNeededException e) {
-                approve(id, key, step, e, approved);
+                run = gw.execute(new RunRequest(rec.user, task.path("agent").asText(), task.path("system").asText(""),
+                        prompt, taskTools(task), Set.copyOf(approved),
+                        unattended() ? RunRequest.Approvals.DENY : RunRequest.Approvals.COLLECT, title,
+                        null, timeoutOf(task), toolLimit()));
             } catch (FlowException | WaitSignal e) {
-                throw e; // e.g. a refused approval, already classified
+                throw e;
             } catch (org.kendar.llm.harness.auth.LoginRequiredException e) {
                 // the user of the run has no credential: retrying cannot help, the user connects and resumes
                 throw new FlowException(FlowException.Kind.PERMISSION, e.getMessage(), e);
             } catch (Exception e) { // boundary: model boundary: any failure is a FlowException
                 throw new FlowException(FlowException.Kind.ACTION, "Model call failed: " + e.getMessage(), e);
             }
+            if (unattended()) { // each denied call is counted in the journal, the run recovered or not
+                run.toolCalls().stream().filter(c -> c.outcome() == RunResult.Outcome.DENIED)
+                        .forEach(c -> deniedUnattended(id, c.tool()));
+            }
+            switch (run.status()) {
+                case OK -> {
+                    return run.text();
+                }
+                case DENIED -> {
+                    List<String> needed = run.approvalsNeeded();
+                    if (!needed.isEmpty()) { // an attended task: the user is asked, then the task runs again
+                        approve(id, key, step, needed, approved);
+                        continue;
+                    }
+                    // the model got the denials and answered: an unattended step goes on with that answer
+                    if (unattended() && !run.text().isBlank()) return run.text();
+                    throw new FlowException(FlowException.Kind.PERMISSION, "The task of step '" + id
+                            + "' was denied: " + (run.text().isBlank() ? "no tool call was allowed" : run.text()));
+                }
+                case TIMEOUT -> throw new FlowException(FlowException.Kind.ACTION, "Model call timed out after "
+                        + timeoutOf(task).toSeconds() + " seconds");
+                case TURN_LIMIT -> throw new FlowException(FlowException.Kind.ACTION,
+                        "Model call failed: stopped at the turn limit");
+                default -> throw new FlowException(FlowException.Kind.ACTION, "Model call failed: " + run.text());
+            }
         }
+    }
+
+    /**
+     * The wall-clock limit of a model call: the task's {@code timeoutSeconds}, else the flow's, else the host default.
+     * Never absent: a model call that never returns would hold the run forever.
+     */
+    java.time.Duration timeoutOf(JsonNode step) {
+        for (JsonNode n : new JsonNode[]{step.path("timeoutSeconds"), flow.doc().path("timeoutSeconds")}) {
+            if (n.isNumber() && n.asDouble() > 0) {
+                return java.time.Duration.ofMillis(Math.max(1, Math.round(n.asDouble() * 1000)));
+            }
+        }
+        return registry.taskTimeout();
     }
 
     /** The task's {@code tools}: absent = the agent's own (null), "*" = all of the role, or a list of tool names. */
@@ -397,6 +444,24 @@ final class StepRunner {
         List<String> out = new ArrayList<>();
         t.forEach(n -> out.add(n.asText()));
         return out;
+    }
+
+    /**
+     * What the tools of every model task of this run are narrowed to, besides the role of the user and the task's own
+     * {@code tools}: the {@code allowedTools} of the flow (and of the flows above it, when this is a child, so a child
+     * never widens its parent) and what the user switched off for each of those flows. Read when the task starts, so a
+     * switch applies to the next task; the administrator's list is that of the run's snapshot.
+     */
+    org.kendar.llm.harness.run.ToolLimit toolLimit() {
+        org.kendar.llm.harness.run.ToolLimit limit = org.kendar.llm.harness.run.ToolLimit.NONE;
+        RunRecord r = rec;
+        for (int hops = 0; r != null && hops < 64; hops++) {
+            FlowDef f = FlowDef.parse(r.flow.toString());
+            List<String> off = registry.switches().disabled(rec.user, f.switchKey());
+            limit = limit.and(org.kendar.llm.harness.run.ToolLimit.of(f.allowedTools(), off));
+            r = r.parentRunId == null ? null : store.load(r.parentRunId).orElse(null);
+        }
+        return limit;
     }
 
     static final String APPROVE = "approve";
@@ -431,9 +496,9 @@ final class StepRunner {
      * answer, and the task is run again with the allowed tools. (An unattended flow never gets here: the host denies the
      * call and the task goes on.)
      */
-    void approve(String id, String key, JsonNode step, Registry.ApprovalNeededException e, Set<String> approved) {
+    void approve(String id, String key, JsonNode step, List<String> tools, Set<String> approved) {
         boolean asked = false;
-        for (String tool : e.tools()) {
+        for (String tool : tools) {
             if (approved.contains(tool)) continue;
             asked = true;
             Question q = new Question(key + "/approve:" + tool, QuestionKind.SINGLE,
@@ -447,12 +512,13 @@ final class StepRunner {
             }
             if (!APPROVE.equals(a.path("value").asText())) {
                 throw new FlowException(FlowException.Kind.PERMISSION,
-                        "The user refused the tool '" + tool + "' for step '" + id + "'", e);
+                        "The user refused the tool '" + tool + "' for step '" + id + "'");
             }
             approved.add(tool);
         }
         if (!asked) { // approved and still refused (a rule or a hook): asking again would loop
-            throw new FlowException(FlowException.Kind.PERMISSION, e.getMessage(), e);
+            throw new FlowException(FlowException.Kind.PERMISSION, "Approval needed for " + String.join(", ", tools)
+                    + " and no interactive approver is attached");
         }
     }
 
@@ -477,8 +543,14 @@ final class StepRunner {
                 + "\n\nQuestion: " + s.path("question").asText()
                 + "\nAnswer with exactly one of these words and nothing else: " + names(s.path("outcomes"));
         try {
-            return gw.complete(new Registry.ModelCall(s.path("agent").asText(), "You choose one option from a closed list.",
-                    prompt, rec.user, null, Set.of(), List.of(), unattended(), null));
+            RunResult r = gw.execute(new RunRequest(rec.user, s.path("agent").asText(),
+                    "You choose one option from a closed list.", prompt, List.of(), null,
+                    unattended() ? RunRequest.Approvals.DENY : RunRequest.Approvals.COLLECT, null, null, timeoutOf(s), null));
+            if (r.status() != RunStatus.OK) {
+                throw new FlowException(FlowException.Kind.CHOOSER, "Model chooser failed: "
+                        + r.status().name().toLowerCase() + (r.text().isBlank() ? "" : ": " + r.text()));
+            }
+            return r.text();
         } catch (FlowException e) {
             throw e;
         } catch (Exception e) { // boundary: chooser boundary: any failure is a FlowException

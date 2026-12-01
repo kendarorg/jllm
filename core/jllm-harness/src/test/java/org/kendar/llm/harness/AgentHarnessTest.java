@@ -34,7 +34,11 @@ class AgentHarnessTest {
 
         List<String> names = h.tools().all().stream().map(HarnessTool::name).toList();
 
-        assertEquals(13, names.size());
+        // the 13 standard tools and the 3 Google tools (listed, off until a person turns them on)
+        assertEquals(16, names.size());
+        assertTrue(names.containsAll(List.of("google_search", "google_url_context", "google_code_execution")));
+        assertTrue(h.sessions().isOptIn("google_search"));
+        assertFalse(h.sessions().isOptIn("read_file"));
         assertTrue(names.containsAll(List.of("read_file", "write_file", "edit_file", "glob", "ls", "grep", "grep_code", "bash",
                 "web_fetch", "web_download", "web_allowed", "web_search", "wikipedia_search")));
     }
