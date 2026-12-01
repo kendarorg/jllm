@@ -9,7 +9,7 @@ Vue 3 chat UI. The Spring layer is a thin adapter; all agent logic lives in the 
 
 ```sh
 mvn -pl jllm-web -am package
-java -jar jllm-web/target/jllm-web-1.4.0-jllm.jar --provider anthropic --jllm.webauth-dir=runConfigs/unsafe/webauth
+java -jar jllm-web/target/jllm-web-2.1.0-jllm.jar --provider anthropic --jllm.webauth-dir=runConfigs/unsafe/webauth
 ```
 
 Then open <http://localhost:8080>. The UI is plain static files in `src/main/resources/static`: Vue 3 as an ES module
