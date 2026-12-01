@@ -174,4 +174,13 @@ CREATE TABLE plugin_docs (
     PRIMARY KEY (plugin_id, owner, collection, doc_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 -- The schema version (Schema.VERSION), written by the code; upgrades run the missing steps.
+CREATE TABLE sandbox_leases (
+    owner_key   VARCHAR(255) NOT NULL PRIMARY KEY,
+    container   VARCHAR(255) NOT NULL,
+    docker_host VARCHAR(255) NOT NULL,
+    node_id     VARCHAR(255) NOT NULL,
+    last_used   BIGINT NOT NULL,
+    lease_until BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
 CREATE TABLE schema_version (version INT NOT NULL PRIMARY KEY);

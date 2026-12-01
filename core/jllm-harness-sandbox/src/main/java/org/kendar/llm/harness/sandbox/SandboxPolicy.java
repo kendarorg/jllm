@@ -33,14 +33,18 @@ public record SandboxPolicy(String profile, String scope, String memory, String 
 
     /** The container settings with this policy on top of {@code d}. */
     public HarnessConfig.Docker over(HarnessConfig.Docker d) {
-        return new HarnessConfig.Docker(d.binary(), image != null ? image : d.image(), memory != null ? memory : d.memory(),
-                cpus != null ? cpus : d.cpus(), pidsLimit != null ? pidsLimit : d.pidsLimit(), d.user(),
-                network != null ? network : d.network(), d.remote(), d.remoteHost(),
-                dockerHost != null ? dockerHost.allowInsecure() : d.allowInsecure(),
-                dockerHost != null && dockerHost.trustStore() != null ? dockerHost.trustStore() : d.trustStore(),
-                dockerHost != null && dockerHost.trustStorePassword() != null ? dockerHost.trustStorePassword()
-                        : d.trustStorePassword(), profile != null ? profile : d.profile(),
-                scope != null ? scope : d.scope(), cleanup != null ? cleanup : d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(),
-                d.allowedClients());
+        var b = d.toBuilder();
+        if (image != null) b.image(image);
+        if (memory != null) b.memory(memory);
+        if (cpus != null) b.cpus(cpus);
+        if (pidsLimit != null) b.pidsLimit(pidsLimit);
+        if (network != null) b.network(network);
+        if (dockerHost != null) b.allowInsecure(dockerHost.allowInsecure());
+        if (dockerHost != null && dockerHost.trustStore() != null) b.trustStore(dockerHost.trustStore());
+        if (dockerHost != null && dockerHost.trustStorePassword() != null) b.trustStorePassword(dockerHost.trustStorePassword());
+        if (profile != null) b.profile(profile);
+        if (scope != null) b.scope(scope);
+        if (cleanup != null) b.cleanup(cleanup);
+        return b.build();
     }
 }

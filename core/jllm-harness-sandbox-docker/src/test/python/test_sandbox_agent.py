@@ -109,6 +109,9 @@ class TokenTest(Base):
     def test_right_token(self):
         self.assertEqual(200, self.call("GET", "/health")[0])
 
+    def test_rotate_cert_is_refused_without_a_generated_certificate(self):
+        self.assertEqual(409, self.call("POST", "/rotate-cert")[0])
+
     def raw_request(self, head):
         with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
             s.sendall(head.encode())
@@ -129,6 +132,53 @@ class TokenTest(Base):
         resp = self.raw_request("PUT /file?path=big HTTP/1.1\r\nHost: x\r\nX-Jllm-Token: %s\r\n"
                                 "Content-Length: 99999999999\r\n\r\n" % TOKEN)
         self.assertTrue(resp.startswith(b"HTTP/1.1 413"), resp)
+
+
+class LimitsTest(Base):
+    extra_env = {"JLLM_MAX_BODY": "1000", "JLLM_MAX_UPLOAD": "5000", "JLLM_MAX_CONNECTIONS": "2",
+                 "JLLM_IDLE_TIMEOUT": "2"}
+
+    def raw(self, head, body=b""):
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
+            s.sendall(head.encode() + body)
+            data = b""
+            try:
+                while True:
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        return data
+                    data += chunk
+            except ConnectionError:
+                return data
+
+    def test_control_route_body_limit(self):
+        resp = self.raw("POST /exec HTTP/1.1\r\nHost: x\r\nX-Jllm-Token: %s\r\nContent-Length: 2000\r\n\r\n" % TOKEN)
+        self.assertTrue(resp.startswith(b"HTTP/1.1 413"), resp)
+
+    def test_upload_routes_have_their_own_limit(self):
+        code, _ = self.call("PUT", "/file?path=" + urllib.parse.quote(self.ws + "/up.bin"), b"x" * 3000)
+        self.assertEqual(200, code)
+        resp = self.raw("PUT /file?path=big HTTP/1.1\r\nHost: x\r\nX-Jllm-Token: %s\r\nContent-Length: 6000\r\n\r\n"
+                        % TOKEN)
+        self.assertTrue(resp.startswith(b"HTTP/1.1 413"), resp)
+
+    def test_idle_connection_is_dropped(self):
+        started = time.time()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
+            self.assertEqual(b"", s.recv(10))  # the daemon closes it after JLLM_IDLE_TIMEOUT
+        self.assertLess(time.time() - started, 8)
+
+    def test_connection_cap(self):
+        held = [socket.create_connection(("127.0.0.1", self.port), timeout=10) for _ in range(2)]
+        try:
+            time.sleep(0.3)
+            resp = self.raw("GET /health HTTP/1.1\r\nHost: x\r\nX-Jllm-Token: %s\r\n\r\n" % TOKEN)
+            self.assertEqual(b"", resp)  # over the cap: closed without an answer
+        finally:
+            for c in held:
+                c.close()
+        time.sleep(0.5)
+        self.assertEqual(200, self.call("GET", "/health")[0])  # the slots are free again
 
 
 class ExecTest(Base):
@@ -607,6 +657,36 @@ class SelfTest(unittest.TestCase):
                     for name in ("token", "key.pem"):
                         self.assertEqual(0o600, (Path(state) / name).stat().st_mode & 0o777, name)
                 self.assertTrue((Path(state) / "cert.pem").exists())
+            finally:
+                proc.kill()
+                proc.wait()
+
+    def test_rotate_cert_serves_a_new_certificate_to_new_connections(self):
+        import http.client
+        import ssl
+        with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as ws:
+            port = free_port()
+            env = dict(os.environ, JLLM_STATE_DIR=state, JLLM_PORT=str(port), JLLM_BIND="127.0.0.1",
+                       JLLM_WORKSPACE=ws, JLLM_TLS="generate")
+            proc = subprocess.Popen([sys.executable, str(AGENT)], env=env, stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(100):
+                    if (Path(state) / "token").exists() or proc.poll() is not None:
+                        break
+                    time.sleep(0.1)
+                if proc.poll() is not None:
+                    self.skipTest("the daemon did not start (openssl missing?)")
+                token = (Path(state) / "token").read_text()
+                before = ssl.get_server_certificate(("127.0.0.1", port))
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=20)
+                c.request("POST", "/rotate-cert", headers={"X-Jllm-Token": token})
+                self.assertEqual(200, c.getresponse().status)
+                after = ssl.get_server_certificate(("127.0.0.1", port))
+                self.assertNotEqual(before, after)
+                self.assertEqual(after.strip(), (Path(state) / "cert.pem").read_text().strip())
             finally:
                 proc.kill()
                 proc.wait()

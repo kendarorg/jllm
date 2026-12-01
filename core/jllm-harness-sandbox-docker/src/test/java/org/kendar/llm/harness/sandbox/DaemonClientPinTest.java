@@ -37,12 +37,18 @@ class DaemonClientPinTest {
 
     /** A self-signed EC P-256 certificate, CN=jllm-sandbox, no SAN, made with the JDK's own keytool. */
     private KeyStore newStore(String name) throws Exception {
+        return newStore(name, "30", null);
+    }
+
+    private KeyStore newStore(String name, String validityDays, String startDate) throws Exception {
         Path file = tmp.resolve(name + ".p12");
         String keytool = Path.of(System.getProperty("java.home"), "bin",
                 System.getProperty("os.name").toLowerCase().contains("win") ? "keytool.exe" : "keytool").toString();
-        Process p = new ProcessBuilder(keytool, "-genkeypair", "-alias", "jllm", "-keyalg", "EC", "-groupname",
-                "secp256r1", "-dname", "CN=jllm-sandbox", "-validity", "30", "-storetype", "PKCS12", "-keystore",
-                file.toString(), "-storepass", "changeit").redirectErrorStream(true).start();
+        List<String> cmd = new ArrayList<>(List.of(keytool, "-genkeypair", "-alias", "jllm", "-keyalg", "EC",
+                "-groupname", "secp256r1", "-dname", "CN=jllm-sandbox", "-validity", validityDays, "-storetype",
+                "PKCS12", "-keystore", file.toString(), "-storepass", "changeit"));
+        if (startDate != null) cmd.addAll(List.of("-startdate", startDate));
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
         p.getInputStream().readAllBytes();
         assertEquals(0, p.waitFor());
         KeyStore ks = KeyStore.getInstance("PKCS12");
@@ -96,6 +102,43 @@ class DaemonClientPinTest {
         X509Certificate pinned = (X509Certificate) newStore("other").getCertificate("jllm");
         DaemonClient c = new DaemonClient(docker(), "127.0.0.1", port, "tok", DaemonClient.Tls.pinned(pinned));
         assertThrows(IOException.class, () -> health(c));
+    }
+
+    @Test
+    void anExpiredPinnedCertificateIsRefused() throws Exception {
+        KeyStore ks = newStore("old", "1", "2020/01/01 00:00:00");
+        int port = serve(ks, "tok");
+        X509Certificate cert = (X509Certificate) ks.getCertificate("jllm");
+        assertTrue(cert.getNotAfter().before(new java.util.Date()));
+        DaemonClient c = new DaemonClient(docker(), "127.0.0.1", port, "tok", DaemonClient.Tls.pinned(cert));
+        assertThrows(IOException.class, () -> health(c));
+    }
+
+    @Test
+    void certificateValidityIsTheLongerOfRetentionAndNinetyDaysCappedAt398() {
+        assertEquals(90, ContainerRegistry.tlsDays(withRetention(0)));
+        assertEquals(90, ContainerRegistry.tlsDays(withRetention(30)));
+        assertEquals(200, ContainerRegistry.tlsDays(withRetention(200)));
+        assertEquals(398, ContainerRegistry.tlsDays(withRetention(5000)));
+    }
+
+    private static HarnessConfig.Docker withRetention(int days) {
+        var d = HarnessConfig.Docker.defaults();
+        var c = d.cleanup();
+        return d.toBuilder().cleanup(new HarnessConfig.Cleanup(c.idleMinutes(), c.action(), days,
+                c.maxWorkspaceBytes(), c.maxImageBytes())).build();
+    }
+
+    @Test
+    void aContainerWhoseCertificateLapsesSoonIsDueForRotation() {
+        ContainerRegistry.Container c = new ContainerRegistry.Container("n", null, null, null, null);
+        assertFalse(c.certExpiresWithin(ContainerRegistry.CERT_ROTATION_MARGIN), "no pinned certificate: never");
+        c.certExpiry = java.time.Instant.now().plus(Duration.ofDays(1));
+        assertFalse(c.certExpiresWithin(ContainerRegistry.CERT_ROTATION_MARGIN));
+        c.certExpiry = java.time.Instant.now().plus(Duration.ofMinutes(5));
+        assertTrue(c.certExpiresWithin(ContainerRegistry.CERT_ROTATION_MARGIN));
+        c.certExpiry = java.time.Instant.now().minusSeconds(1);
+        assertTrue(c.certExpiresWithin(ContainerRegistry.CERT_ROTATION_MARGIN));
     }
 
     @Test

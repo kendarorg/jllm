@@ -38,11 +38,15 @@ final class ContainerRegistry {
     /** A started container and the way to talk to its daemon. */
     static final class Container {
         final String name;
-        final DaemonClient client;
+        volatile DaemonClient client;
         final DockerEndpoint endpoint;
         final ExecTunnel tunnel;
         final Placement placement;
         volatile long lastUsed = System.currentTimeMillis();
+        /** Last heartbeat on the shared lease store. */
+        volatile long beat;
+        /** End of the pinned certificate; null when there is none. */
+        volatile java.time.Instant certExpiry;
         private final java.util.concurrent.atomic.AtomicInteger running = new java.util.concurrent.atomic.AtomicInteger();
 
         /** A command starts: the sweep leaves the container alone until {@link #end}. */
@@ -73,7 +77,19 @@ final class ContainerRegistry {
         void close() {
             if (tunnel != null) tunnel.close();
         }
+
+        /** The pinned certificate lapses within {@code margin}. */
+        boolean certExpiresWithin(Duration margin) {
+            java.time.Instant e = certExpiry;
+            return e != null && !e.isAfter(java.time.Instant.now().plus(margin));
+        }
     }
+
+    /** A container whose certificate has less than this left is replaced when idle, before its next command. */
+    static final Duration CERT_ROTATION_MARGIN = Duration.ofMinutes(10);
+
+    /** The sweep rotates the certificate of an idle container this long before it lapses. */
+    static final Duration CERT_SWEEP_MARGIN = Duration.ofHours(24);
 
     private final HarnessConfig config;
     private final DockerCommandRunner runner;
@@ -86,6 +102,11 @@ final class ContainerRegistry {
     private final Map<String, Container> containers = new ConcurrentHashMap<>();
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
     private volatile ScheduledExecutorService sweeper;
+    private volatile SandboxLeaseStore leases = new InMemorySandboxLeaseStore();
+    private volatile String nodeId = UUID.randomUUID().toString();
+    static final long LEASE_MILLIS = 120_000;
+    private static final long BEAT_MILLIS = 15_000;
+    private static final long SYNC_WAIT_MILLIS = 10_000;
     /** Owner keys ({@code chat/<id>}, {@code user/<id>}) whose workspace is over its quota: file writes are refused. */
     private final java.util.Set<String> overQuota = ConcurrentHashMap.newKeySet();
     private volatile Consumer<SandboxEvent> events = e -> { };
@@ -123,6 +144,50 @@ final class ContainerRegistry {
         this.warn = warn;
     }
 
+    /** Shares the containers with other nodes: their leases and last use go to {@code store}. */
+    void share(SandboxLeaseStore store, String node) {
+        this.leases = store;
+        this.nodeId = node;
+    }
+
+    /** Retries a shared-store call with a short backoff for at most 10 s, then fails clearly. */
+    private <T> T sync(String what, java.util.function.Supplier<T> call) {
+        long end = System.currentTimeMillis() + SYNC_WAIT_MILLIS;
+        for (long wait = 200; ; wait = Math.min(wait * 2, 2000)) {
+            try {
+                return call.get();
+            } catch (RuntimeException e) { // boundary: the store may be briefly unreachable
+                if (System.currentTimeMillis() + wait > end) {
+                    throw new SandboxUnavailableException("The shared sandbox registry is not reachable (" + what + "): "
+                            + e.getMessage());
+                }
+                try {
+                    Thread.sleep(wait);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new SandboxUnavailableException("Interrupted while waiting for the shared sandbox registry");
+                }
+            }
+        }
+    }
+
+    /** This node uses the container: lease renewed (or taken when free), shared last use recorded. */
+    private void heartbeat(Container c, boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && now - c.beat < BEAT_MILLIS) return;
+        Placement p = c.placement;
+        sync("lease of " + c.name, () -> {
+            if (!leases.renew(p.key(), nodeId, now, LEASE_MILLIS)) {
+                // lost to a live node: this one serves the container all the same, the holder reaps it
+                leases.tryAcquire(p.key(), c.name, p.dockerHost() == null ? "default" : p.dockerHost(), nodeId, now,
+                        LEASE_MILLIS);
+            }
+            leases.touch(p.key(), now);
+            return null;
+        });
+        c.beat = now;
+    }
+
     // ── hosts ─────────────────────────────────────────────────────────────────
 
     /** The docker host of a user: the override when there is one, else the main one. */
@@ -148,12 +213,21 @@ final class ContainerRegistry {
 
     Container acquire(Placement p) throws IOException {
         Container c = containers.get(p.key());
-        if (c != null) {
+        if (c != null && !c.certExpiresWithin(CERT_ROTATION_MARGIN)) {
             c.lastUsed = System.currentTimeMillis();
+            heartbeat(c, false);
             return c;
         }
         synchronized (locks.computeIfAbsent(p.key(), k -> new Object())) {
             c = containers.get(p.key());
+            if (c != null && c.certExpiresWithin(CERT_ROTATION_MARGIN) && !rotateInPlace(c) && !c.busy()) {
+                // fallback: start() recreates the container, the volume of a user stays
+                warn.accept("The certificate of sandbox container " + c.name + " expires soon and could not be "
+                        + "rotated in place; recreating it. Background processes in it are lost.");
+                containers.remove(p.key());
+                c.close();
+                c = null;
+            }
             if (c == null) {
                 c = start(p);
                 containers.put(p.key(), c);
@@ -162,13 +236,55 @@ final class ContainerRegistry {
                 scheduleSweep(p.docker().cleanup());
             }
             c.lastUsed = System.currentTimeMillis();
+            heartbeat(c, true);
             return c;
+        }
+    }
+
+    /**
+     * Regenerates the generated certificate of a running container through its daemon and pins the new one: running
+     * commands and background processes are untouched (the old connections keep their certificate).
+     *
+     * @return false when it could not be done (the caller recreates the container when idle)
+     */
+    private boolean rotateInPlace(Container c) {
+        if (tlsMode(c.placement, c.endpoint) != TlsMode.PINNED) return false;
+        try {
+            DaemonClient.Response r = c.client.call("POST", "/rotate-cert", null, null, null, Duration.ofSeconds(30),
+                    DaemonClient.MAX_CONTROL_RESPONSE);
+            if (r.status() != 200) throw new IOException("rotate-cert answered " + r.status());
+            AgentCertificate cred = AgentCertificate.read(c.endpoint, c.name, true, Duration.ofSeconds(20));
+            if (cred == null || cred.certificate() == null) throw new IOException("the new certificate is unreadable");
+            DaemonClient fresh = new DaemonClient(c.placement.docker(), c.endpoint.daemonHost(),
+                    c.endpoint.hostPort(c.name), cred.token(), DaemonClient.Tls.pinned(cred.certificate()));
+            fresh.call("GET", "/health", null, null, null, Duration.ofSeconds(5), DaemonClient.MAX_CONTROL_RESPONSE);
+            c.client = fresh;
+            c.certExpiry = cred.certificate().getNotAfter().toInstant();
+            emit("rotate-cert", c.name, c.placement.userId(), "rotated in place");
+            return true;
+        } catch (IOException | RuntimeException e) { // boundary: any failure falls back to recreating
+            if (c.busy()) warn.accept("The certificate of sandbox container " + c.name + " expires soon and could not "
+                    + "be rotated (" + e.getMessage() + "); it is busy, so it is kept.");
+            else log.warn("In-place certificate rotation of {} failed: {}", c.name, e.getMessage());
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
     void forget(String key) {
         Container c = containers.remove(key);
         if (c != null) c.close();
+        forgetLease(key);
+    }
+
+    private void forgetLease(String key) {
+        try {
+            leases.release(key);
+        } catch (RuntimeException e) { // boundary: the row expires by itself
+            log.warn("Cannot release the lease of {}: {}", key, e.toString());
+        }
     }
 
     Collection<Container> all() {
@@ -249,6 +365,7 @@ final class ContainerRegistry {
             client = new DaemonClient(p.docker(), ep.daemonHost(), ep.hostPort(name), token, tls);
         }
         Container c = new Container(name, client, ep, tunnel, p);
+        if (mode == TlsMode.PINNED && cred.certificate() != null) c.certExpiry = cred.certificate().getNotAfter().toInstant();
         if (waitHealthy(c, wait)) return c;
         c.close();
         return null;
@@ -261,13 +378,14 @@ final class ContainerRegistry {
         String bind = AllowedClients.bind(d.bindAddress(), remote);
         String allowed = AllowedClients.join(d.allowedClients());
         if (remote && !p.noNetwork() && tls != TlsMode.PLAIN && allowed.isEmpty() && AllowedClients.isAllInterfaces(bind)) {
-            warn.accept("The sandbox daemon of " + p.name() + " listens on all interfaces of the docker host and "
-                    + "accepts any client (TLS and the token still protect it). Set sandbox.docker.allowedClients or a "
-                    + "private sandbox.docker.bindAddress, and a firewall / security group, on a real environment.");
+            throw new SandboxUnavailableException("The sandbox daemon of " + p.name() + " would listen on all interfaces "
+                    + "of the docker host and accept any client. Set sandbox.docker.allowedClients (CIDRs) or a private "
+                    + "sandbox.docker.bindAddress; to accept everyone on purpose set allowedClients to 0.0.0.0/0 (and ::/0).");
         }
         if (tls == TlsMode.PINNED && isPlainTcp(ep)) {
-            warn.accept("DOCKER_HOST " + ep.effectiveHost() + " is plain tcp: the pinned sandbox certificate is read "
-                    + "through that channel, so whoever can alter it defeats the pin. Secure the Docker API with TLS.");
+            throw new SandboxUnavailableException("DOCKER_HOST " + ep.effectiveHost() + " is plain tcp: the pinned sandbox "
+                    + "certificate is read through that channel, so whoever can alter it defeats the pin. Secure the Docker "
+                    + "API with TLS (DOCKER_TLS_VERIFY=1) or use ssh://; sandbox.docker.allowInsecure=true accepts it.");
         }
         String image = backups.usableImage(p, ep);
         if (image != null) log.info("Restoring {} from the image {}", p.name(), image);
@@ -283,7 +401,9 @@ final class ContainerRegistry {
                 "-e", "HOME=/tmp", "-e", "JLLM_PORT=" + RemoteExecSandboxExecutor.DAEMON_PORT,
                 "-e", "JLLM_BIND=0.0.0.0", "-e", "JLLM_WORKSPACE=" + RemoteExecSandboxExecutor.WORKSPACE,
                 "-e", "JLLM_EXTERNAL_LINKS=" + externalLinks().settingValue()));
-        if (tls == TlsMode.PINNED) a.addAll(List.of("-e", "JLLM_TLS=generate"));
+        if (tls == TlsMode.PINNED) {
+            a.addAll(List.of("-e", "JLLM_TLS=generate", "-e", "JLLM_TLS_DAYS=" + tlsDays(d)));
+        }
         if (tls == TlsMode.OPERATOR) {
             // the files are on the docker host; they are mounted read-only, never copied into the container's layers
             a.addAll(List.of("-e", "JLLM_TLS=files", "-e", "JLLM_TLS_CERT=/run/jllm-tls/cert.pem",
@@ -296,6 +416,8 @@ final class ContainerRegistry {
         if (p.projectPath() != null) a.addAll(List.of("--label", "jllm.path=" + p.projectPath()));
         if (p.userId() != null) a.addAll(List.of("--label", "jllm.user=" + p.userId()));
         if (d.hardened()) a.addAll(List.of("--label", "jllm.profile=hardened"));
+        String runtime = runtimeArg(d);
+        if (!runtime.isEmpty()) a.addAll(List.of("--runtime", runtime));
         if (p.noNetwork()) {
             a.addAll(List.of("--network", "none"));
         } else {
@@ -319,7 +441,13 @@ final class ContainerRegistry {
         a.addAll(List.of("-w", RemoteExecSandboxExecutor.WORKSPACE, image != null ? image : d.image(), "python"));
         a.addAll(List.of("-c", "import base64,zlib,os;exec(compile(zlib.decompress(base64.b64decode("
                 + "os.environ['JLLM_AGENT_B64'])),'sandbox-agent.py','exec'),{'__name__':'__main__'})"));
-        ep.docker(a.toArray(String[]::new));
+        try {
+            ep.docker(a.toArray(String[]::new));
+        } catch (IOException e) {
+            Container other = attachCreatedByOther(p, ep, e);
+            if (other != null) return other;
+            throw e;
+        }
         try {
             if (kind == Kind.WEB || remote) {
                 // a fresh volume is owned by root: hand it to the container user before the daemon starts
@@ -342,6 +470,30 @@ final class ContainerRegistry {
         } catch (IOException | RuntimeException e) { // boundary: remove the container, rethrown unchanged
             ep.removeContainer(p.name());
             throw e;
+        }
+    }
+
+    /**
+     * Another node created the container first (Docker names are unique): waits up to 10 s for it to exist and answer,
+     * and attaches to it. Null when {@code e} is not a name conflict.
+     */
+    private Container attachCreatedByOther(Placement p, DockerEndpoint ep, IOException e) throws IOException {
+        if (e.getMessage() == null || !e.getMessage().contains("is already in use")) return null;
+        long end = System.currentTimeMillis() + SYNC_WAIT_MILLIS;
+        while (true) {
+            JsonNode existing = ep.inspect(p.name());
+            Container c = existing == null ? null : attach(p, existing);
+            if (c != null) return c;
+            if (System.currentTimeMillis() >= end) {
+                throw new SandboxUnavailableException("Another node created the sandbox container " + p.name()
+                        + " but it did not answer within 10 s");
+            }
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new SandboxUnavailableException("Interrupted while waiting for " + p.name());
+            }
         }
     }
 
@@ -408,10 +560,19 @@ final class ContainerRegistry {
         return false;
     }
 
+    /** Validity of a generated certificate: the longer of the backup retention and 90 days, at most 398. */
+    static int tlsDays(HarnessConfig.Docker d) {
+        int retention = d.cleanup() == null ? 0 : d.cleanup().retentionDays();
+        return Math.min(398, Math.max(90, retention));
+    }
+
+    /** Environment lookup of {@link #isPlainTcp}; replaced by tests only. */
+    static volatile java.util.function.UnaryOperator<String> envLookup = System::getenv;
+
     private static boolean isPlainTcp(DockerEndpoint ep) {
         String h = ep.effectiveHost();
         if (h == null || !h.strip().toLowerCase(java.util.Locale.ROOT).startsWith("tcp://")) return false;
-        String verify = System.getenv("DOCKER_TLS_VERIFY");
+        String verify = envLookup.apply("DOCKER_TLS_VERIFY");
         return verify == null || verify.isBlank() || verify.equals("0");
     }
 
@@ -487,9 +648,22 @@ final class ContainerRegistry {
     List<String> sweep(long now) {
         List<String> done = new ArrayList<>();
         for (Container c : all()) {
+            if (c.certExpiresWithin(CERT_SWEEP_MARGIN)) {
+                synchronized (locks.computeIfAbsent(c.placement.key(), k -> new Object())) {
+                    if (containers.get(c.placement.key()) == c) rotateInPlace(c);
+                }
+            }
             HarnessConfig.Cleanup cl = c.placement.docker().cleanup();
-            if (cl == null || c.busy()) continue; // a running command is never idle
-            if (cl.idleMinutes() > 0 && now - c.lastUsed >= cl.idleMinutes() * 60_000L) {
+            if (cl == null) continue;
+            if (c.busy()) { // a running command is never idle: keep the lease and the shared last use fresh
+                try {
+                    heartbeat(c, true);
+                } catch (SandboxUnavailableException e) { // boundary: the sweep is best effort
+                    log.warn("{}", e.getMessage());
+                }
+                continue;
+            }
+            if (cl.idleMinutes() > 0 && mayReap(c, now) && now - lastUsedShared(c) >= cl.idleMinutes() * 60_000L) {
                 String r = reap(c, cl);
                 if (r != null) done.add(r);
             } else if (cl.maxWorkspaceBytes() > 0) {
@@ -499,6 +673,26 @@ final class ContainerRegistry {
         for (String key : backups.expireDue(now, this::endpointOfRecord)) done.add("expired backup " + key);
         if (!done.isEmpty()) emit("sweep", null, null, String.join("; ", done));
         return done;
+    }
+
+    /** Whether this node may reap: the lease is free, expired or ours (or the store cannot tell: then not). */
+    private boolean mayReap(Container c, long now) {
+        try {
+            return leases.get(c.placement.key()).map(l -> l.nodeId().equals(nodeId) || l.leaseUntil() < now)
+                    .orElse(true);
+        } catch (RuntimeException e) { // boundary: unknown means keep the container
+            log.warn("Cannot read the lease of {}: {}", c.name, e.toString());
+            return false;
+        }
+    }
+
+    /** Last use by any node. */
+    private long lastUsedShared(Container c) {
+        try {
+            return leases.get(c.placement.key()).map(l -> Math.max(l.lastUsed(), c.lastUsed)).orElse(c.lastUsed);
+        } catch (RuntimeException e) { // boundary: the local value
+            return c.lastUsed;
+        }
     }
 
     private String reap(Container c, HarnessConfig.Cleanup cl) {
@@ -631,7 +825,10 @@ final class ContainerRegistry {
         }
         containers.values().removeIf(c -> {
             boolean mine = userId.equals(c.placement.userId());
-            if (mine) c.close();
+            if (mine) {
+                c.close();
+                forgetLease(c.placement.key());
+            }
             return mine;
         });
         for (DockerEndpoint ep : new ArrayList<>(endpoints.values())) ep.removeVolume("jllm-" + safe);
@@ -683,13 +880,24 @@ final class ContainerRegistry {
     }
 
     /** Hash of what a container is made of; a different value recreates a reused container. */
+    /** The validated {@code --runtime} name; empty when the Docker default applies. */
+    static String runtimeArg(HarnessConfig.Docker d) {
+        String r = d.runtime() == null ? "" : d.runtime().strip();
+        if (!r.isEmpty() && !r.matches("[A-Za-z0-9_.-]+")) {
+            throw new SandboxUnavailableException("Invalid sandbox.docker.runtime '" + r + "': only letters, digits, "
+                    + "'_', '.' and '-' are allowed (e.g. runsc, kata).");
+        }
+        return r;
+    }
+
     private String configHash(Placement p) throws IOException {
         HarnessConfig.Docker d = p.docker();
         return Placement.hash(String.join("|", d.image(), d.memory(), d.cpus(), String.valueOf(d.pidsLimit()), d.user(),
                 "daemon", String.valueOf(d.remote()), externalLinks().settingValue(), agentHash(),
                 tlsMode(p, null).name(), String.valueOf(d.tlsCert()), String.valueOf(d.tlsKey()),
                 AllowedClients.bind(d.bindAddress(), d.remote()), AllowedClients.join(d.allowedClients()),
-                d.hardened() ? "hardened" : "standard", String.valueOf(p.noNetwork()), "own-network")).substring(0, 12);
+                d.hardened() ? "hardened" : "standard", String.valueOf(p.noNetwork()), "own-network")
+                + (runtimeArg(d).isEmpty() ? "" : "|runtime=" + runtimeArg(d))).substring(0, 12);
     }
 
     private static volatile String agentHash;

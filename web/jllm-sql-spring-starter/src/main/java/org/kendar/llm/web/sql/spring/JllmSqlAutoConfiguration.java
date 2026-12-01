@@ -126,6 +126,12 @@ public class JllmSqlAutoConfiguration {
         return s.backupRecords();
     }
 
+    /** The shared lease and last use of sandbox containers: table {@code sandbox_leases}. */
+    @Bean
+    public org.kendar.llm.harness.sandbox.SandboxLeaseStore sqlSandboxLeaseStore(SqlStores s) {
+        return s.sandboxLeases();
+    }
+
     @Bean
     public ChatSessionStore sqlChatSessionStore(SqlStores s) {
         return s.chats();

@@ -136,3 +136,5 @@ isolate (no silent fallback).
 - There has been no external security audit.
 
 Step-by-step hardening and enterprise setup: [Securing a jllm-web deployment](securing-and-enterprise-setup.md).
+
+Docker sandbox threat model, acceptance criteria and incident outline: [Threat model and acceptance](threat-model-and-acceptance.md).

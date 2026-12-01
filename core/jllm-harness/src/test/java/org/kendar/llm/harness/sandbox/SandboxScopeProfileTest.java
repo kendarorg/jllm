@@ -342,6 +342,23 @@ class SandboxScopeProfileTest {
     }
 
     @Test
+    void runtimeOptionIsPassedValidatedAndPartOfTheHash() throws Exception {
+        RemoteExecSandboxExecutor box = web(Files.createDirectories(tmp.resolve("web")), null, null, null);
+        assertEquals(0, box.execute("c1", "echo a", T).exitCode());
+        assertFalse(String.join(" ", docker.first("create")).contains("--runtime"), "empty = the Docker default");
+        assertEquals(1, docker.count("create"));
+
+        config = config.withDocker(config.sandbox().docker().toBuilder().runtime("runsc").build());
+        assertEquals(0, box.execute("c1", "echo b", T).exitCode());
+        assertEquals(2, docker.count("create"), "a changed runtime recreates the container");
+        assertTrue(String.join(" ", docker.calls.stream().filter(c -> c.size() > 1 && c.get(1).equals("create"))
+                .reduce((a, b) -> b).orElseThrow()).contains("--runtime runsc"));
+
+        config = config.withDocker(config.sandbox().docker().toBuilder().runtime("bad name;rm").build());
+        assertThrows(SandboxUnavailableException.class, () -> box.execute("c1", "echo c", T));
+    }
+
+    @Test
     void anAdminGrantGivesTheHardenedProfileTheDefaultNetwork() throws Exception {
         config = config.withDockerProfile("hardened");
         RemoteExecSandboxExecutor box = web(Files.createDirectories(tmp.resolve("web")), null,

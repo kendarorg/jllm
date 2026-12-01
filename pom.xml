@@ -224,6 +224,7 @@
             </plugin>
             <plugin>
                 <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
                 <configuration>
                     <systemPropertyVariables>
                         <jllm.graal.dir>${maven.multiModuleProjectDirectory}/.downloaded-libs/graal/${graalvm.version}</jllm.graal.dir>

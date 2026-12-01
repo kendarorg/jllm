@@ -375,6 +375,76 @@ class RemoteExecSandboxExecutorTest {
         // a remote host is served over TLS by default: the daemon makes its certificate with openssl
         Assumptions.assumeTrue(has("openssl", "version"), "openssl needed for the TLS of a remote daemon");
         config = config.withDockerRemote(true, "127.0.0.1");
+        var d = config.sandbox().docker();
+        // the fake docker host is a verified-TLS tcp endpoint, reachable from a private network only
+        ContainerRegistry.envLookup = k -> k.equals("DOCKER_TLS_VERIFY") ? "1" : System.getenv(k);
+        config = config.withDocker(d.toBuilder().allowedClients(List.of("127.0.0.0/8", "10.0.0.0/8")).build());
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void restoreEnv() {
+        ContainerRegistry.envLookup = System::getenv;
+    }
+
+    @Test
+    void plainTcpDockerHostIsRefusedUnlessAllowInsecure() throws Exception {
+        remoteConfig();
+        ContainerRegistry.envLookup = k -> null; // DOCKER_TLS_VERIFY not set
+        Path project = Files.createDirectories(tmp.resolve("project"));
+        var ex = assertThrows(SandboxUnavailableException.class,
+                () -> remoteCli(project).execute("c1", "echo ok", Duration.ofSeconds(30)));
+        assertTrue(ex.getMessage().contains("plain tcp"), ex.getMessage());
+        assertEquals(0, docker.count("create"), "no container is made");
+    }
+
+    @Test
+    void remoteDaemonOnAllInterfacesNeedsAllowedClients() throws Exception {
+        remoteConfig();
+        var d = config.sandbox().docker();
+        config = config.withDocker(d.toBuilder().tlsCert("").tlsKey("").bindAddress("").allowedClients(List.of()).build());
+        Path project = Files.createDirectories(tmp.resolve("project"));
+        var ex = assertThrows(SandboxUnavailableException.class,
+                () -> remoteCli(project).execute("c1", "echo ok", Duration.ofSeconds(30)));
+        assertTrue(ex.getMessage().contains("allowedClients"), ex.getMessage());
+        assertEquals(0, docker.count("create"));
+        // accepting everyone on purpose is explicit
+        config = config.withDocker(d.toBuilder().tlsCert("").tlsKey("").bindAddress("")
+                .allowedClients(List.of("0.0.0.0/0", "::/0")).build());
+        assertTrue(remoteCli(project).execute("c1", "echo ok", Duration.ofSeconds(30)).stdout().contains("ok"));
+    }
+
+    @Test
+    void aCertificateNearExpiryIsRotatedInPlaceKeepingBackgroundProcesses() throws Exception {
+        remoteConfig();
+        Path project = Files.createDirectories(tmp.resolve("project"));
+        RemoteExecSandboxExecutor box = withHost("tcp://10.9.9.9:2375", project);
+        box.execute("c1", "setsid nohup sleep 300 >/dev/null 2>&1 < /dev/null & echo $! > bg.pid", Duration.ofSeconds(30));
+        String before = Files.readString(docker.stateDir.resolve("cert.pem"));
+        ContainerRegistry.Container c = box.containerOf("c1");
+        String name = c.name;
+        c.certExpiry = java.time.Instant.now().plusSeconds(60);
+        ExecutionResult r = box.execute("c1", "kill -0 $(cat bg.pid) && echo alive", Duration.ofSeconds(30));
+        assertTrue(r.stdout().contains("alive"), r.stdout());
+        assertEquals(1, docker.count("create"), "rotated in place, not recreated");
+        assertSame(c, box.containerOf("c1"));
+        assertEquals(name, box.containerOf("c1").name);
+        assertNotEquals(before, Files.readString(docker.stateDir.resolve("cert.pem")), "new certificate");
+        assertTrue(c.certExpiry.isAfter(java.time.Instant.now().plus(Duration.ofDays(1))), "expiry re-read");
+    }
+
+    @Test
+    void aFailingRotationFallsBackToRecreatingTheContainer() throws Exception {
+        remoteConfig();
+        Path project = Files.createDirectories(tmp.resolve("project"));
+        RemoteExecSandboxExecutor box = withHost("tcp://10.9.9.9:2375", project);
+        box.execute("c1", "true", Duration.ofSeconds(30));
+        ContainerRegistry.Container c = box.containerOf("c1");
+        c.certExpiry = java.time.Instant.now().plusSeconds(60);
+        c.client = new DaemonClient(config.sandbox().docker(), "127.0.0.1", docker.port, "wrong-token",
+                DaemonClient.Tls.AS_SPECIFIED);
+        ExecutionResult r = box.execute("c1", "echo ok", Duration.ofSeconds(30));
+        assertTrue(r.stdout().contains("ok"), r.stdout());
+        assertNotSame(c, box.containerOf("c1"), "the container was dropped and started again (reattached: the fake keeps it)");
     }
 
     @Test
@@ -409,10 +479,8 @@ class RemoteExecSandboxExecutorTest {
     void remoteDaemonHonoursBindAddressAndAllowedClientsOverTls() throws Exception {
         remoteConfig();
         var d = config.sandbox().docker();
-        config = config.withDocker(new HarnessConfig.Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(),
-                d.user(), d.network(), d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(),
-                d.trustStorePassword(), d.profile(), d.scope(), d.cleanup(), "", "", "10.1.2.3",
-                List.of("127.0.0.0/8", "10.0.0.0/8")));
+        config = config.withDocker(d.toBuilder().tlsCert("").tlsKey("").bindAddress("10.1.2.3")
+                .allowedClients(List.of("127.0.0.0/8", "10.0.0.0/8")).build());
         Path project = Files.createDirectories(tmp.resolve("project"));
         ExecutionResult r = remoteCli(project).execute("c1", "echo ok", Duration.ofSeconds(30));
         assertTrue(r.stdout().contains("ok"), r.stdout());
@@ -424,9 +492,8 @@ class RemoteExecSandboxExecutorTest {
     @Test
     void remotePlainHttpOnlyWithAllowInsecure() throws Exception {
         var d = config.sandbox().docker();
-        config = config.withDocker(new HarnessConfig.Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(),
-                d.user(), d.network(), true, "127.0.0.1", true, d.trustStore(), d.trustStorePassword(), d.profile(),
-                d.scope(), d.cleanup(), "", "", "", List.of()));
+        config = config.withDocker(d.toBuilder().remote(true).remoteHost("127.0.0.1").allowInsecure(true).tlsCert("").tlsKey("")
+                .bindAddress("").allowedClients(List.of()).build());
         Path project = Files.createDirectories(tmp.resolve("project"));
         assertTrue(remoteCli(project).execute("c1", "echo ok", Duration.ofSeconds(30)).stdout().contains("ok"));
         assertFalse(String.join(" ", docker.first("create")).contains("JLLM_TLS"), "the explicit opt-out is plain http");
@@ -601,6 +668,8 @@ class RemoteExecSandboxExecutorTest {
         final Path workspace;
         final List<List<String>> calls = new CopyOnWriteArrayList<>();
         volatile boolean versionFails;
+        /** The next create loses the race: another node made the container (and started it) first. */
+        volatile boolean conflictOnCreate;
         volatile String listing = "";
         /** Size answered for {@code docker image inspect --format {{.Size}}}; -1: the generic empty answer. */
         volatile long imageSize = -1;
@@ -681,6 +750,12 @@ class RemoteExecSandboxExecutorTest {
                         if (a.startsWith("jllm.config=")) labels = a.substring("jllm.config=".length());
                         if (a.endsWith(":/agent:ro")) agentDir = a.substring(0, a.length() - ":/agent:ro".length());
                         if (a.startsWith("JLLM_AGENT_B64=")) agentDir = unpackAgent(a.substring("JLLM_AGENT_B64=".length()));
+                    }
+                    if (conflictOnCreate) {
+                        conflictOnCreate = false;
+                        startDaemon();
+                        return new Result("", "Conflict. The container name \"/x\" is already in use by container abc", 1,
+                                false);
                     }
                     return new Result("id", "", 0, false);
                 case "start":

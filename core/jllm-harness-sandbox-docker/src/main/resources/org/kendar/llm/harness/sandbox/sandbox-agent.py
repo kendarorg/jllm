@@ -8,6 +8,9 @@ Standard library only. Configuration (environment):
   JLLM_TLS        empty (default): plain http. generate: the daemon makes an EC P-256 key and a self-signed certificate
                   (openssl) in the state dir and serves https. files: it serves the certificate and key of
                   JLLM_TLS_CERT / JLLM_TLS_KEY. It never falls back to plain http when TLS was requested.
+  JLLM_MAX_BODY / JLLM_MAX_UPLOAD  largest request body in bytes (default 16 MiB; 256 MiB for PUT /file and POST /setup)
+  JLLM_MAX_CONNECTIONS  open connections at once (default 64); JLLM_IDLE_TIMEOUT  seconds without bytes (default 60)
+  JLLM_TLS_DAYS   validity in days of the generated certificate (default 90, 1..398)
   JLLM_ALLOWED_CLIENTS  comma separated CIDRs; a peer outside them is dropped before the TLS handshake (default: all)
   JLLM_PORT       listen port (default 8080)
   JLLM_BIND       listen address (default 0.0.0.0; the host publishes the port on 127.0.0.1 only)
@@ -61,7 +64,10 @@ READER_GRACE = 2.0             # seconds the output is still read after the shel
 MAX_FILE_BYTES = 1_000_000     # grep skips larger files
 MAX_RESULTS = 200              # glob / grep hits
 MAX_ENTRIES = 1000             # list / tree entries
-MAX_BODY = 256 * 1024 * 1024
+MAX_BODY = int(os.environ.get("JLLM_MAX_BODY") or 16 * 1024 * 1024)       # request body of the control routes
+MAX_UPLOAD = int(os.environ.get("JLLM_MAX_UPLOAD") or 256 * 1024 * 1024)  # PUT /file and POST /setup
+MAX_CONNECTIONS = int(os.environ.get("JLLM_MAX_CONNECTIONS") or 64)       # open connections; the rest are dropped
+IDLE_TIMEOUT = int(os.environ.get("JLLM_IDLE_TIMEOUT") or 60)             # seconds a connection may wait for bytes
 MAX_FINISHED = 200             # finished commands kept for polling
 
 
@@ -906,6 +912,7 @@ def do_tree(q):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "jllm-sandbox"
+    timeout = IDLE_TIMEOUT  # a peer that sends nothing for this long is dropped
 
     def setup(self):
         if ssl is not None and isinstance(self.request, ssl.SSLSocket):
@@ -937,13 +944,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _body(self):
+    def _body(self, limit=None):
+        limit = MAX_BODY if limit is None else limit
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             self.close_connection = True
             raise HttpError(400, "bad Content-Length")
-        if n < 0 or n > MAX_BODY:
+        if n < 0 or n > limit:
             self.close_connection = True  # the body is not read: the connection cannot be reused
             raise HttpError(413, "body too large")
         return self.rfile.read(n) if n else b""
@@ -985,6 +993,8 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self, method, path, q):
         if path == "/health" and method == "GET":
             return self._send(200, {"ok": True})
+        if path == "/rotate-cert" and method == "POST":
+            return self._send(200, rotate_certificate())
         if path == "/exec" and method == "POST":
             return self._send(200, start_exec(self._json()))
         if path == "/exec" and method == "DELETE":
@@ -1000,7 +1010,7 @@ class Handler(BaseHTTPRequestHandler):
             data = read_file(root, q.get("path"), int(q.get("offset") or 0), int(q.get("limit") or -1))
             return self._send(200, data, "application/octet-stream")
         if path == "/file" and method == "PUT":
-            return self._send(200, write_file(root, q.get("path"), self._body(), q.get("append") == "1"))
+            return self._send(200, write_file(root, q.get("path"), self._body(MAX_UPLOAD), q.get("append") == "1"))
         if path == "/file" and method == "DELETE":
             return self._send(200, delete_path(root, q.get("path")))
         if path == "/mkdir" and method == "POST":
@@ -1010,7 +1020,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/backup" and method == "GET":
             return self._send(200, do_backup(), "application/zip")
         if path == "/setup" and method == "POST":
-            return self._send(200, do_setup(self._body()))
+            return self._send(200, do_setup(self._body(MAX_UPLOAD)))
         if path == "/stat" and method == "GET":
             return self._send(200, stat_info(root, q.get("path")))
         if path == "/glob" and method == "GET":
@@ -1044,8 +1054,17 @@ def make_state_dir(path):
     os.chmod(path, 0o700)
 
 
+def tls_days():
+    """Validity of the generated certificate in days: JLLM_TLS_DAYS, default 90, clamped to 1..398."""
+    try:
+        n = int(os.environ.get("JLLM_TLS_DAYS") or 90)
+    except ValueError:
+        n = 90
+    return max(1, min(398, n))
+
+
 def generate_certificate(state_dir):
-    """EC P-256 key and a self-signed certificate (CN=jllm-sandbox, no SAN, 30 days) in the state dir.
+    """EC P-256 key and a self-signed certificate (CN=jllm-sandbox, no SAN, JLLM_TLS_DAYS days, default 90) in the state dir.
 
     The validity starts a few minutes in the past when openssl knows -not_before (3.4+), against a clock skew."""
     openssl = shutil.which("openssl")
@@ -1058,7 +1077,7 @@ def generate_certificate(state_dir):
     old = os.umask(0o077)
     try:
         base = [openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
-                "-keyout", key + ".tmp", "-out", cert + ".tmp", "-subj", "/CN=jllm-sandbox", "-days", "30"]
+                "-keyout", key + ".tmp", "-out", cert + ".tmp", "-subj", "/CN=jllm-sandbox", "-days", str(tls_days())]
         start = time.strftime("%Y%m%d%H%M%SZ", time.gmtime(time.time() - 300))
         r = subprocess.run(base + ["-not_before", start], capture_output=True)
         if r.returncode != 0:
@@ -1085,6 +1104,18 @@ def tls_context(cert, key):
     return ctx
 
 
+TLS_CONTEXT = None  # the context of a generated certificate (JLLM_TLS=generate), reloaded by /rotate-cert
+
+
+def rotate_certificate():
+    """New key and certificate, loaded into the live context: only new connections see them, running commands go on."""
+    if TLS_CONTEXT is None:
+        raise HttpError(409, "the certificate is not generated by the daemon")
+    cert, key = generate_certificate(STATE_DIR)
+    TLS_CONTEXT.load_cert_chain(cert, key)
+    return {"ok": True}
+
+
 def parse_allowed(text):
     nets = []
     for part in (text or "").split(","):
@@ -1099,6 +1130,13 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     tls = None
     allowed = ()
+    max_connections = MAX_CONNECTIONS
+
+    def __init__(self, *a, **kw):
+        self._slots = threading.BoundedSemaphore(self.max_connections)
+        self._held = set()
+        self._held_lock = threading.Lock()
+        super().__init__(*a, **kw)
 
     def get_request(self):
         sock, addr = super().get_request()
@@ -1107,6 +1145,24 @@ class Server(ThreadingHTTPServer):
         return sock, addr
 
     def verify_request(self, request, client_address):
+        if not self._allowed(client_address):
+            return False
+        if not self._slots.acquire(blocking=False):
+            sys.stderr.write("refused a connection from %s: too many connections\n" % client_address[0])
+            return False
+        with self._held_lock:
+            self._held.add(id(request))
+        return True
+
+    def shutdown_request(self, request):
+        with self._held_lock:
+            held = id(request) in self._held
+            self._held.discard(id(request))
+        if held:
+            self._slots.release()
+        super().shutdown_request(request)
+
+    def _allowed(self, client_address):
         if not self.allowed:
             return True
         try:
@@ -1121,8 +1177,10 @@ class Server(ThreadingHTTPServer):
         return False
 
 
-def make_server(bind, port, tls, allowed):
+def make_server(bind, port, tls, allowed, max_connections=None):
     srv = Server((bind, port), Handler)
+    if max_connections is not None:
+        srv._slots = threading.BoundedSemaphore(max_connections)
     srv.tls = tls
     srv.allowed = allowed
     return srv
@@ -1147,7 +1205,8 @@ def main():
     make_state_dir(STATE_DIR)
     tls = None
     if mode == "generate":
-        tls = tls_context(*generate_certificate(STATE_DIR))
+        global TLS_CONTEXT
+        tls = TLS_CONTEXT = tls_context(*generate_certificate(STATE_DIR))
     elif mode == "files":
         tls = tls_context(os.environ.get("JLLM_TLS_CERT", ""), os.environ.get("JLLM_TLS_KEY", ""))
     srv = make_server(bind, port, tls, allowed)

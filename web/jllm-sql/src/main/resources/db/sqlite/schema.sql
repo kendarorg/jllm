@@ -168,4 +168,13 @@ CREATE TABLE IF NOT EXISTS plugin_docs (
     PRIMARY KEY (plugin_id, owner, collection, doc_id)
 );
 -- The schema version (Schema.VERSION), written by the code; upgrades run the missing steps.
+CREATE TABLE IF NOT EXISTS sandbox_leases (
+    owner_key   TEXT PRIMARY KEY,
+    container   TEXT NOT NULL,
+    docker_host TEXT NOT NULL,
+    node_id     TEXT NOT NULL,
+    last_used   INTEGER NOT NULL,
+    lease_until INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL PRIMARY KEY);

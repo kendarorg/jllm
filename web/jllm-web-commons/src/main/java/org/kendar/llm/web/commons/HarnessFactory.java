@@ -198,7 +198,8 @@ public final class HarnessFactory {
                 .systemPromptReplace(promptReplace)
                 .sandbox(executor(identity, config, sandbox,
                         sharedLocalRequired(p, settings.sharedLocalSandbox(), identity.usesSharedLocal()),
-                        p.allowMissingBwrap(), harnessRef, backupRecords, lifecycle,
+                        p.allowMissingBwrap(), harnessRef, backupRecords,
+                        services.lookup(org.kendar.llm.harness.sandbox.SandboxLeaseStore.class).orElse(null), lifecycle,
                         settings.sandboxBackupsPath() == null ? null
                                 : new org.kendar.llm.harness.sandbox.LocalBigFilesStorage(Path.of(settings.sandboxBackupsPath()))))
                 // chat history: files under each chat's history root, unless the application supplies the beans
@@ -274,6 +275,7 @@ public final class HarnessFactory {
                                                                           boolean allowUnconfined,
                                                                           java.util.concurrent.atomic.AtomicReference<AgentHarness> harness,
                                                                           org.kendar.llm.harness.sandbox.BackupRecordStore backupRecords,
+                                                                          org.kendar.llm.harness.sandbox.SandboxLeaseStore leases,
                                                                           org.kendar.llm.harness.identity.UserLifecycle lifecycle,
                                                                           org.kendar.llm.harness.sandbox.BigFilesStorage bigFiles) {
         java.util.function.Function<String, String> userOf = chatId -> {
@@ -289,6 +291,7 @@ public final class HarnessFactory {
                 new org.kendar.llm.harness.sandbox.ProcessDockerCommandRunner(), System.getenv("DOCKER_HOST"), layout,
                 org.kendar.llm.harness.sandbox.RemoteExecSandboxExecutor.Kind.WEB, layout.location(), userOf,
                 chatId -> policyOf(config, roleSandboxOf.apply(chatId), userOf.apply(chatId), identity), backupRecords, bigFiles);
+        if (leases != null) docker.shareRegistry(leases, java.util.UUID.randomUUID().toString());
         docker.onWarning(LOG::warn);
         // lifecycle events (start, stop, backup, remove, drop, sweep): audit trail through the hooks, and the counters
         docker.onEvent(e -> {

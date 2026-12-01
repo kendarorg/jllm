@@ -119,9 +119,8 @@ class DockerWslIntegrationTest {
         config = HarnessConfig.defaults().withDockerRemote(true, daemonHost).withDockerScope("user");
         // this test reads the published port over plain http: the explicit opt-out of the default TLS
         var d0 = config.sandbox().docker();
-        config = config.withDocker(new HarnessConfig.Docker(d0.binary(), d0.image(), d0.memory(), d0.cpus(),
-                d0.pidsLimit(), d0.user(), d0.network(), d0.remote(), d0.remoteHost(), true, d0.trustStore(),
-                d0.trustStorePassword(), d0.profile(), d0.scope(), d0.cleanup(), "", "", "", List.of()));
+        config = config.withDocker(d0.toBuilder().allowInsecure(true).tlsCert("").tlsKey("").bindAddress("")
+                .allowedClients(List.of()).build());
     }
 
     @AfterEach

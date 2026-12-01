@@ -120,7 +120,9 @@ public class JllmWebAutoConfiguration {
                                      ObjectProvider<StateStore> stateStore,
                                      ObjectProvider<org.kendar.llm.harness.sandbox.BackupRecordStore> backupRecords,
                                      ObjectProvider<org.kendar.llm.harness.plugin.HarnessPlugin> plugins,
+                                     ObjectProvider<org.kendar.llm.harness.sandbox.SandboxLeaseStore> leases,
                                      ServiceRegistry services) {
+        leases.ifAvailable(l -> services.publish(org.kendar.llm.harness.sandbox.SandboxLeaseStore.class, l));
         return HarnessFactory.harness(p, modelClient.getIfAvailable(), pricing, mapper, identity,
                 configProvider.getIfAvailable(),
                 settingsSink.getIfAvailable(),

@@ -885,6 +885,45 @@ abstract class AbstractSqlStoresTest {
     }
 
     @Test
+    void sandboxLeaseIsTakenByOneNodeUntilItExpires() {
+        var l = s.sandboxLeases();
+        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "A", 1000, 100));
+        assertFalse(l.tryAcquire("chat/1", "jllm-web-1", "default", "B", 1050, 100), "A holds it");
+        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "A", 1050, 100), "already ours");
+        assertFalse(l.renew("chat/1", "B", 1060, 100));
+        assertTrue(l.renew("chat/1", "A", 1060, 100));
+        assertEquals(1160, l.get("chat/1").orElseThrow().leaseUntil());
+        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "B", 1161, 100), "expired: taken over");
+        assertEquals("B", l.get("chat/1").orElseThrow().nodeId());
+        l.touch("chat/1", 5000);
+        l.touch("chat/1", 4000);
+        assertEquals(5000, l.get("chat/1").orElseThrow().lastUsed());
+        l.release("chat/1");
+        assertTrue(l.get("chat/1").isEmpty());
+    }
+
+    @Test
+    void sandboxLeaseAcquireRacesHaveOneWinner() throws Exception {
+        var l = s.sandboxLeases();
+        var wins = new java.util.concurrent.atomic.AtomicInteger();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        var go = new java.util.concurrent.CountDownLatch(1);
+        var fs = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+        for (int i = 0; i < 4; i++) {
+            String node = "n" + i;
+            fs.add(pool.submit(() -> {
+                go.await();
+                if (l.tryAcquire("chat/9", "c", "default", node, 1000, 10_000)) wins.incrementAndGet();
+                return null;
+            }));
+        }
+        go.countDown();
+        for (var f : fs) f.get();
+        pool.shutdown();
+        assertEquals(1, wins.get());
+    }
+
+    @Test
     void backupRecordLifecycle() {
         var b = s.backupRecords();
         assertTrue(b.get("chat/c1").isEmpty());

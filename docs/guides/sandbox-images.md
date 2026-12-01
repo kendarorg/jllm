@@ -9,7 +9,7 @@ if you need tools in the sandbox (Maven, git, a compiler) or if you use a **remo
 - The default image is `python:3.12-slim`, pinned by digest (`HarnessConfig.Docker.DEFAULT_IMAGE`). Docker pulls it from
   Docker Hub the first time it is needed.
 - The default image has **no `openssl`, no git, no bash, no compiler, no Maven**.
-- The repository has one example Dockerfile: `docker/sandbox/Dockerfile` (the default image plus `openssl`).
+- The repository has one example Dockerfile: `docker/sandbox/Dockerfile` (the default image plus `openssl`); `scripts/build-sandbox-image.sh [IMAGE] [--push]` builds, checks and optionally pushes it in one step.
 
 ## 2. What an image must contain
 

@@ -52,15 +52,176 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
                          String network, boolean remote, String remoteHost,
                          boolean allowInsecure, String trustStore, String trustStorePassword,
                          String profile, String scope, Cleanup cleanup,
-                         String tlsCert, String tlsKey, String bindAddress, List<String> allowedClients) {
+                         String tlsCert, String tlsKey, String bindAddress, List<String> allowedClients,
+                         String runtime) {
 
         /** The image of the containers unless a role or setting names another: pinned by digest, never a floating tag. */
         public static final String DEFAULT_IMAGE =
                 "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016";
 
+        /** The defaults; the only way to build a Docker besides {@link #toBuilder()}. */
         public static Docker defaults() {
             return new Docker("docker", DEFAULT_IMAGE, "512m", "1.0", 256, "1000:1000", "none", false, "", false,
-                    "", "", "standard", "chat", Cleanup.defaults(), "", "", "", List.of());
+                    "", "", "standard", "chat", Cleanup.defaults(), "", "", "", List.of(), "");
+        }
+
+        /** A builder starting from the defaults. */
+        public static Builder builder() {
+            return defaults().toBuilder();
+        }
+
+        /** A builder starting from this value: set only the fields that change. */
+        public Builder toBuilder() {
+            Builder b = new Builder();
+            b.binary = binary;
+            b.image = image;
+            b.memory = memory;
+            b.cpus = cpus;
+            b.pidsLimit = pidsLimit;
+            b.user = user;
+            b.network = network;
+            b.remote = remote;
+            b.remoteHost = remoteHost;
+            b.allowInsecure = allowInsecure;
+            b.trustStore = trustStore;
+            b.trustStorePassword = trustStorePassword;
+            b.profile = profile;
+            b.scope = scope;
+            b.cleanup = cleanup;
+            b.tlsCert = tlsCert;
+            b.tlsKey = tlsKey;
+            b.bindAddress = bindAddress;
+            b.allowedClients = allowedClients;
+            b.runtime = runtime;
+            return b;
+        }
+
+        /** Mutable builder; the sole place that calls the canonical constructor. */
+        public static final class Builder {
+            private String binary;
+            private String image;
+            private String memory;
+            private String cpus;
+            private int pidsLimit;
+            private String user;
+            private String network;
+            private boolean remote;
+            private String remoteHost;
+            private boolean allowInsecure;
+            private String trustStore;
+            private String trustStorePassword;
+            private String profile;
+            private String scope;
+            private Cleanup cleanup;
+            private String tlsCert;
+            private String tlsKey;
+            private String bindAddress;
+            private List<String> allowedClients;
+            private String runtime;
+
+            public Builder binary(String v) {
+                this.binary = v;
+                return this;
+            }
+
+            public Builder image(String v) {
+                this.image = v;
+                return this;
+            }
+
+            public Builder memory(String v) {
+                this.memory = v;
+                return this;
+            }
+
+            public Builder cpus(String v) {
+                this.cpus = v;
+                return this;
+            }
+
+            public Builder pidsLimit(int v) {
+                this.pidsLimit = v;
+                return this;
+            }
+
+            public Builder user(String v) {
+                this.user = v;
+                return this;
+            }
+
+            public Builder network(String v) {
+                this.network = v;
+                return this;
+            }
+
+            public Builder remote(boolean v) {
+                this.remote = v;
+                return this;
+            }
+
+            public Builder remoteHost(String v) {
+                this.remoteHost = v;
+                return this;
+            }
+
+            public Builder allowInsecure(boolean v) {
+                this.allowInsecure = v;
+                return this;
+            }
+
+            public Builder trustStore(String v) {
+                this.trustStore = v;
+                return this;
+            }
+
+            public Builder trustStorePassword(String v) {
+                this.trustStorePassword = v;
+                return this;
+            }
+
+            public Builder profile(String v) {
+                this.profile = v;
+                return this;
+            }
+
+            public Builder scope(String v) {
+                this.scope = v;
+                return this;
+            }
+
+            public Builder cleanup(Cleanup v) {
+                this.cleanup = v;
+                return this;
+            }
+
+            public Builder tlsCert(String v) {
+                this.tlsCert = v;
+                return this;
+            }
+
+            public Builder tlsKey(String v) {
+                this.tlsKey = v;
+                return this;
+            }
+
+            public Builder bindAddress(String v) {
+                this.bindAddress = v;
+                return this;
+            }
+
+            public Builder allowedClients(List<String> v) {
+                this.allowedClients = v;
+                return this;
+            }
+
+            public Builder runtime(String v) {
+                this.runtime = v;
+                return this;
+            }
+
+            public Docker build() {
+                return new Docker(binary, image, memory, cpus, pidsLimit, user, network, remote, remoteHost, allowInsecure, trustStore, trustStorePassword, profile, scope, cleanup, tlsCert, tlsKey, bindAddress, allowedClients, runtime);
+            }
         }
 
         /** True for the hardened profile. */
@@ -284,31 +445,19 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
     }
 
     public HarnessConfig withDockerImage(String image) {
-        Docker d = sandbox.docker();
-        return withDocker(new Docker(d.binary(), image, d.memory(), d.cpus(), d.pidsLimit(), d.user(), d.network(),
-                d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(), d.profile(),
-                d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients()));
+        return withDocker(sandbox.docker().toBuilder().image(image).build());
     }
 
     public HarnessConfig withDockerProfile(String profile) {
-        Docker d = sandbox.docker();
-        return withDocker(new Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(), d.network(),
-                d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(), profile,
-                d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients()));
+        return withDocker(sandbox.docker().toBuilder().profile(profile).build());
     }
 
     public HarnessConfig withDockerScope(String scope) {
-        Docker d = sandbox.docker();
-        return withDocker(new Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(), d.network(),
-                d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(), d.profile(),
-                scope, d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients()));
+        return withDocker(sandbox.docker().toBuilder().scope(scope).build());
     }
 
     public HarnessConfig withDockerRemote(boolean remote, String remoteHost) {
-        Docker d = sandbox.docker();
-        return withDocker(new Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(), d.network(),
-                remote, remoteHost, d.allowInsecure(), d.trustStore(), d.trustStorePassword(), d.profile(),
-                d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients()));
+        return withDocker(sandbox.docker().toBuilder().remote(remote).remoteHost(remoteHost).build());
     }
 
     public HarnessConfig withSandboxTimeoutSeconds(int secs) {

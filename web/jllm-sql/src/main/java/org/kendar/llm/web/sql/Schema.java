@@ -33,7 +33,8 @@ final class Schema {
             new Step(7, "run_limits column of users (per-user override of the run limits)", Schema::userRunLimits),
             new Step(8, "flow_tools column of users (the tools a user switched off per flow)", Schema::userFlowTools),
             new Step(9, "sandbox_backups table (backup record of a removed sandbox container)", Schema::sandboxBackups),
-            new Step(10, "expires_at column of users (optional expiry, the sweep removes the user)", Schema::userExpiry));
+            new Step(10, "expires_at column of users (optional expiry, the sweep removes the user)", Schema::userExpiry),
+            new Step(11, "sandbox_leases table (shared lease and last use of sandbox containers)", Schema::sandboxLeases));
 
     /** The version {@code schema.sql} creates: that of the last step. */
     static final int VERSION = STEPS.get(STEPS.size() - 1).version();
@@ -170,6 +171,15 @@ final class Schema {
         String create = statements(read(db.dialect())).stream()
                 .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?sandbox_backups .*")).findFirst()
                 .orElseThrow(() -> new IllegalStateException("No sandbox_backups in the schema of " + db.dialect()));
+        db.run(tx -> tx.update(create));
+    }
+
+    /** Version 11: {@code sandbox_leases} ({@link SqlSandboxLeaseStore}); its statement is the one of {@code schema.sql}. */
+    private static void sandboxLeases(Database db) {
+        if (columnExists(db, "sandbox_leases", "owner_key")) return;
+        String create = statements(read(db.dialect())).stream()
+                .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?sandbox_leases .*")).findFirst()
+                .orElseThrow(() -> new IllegalStateException("No sandbox_leases in the schema of " + db.dialect()));
         db.run(tx -> tx.update(create));
     }
 

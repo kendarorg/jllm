@@ -8,12 +8,14 @@ import org.kendar.llm.harness.HarnessConfig;
  * @param profile {@code standard} or {@code hardened}
  * @param scope   {@code chat} or {@code user}
  * @param cleanup what happens to idle containers
+ * @param runtime OCI runtime for the containers ({@code --runtime}, e.g. {@code runsc}, {@code kata}); empty = the Docker default
  */
 public record DockerSettings(String binary, String image, String memory, String cpus, Integer pidsLimit, String user,
                              String network, Boolean remote, String remoteHost,
                              Boolean allowInsecure, String trustStore, String trustStorePassword,
                              String profile, String scope, CleanupSettings cleanup,
-                             String tlsCert, String tlsKey, String bindAddress, java.util.List<String> allowedClients) {
+                             String tlsCert, String tlsKey, String bindAddress, java.util.List<String> allowedClients,
+                             String runtime) {
 
     /** {@code sandbox.docker.cleanup}: unset values keep the defaults. */
     public record CleanupSettings(Integer idleMinutes, String action, Integer retentionDays, Long maxWorkspaceBytes,
@@ -28,15 +30,20 @@ public record DockerSettings(String binary, String image, String memory, String 
     }
 
     HarnessConfig.Docker over(HarnessConfig.Docker d) {
-        return new HarnessConfig.Docker(notBlank(binary, d.binary()), notBlank(image, d.image()),
-                notBlank(memory, d.memory()), notBlank(cpus, d.cpus()), pidsLimit != null ? pidsLimit : d.pidsLimit(),
-                notBlank(user, d.user()), notBlank(network, d.network()),
-                remote != null ? remote : d.remote(), notBlank(remoteHost, d.remoteHost()),
-                allowInsecure != null ? allowInsecure : d.allowInsecure(), notBlank(trustStore, d.trustStore()),
-                notBlank(trustStorePassword, d.trustStorePassword()), notBlank(profile, d.profile()),
-                notBlank(scope, d.scope()), cleanup != null ? cleanup.over(d.cleanup()) : d.cleanup(),
-                notBlank(tlsCert, d.tlsCert()), notBlank(tlsKey, d.tlsKey()), notBlank(bindAddress, d.bindAddress()),
-                allowedClients != null ? allowedClients : d.allowedClients());
+        return d.toBuilder().binary(notBlank(binary, d.binary())).image(notBlank(image, d.image()))
+                .memory(notBlank(memory, d.memory())).cpus(notBlank(cpus, d.cpus()))
+                .pidsLimit(pidsLimit != null ? pidsLimit : d.pidsLimit())
+                .user(notBlank(user, d.user())).network(notBlank(network, d.network()))
+                .remote(remote != null ? remote : d.remote()).remoteHost(notBlank(remoteHost, d.remoteHost()))
+                .allowInsecure(allowInsecure != null ? allowInsecure : d.allowInsecure())
+                .trustStore(notBlank(trustStore, d.trustStore()))
+                .trustStorePassword(notBlank(trustStorePassword, d.trustStorePassword()))
+                .profile(notBlank(profile, d.profile())).scope(notBlank(scope, d.scope()))
+                .cleanup(cleanup != null ? cleanup.over(d.cleanup()) : d.cleanup())
+                .tlsCert(notBlank(tlsCert, d.tlsCert())).tlsKey(notBlank(tlsKey, d.tlsKey()))
+                .bindAddress(notBlank(bindAddress, d.bindAddress()))
+                .allowedClients(allowedClients != null ? allowedClients : d.allowedClients())
+                .runtime(notBlank(runtime, d.runtime())).build();
     }
 
     private static String notBlank(String v, String d) {

@@ -66,3 +66,7 @@ mvn -Powasp verify -DskipTests
   review notes and an expiry date. Review it at every release.
 - Run the profile on the build server for every release.
 - Convert a report by hand: `java scripts/OwaspReport.java target/dependency-check-report.json docs/owasp_dc.md`.
+
+## CI
+
+Nightly Docker integration tests run in `.github/workflows/docker-it.yml`; SBOM (CycloneDX), license report and a Trivy scan of `docker/sandbox` run in `.github/workflows/supply-chain.yml`. Both can be started manually via workflow_dispatch.

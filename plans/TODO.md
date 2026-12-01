@@ -77,6 +77,34 @@ No dependencies on each other.
 - [ ] P5.5 TLS termination recipe for the reference front end (only a one-line mention exists).
 - [ ] P5.7 Per-user tool-call counts / sandbox time (revisit on abuse).
 
+### Phase 5b: hardening 6 follow-ups
+Plan: [harden6](harden6.md) (steps 1-7 implemented, awaiting the owner's full test and coverage run). Left over from it,
+from [issue #31](https://github.com/kendarorg/jllm/issues/31) and from an external readiness review *(review)*:
+- [ ] H6.1 Owner: full `mvn test` with coverage, first CI run, branch protection and required checks on `main`, signed
+  commits; check whether `PermissionRulesPathTest.symlinkIntoDeniedDirIsResolved` also fails on `main` (WSL `/mnt/c`).
+- [ ] H6.2 TLS tests against a real remote Docker host: expiry and rotation, daemon restart, network interruption,
+  concurrent create and cleanup, IPv4 and IPv6 bind, `allowedClients` drop, rootless Docker, escape attempts.
+- [x] H6.3 CI job for the Docker integration tests (needs a Docker service; `workflow_dispatch` if the runner cannot).
+- [x] H6.4 Generated certificates rotate in place (`/rotate-cert`, also while busy and from the idle sweep at 24 h);
+  recreate is the fallback. Remaining: operator certificates (`tlsCert`/`tlsKey`) are never rotated and have no expiry
+  warning (their expiry is not read cheaply: the daemon only reads the generated one).
+- [ ] H6.5 **Decided: deferred.** Mutual TLS. Revisit when daemons are reachable from outside a private network, or a
+  leaked token must not be enough; client certificate rotation then joins H6.4.
+- [ ] H6.6 Least privilege for the Docker API credentials (they control every sandbox host and all users' containers).
+- [~] H6.7 Stronger isolation (partial: `sandbox.docker.runtime` option done; custom seccomp and AppArmor profile open): gVisor / Kata / Sysbox / userns-remap runtime option, custom seccomp and AppArmor profile.
+- [ ] H6.8 Kubernetes backend for the sandbox.
+- [x] H6.9 Shared sandbox registry and lifecycle for several web nodes: `SandboxLeaseStore` (SQL table `sandbox_leases`, in memory by default); any node serves any container, the lease and the shared last use decide who reaps. Exec tunnels stay per node.
+- [ ] H6.10 Durable audit store (immutable records, actor, tool calls, approvals, admin changes, retention) and SIEM
+  export; today only hooks and events.
+- [ ] H6.11 Per-user quotas, token budgets and model spend limits (with P5.4 and [litellm](litellm.md)).
+- [ ] H6.12 Supply chain: container image scan, SBOM, signed images and artifacts, provenance, license check; OWASP
+  scan in CI is the only part done.
+- [ ] H6.13 Backup of settings, users, roles and workspaces with a tested restore (with P5.2), encryption and retention.
+- [~] H6.14 Independent penetration test, threat model, multi-instance failure test, disaster recovery exercise,
+  incident response procedure, written security acceptance criteria. Partial: threat model, acceptance criteria and IR
+  outline written (`docs/enterprise/threat-model-and-acceptance.md`); pen test, DR exercise and multi-instance failure
+  test still open.
+
 ### In parallel, any time
 - [ ] [secdoc](secdoc.md): documentation of how authentication and authorization fit together. Tasks 0-2 now (current
   behaviour, SAML via broker); task 3 after phases 1 and 3.
@@ -109,6 +137,8 @@ external security audit; SCIM not planned. See `docs/enterprise/roadmap-and-limi
 ## Done log
 
 Completed steps, newest first, with the date. Completed plans are deleted from this folder.
+
+- 2026-12-01: hardening 6 steps 1-7 (plan `harden6`): plain-TCP Docker API and open `allowedClients` refused by default, certificate lifetime `max(retention, 90)` days with rotation before a command, daemon connection cap, idle timeout and body limits, TLS tests, stale TLS docs fixed, CI workflow, sandbox image script. Left: phase 5b.
 
 - 2026-12-01: sandbox hardening finished (plan `sandbox_hard`, removed; docs `docs/guides/sandbox.md`): `Layout` split
   from the runners, `LocalSandboxExecutor` and the daemon runner `RemoteExecSandboxExecutor` (standard and hardened

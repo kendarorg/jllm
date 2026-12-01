@@ -236,7 +236,8 @@ Settings file (unset keys keep the defaults):
 | `sandbox.docker.allowInsecure` | `false` | `true` accepts plain http to a non-loopback remote host (WARN logged); `false` serves a remote daemon over TLS (pinned certificate) |
 | `sandbox.docker.tlsCert`, `tlsKey` | empty | operator certificate and key on the Docker host, served instead of a generated one |
 | `sandbox.docker.bindAddress` | `0.0.0.0` remote, `127.0.0.1` local | IP the daemon port is published on |
-| `sandbox.docker.allowedClients` | empty (all) | list of CIDRs the daemon accepts |
+| `sandbox.docker.allowedClients` | empty (refused when published on all interfaces) | list of CIDRs the daemon accepts |
+| `sandbox.docker.runtime` | empty (Docker default) | OCI runtime passed as `--runtime` (e.g. `runsc` for gVisor, `kata`); letters, digits, `_`, `.`, `-` only; a change recreates the container |
 | `sandbox.docker.trustStore`, `trustStorePassword` | default JDK trust store | PKCS12/JKS file trusted for https daemon URLs |
 | `sandbox.backups.path` | `.backups` under the chats directory | directory of the workspace tarballs (`LocalBigFilesStorage`); web and library |
 | `sandbox.docker.cleanup` | none | idle clean-up: `idleMinutes`, `action` (`stop`, `backup-remove`, `remove`), `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`; see [Clean-up policy](#clean-up-policy-and-backups) |
@@ -456,27 +457,26 @@ What changes:
 - Large projects (`node_modules`, build output, `.git`) are uploaded whole: start the agent from a smaller directory or
   clean first.
 - **TLS is automatic for a remote host** (`sandbox.docker.remote=true`, `allowInsecure=false`, the default). The daemon makes
-  its own EC P-256 key, a self-signed certificate (`CN=jllm-sandbox`, 30 days) and its token at start, in tmpfs
+  its own EC P-256 key, a self-signed certificate (`CN=jllm-sandbox`, valid for the longer of the backup `retentionDays` and 90 days, at most 398) and its token at start, in tmpfs
   (`/dev/shm/jllm`, mode 0600): they are not in the container environment, `docker inspect` or a backup image. The key
   never leaves the container. jllm reads the certificate and the token through `docker exec` (the Docker API channel is
   the trust root) and **pins the certificate by SHA-256 fingerprint**; the host name is not checked. There is no mutual TLS: the pinned certificate plus
   the `X-Jllm-Token` header is the authentication. The image needs `openssl` and the Python `ssl` module besides python3 and `sh` (the default
   `python:3.12-slim` has no `openssl` binary: build, push and use an image that has it, or use your own certificate; see
-  [Sandbox images](sandbox-images.md)); the daemon refuses to start rather than serve plain http when TLS was requested. On reattach an expired certificate or
-  changed settings replace the container.
+  [Sandbox images](sandbox-images.md)); the daemon refuses to start rather than serve plain http when TLS was requested. When the certificate has less than 10 minutes left (before a command, even while one runs) or 24 hours left (idle sweep), the daemon regenerates it in place (`POST /rotate-cert`) and the client re-pins the new one: background processes and running commands are untouched. Only if that fails is an idle container recreated
+  (a user's volume stays; background processes are lost); a busy one is kept with a warning. Changed settings also replace the container. The daemon caps open connections (`JLLM_MAX_CONNECTIONS`, 64), drops idle ones (`JLLM_IDLE_TIMEOUT`, 60 s) and limits request bodies to 16 MiB (`JLLM_MAX_BODY`), 256 MiB for file upload and workspace restore (`JLLM_MAX_UPLOAD`).
 - `sandbox.docker.tlsCert` / `tlsKey`: your own certificate and key (paths **on the Docker host**, mounted read-only). The
   daemon serves them instead of generating, and jllm uses `trustStore` and normal host name verification (use a
   certificate for the Docker host name).
 - `sandbox.docker.bindAddress`: one IP the port is published on (default `0.0.0.0` for a remote host, `127.0.0.1` locally).
-  `sandbox.docker.allowedClients`: CIDRs the daemon accepts, checked before the TLS handshake (default: all). Behind the
+  `sandbox.docker.allowedClients`: CIDRs the daemon accepts, checked before the TLS handshake (empty is refused on a daemon published on all interfaces: set CIDRs, a private `bindAddress`, or `0.0.0.0/0` and `::/0` to accept everyone on purpose). Behind the
   Docker userland proxy or Docker Desktop the daemon sees the bridge gateway, not the client, so this is defence in depth:
-  on a real environment use a private `bindAddress` and a firewall / security group. A warning is logged when neither is
-  set. If jllm cannot reach its own new container it reports the proxy / allow-list problem.
+  on a real environment use a private `bindAddress` and a firewall / security group. This is IP filtering, not authentication. If jllm cannot reach its own new container it reports the proxy / allow-list problem.
 - `remoteHost` may carry a scheme: `"https://docker.example.org"` means a TLS-terminating proxy in front of a plain
   daemon (JDK trust store, or `trustStore` / `trustStorePassword`).
 - `sandbox.docker.allowInsecure=true` is the explicit opt-out: plain http to a non-loopback host (one WARN per host). Loopback
   http is always allowed. A plain `tcp://` `DOCKER_HOST` makes the pin worthless (the exec channel can be altered): jllm
-  warns; securing the Docker API (TLS) stays your job. The exec tunnel of no-network containers stays plain (it never
+  refuses it unless `allowInsecure=true`; secure the Docker API with TLS (`DOCKER_TLS_VERIFY=1`) or use `ssh://`. Whoever holds the Docker API credentials controls every sandbox host they reach and all users' containers on it. The exec tunnel of no-network containers stays plain (it never
   leaves the machine).
 
 The daemon's `GET /backup` (zip of the workspace) and `POST /setup` (zip to extract, overwriting; names that leave the
@@ -541,6 +541,10 @@ Containers are held by the `ContainerRegistry` (get-or-start per container key, 
   Once the result is read the harness releases the command (`DELETE /exec/{id}`), which kills the whole process group:
   background jobs do not outlive the command that started them, whether it finished, timed out or was cancelled. Only
   a process that leaves the group (`setsid`) survives. The container stays up.
+
+### Several web nodes
+
+With the SQL store the web nodes share one lease table, `sandbox_leases` (one row per owner key: container, docker host, node, last use, lease end). Any node serves any container: it finds it by its Docker labels and reconnects with the token read from it; two nodes creating the same container are settled by Docker's unique name (the loser attaches). A node renews its lease (2 minutes) while it uses a container. The idle sweep reaps a container only when the lease is free, expired or its own, the last use of any node is older than `idleMinutes`, and no command runs in it on this node; the row is deleted on removal. Without the SQL store the table is in memory and nothing changes. Waits on the store or on a create race last at most 10 s, then the call fails with a clear error. Limits: the exec tunnel of a container without network is opened per node, the DNS pins are per node, and a container nobody uses after its lease holder died is reaped only once a node uses it again.
 
 ### Clean-up policy and backups
 

@@ -51,8 +51,10 @@ files and sessions in memory, so a restart signs everyone out). That fits one in
   bundled: `setup` / `fetch-sql-driver` download them with a pinned SHA-256. Set `JLLM_TOKEN_KEY` to encrypt stored tokens.
   The schema migrates itself: `schema_version` holds its version, and at start a server runs the missing steps in order under the schema lock; a database newer than the server is refused. Plugin storage (workflows included) is in SQL too (files under `.jllm/plugin-data` with `jllm.store=file`); workspace files stay on disk.
 - A `TokenStore` that reports `crossProcess()` can be shared between instances.
-- A running chat is a virtual thread and an event buffer in one process. Route a chat to one instance (sticky
-  routing) unless you supply your own stores and accept that a run does not move.
+- Any node can serve an idle chat: history and state are in the stores. A running chat is a virtual thread and an
+  event buffer in one process, so sticky routing is recommended while a run is in flight. Without it, a run that loses
+  its node is lost, and cancel, steer, approvals and stream reconnects sent to another node do not reach it (an
+  approval waits until its timeout). The user retries; stored history is unaffected.
 - Flows survive restarts: a waiting run resumes without repeating finished steps.
 
 ## Docker sandbox

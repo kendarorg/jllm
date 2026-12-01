@@ -95,10 +95,24 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
                 s -> this.warn.accept(s));
     }
 
+    /** The registry's container of the chat (tests). */
+    Container containerOf(String chatId) {
+        return registry.current(placement(chatId).key());
+    }
+
     /** Whether a command is running in the chat's container (the sweep leaves it alone). */
     boolean registryBusy(String chatId) {
         Container c = registry.current(placement(chatId).key());
         return c != null && c.busy();
+    }
+
+    /**
+     * Shares the containers with other nodes through {@code leases}; {@code nodeId} names this node (stable per start).
+     * Each node opens its own exec tunnel for a container without network.
+     */
+    public RemoteExecSandboxExecutor shareRegistry(SandboxLeaseStore leases, String nodeId) {
+        registry.share(leases, nodeId);
+        return this;
     }
 
     /** Where warnings go (default: the log); the CLI prints them. */
@@ -186,9 +200,7 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
     }
 
     private static HarnessConfig.Docker withRemote(HarnessConfig.Docker d) {
-        return new HarnessConfig.Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(),
-                d.network(), true, d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(),
-                d.profile(), d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients());
+        return d.toBuilder().remote(true).build();
     }
 
     private static boolean perChatDirs(Placement p, Kind kind) {
