@@ -86,8 +86,8 @@ from [issue #31](https://github.com/kendarorg/jllm/issues/31) and from an extern
   concurrent create and cleanup, IPv4 and IPv6 bind, `allowedClients` drop, rootless Docker, escape attempts.
 - [x] H6.3 CI job for the Docker integration tests (needs a Docker service; `workflow_dispatch` if the runner cannot).
 - [x] H6.4 Generated certificates rotate in place (`/rotate-cert`, also while busy and from the idle sweep at 24 h);
-  recreate is the fallback. Remaining: operator certificates (`tlsCert`/`tlsKey`) are never rotated and have no expiry
-  warning (their expiry is not read cheaply: the daemon only reads the generated one).
+  recreate is the fallback. Operator certificates (`tlsCert`/`tlsKey`) are covered: the daemon reports `certNotAfter` on
+  `/health`, `/rotate-cert` reloads the files, jllm warns once at 14 days and asks for a reload within 24 h (never recreates).
 - [ ] H6.5 **Decided: deferred.** Mutual TLS. Revisit when daemons are reachable from outside a private network, or a
   leaked token must not be enough; client certificate rotation then joins H6.4.
 - [ ] H6.6 Least privilege for the Docker API credentials (they control every sandbox host and all users' containers).
@@ -138,6 +138,7 @@ external security audit; SCIM not planned. See `docs/enterprise/roadmap-and-limi
 
 Completed steps, newest first, with the date. Completed plans are deleted from this folder.
 
+- 2026-12-02: hardening 6 follow-ups (plan `harden6`): in-place rotation of generated certificates (`/rotate-cert`, also while busy and from the idle sweep), reload of operator certificates from disk with an expiry warning at 14 days, daemon `/health` reports `certNotAfter`; shared sandbox registry (`SandboxLeaseStore`, SQL table `sandbox_leases`, any node serves any container, 10 s retry on contention); `sandbox.docker.runtime` option (gVisor, Kata); `HarnessConfig.Docker` builder as the one construction point; CI workflows (`docker-it`, `supply-chain`: SBOM, Trivy, license report); threat model, acceptance criteria and incident response (`docs/enterprise/threat-model-and-acceptance.md`); docs say sticky routing is needed only while a run is in flight. Not run: full build and coverage, the MySQL and PostgreSQL lease queries, the workflows, a real remote Docker host. Left: H6.1, H6.2, H6.5, H6.6, H6.8, H6.10-H6.14 and the seccomp/AppArmor part of H6.7.
 - 2026-12-01: hardening 6 steps 1-7 (plan `harden6`): plain-TCP Docker API and open `allowedClients` refused by default, certificate lifetime `max(retention, 90)` days with rotation before a command, daemon connection cap, idle timeout and body limits, TLS tests, stale TLS docs fixed, CI workflow, sandbox image script. Left: phase 5b.
 
 - 2026-12-01: sandbox hardening finished (plan `sandbox_hard`, removed; docs `docs/guides/sandbox.md`): `Layout` split

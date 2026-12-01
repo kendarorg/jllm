@@ -466,6 +466,33 @@ Branch `17-parity-with-existing-auto-harness`. No backward compatibility was kep
   layer).
 - **Docs:** workflow guide, usage, Spring Boot and embed-in-Java guides, README module table.
 
+## 26. Hardening 6: Docker TLS and shared sandboxes
+An external readiness review of the Docker branch (no CI, TLS documented in one place and denied in another, no
+evidence for the TLS boundary) and the open limits of issue 31 became a hardening plan.
+
+- **Refused by default:** a plain `tcp://` `DOCKER_HOST` (the pinned certificate is read through that channel) and a
+  remote daemon on all interfaces with an empty `allowedClients`; `allowInsecure=true` or `0.0.0.0/0` opt out on
+  purpose.
+- **Certificates:** lifetime `max(retentionDays, 90)` days (cap 398, was 30). Generated certificates rotate in place
+  through the daemon's `POST /rotate-cert` (new connections only, background processes survive), also while busy and
+  from the idle sweep; recreation is the fallback. Operator certificates are reloaded from disk and warned about 14
+  days before expiry; the daemon reports `certNotAfter` in `/health`.
+- **Daemon limits:** connection cap, idle timeout, 16 MiB request bodies (256 MiB only for file upload and workspace
+  restore).
+- **Shared registry:** `SandboxLeaseStore` (SQL table `sandbox_leases`, in memory by default): any web node serves any
+  container, the idle sweep respects the lease and the shared last-use time, a create race ends in an attach, and
+  contention retries for up to 10 seconds. A run in flight still lives on its node.
+- **Config and isolation:** `HarnessConfig.Docker` got a builder as its only construction point;
+  `sandbox.docker.runtime` selects gVisor or Kata.
+- **Decided:** mutual TLS deferred (token, pinned certificate and `allowedClients` as IP filtering are enough while the
+  daemon is on a private network).
+- **Release assurance:** CI workflows for build, tests, the OWASP scan, the Docker tests, an SBOM with provenance, an
+  image scan and a license report; threat model, acceptance criteria and incident response in
+  `docs/enterprise/threat-model-and-acceptance.md`; the stale TLS limits fixed.
+- **Not verified:** full build and coverage, the MySQL and PostgreSQL lease queries, the workflows on GitHub, a real
+  remote Docker host, gVisor and Kata. Open: audit store, quotas, least-privilege Docker credentials, Kubernetes, a
+  penetration test.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share.
@@ -475,7 +502,7 @@ Branch `17-parity-with-existing-auto-harness`. No backward compatibility was kep
 - **Permissions:** one approval flag, then a mode-by-tool-kind matrix, then sub-agents inheriting the parent's
   permissions, then per-user roles narrowed by each user's own settings, then a sandbox kind per role.
 - **Hardening:** a full review pass closing jail escapes, races and unbounded reads before adding features, then a
-  second one for shared deployments (address guard, fail-closed gate, token key, SQL storage).
+  second one for shared deployments (address guard, fail-closed gate, token key, SQL storage), then one for remote Docker (TLS refused-by-default, certificate rotation, shared sandbox leases).
 - **Verification:** scripted fake models, then a live eval suite against real models with a recorded history and
   baselines, whose failures drive the wording of what the model is told.
 - **Unchanged throughout:** the prompt-cache prefix must stay byte-stable.

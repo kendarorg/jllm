@@ -467,7 +467,9 @@ What changes:
   (a user's volume stays; background processes are lost); a busy one is kept with a warning. Changed settings also replace the container. The daemon caps open connections (`JLLM_MAX_CONNECTIONS`, 64), drops idle ones (`JLLM_IDLE_TIMEOUT`, 60 s) and limits request bodies to 16 MiB (`JLLM_MAX_BODY`), 256 MiB for file upload and workspace restore (`JLLM_MAX_UPLOAD`).
 - `sandbox.docker.tlsCert` / `tlsKey`: your own certificate and key (paths **on the Docker host**, mounted read-only). The
   daemon serves them instead of generating, and jllm uses `trustStore` and normal host name verification (use a
-  certificate for the Docker host name).
+  certificate for the Docker host name). The daemon reloads the files from disk without a restart when jllm asks (idle
+  sweep, or within 24 h of expiry): replace the files in place. A reload that fails keeps the old certificate. jllm warns
+  once per container when the certificate has less than 14 days left, and never recreates the container for it.
 - `sandbox.docker.bindAddress`: one IP the port is published on (default `0.0.0.0` for a remote host, `127.0.0.1` locally).
   `sandbox.docker.allowedClients`: CIDRs the daemon accepts, checked before the TLS handshake (empty is refused on a daemon published on all interfaces: set CIDRs, a private `bindAddress`, or `0.0.0.0/0` and `::/0` to accept everyone on purpose). Behind the
   Docker userland proxy or Docker Desktop the daemon sees the bridge gateway, not the client, so this is defence in depth:
