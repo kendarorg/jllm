@@ -44,7 +44,8 @@ the defaults of the containers.
 | `docker-open` | `RemoteExecSandboxExecutor`, `standard` profile | a container with docker's default network; files and `bash` inside it |
 
 Docker kinds also take the container scope (`chat` or `user`) and, for `docker-isolated`, the network (`none` or
-`default`). Everything else (image, limits, remote host, clean-up) comes from the settings.
+`default`), plus the container `limits` and the `cleanup` policy of the role (see [Clean-up policy](#clean-up-policy-and-backups)).
+The image comes from the role's [allowed images](#allowed-images-per-role) (a role with none gets `sandbox.docker.image`); the docker host from the [admin allowlist](#docker-hosts-main-and-per-user).
 
 - **A refusal is a tool error, not a failure.** `SandboxDisabledException` reaches the model as the result of that call;
   it never offers to run locally (unlike docker being unavailable, see [Docker missing](#docker-missing)). The chat, its
@@ -54,7 +55,11 @@ Docker kinds also take the container scope (`chat` or `user`) and, for `docker-i
 - **docker needs docker only when used.** Building the container runner does not touch docker, and the orphan sweep at
   start skips a missing docker. A role set to docker on a host without it affects only its own chats.
 - **Where it is stored.** The `sandbox` key of the role settings: `roles.settings` (SQL) or the `sandbox` object of
-  the role file: `{"sandbox": {"kind": "docker-isolated", "scope": "user", "network": "none"}}`. An admin changes it in
+  the role file: `{"sandbox": {"kind": "docker-isolated", "scope": "user", "network": "none", "limits": {"memory": "512m",
+  "cpus": "1", "pidsLimit": 256}, "cleanup": {"idleMinutes": 30, "action": "backup-remove", "retentionDays": 14,
+  "maxWorkspaceBytes": 1073741824, "maxImageBytes": 2147483648}}}`. Unset fields keep the configured defaults; `limits`
+  and `cleanup` are only kept for the docker kinds. A value that does not validate (memory such as `512m`, cpus a
+  number, pids 8 to 65536, action `stop`/`backup-remove`/`remove`, no negative number) is refused with 400. An admin changes it in
   Administration, Roles, Sandbox, with `PUT /api/admin/roles/{name}` or `PUT /api/admin/roles/{name}/settings/sandbox`
   (an invalid value is refused with 400).
 - **`run_js`** does not depend on the kind: it runs in the server's engine. Only the file calls a script makes follow the
@@ -190,11 +195,11 @@ java -jar jllm-cli.jar --sandbox docker --docker-image maven:3-eclipse-temurin-2
 ```
 
 The web does not take `--sandbox`: an administrator gives each role `docker-isolated` or `docker-open` (see
-[The web: a sandbox per role](#the-web-a-sandbox-per-role)); `--docker-image` and the other `--docker-*` flags set the
-container defaults.
+[The web: a sandbox per role](#the-web-a-sandbox-per-role)); the other `--docker-*` flags set the
+container defaults, and the image comes from the role's [allowed images](#allowed-images-per-role).
 
-The image must provide `python` (version 3) and `sh`; the default `python:3.12-slim` has both. For another image
-without Python, install it or build an image on top. The repository builds no image; Docker pulls the configured one the
+The image must provide `python` (version 3) and `sh`; the default `python:3.12-slim` (pinned by digest in `HarnessConfig.Docker.DEFAULT_IMAGE`, never a floating tag) has both. For another image
+without Python, install it or build an image on top. The repository builds no image (see [Sandbox images](sandbox-images.md) for building and publishing one); Docker pulls the configured one the
 first time it is needed (the pull needs network on the host). The default image has no bash, git, compiler or Maven:
 choose an image with the tools your agent needs, for example `maven:3-eclipse-temurin-21` for Java builds.
 
@@ -218,7 +223,7 @@ Settings file (unset keys keep the defaults):
 | `sandbox.backend` | `local` | CLI and library: `local` (no isolation), `shared-local` or `docker` (the container runner). The web ignores it: the kind is per role |
 | `sandbox.localFallback` | `false` | allow continuing in a `shared-local` sandbox (never on the plain host) when docker is unavailable (asked per chat, see [Docker missing](#docker-missing)). Web: set per role by an administrator (`sandbox.localFallback` in the role), not by this key |
 | `sandbox.docker.binary` | `docker` | CLI to call |
-| `sandbox.docker.image` | `python:3.12-slim` | image of the container |
+| `sandbox.docker.image` | `python:3.12-slim@sha256:...` | image of the container: the CLI's, and on the web the default of a role without allowed images. The shipped default is pinned by digest |
 | `sandbox.docker.profile` | `standard` | `standard` or `hardened` ([Profiles](#profiles)) |
 | `sandbox.docker.scope` | `chat` | `chat` or `user` ([Scope](#scope-one-container-per-chat-or-per-user)) |
 | `sandbox.docker.network` | `none` | `hardened` only: `none` (no network) or `default` (docker's default network) |
@@ -228,9 +233,13 @@ Settings file (unset keys keep the defaults):
 | `sandbox.docker.user` | `1000:1000` | user in the container |
 | `sandbox.docker.remote` | `false` | the docker daemon is on another machine; upload and back up the workspace |
 | `sandbox.docker.remoteHost` | from `DOCKER_HOST` | address where the remote host's published ports are reached; `https://` prefix = TLS |
-| `sandbox.docker.allowInsecure` | `true` | accept plain http to a non-loopback remote host (WARN logged); `false` refuses it. Set `false` on every shared or production setup: see [Hardened configuration](../enterprise/hardened-config.md) |
+| `sandbox.docker.allowInsecure` | `false` | `true` accepts plain http to a non-loopback remote host (WARN logged); `false` serves a remote daemon over TLS (pinned certificate) |
+| `sandbox.docker.tlsCert`, `tlsKey` | empty | operator certificate and key on the Docker host, served instead of a generated one |
+| `sandbox.docker.bindAddress` | `0.0.0.0` remote, `127.0.0.1` local | IP the daemon port is published on |
+| `sandbox.docker.allowedClients` | empty (all) | list of CIDRs the daemon accepts |
 | `sandbox.docker.trustStore`, `trustStorePassword` | default JDK trust store | PKCS12/JKS file trusted for https daemon URLs |
-| `sandbox.docker.cleanup` | none | idle clean-up: `idleMinutes`, `action` (`stop`, `backup-remove`, `remove`), `retentionDays`, `maxWorkspaceBytes`; see [Clean-up policy](#clean-up-policy-and-backups) |
+| `sandbox.backups.path` | `.backups` under the chats directory | directory of the workspace tarballs (`LocalBigFilesStorage`); web and library |
+| `sandbox.docker.cleanup` | none | idle clean-up: `idleMinutes`, `action` (`stop`, `backup-remove`, `remove`), `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`; see [Clean-up policy](#clean-up-policy-and-backups) |
 
 The plan names the scope key `sandbox.remote.scope`; it is `sandbox.docker.scope` because `sandbox.docker.remote` already
 means "docker daemon on another machine".
@@ -241,7 +250,7 @@ Command line, winning over the settings file. The CLI and the web application ta
 | Flag | Meaning |
 |---|---|
 | `--sandbox local\|docker\|none` | backend; `none` (CLI only, `--mode auto` only): the local runner without the file and shell path jail, for use inside a benchmark container that is itself the sandbox |
-| `--docker-image IMAGE` | image |
+| `--docker-image IMAGE` | image (CLI; the web takes it from the role's allowed images) |
 | `--sandbox-profile standard\|hardened` | profile |
 | `--sandbox-scope chat\|user` | scope; fixed for the session |
 | `--docker-remote`, `--docker-remote-host ADDRESS` | docker daemon on another machine ([remote docker](#remote-docker)) |
@@ -301,7 +310,33 @@ scratchpad.
 > are still keyed by user, so this is no cross-user escape. Use `scope=chat` wherever one chat may handle untrusted
 > input (web pages, MCP output, uploaded files) while another holds sensitive work.
 
-In the web the scope is admin-only; the admin decides per group.
+In the web the scope is admin-only and decided per role (there is no group concept: a user has one role). A role names
+the scopes it **allows** (`scopes`, with `scope` as the default): one allowed scope is used automatically; if both are
+allowed each user picks one in Settings, Sandbox (`GET`/`PUT /api/me/sandbox`; the pick is stored as `sandboxScope` in
+the user's settings and counts only while the role still allows it). A role with no `scopes` has just `scope` (null: the
+configured default), no choice.
+
+#### Changing the scope: migration
+
+A scope change (an admin editing the role, or a user using the picker) moves workspaces; **only the workspace (the
+files) is kept**, installed packages, caches and other container state are lost. The admin UI and the user picker warn
+first, and the API refuses with `409` until `confirmMigration: true` is sent (inside the `sandbox` object of the role, or
+in the body of `PUT /api/me/sandbox`). On confirm, for every user whose scope changes:
+
+1. the commands running in their old containers are stopped (daemon `DELETE /exec`);
+2. every affected workspace is backed up as a zip, whatever its quota (a workspace over the new quota is migrated
+   anyway and flagged in the answer, `migration.<user>.overQuota`, and warned about: it has to be reduced);
+3. the new layout is written into the backup storage (`/workspace` of a chat becomes `/workspace/<chatId>` of the user's
+   container, or the reverse; files outside a chat directory in a `user` workspace are not kept), without a
+   `docker commit` image, which would hold the old layout;
+4. the old containers and the user volume are dropped and the old backups removed. The new container is created at the
+   next use and restores from what was written in step 3.
+
+A workspace that cannot be backed up, or a storage that fails, leaves its container and its backup where they are: it is
+listed in `migration.<user>.failed`, the role (or pick) stays saved, and saving again retries. The backup stays until the
+role's retention ends. Run it while the users are idle: a command started between the save and the move creates an empty
+container in the new layout. The quota is advisory for shell commands: the file tools refuse writes over it, but a
+`bash` command can still write past it. The sweep and the backup refusal are what enforce it.
 
 CLI: there is a single OS user and the project is bind-mounted at `/workspace` when the container is created, so `user`
 scope is keyed by user plus project path (the work dir stays `/workspace`). `chat` scope (default) is one container per
@@ -325,8 +360,21 @@ new AgentHarnessBuilder().sandbox(sandbox) …
 ```
 
 `SandboxFactory` also takes `userOf` (chat id to user id, for `user` scope), `policy` (the `SandboxPolicy`),
-`backupRecords` (the `BackupRecordStore`) and `onWarning`. `settings.applyTo(config)` copies the `sandbox.docker.*` keys
+`backupStore` (the `BackupRecordStore`), `bigFiles` (the `BigFilesStorage` of the tarballs) and `onWarning`. `settings.applyTo(config)` copies the `sandbox.docker.*` keys
 into `HarnessConfig.Docker`.
+
+### Paths on Windows, WSL and macOS
+
+The CLI mounts the project with `-v <source>:/workspace`; `DockerHosts.mountSource` turns the host path into what docker
+takes: forward slashes (`C:\Data\p` becomes `C:/Data/p`, which Docker Desktop on Windows accepts), a WSL share seen from
+Windows (`\\wsl$\Ubuntu\home\u\p`, `\\wsl.localhost\...`) into the Linux path the daemon of that distribution sees
+(`/home/u/p`), and on macOS the firmlink aliases `/tmp`, `/var`, `/etc` into `/private/...`, which Docker Desktop shares.
+Inside WSL with Docker Desktop's WSL integration `/mnt/c/...` is passed as is. A Windows path cannot be bind-mounted into
+the docker of a plain WSL distribution (a different machine to docker): use remote mode there. Workspace tarballs are
+stored under keys with `/` (`chat/<id>`, `user/<id>`) whatever the platform. The CLI `user`-scope container is named
+`jllm-<os-user>-<first 12 hex of the sha256 of the canonical (symlink-resolved) project path>`, so one project has one
+container per OS user; the full path is the label `jllm.path` and `/status` shows it. The conversions are unit tested
+(`DockerHostsTest`); real-Docker tests (`DockerWslIntegrationTest`) stay opt-in and must run under a timeout.
 
 ### Layout of the container
 
@@ -344,6 +392,25 @@ into `HarnessConfig.Docker`.
   daemon script>`.
 - Sub-agents share the chat's container; each has its own scratch directory.
 - The daemon script is passed in the `JLLM_AGENT_B64` environment variable of the container; no host directory is mounted for it.
+
+### Deployment: rootless Docker, networks and egress
+
+- **Docker socket.** The web runs the containers through the Docker CLI, so whoever controls the socket controls the host.
+  Run it against **rootless Docker** (a daemon running as an unprivileged user): this is a deployment requirement, not
+  something jllm checks. A rootful daemon on the same machine as the server makes any sandbox escape a host root escape.
+- **Network rule.** `docker-isolated` keeps `network: none` unless the admin grants it. `docker-open` containers get a
+  network of their own (never the default bridge) with docker's normal outbound access: reaching the cloud metadata
+  address, the server's own network and any internal range is not blocked by jllm.
+- **`curl` in `bash` bypasses the SSRF guard.** The guard of `web_fetch` and the HTTP tools runs in the server process;
+  a command in the container opens its own connections. For `docker-open` (and `docker-isolated` with the network
+  granted) **the admin must filter egress at the firewall or the docker host**: drop the metadata address
+  (`169.254.169.254`), loopback and link-local, the private ranges the containers must not reach, and the docker host's
+  own bridge addresses. Without that filter a `docker-open` role can probe your internal network.
+- **Fallback.** `localFallback` is a per-role flag, off by default and settable by admins only: when docker is down the
+  chat may continue in a shared-local sandbox (never as a plain host shell), only on Linux with a working `bwrap` unless
+  the testing flag is set. Leave it off for roles whose files must not be touched by a weaker confinement.
+- **Single node.** The registry, the idle sweep and DNS pins are per JVM: one server per set of containers (see
+  [Deployment](deployment.md)).
 
 ### Docker missing
 
@@ -376,7 +443,7 @@ What changes:
   the owner's last backup (see [Backup](#clean-up-policy-and-backups)) if there is one. Reusing a running container
   uploads nothing.
 - **Backup.** The container's workspace is downloaded into the project directory (CLI; files are overwritten, files
-  deleted in the container are not deleted locally) or into the owner's backup file (web). It happens when the session ends
+  deleted in the container are not deleted locally) or into the owner's tarball in the backup storage (web). It happens when the session ends
   (CLI exit, web shutdown), on `/sandbox backup`, and before `/sandbox clean`. Between backups the only copy is in the
   container: if the remote host loses it, those changes are lost. `--sandbox-clean` does not back up first. When the
   backup fails (e.g. the host has a symlink or junction where the archive has a directory: writing through it is
@@ -388,16 +455,29 @@ What changes:
   Executable bits are kept (by a `.jllm-exec` list in the archive).
 - Large projects (`node_modules`, build output, `.git`) are uploaded whole: start the agent from a smaller directory or
   clean first.
-- The port is published on all interfaces of the remote host (`0.0.0.0`). The daemon itself speaks plain HTTP (native TLS in the daemon is a TODO), so unless
-  something in front of it terminates TLS the token, the commands and the files can be read by anyone on the path.
-  - `remoteHost` may carry a scheme: `"https://docker.example.org"` makes the harness use TLS (JDK default trust store, or
-    `sandbox.docker.trustStore` / `trustStorePassword`: a PKCS12 or `.jks` file). This needs a TLS-terminating proxy that
-    forwards to the published port; the daemon does not do TLS.
-  - `sandbox.docker.allowInsecure` (default `true`, a quick-start convenience, not a recommendation): plain http to a non-loopback host is accepted and one WARN is logged.
-    Set it to `false` on shared deployments: the harness then refuses such a host at start with a message naming the
-    alternatives. Loopback (`127.0.0.1`, `localhost`, `::1`) http is always allowed.
-  - Safe alternatives to https: an SSH tunnel (`ssh -L <port>:127.0.0.1:<port> host`, then `remoteHost` = `127.0.0.1`) or a
-    trusted/private network.
+- **TLS is automatic for a remote host** (`sandbox.docker.remote=true`, `allowInsecure=false`, the default). The daemon makes
+  its own EC P-256 key, a self-signed certificate (`CN=jllm-sandbox`, 30 days) and its token at start, in tmpfs
+  (`/dev/shm/jllm`, mode 0600): they are not in the container environment, `docker inspect` or a backup image. The key
+  never leaves the container. jllm reads the certificate and the token through `docker exec` (the Docker API channel is
+  the trust root) and **pins the certificate by SHA-256 fingerprint**; the host name is not checked. There is no mutual TLS: the pinned certificate plus
+  the `X-Jllm-Token` header is the authentication. The image needs `openssl` and the Python `ssl` module besides python3 and `sh` (the default
+  `python:3.12-slim` has no `openssl` binary: build, push and use an image that has it, or use your own certificate; see
+  [Sandbox images](sandbox-images.md)); the daemon refuses to start rather than serve plain http when TLS was requested. On reattach an expired certificate or
+  changed settings replace the container.
+- `sandbox.docker.tlsCert` / `tlsKey`: your own certificate and key (paths **on the Docker host**, mounted read-only). The
+  daemon serves them instead of generating, and jllm uses `trustStore` and normal host name verification (use a
+  certificate for the Docker host name).
+- `sandbox.docker.bindAddress`: one IP the port is published on (default `0.0.0.0` for a remote host, `127.0.0.1` locally).
+  `sandbox.docker.allowedClients`: CIDRs the daemon accepts, checked before the TLS handshake (default: all). Behind the
+  Docker userland proxy or Docker Desktop the daemon sees the bridge gateway, not the client, so this is defence in depth:
+  on a real environment use a private `bindAddress` and a firewall / security group. A warning is logged when neither is
+  set. If jllm cannot reach its own new container it reports the proxy / allow-list problem.
+- `remoteHost` may carry a scheme: `"https://docker.example.org"` means a TLS-terminating proxy in front of a plain
+  daemon (JDK trust store, or `trustStore` / `trustStorePassword`).
+- `sandbox.docker.allowInsecure=true` is the explicit opt-out: plain http to a non-loopback host (one WARN per host). Loopback
+  http is always allowed. A plain `tcp://` `DOCKER_HOST` makes the pin worthless (the exec channel can be altered): jllm
+  warns; securing the Docker API (TLS) stays your job. The exec tunnel of no-network containers stays plain (it never
+  leaves the machine).
 
 The daemon's `GET /backup` (zip of the workspace) and `POST /setup` (zip to extract, overwriting; names that leave the
 workspace are refused) do the transfer.
@@ -472,16 +552,33 @@ under. There is no global cap: reaping is by role policy only.
 | `idleMinutes` | inactivity before the action; `0` = never |
 | `action` | `stop`, `backup-remove` (back up, then remove; restored on next use) or `remove` |
 | `retentionDays` | how long a backup is kept |
-| `maxWorkspaceBytes` | quota of the workspace volume, checked at backup and by the sweep; a backup over it is refused and the container kept |
+| `maxWorkspaceBytes` | quota of the workspace volume (default 1 GiB, `0` = no limit), checked at backup and by the sweep; a backup over it is refused and the container kept. Docker has no portable volume quota: it is enforced by these checks, not by the filesystem. File tools refuse writes over the quota; shell commands are not blocked (documented limit, by decision) |
+| `maxImageBytes` | largest `docker commit` image kept (default 2 GiB, `0` = no limit); over it the image is removed and only the workspace zip is kept |
+
+A workspace found over `maxWorkspaceBytes` (by the sweep, or after a scope migration) is flagged: the file tools refuse
+writes to the work dir with a clear error until the workspace is under the limit again (checked by the next sweep). Reads,
+the scratch directory and the shell stay available so the user can delete files; the shell is not blocked, so the limit
+on writes is for the file tools only.
+
+The sweep never touches a container with a command running: the registry counts the commands in flight per container, and
+the idle time starts when the last one ends. The policy in force is the one of the role of the user when the container was
+started. Admins edit it in Administration, Roles, Sandbox (limits and clean-up fields). **Secrets written into a container
+(files, environment of a shell, installed credentials) end up in its committed image**: keep them out, or set a low
+`maxImageBytes` / `retentionDays`, or use `action: remove`.
 
 A user with several roles selects the role in the UI; through the API (no selection) the first role in alphabetical
 order is used.
 
 Backup is both: a **workspace archive** (the daemon's `GET /backup` zip, small and portable, in
-`<layout>/<chatId>/.jllm/workspace-backup.zip` for `chat` scope, in a per-user location for `user` scope) and a
+a `BigFilesStorage`, keyed `chat/<id>` or `user/<id>`) and a
 **`docker commit` image** (keeps installed packages, tied to the docker host that made it). A `BackupRecord` (image,
-tarball location, docker host, timestamp) is stored per owner (the chat in `chat` scope, the user in `user` scope) in a
-`BackupRecordStore`; the default store is a JSON file next to the tarball, the web can supply a SQL one.
+tarball storage key, docker host, timestamp, expiry) is stored per owner (the chat in `chat` scope, the user in `user`
+scope) in a `BackupRecordStore`: a JSON file by default, the table `sandbox_backups` on the web with SQL storage
+(`SqlBackupRecordStore`, schema version 9). The archive is written and read as a stream through `BigFilesStorage`
+(`put`, `open`, `exists`, `size`, `delete`; opaque keys, atomic write). `LocalBigFilesStorage` keeps one directory,
+`sandbox.backups.path` (default `.backups` under the chats directory); keys with `..`, an empty segment or characters
+outside `A-Za-z0-9._-` are refused. Another store (S3) plugs in with `SandboxFactory.bigFiles(...)`. The daemon's backup
+answer is still read into memory (capped by the workspace quota) before it is written.
 
 - On next use the record is looked up and the image is recycled to start the container; the archive restores the
   workspace (a volume is not part of the image) and is the fallback when the image is gone or the docker host changed.
@@ -489,13 +586,39 @@ tarball location, docker host, timestamp) is stored per owner (the chat in `chat
   cleared.
 - When a user is dropped, all their data goes: containers, volumes, backups, archives and records. No backup outlives
   the user.
-- Users with the download permission (granted by an admin on the role) can download their own archive.
-- When an admin changes the scope of a group, the UI warns first that existing containers are dropped and only the
-  workspace is kept (installed packages and other container state are lost); the workspace moves into the new layout
-  (`/workspace` of a chat becomes `/workspace/<chatId>`, or the reverse).
+- **Download.** The role setting `downloadBackups: true` (in the `sandbox` key; only an admin can edit roles, and it
+  defaults to false) lets its users download the zip with `GET /api/me/sandbox/backup?chat=<id>`, streamed from the
+  `BigFilesStorage`; `POST /api/me/sandbox/backup {chat}` backs the container up first. The server derives the archive from
+  the caller's own chat (`chat/<id>`, or `user/<userId>` in `user` scope, which holds all their chats) and checks that the
+  stored record belongs to the caller: another user's chat or archive answers 404, and an admin gets no one else's.
+  A role without the permission answers 403.
+- When an admin (or the user) changes the scope, the workspace moves into the new layout, see
+  [Changing the scope](#changing-the-scope-migration).
 
-Per-user docker host: one main `docker_host` in the admin configuration, and each user can have an override; the registry
-resolves the host per user, then the container key.
+### Docker hosts: main and per user
+
+The admin configuration holds an **allowlist of named docker hosts** (stored section `web.dockerHosts`, edited in
+Administration, Docker hosts, or `GET`/`PUT /api/admin/sandbox/docker-hosts`):
+
+```json
+{"main": "east", "hosts": [
+  {"name": "east", "host": "tcp://east:2376", "trustStore": "/etc/jllm/east.p12", "trustStorePassword": "env:EAST_PW"},
+  {"name": "west", "host": "ssh://jllm@west"}]}
+```
+
+- `main` names the entry every user gets; without it the web uses the `DOCKER_HOST` of the process (or the docker context).
+- Each entry has its own truststore (PKCS12 or JKS) for the https sandbox daemons on that host; the password is an `env:NAME`
+  reference, never the secret. `allowInsecure` allows plain http to the daemons of that host (trusted network only). A host
+  that is not this machine is treated as [remote docker](#remote-docker) (its published ports are reached over the network).
+- A **per-user override** names an entry (`PUT /api/admin/users/{id}/docker-host`, admin only; the Users tab has a select).
+  It stores `dockerHost` in the user's settings. It can never be a free URL: an unknown name is refused (400), an entry a
+  user points at cannot be removed, and an override that no longer names an entry is ignored.
+- The registry resolves the host per user, then the container key. Changing a host does not move running containers. Backups
+  record the host they were made on; a `docker commit` image is only reused on that host, the archive restores anywhere.
+- The orphan sweep at startup visits the main host and every host of the allowlist (each once, even if listed twice), removing
+  the chat-scope containers whose chat is gone. A host that cannot be reached is skipped with a log line and the others go
+  on. The sweep only runs `docker ps` and `rm` against each endpoint, so the per-host truststore is not used by it. Registry,
+  sweep and DNS pins are per JVM: the pilot is a single node (see [Deployment](deployment.md)).
 
 ### Status of the web features
 
@@ -504,7 +627,64 @@ resolves the host per user, then the container key.
 | Layout/runner split, `SandboxFactory`, profiles, scope, `ContainerRegistry`, backups with `docker commit`, `BackupRecordStore`, clean-up sweep, `SandboxPolicy`, CLI flags and `/status` | implemented (core, CLI) |
 | Web wiring: `userOf`, `SandboxPolicy` seam, orphan sweep | implemented |
 | Sandbox per role (`none`, `local`, `docker-isolated`, `docker-open`, scope, network), stored in `roles.settings`; role editor with the local-runner warning | implemented |
-| A list of allowed container images per role with their mode (isolated or exposed); per-user allowed storages, per-user docker host and per-role clean-up policy stored in the SQL store; clean-up and scope-change warning in the admin UI; tarball download endpoint and permission; scope-change migration | not yet: those come from settings and the embedder |
+| Backup tarballs behind `BigFilesStorage` (`LocalBigFilesStorage`), streamed; SQL `BackupRecordStore` (`sandbox_backups`) wired in the web | implemented |
+| Role limits (memory, cpus, pids) and clean-up policy (idle time, action, retention, workspace quota, image cap), validated on save, with the sweep skipping busy containers; admin allowlist of docker hosts, main host and per-user override, with their admin UI | implemented |
+| `UserLifecycle` (cleanup steps run by the admin delete API; the sandbox step drops containers, volumes, tarballs and backup records of the user); allowed container images per role with their mode (isolated or exposed), digest pinning, admin UI | implemented |
+| Allowed scopes per role and the user's picker (Settings, Sandbox); tarball download endpoint and the `downloadBackups` role permission; scope-change warning, confirmation and migration of the workspaces (admin role editor and user picker) | implemented |
+
+### Allowed images per role
+
+On the web the image of a container comes from an admin list, not from one server-wide setting (`jllm.docker-image` is
+gone). The admin edits it in Administration, Images (`GET`/`PUT /api/admin/sandbox/images`, admin only), stored as the host
+section `web.sandboxImages` of the settings: `{"images": [{"name": "safe", "image": "python:3.12-slim", "digest":
+"sha256:...", "mode": "isolated"}]}`.
+
+- **Mode.** `isolated` images are for `docker-isolated` roles (hardened profile), `exposed` images for `docker-open`
+  roles (standard profile, network). A role can only name images of the mode of its kind (400 otherwise).
+- **Digest.** Optional. With one (or an image written `repo/name@sha256:...`) docker is asked for `image@digest`, so the
+  content cannot move. Without one the entry is a bare tag, and the admin UI warns, because a tag can be repointed.
+- **Role.** The `sandbox` key takes `images` (names from the list) and `defaultImage` (needed with several; with one it is
+  the default). Chats get the default; users have no switch. A role with no images uses `sandbox.docker.image`, which
+  ships pinned by digest.
+- **Safe changes.** An image a role uses cannot be removed or changed to another mode. If the list still loses it (edited
+  in the store), the chats of that role fail with an error instead of starting an image nobody allowed.
+- A changed image recreates the container at its next start (the image is part of the container's config hash).
+
+### Deleting a user: `UserLifecycle`
+
+`UserLifecycle` holds named clean-up steps (`register(name, step)`); `drop(userId)` runs all of them and reports the ones
+that failed. The admin delete API runs it first and keeps the user when a step fails (500, retry; steps are idempotent).
+The sandbox registers `sandbox`: `RemoteExecSandboxExecutor.dropUser` (containers, the `jllm-<user>` volume, tarballs,
+image records and images). Other parts attach their step to the same service (`services.lookup(UserLifecycle.class)`),
+for example a LiteLLM key delete or a session revoke; none is built yet.
+
+#### Optional user expiry
+
+A user can have an **expiry** (`expiresAt`, an ISO-8601 instant; empty by default, so a user never expires unless an admin
+sets one). An admin sets or clears it in the Users tab (Expires column) or with `PUT /api/admin/users/{id}`
+`{"expiresAt": "2027-01-31T12:00:00Z"}` (`null` or empty clears it; a bad value is 400). It is stored on the user (SQL
+schema version 10, column `users.expires_at`; the file store keeps `expiresAt` in the user's JSON). A sweep
+(`UserExpirySweep`, every `jllm.user-expiry-sweep-minutes`, default 5) removes the users whose expiry has passed through
+the same path as the admin delete, `UserLifecycle.drop` first (containers, volumes, tarballs, backup records), then the
+user. A user whose clean-up fails is kept and retried at the next sweep; the last admin is never swept; users without an
+expiry are never touched. Each removal is audited as `user.expire` (actor `system`). Single node: every instance runs its
+own sweep, which is harmless (the delete is idempotent).
+
+### Audit and metrics
+
+There is no audit store. Each admin change to a role (scope, tools, permissions, policy, limits, images), the docker host
+allowlist and a user's docker host, the allowed images, a user's role, expiry and scope pick, and each user deletion is
+logged (logger `jllm.audit`) and raised to the harness hooks as `AUDIT` (`input`: `action`, `actor`, `target`, `detail`;
+see [governance and audit](../enterprise/governance-and-audit.md)). Sandbox lifecycle events go the same way, with actor
+`system` and action `sandbox.start`, `sandbox.stop`, `sandbox.backup`, `sandbox.remove`, `sandbox.drop` and
+`sandbox.sweep`. `HarnessMetrics.sandboxEvent(action)` counts them (backups and sweeps included) and
+`sandboxContainers(count)` reports how many containers the server tracks after each event. With
+`jllm-micrometer-spring-starter` they are the counter `jllm.sandbox.events` (tag `action`) and the gauge
+`jllm.sandbox.containers`. A refused change is not
+audited, and a failing hook never fails the change.
+
+The CLI raises no sandbox lifecycle events (no audit entry, no counters): a documented limit, as the value for a
+single-user CLI is low. Only the web does.
 
 ### Cleaning
 
@@ -597,6 +777,11 @@ network of its own. It runs in an embedded GraalJS engine and its only view of t
 - It may optionally use the container runner as its storage (can, not must): the jail then sits on the container
   workspace, with the same key and work dir as the container scope above; otherwise it stays on the host directory. `/status`
   reports which.
+- The jail root is checked against the layout with the container runner (`SandboxScopeProfileTest`): CLI (shared project
+  directory) it is the agent's scratch directory in the container, the same path `displayPath` gives; web it is the chat's
+  own work dir (`/workspace`, or `/workspace/<chatId>` in `user` scope, so a script cannot reach a sibling chat through the
+  file tools). The tool calls of a script go through the chat's runner (`RunJsTool.run` calls the catalog with the chat's
+  context), never a runner of their own; there is no setting for it.
 - Limits: per-call and total wall time, tool calls per script, concurrent runs, heap, isolate memory, allocation budget.
 - GraalJS is not shipped in the jars; it is fetched by `scripts/setup` / `fetch-graaljs` into `lib-ext/`. Without it the
   plugin registers nothing and `run_js` is absent.

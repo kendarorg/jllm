@@ -6,7 +6,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
+import java.security.cert.X509Certificate;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -64,12 +66,59 @@ public final class DaemonClient {
      *                                     unreadable truststore
      */
     public DaemonClient(HarnessConfig.Docker docker, String hostSpec, int port, String token) {
-        this.base = baseUrl(hostSpec, port, docker.allowInsecure());
+        this(docker, hostSpec, port, token, Tls.AS_SPECIFIED);
+    }
+
+    /** How the daemon is reached; see {@link #DaemonClient(HarnessConfig.Docker, String, int, String, Tls)}. */
+    public static final class Tls {
+        /** https only when the host spec says so (a reverse proxy in front of the daemon, or none: plain http). */
+        public static final Tls AS_SPECIFIED = new Tls(false, null);
+        /** The daemon serves operator-supplied files: https, the truststore and normal host name verification. */
+        public static final Tls OPERATOR = new Tls(true, null);
+
+        private final boolean https;
+        private final X509Certificate pin;
+
+        private Tls(boolean https, X509Certificate pin) {
+            this.https = https;
+            this.pin = pin;
+        }
+
+        /** The daemon serves its own certificate: https, trusting exactly {@code cert}, whatever the host name. */
+        public static Tls pinned(X509Certificate cert) {
+            return new Tls(true, java.util.Objects.requireNonNull(cert));
+        }
+    }
+
+    /**
+     * @param tls {@link Tls#pinned} trusts one generated certificate by fingerprint (no host name check, no
+     *            truststore); {@link Tls#OPERATOR} uses the truststore and host name verification
+     */
+    public DaemonClient(HarnessConfig.Docker docker, String hostSpec, int port, String token, Tls tls) {
+        this.base = tls.https ? baseUrl(forceHttps(hostSpec), port, docker.allowInsecure())
+                : baseUrl(hostSpec, port, docker.allowInsecure());
         this.token = token;
         this.chat = null;
         HttpClient.Builder hb = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5));
-        if (base.startsWith("https://")) hb.sslContext(sslContext(docker.trustStore(), docker.trustStorePassword()));
+        if (tls.pin != null) hb.sslContext(pinnedContext(tls.pin));
+        else if (base.startsWith("https://")) hb.sslContext(sslContext(docker.trustStore(), docker.trustStorePassword()));
         this.http = hb.build();
+    }
+
+    private static String forceHttps(String hostSpec) {
+        String h = hostSpec.strip();
+        if (h.toLowerCase(Locale.ROOT).startsWith("http://")) h = h.substring(7);
+        return h.toLowerCase(Locale.ROOT).startsWith("https://") ? h : "https://" + h;
+    }
+
+    private static SSLContext pinnedContext(X509Certificate cert) {
+        try {
+            SSLContext ctx = SSLContext.getInstance("TLS");
+            ctx.init(null, new TrustManager[]{new PinnedTrustManager(cert)}, null);
+            return ctx;
+        } catch (GeneralSecurityException e) {
+            throw new SandboxUnavailableException("Cannot set up TLS to the sandbox daemon: " + e.getMessage());
+        }
     }
 
     private DaemonClient(DaemonClient from, String chat) {
@@ -143,6 +192,22 @@ public final class DaemonClient {
      */
     public Response call(String method, String path, Map<String, String> query, byte[] body, String contentType,
                          Duration timeout, long maxResponse) throws IOException, InterruptedException {
+        return send(method, path, query, body == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofByteArray(body), contentType, timeout, maxResponse);
+    }
+
+    /**
+     * A POST whose body is streamed from {@code body} (opened once per attempt) with a known {@code length}: nothing is
+     * held in memory, and the request carries a Content-Length (the daemon does not take chunked bodies).
+     */
+    public Response post(String path, java.util.function.Supplier<InputStream> body, long length, String contentType,
+                         Duration timeout, long maxResponse) throws IOException, InterruptedException {
+        return send("POST", path, null, HttpRequest.BodyPublishers.fromPublisher(
+                HttpRequest.BodyPublishers.ofInputStream(body), length), contentType, timeout, maxResponse);
+    }
+
+    private Response send(String method, String path, Map<String, String> query, HttpRequest.BodyPublisher pub,
+                          String contentType, Duration timeout, long maxResponse) throws IOException, InterruptedException {
         StringBuilder url = new StringBuilder(base).append(path);
         if (query != null && !query.isEmpty()) {
             StringJoiner sj = new StringJoiner("&", "?", "");
@@ -154,8 +219,6 @@ public final class DaemonClient {
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url.toString())).timeout(timeout)
                 .header(TOKEN_HEADER, token);
         if (chat != null) b.header(CHAT_HEADER, chat);
-        HttpRequest.BodyPublisher pub = body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofByteArray(body);
         if (contentType != null) b.header("Content-Type", contentType);
         try {
             HttpResponse<byte[]> r = http.send(b.method(method, pub).build(), BoundedBody.ofBytes(maxResponse));

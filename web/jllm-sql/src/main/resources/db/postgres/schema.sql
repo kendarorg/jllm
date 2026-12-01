@@ -31,7 +31,8 @@ CREATE TABLE users (
     email         TEXT,
     settings      TEXT,
     run_limits    TEXT,
-    flow_tools    TEXT
+    flow_tools    TEXT,
+    expires_at    BIGINT
 );
 CREATE INDEX idx_users_external ON users(external_id);
 CREATE INDEX idx_users_email ON users(email);
@@ -95,6 +96,16 @@ CREATE TABLE instructions (
 CREATE TABLE agents (
     name TEXT NOT NULL PRIMARY KEY,
     doc  TEXT NOT NULL
+);
+-- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); tarball is a BigFilesStorage key.
+CREATE TABLE sandbox_backups (
+    owner_key   TEXT PRIMARY KEY,
+    image       TEXT,
+    tarball     TEXT NOT NULL,
+    docker_host TEXT NOT NULL,
+    created_at  BIGINT NOT NULL,
+    expires_at  BIGINT NOT NULL,
+    user_id     TEXT
 );
 CREATE TABLE chats (
     chat_id                 TEXT PRIMARY KEY,

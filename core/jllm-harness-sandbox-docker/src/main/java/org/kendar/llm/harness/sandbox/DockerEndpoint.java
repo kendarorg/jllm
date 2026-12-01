@@ -128,6 +128,16 @@ final class DockerEndpoint {
         }
     }
 
+    /** Size in bytes of an image on this host; -1 when it cannot be read. */
+    long imageSize(String image) {
+        try {
+            DockerCommandRunner.Result r = run("image", "inspect", "--format", "{{.Size}}", image);
+            return r.exitCode() == 0 ? Long.parseLong(r.stdout().strip()) : -1;
+        } catch (IOException | NumberFormatException e) {
+            return -1;
+        }
+    }
+
     /** Removes the container and the network made for it ({@link #ensureNetwork}); either may already be gone. */
     void removeContainer(String name) {
         try {
@@ -189,7 +199,13 @@ final class DockerEndpoint {
                     + " is remote (its published port and bind mounts would not be reachable). "
                     + "Allow it with sandbox.docker.remote (--docker-remote): the workspace is then uploaded and backed up.");
         }
+        reachable();
+    }
+
+    /** Checks that the daemon answers, whether it is local or not (clean-up needs no local daemon). */
+    void reachable() throws IOException {
         if (verified) return;
+        HarnessConfig.Docker d = settings();
         String bin = d.binary();
         try {
             DockerCommandRunner.Result r = runner.run(argv("version", "--format", "{{.Server.Version}}"), CONTROL_TIMEOUT);

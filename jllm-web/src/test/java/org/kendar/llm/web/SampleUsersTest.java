@@ -101,7 +101,7 @@ class SampleUsersTest {
     void roleSandboxIsStoredInTheRoleFileAndDefaultsToNone(@TempDir Path dir) {
         Permissions perms = new Permissions(new FileRoleRepository(dir, new ObjectMapper()));
         perms.save(new org.kendar.llm.harness.identity.Role("ops", List.of("*"), false, "ask", false, Map.of(),
-                Map.of("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-isolated", null, "default", false).toJson())));
+                Map.of("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-isolated", null, "default", false, null, null).toJson())));
         var sb = perms.role("ops").orElseThrow().sandbox();
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.DOCKER_ISOLATED, sb.kind());
         assertEquals("hardened", sb.profile());
@@ -124,7 +124,7 @@ class SampleUsersTest {
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.SHARED_LOCAL, ops.sandbox().kind());
         assertEquals("off", ops.approval());
 
-        repo.save(ops.withSetting("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-open", "user", null, false).toJson()));
+        repo.save(ops.withSetting("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-open", "user", null, false, null, null).toJson()));
         var saved = repo.find("ops").orElseThrow();
         assertEquals(ops.setting("idp"), saved.setting("idp"));
         assertTrue(saved.setting("flag").asBoolean());

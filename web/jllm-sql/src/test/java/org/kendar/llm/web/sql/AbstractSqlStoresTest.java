@@ -182,6 +182,43 @@ abstract class AbstractSqlStoresTest {
     }
 
     @Test
+    void userExpiryRoundTripsAndNeverExpiresByDefault() {
+        var u = s.users();
+        saveRoles(s, "dev");
+        var ann = u.create("ann", "Ann", "dev", null, null);
+        assertNull(ann.expiresAt(), "empty by default");
+        assertFalse(ann.expired(java.time.Instant.now().plusSeconds(10_000_000_000L)));
+        var at = java.time.Instant.ofEpochMilli(1_800_000_000_000L);
+        assertEquals(at, u.setExpiry("ann", at).expiresAt());
+        assertEquals(at, u.find("ann").orElseThrow().expiresAt());
+        assertEquals(at, u.setName("ann", "Anna").expiresAt(), "other updates keep it");
+        assertTrue(u.find("ann").orElseThrow().expired(at));
+        assertFalse(u.find("ann").orElseThrow().expired(at.minusMillis(1)));
+        assertNull(u.setExpiry("ann", null).expiresAt(), "cleared");
+        assertThrows(NoSuchElementException.class, () -> u.setExpiry("nobody", at));
+    }
+
+    @Test
+    void versionNineDatabaseGetsTheExpiryColumnOfUsers() {
+        saveRoles(s, "dev");
+        s.users().create("bob", "Bob", "dev", null, null);
+        s.database().run(tx -> {
+            tx.update("ALTER TABLE users DROP COLUMN expires_at");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (9)");
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        assertNull(s.users().find("bob").orElseThrow().expiresAt(), "existing users never expire");
+        var at = java.time.Instant.ofEpochMilli(1_800_000_000_000L);
+        assertEquals(at, s.users().setExpiry("bob", at).expiresAt());
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(at, s.users().find("bob").orElseThrow().expiresAt());
+    }
+
+    @Test
     void versionSevenDatabaseGetsTheFlowToolsColumnOfUsers() {
         saveRoles(s, "dev");
         s.users().create("bob", "Bob", "dev", null, null);
@@ -219,7 +256,7 @@ abstract class AbstractSqlStoresTest {
     void roleSandboxIsStoredAndDefaultsToNone() {
         var r = s.roles();
         r.save(new Role("box", List.of("*"), false, "ask", false, Map.of(),
-                Map.of("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-isolated", "user", "none", false).toJson())));
+                Map.of("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-isolated", "user", "none", false, null, null).toJson())));
         var sb = r.find("box").orElseThrow().sandbox();
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.DOCKER_ISOLATED, sb.kind());
         assertEquals("hardened", sb.profile());
@@ -234,7 +271,7 @@ abstract class AbstractSqlStoresTest {
     void roleSettingsRoundTripKeepsUnknownKeys() throws Exception {
         var r = s.roles();
         Map<String, JsonNode> settings = new LinkedHashMap<>();
-        settings.put("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-open", "chat", null, false).toJson());
+        settings.put("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("docker-open", "chat", null, false, null, null).toJson());
         settings.put("future-feature", MAPPER.readTree("{\"a\":[1,{\"b\":true}],\"c\":\"x\"}"));
         r.save(new Role("feat", List.of("*"), false, "ask", false, Map.of(), settings));
         Role got = r.find("feat").orElseThrow();
@@ -273,7 +310,7 @@ abstract class AbstractSqlStoresTest {
         assertTrue(s.roles().find("dev").orElseThrow().settings().isEmpty());
         assertEquals("dev", s.users().find("bob").orElseThrow().role());
         s.roles().save(new Role("dev", List.of("*"), false, "ask", false, Map.of(),
-                Map.of("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("shared-local", null, null, false).toJson())));
+                Map.of("sandbox", org.kendar.llm.harness.identity.RoleSandbox.of("shared-local", null, null, false, null, null).toJson())));
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.SHARED_LOCAL, s.roles().find("dev").orElseThrow().sandbox().kind());
         s.close();
         s = SqlStores.open(config(), null); // reopening a migrated database changes nothing
@@ -825,5 +862,76 @@ abstract class AbstractSqlStoresTest {
         s.database().run(tx -> tx.upsert("roles", List.of("name"), List.of("read_only", "approval", "unattended",
                 "settings"), "typo", false, "allow", false, null));
         assertThrows(IllegalArgumentException.class, () -> r.find("typo"));
+    }
+
+    @Test
+    void versionEightDatabaseGetsTheSandboxBackupsTable() {
+        var rec = new org.kendar.llm.harness.sandbox.BackupRecord("img", "chat/c1", "default", 1, 2, "bob");
+        s.backupRecords().put("chat/c1", rec);
+        s.database().run(tx -> {
+            tx.update("DROP TABLE sandbox_backups");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (8)");
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        assertTrue(s.backupRecords().keys().isEmpty(), "the table is new and empty");
+        s.backupRecords().put("chat/c1", rec);
+        assertEquals(rec, s.backupRecords().get("chat/c1").orElseThrow());
+        s.close();
+        s = SqlStores.open(config(), null); // reopening a migrated database changes nothing
+        assertEquals(rec, s.backupRecords().get("chat/c1").orElseThrow());
+    }
+
+    @Test
+    void backupRecordLifecycle() {
+        var b = s.backupRecords();
+        assertTrue(b.get("chat/c1").isEmpty());
+        assertTrue(b.keys().isEmpty());
+        var full = new org.kendar.llm.harness.sandbox.BackupRecord("jllm-backup/web-chat-c1", "chat/c1", "default", 10, 99, "bob");
+        b.put("chat/c1", full);
+        assertEquals(full, b.get("chat/c1").orElseThrow());
+        // a record without image (over the image cap), without user and without expiry
+        var bare = new org.kendar.llm.harness.sandbox.BackupRecord(null, "user/bob", "tcp://h:2375", 20, 0, null);
+        b.put("user/bob", bare);
+        assertEquals(bare, b.get("user/bob").orElseThrow());
+        assertEquals(java.util.Set.of("chat/c1", "user/bob"), b.keys());
+        // a second backup of the same owner replaces the first
+        var next = new org.kendar.llm.harness.sandbox.BackupRecord("img2", "chat/c1", "default", 30, 120, "bob");
+        b.put("chat/c1", next);
+        assertEquals(next, b.get("chat/c1").orElseThrow());
+        assertEquals(2, b.keys().size());
+        s.close();
+        s = SqlStores.open(config(), null); // kept across a restart
+        assertEquals(next, s.backupRecords().get("chat/c1").orElseThrow());
+        s.backupRecords().clear("chat/c1");
+        s.backupRecords().clear("chat/c1"); // clearing twice is fine
+        assertTrue(s.backupRecords().get("chat/c1").isEmpty());
+        assertEquals(java.util.Set.of("user/bob"), s.backupRecords().keys());
+    }
+
+    @Test
+    void backupRecordsOfRemovedChatsAndUsersSurviveUntilTheSandboxClearsThem() {
+        saveRoles(s, "dev");
+        s.users().create("bob", "Bob", "dev", null, null);
+        s.backupRecords().put("user/bob", new org.kendar.llm.harness.sandbox.BackupRecord(null, "user/bob", "default", 1, 0, "bob"));
+        s.users().delete("bob");
+        assertTrue(s.backupRecords().get("user/bob").isPresent(), "dropping the backup is the sandbox's job, with the tarball");
+    }
+
+    @Test
+    void backupRetentionIsReadFromTheRecords() {
+        var b = s.backupRecords();
+        long now = 1_000;
+        b.put("chat/old", new org.kendar.llm.harness.sandbox.BackupRecord(null, "chat/old", "default", 1, 500, null));
+        b.put("chat/due", new org.kendar.llm.harness.sandbox.BackupRecord(null, "chat/due", "default", 1, 1_000, null));
+        b.put("chat/live", new org.kendar.llm.harness.sandbox.BackupRecord(null, "chat/live", "default", 1, 5_000, null));
+        b.put("chat/forever", new org.kendar.llm.harness.sandbox.BackupRecord(null, "chat/forever", "default", 1, 0, null));
+        var expired = b.keys().stream().filter(k -> {
+            long e = b.get(k).orElseThrow().expiresAt();
+            return e > 0 && e <= now;
+        }).collect(java.util.stream.Collectors.toSet());
+        assertEquals(java.util.Set.of("chat/old", "chat/due"), expired);
     }
 }

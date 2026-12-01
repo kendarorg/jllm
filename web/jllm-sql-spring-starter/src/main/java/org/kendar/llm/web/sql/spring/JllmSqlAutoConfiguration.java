@@ -120,6 +120,12 @@ public class JllmSqlAutoConfiguration {
         return s.settingsSink();
     }
 
+    /** The backup records of removed sandbox containers: table {@code sandbox_backups}. */
+    @Bean
+    public org.kendar.llm.harness.sandbox.BackupRecordStore sqlBackupRecordStore(SqlStores s) {
+        return s.backupRecords();
+    }
+
     @Bean
     public ChatSessionStore sqlChatSessionStore(SqlStores s) {
         return s.chats();

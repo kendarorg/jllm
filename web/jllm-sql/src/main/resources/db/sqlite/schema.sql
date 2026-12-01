@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS users (
     email         TEXT,
     settings      TEXT,
     run_limits    TEXT,
-    flow_tools    TEXT
+    flow_tools    TEXT,
+    expires_at    BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_users_external ON users(external_id);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -95,6 +96,16 @@ CREATE TABLE IF NOT EXISTS instructions (
 CREATE TABLE IF NOT EXISTS agents (
     name TEXT NOT NULL PRIMARY KEY,
     doc  TEXT NOT NULL
+);
+-- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); tarball is a BigFilesStorage key.
+CREATE TABLE IF NOT EXISTS sandbox_backups (
+    owner_key   TEXT PRIMARY KEY,
+    image       TEXT,
+    tarball     TEXT NOT NULL,
+    docker_host TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    user_id     TEXT
 );
 CREATE TABLE IF NOT EXISTS chats (
     chat_id                 TEXT PRIMARY KEY,

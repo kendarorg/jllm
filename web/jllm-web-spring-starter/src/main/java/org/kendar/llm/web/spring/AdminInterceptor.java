@@ -32,6 +32,12 @@ public class AdminInterceptor implements HandlerInterceptor {
         Principal user = authentication.current(Requests.cookies(request)).orElse(null);
         if (!ApiInterceptor.Verdicts.apply(gate.decideAdmin(user), response, mapper)) return false;
         request.setAttribute(Principal.ATTR, user);
+        org.kendar.llm.web.commons.admin.AdminAudit.actor(user.id()); // the audit trail names the administrator
         return true;
+    }
+
+    @Override
+    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
+        org.kendar.llm.web.commons.admin.AdminAudit.actor(null);
     }
 }

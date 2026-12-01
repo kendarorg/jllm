@@ -71,6 +71,7 @@ public final class AgentHarness {
     private final ServiceRegistry services;
     private final HarnessAuth auth;
     private final Hooks hooks;
+    private final HarnessMetrics metrics;
     private final RunExecutor runs;
     private final SlashCommands commands = new SlashCommands(this);
 
@@ -96,6 +97,7 @@ public final class AgentHarness {
         this.services = parts.services();
         this.auth = parts.auth();
         this.hooks = parts.hooks();
+        this.metrics = parts.metrics();
         this.runs = parts.runs();
         service.onTurnStart(this::beginTurn);
         // a login started from the web ended: tell the chat it was started from
@@ -411,6 +413,11 @@ public final class AgentHarness {
      */
     public void runHooks(HookContext ctx) {
         hooks.run(ctx);
+    }
+
+    /** The instrumentation the host plugged in ({@link HarnessMetrics#noop()} by default): the host adds its own counters. */
+    public HarnessMetrics metrics() {
+        return metrics;
     }
 
     public ChatSessionService sessions() {

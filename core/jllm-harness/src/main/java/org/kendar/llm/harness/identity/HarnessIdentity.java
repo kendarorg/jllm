@@ -37,6 +37,29 @@ public interface HarnessIdentity {
         return id -> RoleSandbox.NONE;
     }
 
+    /**
+     * The docker host of a user id: their own override, else the main one the admin named; null: the process's
+     * DOCKER_HOST.
+     */
+    default Function<String, org.kendar.llm.harness.sandbox.DockerHostSpec> dockerHosts() {
+        return id -> null;
+    }
+
+    /** Every docker host of the admin allowlist (the orphan sweep visits each); empty: only the main host. */
+    default java.util.List<org.kendar.llm.harness.sandbox.DockerHostSpec> allDockerHosts() {
+        return java.util.List.of();
+    }
+
+    /**
+     * The image reference of a role's sandbox, taken from the admin's allowed-image list: the role's default,
+     * pinned by digest when the entry has one. Null: the role names none, the configured default image applies.
+     *
+     * @throws IllegalStateException when the role names an image that is not (or no longer) on the allowed list
+     */
+    default Function<RoleSandbox, String> sandboxImages() {
+        return rs -> null;
+    }
+
     /** Whether a user holding these roles may own an unattended flow (a role with {@code unattended: true}). */
     default boolean mayRunUnattended(java.util.Set<String> roles) {
         return false;

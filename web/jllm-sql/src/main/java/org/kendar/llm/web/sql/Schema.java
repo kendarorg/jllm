@@ -31,7 +31,9 @@ final class Schema {
                     Schema::virtualConfiguration),
             new Step(6, "unattended column of roles", Schema::roleUnattended),
             new Step(7, "run_limits column of users (per-user override of the run limits)", Schema::userRunLimits),
-            new Step(8, "flow_tools column of users (the tools a user switched off per flow)", Schema::userFlowTools));
+            new Step(8, "flow_tools column of users (the tools a user switched off per flow)", Schema::userFlowTools),
+            new Step(9, "sandbox_backups table (backup record of a removed sandbox container)", Schema::sandboxBackups),
+            new Step(10, "expires_at column of users (optional expiry, the sweep removes the user)", Schema::userExpiry));
 
     /** The version {@code schema.sql} creates: that of the last step. */
     static final int VERSION = STEPS.get(STEPS.size() - 1).version();
@@ -146,10 +148,29 @@ final class Schema {
         db.run(tx -> tx.update("ALTER TABLE users ADD COLUMN run_limits TEXT"));
     }
 
+    /** Version 10: {@code users.expires_at}, epoch milliseconds after which the user is swept (null = never). */
+    private static void userExpiry(Database db) {
+        if (columnExists(db, "users", "expires_at")) return;
+        db.run(tx -> tx.update("ALTER TABLE users ADD COLUMN expires_at BIGINT"));
+    }
+
     /** Version 8: {@code users.flow_tools}, the JSON of the user's {@code FlowToolSwitches} (null = nothing switched off). */
     private static void userFlowTools(Database db) {
         if (columnExists(db, "users", "flow_tools")) return;
         db.run(tx -> tx.update("ALTER TABLE users ADD COLUMN flow_tools TEXT"));
+    }
+
+    /**
+     * Version 9: {@code sandbox_backups}, one row per owner of a sandbox container ({@code chat/<id>} or
+     * {@code user/<id>}): image, tarball storage key, docker host, timestamps, user ({@link SqlBackupRecordStore}).
+     * Its statement is the one of {@code schema.sql}.
+     */
+    private static void sandboxBackups(Database db) {
+        if (columnExists(db, "sandbox_backups", "owner_key")) return;
+        String create = statements(read(db.dialect())).stream()
+                .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?sandbox_backups .*")).findFirst()
+                .orElseThrow(() -> new IllegalStateException("No sandbox_backups in the schema of " + db.dialect()));
+        db.run(tx -> tx.update(create));
     }
 
     private static boolean columnExists(Database db, String table, String column) {

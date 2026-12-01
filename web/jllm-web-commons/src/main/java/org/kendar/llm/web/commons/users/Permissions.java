@@ -92,7 +92,34 @@ public final class Permissions {
      */
     public RoleSandbox sandboxOf(UserRepository users, String userId) {
         if (userId == null || users == null) return RoleSandbox.NONE;
-        return users.find(userId).flatMap(u -> role(u.role())).map(Role::sandbox).orElse(RoleSandbox.NONE);
+        return users.find(userId).flatMap(u -> role(u.role()).map(r -> r.sandbox().forUserChoice(scopeChoiceOf(u))))
+                .orElse(RoleSandbox.NONE);
+    }
+
+    /** Key of the user's pick among the scopes their role allows, in the user's settings. */
+    public static final String SCOPE_KEY = "sandboxScope";
+
+    /** The scope the user picked ({@code chat} or {@code user}); null when none. Whether it is still allowed is the role's call. */
+    public static String scopeChoiceOf(User u) {
+        try {
+            var v = new com.fasterxml.jackson.databind.ObjectMapper().readTree(u.settings()).path(SCOPE_KEY);
+            return v.isTextual() && !v.asText().isBlank() ? v.asText() : null;
+        } catch (java.io.IOException e) {
+            return null;
+        }
+    }
+
+    /** The settings JSON of a user with the scope pick set (or removed with null). */
+    public static String withScopeChoice(String settingsJson, String scope) {
+        try {
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            var n = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(
+                    settingsJson == null || settingsJson.isBlank() ? "{}" : settingsJson);
+            if (scope == null) n.remove(SCOPE_KEY); else n.put(SCOPE_KEY, scope);
+            return mapper.writeValueAsString(n);
+        } catch (java.io.IOException | ClassCastException e) {
+            throw new IllegalArgumentException("The user settings are not an object", e);
+        }
     }
 
     /** Whether one of the roles has {@code unattended: true}. */

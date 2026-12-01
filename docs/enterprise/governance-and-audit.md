@@ -25,6 +25,7 @@ harness. A run that cannot ask is refused, never auto-approved.
 | `POST_TOOL` | add context, record the result, flag errors |
 | `POST_LLM` | audit trail of model output; `durationMs` and `usage` for tracing |
 | `STOP` | verify before the agent may finish (run tests, an LLM judge) |
+| `AUDIT` | audit trail of admin changes (role scope, tools and permissions, docker hosts, images, user role, expiry and deletion) and of sandbox lifecycle events (`sandbox.start`, `.stop`, `.backup`, `.remove`, `.drop`, `.sweep`): `action`, `actor`, `target`, `detail`; no audit store, the hook decides where it goes ([sandbox guide](../guides/sandbox.md#audit-and-metrics)) |
 | `ROLE_CHANGED` | audit trail of role changes made at sign-in by the [IdP role mapping](idp-role-mapping.md) (`user`, `from`, `to`, `group`) |
 
 ```java

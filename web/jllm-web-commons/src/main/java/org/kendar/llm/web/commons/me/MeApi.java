@@ -1,6 +1,7 @@
 package org.kendar.llm.web.commons.me;
 
 import org.kendar.llm.harness.AgentHarness;
+import org.kendar.llm.harness.sandbox.RemoteExecSandboxExecutor;
 import org.kendar.llm.harness.identity.LoginSessionRepository;
 import org.kendar.llm.harness.identity.Principal;
 import org.kendar.llm.harness.identity.Role;
@@ -19,6 +20,10 @@ import org.kendar.llm.web.commons.admin.ToolCatalogView;
 import org.kendar.llm.web.commons.auth.LoginThrottle;
 import org.kendar.llm.web.commons.auth.PasswordHasher;
 import org.kendar.llm.web.commons.users.Permissions;
+import org.kendar.llm.web.commons.users.SandboxBackend;
+import org.kendar.llm.web.commons.users.ScopeMigration;
+import org.kendar.llm.web.commons.ByteStream;
+import org.kendar.llm.harness.identity.RoleSandbox;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -42,9 +47,13 @@ public class MeApi {
     private final LoginThrottle throttle;
     private final AgentHarness harness;
     private final ToolCatalogView catalog;
+    private final SandboxBackend sandbox;
+    private final ScopeMigration migration;
 
     public MeApi(UserRepository users, Permissions permissions, SkillRepository skills, LoginSessionRepository sessions,
-                 LoginThrottle throttle, AgentHarness harness, ToolCatalogView catalog) {
+                 LoginThrottle throttle, AgentHarness harness, ToolCatalogView catalog, SandboxBackend sandbox) {
+        this.sandbox = sandbox;
+        this.migration = new ScopeMigration(users, harness, sandbox);
         this.users = users;
         this.permissions = permissions;
         this.skills = skills;
@@ -94,6 +103,108 @@ public class MeApi {
         if (next.length() > 256) return "The password is too long";
         if (next.equals(PasswordHasher.defaultPassword(id))) return "The password cannot be the default one";
         return null;
+    }
+
+    // ---- sandbox
+
+    /**
+     * {@code GET /api/me/sandbox}: the sandbox of the user's role: {@code kind}, the {@code scope} in force, the
+     * {@code scopes} they may pick from ({@code canChoose}: several; one is chosen automatically) and whether they may
+     * download their workspace backups.
+     */
+    public Map<String, Object> sandbox(Principal principal) {
+        User u = user(principal);
+        RoleSandbox sb = permissions.sandboxOf(users, u.id());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("kind", sb.kind().wire());
+        out.put("scope", sb.kind().docker() ? (sb.scope() != null ? sb.scope() : sandbox.defaultScope()) : null);
+        out.put("scopes", sb.allowedScopes());
+        out.put("canChoose", sb.userChooses());
+        out.put("downloadBackups", sb.downloadBackups());
+        return out;
+    }
+
+    /**
+     * {@code PUT /api/me/sandbox} {@code {scope, confirmMigration}}: the user picks one of the scopes their role allows.
+     * Changing it drops their containers and keeps only the workspace: 409 until {@code confirmMigration} is true. The
+     * answer is {@link #sandbox} plus {@code migration} when workspaces moved.
+     */
+    public Map<String, Object> setSandboxScope(Map<String, Object> body, Principal principal) {
+        User u = user(principal);
+        RoleSandbox role = permissions.role(u.role()).map(Role::sandbox).orElse(RoleSandbox.NONE);
+        if (!role.userChooses()) throw new ApiException(409, "Your role has no scope to choose: "
+                + (role.kind().docker() ? "it allows only one" : "it has no container sandbox"));
+        String scope = Api.text(body, "scope");
+        if (scope == null || !role.scopes().contains(scope)) {
+            throw new ApiException(400, "'scope' must be one of " + role.scopes());
+        }
+        List<ScopeMigration.Change> changes = migration.change(u, role, scope);
+        if (!changes.isEmpty() && !Boolean.TRUE.equals(body.get("confirmMigration"))) {
+            throw new ApiException(409, "Changing the scope drops your containers and keeps only your workspace (the "
+                    + "files); installed packages and other container state are lost. Running commands are stopped. "
+                    + "Send confirmMigration=true to apply.");
+        }
+        users.setSettings(u.id(), Permissions.withScopeChoice(u.settings(), scope));
+        org.kendar.llm.web.commons.admin.AdminAudit.emit(harness, u.id(), "user.sandbox-scope", u.id(),
+                String.valueOf(scope) + (changes.isEmpty() ? "" : " (workspaces moved)"));
+        Map<String, Object> out = new LinkedHashMap<>(sandbox(principal));
+        if (!changes.isEmpty()) out.put("migration", ScopeMigration.view(migration.run(changes)));
+        return out;
+    }
+
+    /**
+     * The chat's container backup, to check the caller may have it: their role grants downloads, the chat is theirs
+     * (anything else is 404, as if it did not exist) and the stored archive belongs to them.
+     */
+    private RemoteExecSandboxExecutor.BackupInfo ownBackup(String chatId, User u, String owner) {
+        if (!permissions.sandboxOf(users, u.id()).downloadBackups()) {
+            throw new ApiException(403, "Your role may not download workspace backups");
+        }
+        var chat = harness.sessions().find(chatId);
+        if (chat.isEmpty() || !u.id().equals(chat.get().principal())) throw new ApiException(404, "Unknown chat");
+        return sandbox.backupInfo(owner).filter(i -> u.id().equals(i.userId()))
+                .orElseThrow(() -> new ApiException(404, "No backup of this workspace yet"));
+    }
+
+    /**
+     * {@code GET /api/me/sandbox/backup?chat=<id>}: the workspace archive (zip) of the chat's container, streamed from
+     * the backup storage. The container of a user-scope chat holds all the user's chats. Only the caller's own.
+     */
+    public ByteStream downloadBackup(String chatId, Principal principal) {
+        User u = user(principal);
+        String owner = chatOwner(chatId, u);
+        var info = ownBackup(chatId, u, owner);
+        return new ByteStream("application/zip", info.size(), "workspace-" + owner.replace('/', '-') + ".zip", out -> {
+            try (java.io.InputStream in = sandbox.openBackup(owner)) {
+                in.transferTo(out);
+            }
+        });
+    }
+
+    /** {@code POST /api/me/sandbox/backup} {@code {chat}}: backs the chat's container up now; answers the stored backup. */
+    public Map<String, Object> backupNow(Map<String, Object> body, Principal principal) {
+        User u = user(principal);
+        String chatId = Api.text(body, "chat");
+        String owner = chatOwner(chatId, u);
+        if (!permissions.sandboxOf(users, u.id()).downloadBackups()) {
+            throw new ApiException(403, "Your role may not download workspace backups");
+        }
+        String message = sandbox.backupNow(chatId);
+        var info = ownBackup(chatId, u, owner);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("message", message);
+        out.put("size", info.size());
+        out.put("createdAt", info.createdAt());
+        return out;
+    }
+
+    private String chatOwner(String chatId, User u) {
+        if (chatId == null || chatId.isBlank()) throw new ApiException(400, "'chat' is required");
+        var chat = harness.sessions().find(chatId);
+        if (chat.isEmpty() || !u.id().equals(chat.get().principal())) throw new ApiException(404, "Unknown chat");
+        String owner = sandbox.backupOwnerOf(chatId);
+        if (owner == null) throw new ApiException(404, "No container sandbox");
+        return owner;
     }
 
     // ---- tools

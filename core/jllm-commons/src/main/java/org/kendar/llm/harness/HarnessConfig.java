@@ -3,6 +3,7 @@ package org.kendar.llm.harness;
 import org.kendar.llm.harness.context.ContextStrategyKind;
 import org.kendar.llm.harness.tools.ExternalLinks;
 
+import java.util.List;
 import java.util.Set;
 
 /** Plain configuration of the harness. Every field has a default in {@link #defaults()}. */
@@ -32,7 +33,7 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
      * @param remoteHost address at which this machine reaches the ports published by the remote docker host; blank:
      *                taken from {@code DOCKER_HOST}. A {@code https://} prefix makes the daemon traffic TLS
      * @param allowInsecure remote daemon: accept plain http to a non-loopback host (token and commands travel in
-     *                cleartext); false refuses it; default true (http allowed)
+     *                cleartext); false (default) refuses it, and a remote daemon is then served over TLS
      * @param trustStore path of a PKCS12/JKS truststore for https daemon URLs; blank: the JDK default trust store
      * @param trustStorePassword password of {@code trustStore}; blank: empty password
      * @param profile {@code standard} (default) or {@code hardened}: hardened has no network by default (see
@@ -40,15 +41,26 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
      * @param scope   {@code chat} (default: one container per chat) or {@code user} (one container per user, one
      *                work dir per chat inside it)
      * @param cleanup what happens to idle containers
+     * @param tlsCert path (on the docker host) of an operator-supplied certificate the daemon serves instead of a
+     *                generated one; blank: the daemon generates a self-signed one that jllm pins by fingerprint
+     * @param tlsKey  path (on the docker host) of the private key of {@code tlsCert}
+     * @param bindAddress single IP the docker host publishes the daemon port on; blank: {@code 0.0.0.0} for a remote
+     *                host, {@code 127.0.0.1} for a local one
+     * @param allowedClients CIDRs the daemon accepts connections from, checked before the TLS handshake; empty: all
      */
     public record Docker(String binary, String image, String memory, String cpus, int pidsLimit, String user,
                          String network, boolean remote, String remoteHost,
                          boolean allowInsecure, String trustStore, String trustStorePassword,
-                         String profile, String scope, Cleanup cleanup) {
+                         String profile, String scope, Cleanup cleanup,
+                         String tlsCert, String tlsKey, String bindAddress, List<String> allowedClients) {
+
+        /** The image of the containers unless a role or setting names another: pinned by digest, never a floating tag. */
+        public static final String DEFAULT_IMAGE =
+                "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016";
 
         public static Docker defaults() {
-            return new Docker("docker", "python:3.12-slim", "512m", "1.0", 256, "1000:1000", "none", false, "", true,
-                    "", "", "standard", "chat", Cleanup.defaults());
+            return new Docker("docker", DEFAULT_IMAGE, "512m", "1.0", 256, "1000:1000", "none", false, "", false,
+                    "", "", "standard", "chat", Cleanup.defaults(), "", "", "", List.of());
         }
 
         /** True for the hardened profile. */
@@ -72,13 +84,18 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
      * @param maxWorkspaceBytes largest workspace (volume) allowed, default {@link #DEFAULT_MAX_WORKSPACE_BYTES}; 0 = no
      *                          limit on the workspace, but a backup download is still capped at that default. Checked at
      *                          backup and by the sweep
+     * @param maxImageBytes     largest {@code docker commit} image kept, default {@link #DEFAULT_MAX_IMAGE_BYTES}; 0 = no
+     *                          limit. Over the cap the image is dropped and only the workspace zip is kept
      */
-    public record Cleanup(int idleMinutes, String action, int retentionDays, long maxWorkspaceBytes) {
+    public record Cleanup(int idleMinutes, String action, int retentionDays, long maxWorkspaceBytes,
+                          long maxImageBytes) {
         /** 1 GiB. */
         public static final long DEFAULT_MAX_WORKSPACE_BYTES = 1024L * 1024 * 1024;
+        /** 2 GiB. */
+        public static final long DEFAULT_MAX_IMAGE_BYTES = 2L * 1024 * 1024 * 1024;
 
         public static Cleanup defaults() {
-            return new Cleanup(0, "stop", 0, DEFAULT_MAX_WORKSPACE_BYTES);
+            return new Cleanup(0, "stop", 0, DEFAULT_MAX_WORKSPACE_BYTES, DEFAULT_MAX_IMAGE_BYTES);
         }
     }
 
@@ -270,28 +287,28 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
         Docker d = sandbox.docker();
         return withDocker(new Docker(d.binary(), image, d.memory(), d.cpus(), d.pidsLimit(), d.user(), d.network(),
                 d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(), d.profile(),
-                d.scope(), d.cleanup()));
+                d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients()));
     }
 
     public HarnessConfig withDockerProfile(String profile) {
         Docker d = sandbox.docker();
         return withDocker(new Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(), d.network(),
                 d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(), profile,
-                d.scope(), d.cleanup()));
+                d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients()));
     }
 
     public HarnessConfig withDockerScope(String scope) {
         Docker d = sandbox.docker();
         return withDocker(new Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(), d.network(),
                 d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(), d.profile(),
-                scope, d.cleanup()));
+                scope, d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients()));
     }
 
     public HarnessConfig withDockerRemote(boolean remote, String remoteHost) {
         Docker d = sandbox.docker();
         return withDocker(new Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(), d.network(),
                 remote, remoteHost, d.allowInsecure(), d.trustStore(), d.trustStorePassword(), d.profile(),
-                d.scope(), d.cleanup()));
+                d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients()));
     }
 
     public HarnessConfig withSandboxTimeoutSeconds(int secs) {

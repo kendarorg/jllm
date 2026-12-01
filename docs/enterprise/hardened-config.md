@@ -12,7 +12,7 @@ end remain.
 
 | Setting | Quick-start default | Hardened |
 |---|---|---|
-| `sandbox.docker.allowInsecure` | `true`: plain http to a remote Docker host, WARN only | `false` |
+| `sandbox.docker.allowInsecure` | `false` (default): a remote daemon is served over TLS with a pinned certificate; `true` is plain http, WARN only | `false` |
 | `jllm.docker-remote` | `false` (local Docker, loopback port) | keep `false`; if remote, `https://` `remoteHost` or an SSH tunnel |
 | role `sandbox.scope` | `chat` in the code, `user` in `webSafe` (shared workspace) | `chat` |
 | role `sandbox.kind` | `none` (no files, no `bash`) | `docker-isolated`, `network: none` |
@@ -154,12 +154,12 @@ These are not settings of JLLM; hardened needs them around it.
   (`Input validator failed for tool ...`). Alert on that line. The permission gate, approvals and sandbox still apply.
 - CLI: MCP stdio servers are child processes of the JVM user, outside the Docker sandbox. Treat them as trusted host
   software.
-- The Docker daemon speaks plain HTTP and has no TLS; protection against code already inside the container is the
+- A local daemon speaks plain http on loopback (a remote one is served over TLS, see the sandbox guide); protection against code already inside the container is the
   container's own limits.
 
 ## Checklist
 
-- [ ] `allowInsecure=false`; remote Docker only via `https://` or an SSH tunnel.
+- [ ] `allowInsecure=false`; remote Docker with the built-in TLS and `bindAddress` / `allowedClients` (or `https://` through a proxy, or an SSH tunnel).
 - [ ] Every role with files or `bash`: `docker-isolated`, `network: none`, `scope: chat`.
 - [ ] No default passwords, no seeded users, OIDC with a least-privilege default role.
 - [ ] `JLLM_TOKEN_KEY` set; secrets from the environment only; `provider-env-allow=JLLM_PROVIDER_*`.

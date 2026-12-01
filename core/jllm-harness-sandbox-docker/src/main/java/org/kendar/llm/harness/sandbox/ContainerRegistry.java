@@ -43,6 +43,24 @@ final class ContainerRegistry {
         final ExecTunnel tunnel;
         final Placement placement;
         volatile long lastUsed = System.currentTimeMillis();
+        private final java.util.concurrent.atomic.AtomicInteger running = new java.util.concurrent.atomic.AtomicInteger();
+
+        /** A command starts: the sweep leaves the container alone until {@link #end}. */
+        void begin() {
+            running.incrementAndGet();
+            lastUsed = System.currentTimeMillis();
+        }
+
+        /** The command ended: the idle period starts now. */
+        void end() {
+            lastUsed = System.currentTimeMillis();
+            running.decrementAndGet();
+        }
+
+        /** Whether a command is running in it. */
+        boolean busy() {
+            return running.get() > 0;
+        }
 
         Container(String name, DaemonClient client, DockerEndpoint endpoint, ExecTunnel tunnel, Placement placement) {
             this.name = name;
@@ -68,6 +86,31 @@ final class ContainerRegistry {
     private final Map<String, Container> containers = new ConcurrentHashMap<>();
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
     private volatile ScheduledExecutorService sweeper;
+    /** Owner keys ({@code chat/<id>}, {@code user/<id>}) whose workspace is over its quota: file writes are refused. */
+    private final java.util.Set<String> overQuota = ConcurrentHashMap.newKeySet();
+    private volatile Consumer<SandboxEvent> events = e -> { };
+
+    boolean overQuota(String ownerKey) {
+        return overQuota.contains(ownerKey);
+    }
+
+    void flagOverQuota(String ownerKey, boolean over) {
+        if (over) overQuota.add(ownerKey);
+        else overQuota.remove(ownerKey);
+    }
+
+    /** Where lifecycle events go (audit, metrics); default: nowhere. */
+    void onEvent(Consumer<SandboxEvent> events) {
+        this.events = events == null ? e -> { } : events;
+    }
+
+    private void emit(String action, String container, String user, String detail) {
+        try {
+            events.accept(new SandboxEvent(action, container, user, detail, containers.size()));
+        } catch (RuntimeException e) { // boundary: an audit sink never breaks the sandbox
+            log.warn("Sandbox event {} failed: {}", action, e.toString());
+        }
+    }
 
     ContainerRegistry(HarnessConfig config, DockerCommandRunner runner, String envHost, Kind kind, Path startupDir,
                       WorkspaceBackups backups, Consumer<String> warn) {
@@ -114,6 +157,8 @@ final class ContainerRegistry {
             if (c == null) {
                 c = start(p);
                 containers.put(p.key(), c);
+                emit("start", c.name, p.userId(), "scope " + (p.userScope() ? "user" : "chat") + ", profile "
+                        + (p.docker().hardened() ? "hardened" : "standard"));
                 scheduleSweep(p.docker().cleanup());
             }
             c.lastUsed = System.currentTimeMillis();
@@ -139,12 +184,10 @@ final class ContainerRegistry {
             String have = existing.path("Config").path("Labels").path("jllm.config").asText("");
             if (have.equals(wanted)) {
                 if (!existing.path("State").path("Running").asBoolean(false)) ep.docker("start", p.name());
-                String token = tokenOf(existing);
-                if (token != null) {
-                    Container c = connect(p.name(), token, p, ep);
-                    if (c != null) return c;
-                }
-                warn.accept("Sandbox container " + p.name() + " does not answer; recreating it.");
+                Container c = connect(p.name(), p, ep);
+                if (c != null) return c;
+                warn.accept("Sandbox container " + p.name() + " does not answer (or its certificate expired); "
+                        + "recreating it.");
             } else {
                 warn.accept("Sandbox container " + p.name() + " was made with other settings (image, limits, profile or "
                         + "mode); recreating it. Background processes and tools installed in it are lost"
@@ -156,12 +199,39 @@ final class ContainerRegistry {
     }
 
     /** The daemon of a running container, over its published port or the exec tunnel; null when it does not answer. */
-    private Container connect(String name, String token, Placement p, DockerEndpoint ep) throws IOException {
-        return connect(name, token, p, ep, Duration.ofSeconds(20));
+    private Container connect(String name, Placement p, DockerEndpoint ep) throws IOException {
+        return connect(name, p, ep, Duration.ofSeconds(20));
     }
 
-    private Container connect(String name, String token, Placement p, DockerEndpoint ep, Duration wait)
-            throws IOException {
+    /** How the daemon of this placement is served: decided from the settings, so also on reattach. */
+    enum TlsMode {
+        /** plain http: loopback, the exec tunnel, a reverse proxy in front, or {@code allowInsecure} */
+        PLAIN,
+        /** a generated self-signed certificate, pinned by fingerprint */
+        PINNED,
+        /** operator-supplied certificate and key ({@code tlsCert} / {@code tlsKey}) */
+        OPERATOR
+    }
+
+    static TlsMode tlsMode(Placement p, DockerEndpoint ep) {
+        HarnessConfig.Docker d = p.docker();
+        if (p.noNetwork()) return TlsMode.PLAIN; // the exec tunnel never leaves the machine
+        boolean hasCert = d.tlsCert() != null && !d.tlsCert().isBlank();
+        if (hasCert != (d.tlsKey() != null && !d.tlsKey().isBlank())) {
+            throw new SandboxUnavailableException("sandbox.docker.tlsCert and tlsKey must be set together");
+        }
+        if (hasCert) return TlsMode.OPERATOR;
+        String set = d.remoteHost();
+        boolean proxied = set != null && set.strip().toLowerCase(java.util.Locale.ROOT).startsWith("https://");
+        if (d.remote() && !d.allowInsecure() && !proxied) return TlsMode.PINNED;
+        return TlsMode.PLAIN;
+    }
+
+    private Container connect(String name, Placement p, DockerEndpoint ep, Duration wait) throws IOException {
+        TlsMode mode = tlsMode(p, ep);
+        AgentCertificate cred = AgentCertificate.read(ep, name, mode == TlsMode.PINNED, wait);
+        if (cred == null || !cred.validFor(Duration.ofMinutes(10))) return null;
+        String token = cred.token();
         ExecTunnel tunnel = null;
         DaemonClient client;
         if (p.noNetwork()) {
@@ -174,7 +244,9 @@ final class ContainerRegistry {
             tunnel = new ExecTunnel(() -> ep.start(argv));
             client = new DaemonClient(p.docker(), "127.0.0.1", tunnel.port(), token);
         } else {
-            client = new DaemonClient(p.docker(), ep.daemonHost(), ep.hostPort(name), token);
+            DaemonClient.Tls tls = mode == TlsMode.PINNED ? DaemonClient.Tls.pinned(cred.certificate())
+                    : mode == TlsMode.OPERATOR ? DaemonClient.Tls.OPERATOR : DaemonClient.Tls.AS_SPECIFIED;
+            client = new DaemonClient(p.docker(), ep.daemonHost(), ep.hostPort(name), token, tls);
         }
         Container c = new Container(name, client, ep, tunnel, p);
         if (waitHealthy(c, wait)) return c;
@@ -185,7 +257,18 @@ final class ContainerRegistry {
     private Container create(Placement p, DockerEndpoint ep, String configHash) throws IOException {
         HarnessConfig.Docker d = p.docker();
         boolean remote = d.remote();
-        String token = Placement.hash(UUID.randomUUID().toString());
+        TlsMode tls = tlsMode(p, ep);
+        String bind = AllowedClients.bind(d.bindAddress(), remote);
+        String allowed = AllowedClients.join(d.allowedClients());
+        if (remote && !p.noNetwork() && tls != TlsMode.PLAIN && allowed.isEmpty() && AllowedClients.isAllInterfaces(bind)) {
+            warn.accept("The sandbox daemon of " + p.name() + " listens on all interfaces of the docker host and "
+                    + "accepts any client (TLS and the token still protect it). Set sandbox.docker.allowedClients or a "
+                    + "private sandbox.docker.bindAddress, and a firewall / security group, on a real environment.");
+        }
+        if (tls == TlsMode.PINNED && isPlainTcp(ep)) {
+            warn.accept("DOCKER_HOST " + ep.effectiveHost() + " is plain tcp: the pinned sandbox certificate is read "
+                    + "through that channel, so whoever can alter it defeats the pin. Secure the Docker API with TLS.");
+        }
         String image = backups.usableImage(p, ep);
         if (image != null) log.info("Restoring {} from the image {}", p.name(), image);
         boolean freshVolume = p.volume() == null || !volumeExists(ep, p.volume());
@@ -197,10 +280,20 @@ final class ContainerRegistry {
                 "--read-only", "--tmpfs", "/tmp:rw,size=64m",
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--user", d.user(),
-                "-e", "HOME=/tmp", "-e", "JLLM_TOKEN=" + token, "-e", "JLLM_PORT=" + RemoteExecSandboxExecutor.DAEMON_PORT,
+                "-e", "HOME=/tmp", "-e", "JLLM_PORT=" + RemoteExecSandboxExecutor.DAEMON_PORT,
                 "-e", "JLLM_BIND=0.0.0.0", "-e", "JLLM_WORKSPACE=" + RemoteExecSandboxExecutor.WORKSPACE,
                 "-e", "JLLM_EXTERNAL_LINKS=" + externalLinks().settingValue()));
+        if (tls == TlsMode.PINNED) a.addAll(List.of("-e", "JLLM_TLS=generate"));
+        if (tls == TlsMode.OPERATOR) {
+            // the files are on the docker host; they are mounted read-only, never copied into the container's layers
+            a.addAll(List.of("-e", "JLLM_TLS=files", "-e", "JLLM_TLS_CERT=/run/jllm-tls/cert.pem",
+                    "-e", "JLLM_TLS_KEY=/run/jllm-tls/key.pem",
+                    "-v", d.tlsCert().strip() + ":/run/jllm-tls/cert.pem:ro",
+                    "-v", d.tlsKey().strip() + ":/run/jllm-tls/key.pem:ro"));
+        }
+        if (!allowed.isEmpty()) a.addAll(List.of("-e", "JLLM_ALLOWED_CLIENTS=" + allowed));
         if (p.project() != null) a.addAll(List.of("--label", "jllm.project=" + p.project()));
+        if (p.projectPath() != null) a.addAll(List.of("--label", "jllm.path=" + p.projectPath()));
         if (p.userId() != null) a.addAll(List.of("--label", "jllm.user=" + p.userId()));
         if (d.hardened()) a.addAll(List.of("--label", "jllm.profile=hardened"));
         if (p.noNetwork()) {
@@ -209,7 +302,8 @@ final class ContainerRegistry {
             // a network of its own per container (so per user or per chat): never the default bridge shared by all
             ep.ensureNetwork(p.name(), p.key());
             a.addAll(List.of("--network", p.name()));
-            a.addAll(List.of("-p", (remote ? "0.0.0.0" : "127.0.0.1") + "::" + RemoteExecSandboxExecutor.DAEMON_PORT));
+            a.addAll(List.of("-p", (bind.contains(":") && !bind.startsWith("[") ? "[" + bind + "]" : bind) + "::"
+                    + RemoteExecSandboxExecutor.DAEMON_PORT));
         }
         // the daemon script travels in the environment, never as a file of the host the container could reach
         a.addAll(List.of("-e", "JLLM_AGENT_B64=" + agentPayload()));
@@ -234,10 +328,14 @@ final class ContainerRegistry {
                         "chown", d.user(), RemoteExecSandboxExecutor.WORKSPACE);
             }
             ep.docker("start", p.name());
-            Container c = connect(p.name(), token, p, ep, START_TIMEOUT);
+            Container c = connect(p.name(), p, ep, START_TIMEOUT);
             if (c == null) {
                 throw new IOException("The sandbox daemon in " + p.name() + " did not become ready. "
-                        + "Does the image have python3 and sh? " + ep.logsTail(p.name()));
+                        + "Does the image have python3 and sh" + (tls == TlsMode.PINNED ? ", openssl and the python "
+                        + "ssl module (or use sandbox.docker.tlsCert / tlsKey)" : "") + "? "
+                        + (remote ? "A proxy between jllm and the docker host (Docker Desktop, the userland proxy) "
+                        + "or sandbox.docker.allowedClients / bindAddress can also refuse the connection. " : "")
+                        + ep.logsTail(p.name()));
             }
             if ((remote || kind == Kind.WEB) && freshVolume) upload(c, p);
             return c;
@@ -257,12 +355,17 @@ final class ContainerRegistry {
 
     /** Sends the starting workspace to a container that was just created. */
     private void upload(Container c, Placement p) throws IOException {
-        byte[] zip = backups.initialWorkspace(p, p.docker().remote());
+        WorkspaceBackups.Upload zip = backups.initialWorkspace(p, p.docker().remote());
         if (zip == null) return;
-        log.info("Uploading the workspace ({} KB) to {}", zip.length / 1024, c.name);
+        log.info("Uploading the workspace ({} KB) to {}", zip.size() / 1024, c.name);
         try {
-            DaemonClient.Response r = c.client.call("POST", "/setup", null, zip, "application/zip", TRANSFER_TIMEOUT,
-                    DaemonClient.MAX_CONTROL_RESPONSE);
+            DaemonClient.Response r = c.client.post("/setup", () -> {
+                try {
+                    return zip.source().open();
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }, zip.size(), "application/zip", TRANSFER_TIMEOUT, DaemonClient.MAX_CONTROL_RESPONSE);
             if (r.status() != 200) throw new IOException("Workspace upload failed: " + r.status() + " " + r.text());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -272,15 +375,13 @@ final class ContainerRegistry {
 
     /**
      * The client of an existing container this registry is not connected to yet (a new session): started if stopped,
-     * reached with the token in its environment. Null when it does not answer. Unlike {@link #start} it never
+     * reached with the token read from it. Null when it does not answer. Unlike {@link #start} it never
      * recreates the container, whatever its settings.
      */
     Container attach(Placement p, JsonNode existing) throws IOException {
         DockerEndpoint ep = endpoint(p.dockerHost());
-        String token = tokenOf(existing);
-        if (token == null) return null;
         if (!existing.path("State").path("Running").asBoolean(false)) ep.docker("start", p.name());
-        return connect(p.name(), token, p, ep);
+        return connect(p.name(), p, ep);
     }
 
     private boolean waitHealthy(Container c, Duration max) throws IOException {
@@ -307,12 +408,11 @@ final class ContainerRegistry {
         return false;
     }
 
-    private static String tokenOf(JsonNode inspect) {
-        for (JsonNode e : inspect.path("Config").path("Env")) {
-            String s = e.asText();
-            if (s.startsWith("JLLM_TOKEN=")) return s.substring("JLLM_TOKEN=".length());
-        }
-        return null;
+    private static boolean isPlainTcp(DockerEndpoint ep) {
+        String h = ep.effectiveHost();
+        if (h == null || !h.strip().toLowerCase(java.util.Locale.ROOT).startsWith("tcp://")) return false;
+        String verify = System.getenv("DOCKER_TLS_VERIFY");
+        return verify == null || verify.isBlank() || verify.equals("0");
     }
 
     // ── removal ───────────────────────────────────────────────────────────────
@@ -321,10 +421,37 @@ final class ContainerRegistry {
     void remove(Placement p) {
         forget(p.key());
         endpoint(p.dockerHost()).removeContainer(p.name());
+        emit("remove", p.name(), p.userId(), "container removed");
     }
 
     Backup backup(Container c) {
-        return backups.backup(c.client, c.name, c.endpoint, c.placement);
+        return backed(c, backups.backup(c.client, c.name, c.endpoint, c.placement));
+    }
+
+    private Backup backed(Container c, Backup b) {
+        emit("backup", c.name, c.placement.userId(), (b.ok() ? "ok: " : "refused: ") + b.message());
+        return b;
+    }
+
+    /** A backup that does not refuse a workspace over its quota (the scope migration flags it instead). */
+    Backup backupUnbounded(Container c) {
+        return backed(c, backups.backup(c.client, c.name, c.endpoint, c.placement, false));
+    }
+
+    /** Kills every command running in the container (the daemon's {@code DELETE /exec}); best effort. */
+    void stopCommands(Container c) {
+        try {
+            c.client.call("DELETE", "/exec", null, null, null, Duration.ofSeconds(30), DaemonClient.MAX_CONTROL_RESPONSE);
+        } catch (IOException e) {
+            log.debug("Stopping the commands of {} skipped: {}", c.name, e.toString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Removes a volume on the docker host of the placement. */
+    void removeVolume(Placement p) {
+        if (p.volume() != null) endpoint(p.dockerHost()).removeVolume(p.volume());
     }
 
     // ── sweeps ────────────────────────────────────────────────────────────────
@@ -361,7 +488,7 @@ final class ContainerRegistry {
         List<String> done = new ArrayList<>();
         for (Container c : all()) {
             HarnessConfig.Cleanup cl = c.placement.docker().cleanup();
-            if (cl == null) continue;
+            if (cl == null || c.busy()) continue; // a running command is never idle
             if (cl.idleMinutes() > 0 && now - c.lastUsed >= cl.idleMinutes() * 60_000L) {
                 String r = reap(c, cl);
                 if (r != null) done.add(r);
@@ -370,6 +497,7 @@ final class ContainerRegistry {
             }
         }
         for (String key : backups.expireDue(now, this::endpointOfRecord)) done.add("expired backup " + key);
+        if (!done.isEmpty()) emit("sweep", null, null, String.join("; ", done));
         return done;
     }
 
@@ -399,6 +527,7 @@ final class ContainerRegistry {
                 default -> {
                     forget(p.key());
                     c.endpoint.run("stop", "-t", "5", c.name);
+                    emit("stop", c.name, p.userId(), "idle container stopped");
                     return "stopped " + c.name;
                 }
             }
@@ -415,30 +544,50 @@ final class ContainerRegistry {
             String first = r.stdout().strip().split("\\s+")[0];
             long size = Long.parseLong(first);
             if (size > max) {
+                flagOverQuota(c.placement.ownerKey(), true);
                 warn.accept("The workspace of " + c.name + " is " + size / 1024 + " KB, over its limit of " + max / 1024
-                        + " KB: a backup will be refused until it is reduced.");
+                        + " KB: a backup will be refused and file writes are blocked until it is reduced.");
+            } else {
+                flagOverQuota(c.placement.ownerKey(), false);
             }
         } catch (IOException | RuntimeException e) { // boundary: the quota check is best effort
             log.debug("Quota check of {} skipped: {}", c.name, e.toString());
         }
     }
 
-    /** Web, at startup: removes the chat-scope containers whose chat no longer exists. Returns the names removed. */
-    List<String> sweepOrphans(Predicate<String> chatExists) {
-        return sweepLabelled("chat", chatExists);
+    /**
+     * Web, at startup: removes the chat-scope containers whose chat no longer exists, on the main docker host and on
+     * every host of the allowlist. A host that cannot be reached is skipped with a log line. Returns the names removed.
+     */
+    List<String> sweepOrphans(Predicate<String> chatExists, Collection<DockerHostSpec> hosts) {
+        return sweepLabelled("chat", chatExists, hosts);
     }
 
-    /** Web, at startup: removes the user-scope containers whose user no longer exists. Returns the names removed. */
-    List<String> sweepOrphanUsers(Predicate<String> userExists) {
-        return sweepLabelled("user", userExists);
+    /** As {@link #sweepOrphans} for the user-scope containers whose user no longer exists. */
+    List<String> sweepOrphanUsers(Predicate<String> userExists, Collection<DockerHostSpec> hosts) {
+        return sweepLabelled("user", userExists, hosts);
     }
 
-    private List<String> sweepLabelled(String scope, Predicate<String> exists) {
+    private List<String> sweepLabelled(String scope, Predicate<String> exists, Collection<DockerHostSpec> hosts) {
         List<String> removed = new ArrayList<>();
         if (kind != Kind.WEB) return removed;
+        // the main host first, then each allowlisted one once (an endpoint is the docker CLI against that DOCKER_HOST;
+        // the host's truststore is for the sandbox daemons and plays no part in ps and rm)
+        Map<String, DockerEndpoint> targets = new java.util.LinkedHashMap<>();
+        DockerEndpoint mainEp = main();
+        targets.put(mainEp.key(), mainEp);
+        for (DockerHostSpec h : hosts == null ? List.<DockerHostSpec>of() : hosts) {
+            DockerEndpoint ep = endpoint(h.host());
+            targets.putIfAbsent(ep.key(), ep);
+        }
+        for (DockerEndpoint ep : targets.values()) removed.addAll(sweepHost(ep, scope, exists));
+        return removed;
+    }
+
+    private List<String> sweepHost(DockerEndpoint ep, String scope, Predicate<String> exists) {
+        List<String> removed = new ArrayList<>();
         try {
-            DockerEndpoint ep = main();
-            ep.require();
+            ep.reachable();
             // {{.Labels}} is "a=b,c=d": no quotes in the template, which survive neither wsl.exe nor cmd
             String out = ep.docker("ps", "-a", "--filter", "label=jllm.kind=web", "--format", "{{.Names}} {{.Labels}}");
             java.util.regex.Pattern owner = java.util.regex.Pattern.compile("jllm\\.owner=([^,\\s]*)");
@@ -455,8 +604,8 @@ final class ContainerRegistry {
                     removed.add(f[0]);
                 }
             }
-        } catch (IOException | RuntimeException e) { // boundary: the sweep is best effort
-            log.debug("Orphan sweep skipped: {}", e.getMessage());
+        } catch (IOException | RuntimeException e) { // boundary: the sweep is best effort, the other hosts go on
+            log.info("Orphan sweep of docker host {} skipped: {}", ep.key(), e.getMessage());
         }
         return removed;
     }
@@ -494,6 +643,8 @@ final class ContainerRegistry {
                 removed.add("backup " + key);
             }
         }
+        overQuota.removeIf(k -> k.equals("user/" + userId));
+        emit("drop", userId, userId, removed.isEmpty() ? "nothing left to remove" : String.join("; ", removed));
         return removed;
     }
 
@@ -536,6 +687,8 @@ final class ContainerRegistry {
         HarnessConfig.Docker d = p.docker();
         return Placement.hash(String.join("|", d.image(), d.memory(), d.cpus(), String.valueOf(d.pidsLimit()), d.user(),
                 "daemon", String.valueOf(d.remote()), externalLinks().settingValue(), agentHash(),
+                tlsMode(p, null).name(), String.valueOf(d.tlsCert()), String.valueOf(d.tlsKey()),
+                AllowedClients.bind(d.bindAddress(), d.remote()), AllowedClients.join(d.allowedClients()),
                 d.hardened() ? "hardened" : "standard", String.valueOf(p.noNetwork()), "own-network")).substring(0, 12);
     }
 

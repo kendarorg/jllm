@@ -144,6 +144,14 @@ public interface UserRepository {
      */
     User setFlowTools(String id, FlowToolSwitches flowTools);
 
+    /**
+     * Sets or clears the moment after which the expiry sweep removes the user and their data.
+     *
+     * @param expiresAt null = never (the default)
+     * @throws NoSuchElementException when the user does not exist
+     */
+    User setExpiry(String id, java.time.Instant expiresAt);
+
     /** Longest accepted settings text. */
     int MAX_SETTINGS = 64_000;
 

@@ -59,7 +59,7 @@ For your own tools, validate inside the tool as you would any user-supplied inpu
 For untrusted input or multi-user hosting, use `docker` (on the web `docker-isolated` for the role; `chat` scope for untrusted chats) or the JavaScript sandbox, and withhold `bash`
 from roles that do not need it. The daemon listens on `127.0.0.1` only, requires a per-container token compared in
 constant time, and strips `JLLM_*` variables from the commands it runs ([SANDBOX](../guides/sandbox.md#security)).
-It does not protect against code already inside the container, and the daemon itself speaks plain HTTP (a remote host needs an `https://` `remoteHost` through a TLS proxy, an SSH tunnel or a private network; `sandbox.docker.allowInsecure=false` refuses plain http to a non-loopback host).
+It does not protect against code already inside the container, and a local daemon speaks plain http on loopback. A remote host is served over TLS by default: the daemon makes a self-signed certificate that jllm pins by fingerprint (read through `docker exec`), plus the per-container token; `sandbox.docker.allowInsecure=true` is the explicit plain-http opt-out. Restrict the port with `bindAddress` / `allowedClients` and a firewall.
 
 ## 3. Network egress
 

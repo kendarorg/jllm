@@ -34,6 +34,7 @@ CREATE TABLE users (
     settings      TEXT NULL,
     run_limits    TEXT NULL,
     flow_tools    TEXT NULL,
+    expires_at    BIGINT NULL,
     INDEX idx_users_external (external_id),
     INDEX idx_users_email (email),
     FOREIGN KEY (role) REFERENCES roles(name) ON DELETE RESTRICT
@@ -101,6 +102,16 @@ CREATE TABLE instructions (
 CREATE TABLE agents (
     name VARCHAR(64) NOT NULL PRIMARY KEY,
     doc  MEDIUMTEXT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+-- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); tarball is a BigFilesStorage key.
+CREATE TABLE sandbox_backups (
+    owner_key   VARCHAR(255) NOT NULL PRIMARY KEY,
+    image       VARCHAR(255) NULL,
+    tarball     VARCHAR(512) NOT NULL,
+    docker_host VARCHAR(255) NOT NULL,
+    created_at  BIGINT NOT NULL,
+    expires_at  BIGINT NOT NULL,
+    user_id     VARCHAR(255) NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE chats (
     chat_id                 VARCHAR(255) NOT NULL PRIMARY KEY,

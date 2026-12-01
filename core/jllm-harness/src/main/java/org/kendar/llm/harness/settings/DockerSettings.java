@@ -12,15 +12,18 @@ import org.kendar.llm.harness.HarnessConfig;
 public record DockerSettings(String binary, String image, String memory, String cpus, Integer pidsLimit, String user,
                              String network, Boolean remote, String remoteHost,
                              Boolean allowInsecure, String trustStore, String trustStorePassword,
-                             String profile, String scope, CleanupSettings cleanup) {
+                             String profile, String scope, CleanupSettings cleanup,
+                             String tlsCert, String tlsKey, String bindAddress, java.util.List<String> allowedClients) {
 
     /** {@code sandbox.docker.cleanup}: unset values keep the defaults. */
-    public record CleanupSettings(Integer idleMinutes, String action, Integer retentionDays, Long maxWorkspaceBytes) {
+    public record CleanupSettings(Integer idleMinutes, String action, Integer retentionDays, Long maxWorkspaceBytes,
+                                  Long maxImageBytes) {
 
         HarnessConfig.Cleanup over(HarnessConfig.Cleanup d) {
             return new HarnessConfig.Cleanup(idleMinutes != null ? idleMinutes : d.idleMinutes(),
                     notBlank(action, d.action()), retentionDays != null ? retentionDays : d.retentionDays(),
-                    maxWorkspaceBytes != null ? maxWorkspaceBytes : d.maxWorkspaceBytes());
+                    maxWorkspaceBytes != null ? maxWorkspaceBytes : d.maxWorkspaceBytes(),
+                    maxImageBytes != null ? maxImageBytes : d.maxImageBytes());
         }
     }
 
@@ -31,7 +34,9 @@ public record DockerSettings(String binary, String image, String memory, String 
                 remote != null ? remote : d.remote(), notBlank(remoteHost, d.remoteHost()),
                 allowInsecure != null ? allowInsecure : d.allowInsecure(), notBlank(trustStore, d.trustStore()),
                 notBlank(trustStorePassword, d.trustStorePassword()), notBlank(profile, d.profile()),
-                notBlank(scope, d.scope()), cleanup != null ? cleanup.over(d.cleanup()) : d.cleanup());
+                notBlank(scope, d.scope()), cleanup != null ? cleanup.over(d.cleanup()) : d.cleanup(),
+                notBlank(tlsCert, d.tlsCert()), notBlank(tlsKey, d.tlsKey()), notBlank(bindAddress, d.bindAddress()),
+                allowedClients != null ? allowedClients : d.allowedClients());
     }
 
     private static String notBlank(String v, String d) {

@@ -2,7 +2,13 @@
 """jllm sandbox daemon: a small HTTP server that runs the agent's tools inside the container.
 
 Standard library only. Configuration (environment):
-  JLLM_TOKEN      required. Every request must carry it in the header X-Jllm-Token.
+  The token is made by the daemon at start (random, 256 bits) and written to <JLLM_STATE_DIR>/token (mode 0600);
+                  every request must carry it in the header X-Jllm-Token. It is never an environment variable.
+  JLLM_STATE_DIR  where the token and the generated certificate live (default /dev/shm/jllm: tmpfs, so never in an image)
+  JLLM_TLS        empty (default): plain http. generate: the daemon makes an EC P-256 key and a self-signed certificate
+                  (openssl) in the state dir and serves https. files: it serves the certificate and key of
+                  JLLM_TLS_CERT / JLLM_TLS_KEY. It never falls back to plain http when TLS was requested.
+  JLLM_ALLOWED_CLIENTS  comma separated CIDRs; a peer outside them is dropped before the TLS handshake (default: all)
   JLLM_PORT       listen port (default 8080)
   JLLM_BIND       listen address (default 0.0.0.0; the host publishes the port on 127.0.0.1 only)
   JLLM_WORKSPACE  work root (default /workspace)
@@ -17,9 +23,11 @@ Endpoints: see docs/guides/sandbox.md. A request with a missing or wrong token g
 """
 import errno
 import hmac
+import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import stat as statmod
@@ -30,10 +38,15 @@ import time
 import tempfile
 import uuid
 import zipfile
+try:
+    import ssl
+except ImportError:  # checked when TLS is requested
+    ssl = None
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-TOKEN = os.environ.get("JLLM_TOKEN", "")
+TOKEN = ""  # made by main(): random, written to the state dir, never taken from the environment
+STATE_DIR = os.environ.get("JLLM_STATE_DIR", "/dev/shm/jllm")
 WORKSPACE = os.environ.get("JLLM_WORKSPACE", "/workspace")
 SCRATCH = os.environ.get("JLLM_SCRATCH", os.path.join(WORKSPACE, ".jllm", "scratchpad"))
 ALIAS = os.environ.get("JLLM_ALIAS", "")
@@ -387,6 +400,17 @@ def get_exec(eid, wait):
     if wait > 0:
         ex.done.wait(wait)
     return ex.result() if ex.done.is_set() else {"running": True}
+
+
+def kill_all_execs():
+    """Kills every command (a scope migration backs the workspace up and removes the container)."""
+    with EXECS_LOCK:
+        running = [ex for ex in EXECS.values() if not ex.done.is_set()]
+    for ex in running:
+        ex.kill()
+    for ex in running:
+        ex.done.wait(5)
+    return {"killed": len(running)}
 
 
 def kill_exec(eid):
@@ -883,6 +907,14 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "jllm-sandbox"
 
+    def setup(self):
+        if ssl is not None and isinstance(self.request, ssl.SSLSocket):
+            # the handshake runs here, in the connection's own thread, so a slow peer never blocks accept
+            self.request.settimeout(10)
+            self.request.do_handshake()
+            self.request.settimeout(None)
+        super().setup()
+
     def log_message(self, fmt, *args):  # never logs headers, so never the token
         sys.stderr.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
 
@@ -955,6 +987,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if path == "/exec" and method == "POST":
             return self._send(200, start_exec(self._json()))
+        if path == "/exec" and method == "DELETE":
+            return self._send(200, kill_all_execs())
         if path.startswith("/exec/"):
             eid = path[len("/exec/"):]
             if method == "GET":
@@ -994,40 +1028,197 @@ class Handler(BaseHTTPRequestHandler):
         raise HttpError(404, "no such endpoint")
 
 
+# ── tls ───────────────────────────────────────────────────────────────────────
+
+def write_secret(path, data):
+    """Writes data to path with mode 0600, atomically (a reader never sees half of it)."""
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def make_state_dir(path):
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    os.chmod(path, 0o700)
+
+
+def generate_certificate(state_dir):
+    """EC P-256 key and a self-signed certificate (CN=jllm-sandbox, no SAN, 30 days) in the state dir.
+
+    The validity starts a few minutes in the past when openssl knows -not_before (3.4+), against a clock skew."""
+    openssl = shutil.which("openssl")
+    if ssl is None or not openssl:
+        raise SystemExit("TLS was requested but the image has no %s: the sandbox image needs openssl and the python "
+                         "ssl module (or set sandbox.docker.tlsCert / tlsKey)" % ("python ssl module" if ssl is None
+                                                                                  else "openssl"))
+    key = os.path.join(state_dir, "key.pem")
+    cert = os.path.join(state_dir, "cert.pem")
+    old = os.umask(0o077)
+    try:
+        base = [openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                "-keyout", key + ".tmp", "-out", cert + ".tmp", "-subj", "/CN=jllm-sandbox", "-days", "30"]
+        start = time.strftime("%Y%m%d%H%M%SZ", time.gmtime(time.time() - 300))
+        r = subprocess.run(base + ["-not_before", start], capture_output=True)
+        if r.returncode != 0:
+            r = subprocess.run(base, capture_output=True)
+        if r.returncode != 0:
+            raise SystemExit("openssl could not make the certificate: %s" % r.stderr.decode(errors="replace").strip())
+    finally:
+        os.umask(old)
+    os.chmod(key + ".tmp", 0o600)
+    os.replace(key + ".tmp", key)
+    os.replace(cert + ".tmp", cert)
+    return cert, key
+
+
+def tls_context(cert, key):
+    if ssl is None:
+        raise SystemExit("TLS was requested but the python ssl module is not available")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        ctx.load_cert_chain(cert, key)
+    except (OSError, ssl.SSLError) as e:
+        raise SystemExit("Cannot load the TLS certificate %s / key %s: %s" % (cert, key, e))
+    return ctx
+
+
+def parse_allowed(text):
+    nets = []
+    for part in (text or "").split(","):
+        part = part.strip()
+        if part:
+            nets.append(ipaddress.ip_network(part, strict=False))
+    return nets
+
+
+class Server(ThreadingHTTPServer):
+    """Optional TLS (handshake in the connection thread) and a peer allow-list checked at accept time."""
+    daemon_threads = True
+    tls = None
+    allowed = ()
+
+    def get_request(self):
+        sock, addr = super().get_request()
+        if self.tls is not None:
+            sock = self.tls.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
+        return sock, addr
+
+    def verify_request(self, request, client_address):
+        if not self.allowed:
+            return True
+        try:
+            ip = ipaddress.ip_address(client_address[0])
+            if getattr(ip, "ipv4_mapped", None):
+                ip = ip.ipv4_mapped
+            if any(ip in n for n in self.allowed if n.version == ip.version):
+                return True
+        except ValueError:
+            pass
+        sys.stderr.write("refused a connection from %s: not in allowedClients\n" % client_address[0])
+        return False
+
+
+def make_server(bind, port, tls, allowed):
+    srv = Server((bind, port), Handler)
+    srv.tls = tls
+    srv.allowed = allowed
+    return srv
+
+
 def main():
-    if not TOKEN:
-        sys.stderr.write("JLLM_TOKEN is required\n")
+    global TOKEN
+    if "--selftest" in sys.argv:
+        sys.exit(selftest())
+    mode = (os.environ.get("JLLM_TLS") or "").strip().lower()
+    if mode not in ("", "generate", "files"):
+        sys.stderr.write("JLLM_TLS must be empty, generate or files\n")
+        sys.exit(2)
+    try:
+        allowed = parse_allowed(os.environ.get("JLLM_ALLOWED_CLIENTS"))
+    except ValueError as e:
+        sys.stderr.write("JLLM_ALLOWED_CLIENTS: %s\n" % e)
         sys.exit(2)
     os.makedirs(WORKSPACE, exist_ok=True)
     port = int(os.environ.get("JLLM_PORT", "8080"))
     bind = os.environ.get("JLLM_BIND", "0.0.0.0")
-    # ======================================================================================
-    # TODO TODO TODO  --  THIS DAEMON SPEAKS PLAIN HTTP ONLY. NO TLS.  --  TODO TODO TODO
-    #
-    # The bearer token (JLLM_TOKEN) and EVERY command, file and output exchanged with the
-    # Java side (DaemonClient) travel in CLEARTEXT. Anyone on the network path can read the
-    # token, replay it, and execute arbitrary commands inside the sandbox.
-    #
-    # Safe only when:
-    #   - the daemon is reached over loopback / a local Docker network on the same host, or
-    #   - the traffic goes through an SSH tunnel, or
-    #   - the network between client and daemon is fully trusted.
-    #
-    # For any other remote use, put a TLS-terminating reverse proxy (nginx, caddy, traefik,
-    # stunnel) in front of the published port and point the client at https://host. The Java
-    # client already supports https (HarnessConfig.Docker: allowInsecure, trustStore,
-    # trustStorePassword); see docs/guides/sandbox.md. allowInsecure currently defaults to
-    # true, so http is accepted silently apart from one WARN per host.
-    #
-    # PROPER FIX (not done): wrap srv.socket with ssl.SSLContext.wrap_socket(), loading a
-    # certificate and key from JLLM_TLS_CERT / JLLM_TLS_KEY, optionally require a client
-    # certificate (mTLS), then flip the allowInsecure default to false.
-    # ======================================================================================
-    srv = ThreadingHTTPServer((bind, port), Handler)
-    srv.daemon_threads = True
+    make_state_dir(STATE_DIR)
+    tls = None
+    if mode == "generate":
+        tls = tls_context(*generate_certificate(STATE_DIR))
+    elif mode == "files":
+        tls = tls_context(os.environ.get("JLLM_TLS_CERT", ""), os.environ.get("JLLM_TLS_KEY", ""))
+    srv = make_server(bind, port, tls, allowed)
+    # the token is written last: jllm reads it (through docker exec) as the sign that the certificate is in place
+    TOKEN = secrets.token_hex(32)
+    write_secret(os.path.join(STATE_DIR, "token"), TOKEN.encode())
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=srv.shutdown, daemon=True).start())
-    sys.stderr.write("jllm sandbox daemon on %s:%d, workspace %s\n" % (bind, srv.server_address[1], WORKSPACE))
+    sys.stderr.write("jllm sandbox daemon on %s:%d (%s), workspace %s\n"
+                     % (bind, srv.server_address[1], "https" if tls else "plain http", WORKSPACE))
     srv.serve_forever()
+
+
+def selftest():
+    """Makes a certificate, serves https on a random loopback port and checks TLS, the token and the allow-list."""
+    global TOKEN
+    import hashlib
+    import http.client
+    with tempfile.TemporaryDirectory() as d:
+        if ssl is None or not shutil.which("openssl"):
+            sys.stderr.write("selftest skipped: needs the python ssl module and openssl\n")
+            return 0
+        cert, key = generate_certificate(d)
+        if os.name == "posix" and os.stat(key).st_mode & 0o777 != 0o600:
+            sys.stderr.write("selftest failed: the key is not 0600\n")
+            return 1
+        TOKEN = secrets.token_hex(8)
+
+        def get(srv_port, token):
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            c = http.client.HTTPSConnection("127.0.0.1", srv_port, context=ctx, timeout=5)
+            try:
+                c.request("GET", "/health", headers={"X-Jllm-Token": token})
+                r = c.getresponse()
+                peer = c.sock.getpeercert(binary_form=True) if c.sock else None
+                r.read()
+                return r.status, peer
+            finally:
+                c.close()
+
+        def serve(allowed):
+            srv = make_server("127.0.0.1", 0, tls_context(cert, key), allowed)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            return srv
+
+        with open(cert) as f:
+            der = ssl.PEM_cert_to_DER_cert(f.read())
+        ok = serve([])
+        try:
+            status, peer = get(ok.server_address[1], TOKEN)
+            if status != 200 or hashlib.sha256(peer).digest() != hashlib.sha256(der).digest():
+                sys.stderr.write("selftest failed: https answer %s or other certificate\n" % status)
+                return 1
+            if get(ok.server_address[1], "wrong")[0] != 401:
+                sys.stderr.write("selftest failed: a wrong token was accepted\n")
+                return 1
+        finally:
+            ok.shutdown()
+        denied = serve(parse_allowed("10.255.255.0/24"))
+        try:
+            try:
+                get(denied.server_address[1], TOKEN)
+                sys.stderr.write("selftest failed: a peer outside allowedClients was served\n")
+                return 1
+            except (OSError, http.client.HTTPException):
+                pass
+        finally:
+            denied.shutdown()
+    sys.stderr.write("selftest ok\n")
+    return 0
 
 
 if __name__ == "__main__":

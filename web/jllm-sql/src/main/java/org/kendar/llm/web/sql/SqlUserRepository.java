@@ -17,7 +17,7 @@ import java.util.Optional;
 public final class SqlUserRepository implements UserRepository {
 
     private static final String COLS = "id, name, role, password_hash, external_id, email";
-    private static final String SELECT = COLS + ", settings, run_limits, flow_tools";
+    private static final String SELECT = COLS + ", settings, run_limits, flow_tools, expires_at";
 
     private final Database db;
 
@@ -118,6 +118,17 @@ public final class SqlUserRepository implements UserRepository {
     @Override
     public User setFlowTools(String id, FlowToolSwitches flowTools) {
         return set(id, "flow_tools", flowTools == null || flowTools.isEmpty() ? null : flowTools.toJson().toString());
+    }
+
+    @Override
+    public User setExpiry(String id, java.time.Instant expiresAt) {
+        return db.tx(tx -> {
+            if (!UserRepository.validId(id) || tx.update("UPDATE users SET expires_at = ? WHERE id = ?",
+                    expiresAt == null ? null : (Object) expiresAt.toEpochMilli(), id) == 0) {
+                throw new NoSuchElementException("Unknown user " + id);
+            }
+            return load(tx, id).orElseThrow();
+        });
     }
 
     @Override
@@ -243,7 +254,7 @@ public final class SqlUserRepository implements UserRepository {
     private static Optional<User> load(Tx tx, String id) {
         return tx.one("SELECT " + SELECT + " FROM users WHERE id = ?", rs -> new String[]{
                 rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
-                rs.getString(7), rs.getString(8), rs.getString(9)
+                rs.getString(7), rs.getString(8), rs.getString(9), rs.getString(10)
         }, id).map(r -> {
             Map<String, Map<String, String>> creds = new LinkedHashMap<>();
             tx.query("SELECT source, header, value FROM user_credentials WHERE user_id = ? ORDER BY source, header",
@@ -255,7 +266,7 @@ public final class SqlUserRepository implements UserRepository {
                     rs -> rs.getString(1), id);
             List<String> skills = tx.query("SELECT name FROM user_disabled_skills WHERE user_id = ? ORDER BY ord",
                     rs -> rs.getString(1), id);
-            return new User(r[0], r[1], r[2], creds, r[3], tools, skills, r[4], r[5], r[6], limits(r[0], r[7]), flowTools(r[0], r[8]));
+            return new User(r[0], r[1], r[2], creds, r[3], tools, skills, r[4], r[5], r[6], limits(r[0], r[7]), flowTools(r[0], r[8]), r[9] == null ? null : java.time.Instant.ofEpochMilli(Long.parseLong(r[9])));
         });
     }
 }

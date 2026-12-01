@@ -66,6 +66,119 @@ public final class WorkspaceArchive {
         return bytes.toByteArray();
     }
 
+    /**
+     * The archive with every entry moved under {@code prefix} ({@code <chatId>/}): a chat-scope workspace becomes the
+     * {@code /workspace/<chatId>} directory of a user-scope one.
+     */
+    public static byte[] prefixed(byte[] zipBytes, String prefix) throws IOException {
+        checkPrefix(prefix);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        List<String> execs = new ArrayList<>();
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zipBytes));
+             ZipOutputStream out = new ZipOutputStream(bytes)) {
+            out.putNextEntry(new ZipEntry(prefix));
+            out.closeEntry();
+            for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
+                if (e.getName().equals(EXEC_MANIFEST)) {
+                    for (String l : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
+                        if (!l.isBlank()) execs.add(prefix + l.strip());
+                    }
+                    continue;
+                }
+                out.putNextEntry(new ZipEntry(prefix + e.getName()));
+                in.transferTo(out);
+                out.closeEntry();
+            }
+            writeManifest(out, execs);
+        }
+        return bytes.toByteArray();
+    }
+
+    /**
+     * The entries under {@code prefix} ({@code <chatId>/}) with it removed: the {@code /workspace/<chatId>} directory
+     * of a user-scope workspace becomes the workspace of a chat-scope one. Null when nothing is under the prefix.
+     */
+    public static byte[] subtree(byte[] zipBytes, String prefix) throws IOException {
+        checkPrefix(prefix);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        List<String> execs = new ArrayList<>();
+        boolean any = false;
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(zipBytes));
+             ZipOutputStream out = new ZipOutputStream(bytes)) {
+            for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
+                String name = e.getName();
+                if (name.equals(EXEC_MANIFEST)) {
+                    for (String l : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
+                        if (l.strip().startsWith(prefix)) execs.add(l.strip().substring(prefix.length()));
+                    }
+                    continue;
+                }
+                if (!name.startsWith(prefix) || name.length() == prefix.length()) continue;
+                any = true;
+                out.putNextEntry(new ZipEntry(name.substring(prefix.length())));
+                in.transferTo(out);
+                out.closeEntry();
+            }
+            writeManifest(out, execs);
+        }
+        return any ? bytes.toByteArray() : null;
+    }
+
+    /** The union of two archives; an entry of {@code over} replaces the one of {@code base} (null {@code base}: {@code over}). */
+    public static byte[] merge(byte[] base, byte[] over) throws IOException {
+        if (base == null) return over;
+        Set<String> names = new HashSet<>();
+        List<String> execs = new ArrayList<>();
+        try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(over))) {
+            for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
+                if (e.getName().equals(EXEC_MANIFEST)) {
+                    for (String l : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
+                        if (!l.isBlank()) execs.add(l.strip());
+                    }
+                } else {
+                    names.add(e.getName());
+                }
+            }
+        }
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream out = new ZipOutputStream(bytes)) {
+            for (byte[] src : List.of(base, over)) {
+                try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(src))) {
+                    for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
+                        String name = e.getName();
+                        if (name.equals(EXEC_MANIFEST)) {
+                            if (src == base) {
+                                for (String l : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
+                                    if (!l.isBlank() && !names.contains(l.strip())) execs.add(l.strip());
+                                }
+                            }
+                            continue;
+                        }
+                        if (src == base && names.contains(name)) continue;
+                        if (src == over && !names.remove(name)) continue; // the same name twice
+                        out.putNextEntry(new ZipEntry(name));
+                        in.transferTo(out);
+                        out.closeEntry();
+                    }
+                }
+            }
+            writeManifest(out, execs);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static void writeManifest(ZipOutputStream out, List<String> execs) throws IOException {
+        out.putNextEntry(new ZipEntry(EXEC_MANIFEST));
+        out.write(String.join("\n", execs).getBytes(StandardCharsets.UTF_8));
+        out.closeEntry();
+    }
+
+    private static void checkPrefix(String prefix) {
+        if (prefix == null || !prefix.matches("[A-Za-z0-9._-]{1,64}/") || prefix.contains("..")) {
+            throw new IllegalArgumentException("Invalid archive prefix " + prefix);
+        }
+    }
+
     /** True when {@code dir} holds anything worth uploading (more than the harness's own excluded data). */
     public static boolean hasContent(Path dir) throws IOException {
         if (!Files.isDirectory(dir)) return false;

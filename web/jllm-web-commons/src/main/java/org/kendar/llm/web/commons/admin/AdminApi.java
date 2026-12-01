@@ -16,8 +16,11 @@ import org.kendar.llm.harness.identity.LoginSessionRepository;
 import org.kendar.llm.harness.identity.Principal;
 import org.kendar.llm.web.commons.me.MeApi;
 import org.kendar.llm.web.commons.users.Permissions;
+import org.kendar.llm.web.commons.users.SandboxBackend;
+import org.kendar.llm.web.commons.users.ScopeMigration;
 import org.kendar.llm.harness.identity.Role;
 import org.kendar.llm.harness.identity.RoleSandbox;
+import org.kendar.llm.harness.identity.UserLifecycle;
 import org.kendar.llm.harness.identity.RoleInUseException;
 import org.kendar.llm.harness.identity.UnknownRoleException;
 import org.kendar.llm.harness.identity.SkillRepository;
@@ -52,15 +55,28 @@ public class AdminApi {
     private final ToolCatalogView catalog;
     private final RoleMappingSettings roleMapping;
     private final LoginThrottle throttle;
+    private final DockerHostSettings dockerHosts;
+    private final ImageSettings images;
+    private final UserLifecycle lifecycle;
+    private final ScopeMigration migration;
 
     /**
      * @param roleMapping the options of the identity provider role mapping
      * @param throttle    the sign-in throttle, whose locks an administrator can lift
+     * @param dockerHosts the allowlist of docker hosts for the sandbox containers
+     * @param images      the container images roles may use
+     * @param lifecycle   the clean-up steps run when a user is deleted
+     * @param sandbox     the container runner, for the workspace migration of a scope change
      */
     public AdminApi(UserRepository users, Permissions permissions, SkillRepository skills, LoginSessionRepository sessions,
                     AgentHarness harness, ToolCatalogView catalog, RoleMappingSettings roleMapping,
-                    LoginThrottle throttle) {
+                    LoginThrottle throttle, DockerHostSettings dockerHosts, ImageSettings images,
+                    UserLifecycle lifecycle, SandboxBackend sandbox) {
+        this.migration = new ScopeMigration(users, harness, sandbox);
         this.throttle = throttle;
+        this.images = images;
+        this.lifecycle = lifecycle;
+        this.dockerHosts = dockerHosts;
         this.users = users;
         this.permissions = permissions;
         this.skills = skills;
@@ -68,6 +84,11 @@ public class AdminApi {
         this.harness = harness;
         this.catalog = catalog;
         this.roleMapping = roleMapping;
+    }
+
+    /** Logs and raises an audit event for the current administrator ({@link AdminAudit}). */
+    private void audit(String action, String target, String detail) {
+        AdminAudit.emit(harness, AdminAudit.actor(), action, target, detail);
     }
 
     // ---- users
@@ -84,6 +105,8 @@ public class AdminApi {
         m.put("disabledSkills", u.disabledSkills());
         m.put("limits", u.limits().toJson()); // only the keys that override the global limits
         m.put("flowTools", u.flowTools().toJson()); // what the user switched off per flow (read only here)
+        m.put("dockerHost", DockerHostSettings.overrideOf(u)); // allowlist name, null = the main host
+        m.put("expiresAt", u.expiresAt() == null ? null : u.expiresAt().toString()); // ISO instant; null = never
         m.put("lockedFor", throttle.lockedForUser(u.id())); // seconds; 0 = not locked
         return m;
     }
@@ -153,14 +176,31 @@ public class AdminApi {
             updated = users.setEmail(id, email);
         }
         if (name != null && !name.isBlank()) updated = users.setName(id, name);
+        if (body != null && body.containsKey("expiresAt")) {
+            updated = users.setExpiry(id, parseExpiry(body.get("expiresAt")));
+            audit("user.expiry", id, String.valueOf(updated.expiresAt()));
+        }
         if (role != null) {
             try {
+                String before = updated.role();
                 updated = users.setRole(id, role);
+                audit("user.role", id, before + " -> " + role);
             } catch (UnknownRoleException e) {
                 throw new ApiException(400, e.getMessage());
             }
         }
         return row(updated);
+    }
+
+    /** An ISO-8601 instant (or epoch milliseconds); null or blank clears the expiry (never). 400 when invalid. */
+    private static java.time.Instant parseExpiry(Object v) {
+        if (v == null || v.toString().isBlank()) return null;
+        try {
+            return v instanceof Number n ? java.time.Instant.ofEpochMilli(n.longValue())
+                    : java.time.Instant.parse(v.toString().strip());
+        } catch (java.time.DateTimeException e) {
+            throw new ApiException(400, "expiresAt must be an ISO-8601 instant such as 2027-01-31T12:00:00Z, or empty");
+        }
     }
 
     /**
@@ -185,7 +225,7 @@ public class AdminApi {
         } catch (IllegalArgumentException e) {
             throw new ApiException(400, e.getMessage());
         }
-        log.info("Admin set the run limits of user {}: {}", id, limits.toJson());
+        audit("user.limits", id, limits.toJson().toString());
         return row(users.setLimits(id, limits));
     }
 
@@ -231,11 +271,110 @@ public class AdminApi {
         if (found.isEmpty()) throw new ApiException(404, "Unknown user " + id);
         if (me != null && me.id().equals(id)) throw new ApiException(409, "You cannot delete your own account");
         if (found.get().admin() && admins() <= 1) throw new ApiException(409, "The last admin cannot be deleted");
+        remove(id);
+        audit("user.delete", id, "user and sandbox data removed");
+    }
+
+    /**
+     * The expiry sweep: removes every user whose expiry is not after {@code now}, through the same path as the admin
+     * delete ({@link #remove}: containers, volumes, tarballs and backup records first). A user without expiry is never
+     * touched; the last admin and a user whose clean-up fails are kept and retried at the next sweep.
+     *
+     * @return the ids removed
+     */
+    public List<String> expireUsers(java.time.Instant now) {
+        List<String> removed = new java.util.ArrayList<>();
+        for (User u : users.all()) {
+            if (!u.expired(now)) continue;
+            if (u.admin() && admins() <= 1) {
+                log.warn("User {} expired but is the last admin: kept", u.id());
+                continue;
+            }
+            try {
+                log.info("User {} expired at {}: removing", u.id(), u.expiresAt());
+                remove(u.id());
+                audit("user.expire", u.id(), "expired at " + u.expiresAt() + ", user and sandbox data removed");
+                removed.add(u.id());
+            } catch (ApiException e) { // clean-up failed: kept, the next sweep retries
+                log.warn("Expired user {} not removed: {}", u.id(), e.getMessage());
+            }
+        }
+        return removed;
+    }
+
+    /** Drops the user's data then deletes them; shared by the admin delete and the expiry sweep. */
+    private void remove(String id) {
+        // containers, volumes, tarballs and backup records of the user, and the steps other parts registered; the user
+        // is kept when one fails, so the admin can retry (the steps are idempotent) and nothing is left unowned
+        var dropped = lifecycle.drop(id);
+        if (!dropped.complete()) {
+            log.warn("Deleting user {}: clean-up steps failed: {}", id, dropped.failed());
+            throw new ApiException(500, "The user was not deleted, these clean-up steps failed (retry): " + dropped.failed());
+        }
         users.delete(id);
         skills.deleteAllOwn(id);
         permissions.instructionRepository().deleteOwned(org.kendar.llm.harness.settings.InstructionRepository.Scope.USER, id);
         sessions.revokeUser(id, null);
         harness.auth().forgetUser(id); // the user's OAuth tokens and MCP sessions
+    }
+
+    // ---- docker hosts
+
+    /** {@code GET /api/admin/sandbox/docker-hosts}: the allowlist, the main host and the users' overrides. */
+    public Map<String, Object> dockerHosts() {
+        Map<String, Object> out = MAPPER.convertValue(dockerHosts.current().toJson(), OBJECT);
+        out.put("editable", dockerHosts.editable());
+        out.put("inUse", DockerHostSettings.inUse(users.all()));
+        return out;
+    }
+
+    /** {@code PUT /api/admin/sandbox/docker-hosts}: replaces the allowlist (400 when invalid or an entry in use is dropped). */
+    public Map<String, Object> putDockerHosts(Map<String, Object> body) {
+        if (!dockerHosts.editable()) throw new ApiException(409, "The docker hosts are read-only here");
+        try {
+            dockerHosts.put(MAPPER.valueToTree(body == null ? Map.of() : body), DockerHostSettings.inUse(users.all()));
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, e.getMessage());
+        }
+        audit("docker-hosts.update", "docker-hosts", String.valueOf(dockerHosts.current().toJson()));
+        return dockerHosts();
+    }
+
+    /** {@code PUT /api/admin/users/{id}/docker-host}: {@code {dockerHost: name}} sets the override, null or blank clears it. */
+    public Map<String, Object> setUserDockerHost(String id, Map<String, Object> body) {
+        User u = users.find(id).orElseThrow(() -> new ApiException(404, "Unknown user " + id));
+        Object raw = body == null ? null : body.get("dockerHost");
+        if (raw != null && !(raw instanceof String)) throw new ApiException(400, "'dockerHost' must be the name of an allowed docker host");
+        String name = raw == null || ((String) raw).isBlank() ? null : ((String) raw).strip();
+        if (name != null && dockerHosts.spec(name).isEmpty()) {
+            throw new ApiException(400, "Unknown docker host '" + name + "': only the hosts of the allowlist can be named");
+        }
+        try {
+            User saved = users.setSettings(id, DockerHostSettings.withOverride(u.settings(), name));
+            audit("user.docker-host", id, String.valueOf(name));
+            return row(saved);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, e.getMessage());
+        }
+    }
+
+    // ---- allowed images
+
+    /** {@code GET /api/admin/sandbox/images}: the allowed images with their mode, whether they are pinned and the roles using them. */
+    public Map<String, Object> sandboxImages() {
+        return MAPPER.convertValue(images.view(permissions.roles()), OBJECT);
+    }
+
+    /** {@code PUT /api/admin/sandbox/images}: replaces the list (400 when invalid or an image a role uses is dropped or re-moded). */
+    public Map<String, Object> putSandboxImages(Map<String, Object> body) {
+        if (!images.editable()) throw new ApiException(409, "The allowed images are read-only here");
+        try {
+            images.put(MAPPER.valueToTree(body == null ? Map.of() : body), ImageSettings.inUse(permissions.roles()));
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, e.getMessage());
+        }
+        audit("images.update", "sandbox-images", String.valueOf(MAPPER.valueToTree(body == null ? Map.of() : body)));
+        return sandboxImages();
     }
 
     // ---- roles
@@ -253,8 +392,15 @@ public class AdminApi {
         Map<String, Object> sb = new LinkedHashMap<>();
         sb.put("kind", r.sandbox().kind().wire());
         sb.put("scope", r.sandbox().scope());
+        sb.put("scopes", r.sandbox().scopes());
+        sb.put("downloadBackups", r.sandbox().downloadBackups());
         sb.put("network", r.sandbox().network());
         sb.put("localFallback", r.sandbox().localFallback());
+        sb.put("images", r.sandbox().images());
+        sb.put("defaultImage", r.sandbox().defaultImage());
+        JsonNode stored = r.sandbox().toJson();
+        sb.put("limits", MAPPER.convertValue(stored.path("limits").isMissingNode() ? null : stored.path("limits"), Object.class));
+        sb.put("cleanup", MAPPER.convertValue(stored.path("cleanup").isMissingNode() ? null : stored.path("cleanup"), Object.class));
         m.put("sandbox", sb);
         m.put("settings", settingsView(r));
         m.put("fixed", r.fixed());
@@ -278,8 +424,8 @@ public class AdminApi {
     public Map<String, Object> updateRole(String name, Map<String, Object> body) {
         if (User.ADMIN_ROLE.equals(name)) { // every tool stays; only the approval changes
             try {
-                return row(permissions.save(Role.admin(Api.text(body, "approval"), toolPermissions(body),
-                        settings(body, permissions.role(name).map(Role::settings).orElse(Map.of())))), users.all());
+                return saveWithMigration(Role.admin(Api.text(body, "approval"), toolPermissions(body),
+                        settings(body, permissions.role(name).map(Role::settings).orElse(Map.of()))), confirmed(body));
             } catch (IllegalArgumentException e) {
                 throw new ApiException(400, e.getMessage());
             }
@@ -300,22 +446,50 @@ public class AdminApi {
             Object un = body == null ? null : body.get("unattended");
             if (un != null && !(un instanceof Boolean)) throw new ApiException(400, "'unattended' must be true or false");
             boolean unattended = un == null ? permissions.role(name).map(Role::unattended).orElse(false) : (Boolean) un;
-            Role saved = permissions.save(new Role(name, tools.stream().distinct().toList(),
+            Role candidate = new Role(name, tools.stream().distinct().toList(),
                     readOnly, approval, unattended, toolPermissions(body),
-                    settings(body, permissions.role(name).map(Role::settings).orElse(Map.of()))));
-            return row(saved, users.all());
+                    settings(body, permissions.role(name).map(Role::settings).orElse(Map.of())));
+            return saveWithMigration(candidate, confirmed(body));
         } catch (IllegalArgumentException e) {
             throw new ApiException(400, e.getMessage());
         }
     }
 
+    /** Whether the sandbox of the body carries {@code confirmMigration: true}: the admin saw the scope-change warning. */
+    private static boolean confirmed(Map<String, Object> body) {
+        Object sb = body == null ? null : body.get("sandbox");
+        return sb instanceof Map<?, ?> m && Boolean.TRUE.equals(m.get("confirmMigration"));
+    }
+
+    /**
+     * Saves the role. When its scope change moves the container scope of users (per chat to per user or the reverse) the
+     * save is refused with 409 until the admin confirms ({@code sandbox.confirmMigration: true}); the warning says that
+     * containers are dropped and only the workspace is kept. After the save the workspaces are moved; the answer carries
+     * {@code migration}: {@code {userId: {migrated, failed, overQuota}}}.
+     */
+    private Map<String, Object> saveWithMigration(Role candidate, boolean confirm) {
+        List<ScopeMigration.Change> changes = migration.changes(permissions.role(candidate.name()).orElse(null), candidate);
+        if (!changes.isEmpty() && !confirm) {
+            throw new ApiException(409, "Changing the scope drops the containers of " + changes.size() + " user(s) and keeps "
+                    + "only their workspace (the files); installed packages and other container state are lost. Running "
+                    + "commands are stopped. Send sandbox.confirmMigration=true to apply.");
+        }
+        Role saved = permissions.save(candidate);
+        audit("role.save", saved.name(), "tools=" + saved.tools() + " readOnly=" + saved.readOnly() + " approval="
+                + saved.approval() + " toolPermissions=" + saved.toolPermissions() + " sandbox=" + saved.sandbox().toJson()
+                + (changes.isEmpty() ? "" : " scope change for " + changes.size() + " user(s)"));
+        Map<String, Object> out = row(saved, users.all());
+        if (!changes.isEmpty()) out.put("migration", ScopeMigration.view(migration.run(changes)));
+        return out;
+    }
+
     /**
      * The settings of a saved role. {@code settings}: the whole map (object of feature to JSON), absent keeps
-     * {@code current}; {@code sandbox}: {@code {kind: none|shared-local|docker-isolated|docker-open, scope, network, localFallback}}, absent
+     * {@code current}; {@code sandbox}: {@code {kind: none|shared-local|docker-isolated|docker-open, scope, network, localFallback, limits: {memory, cpus, pidsLimit}, cleanup: {idleMinutes, action, retentionDays, maxWorkspaceBytes, maxImageBytes}, images: [names of the allowed images], defaultImage}}, absent
      * keeps the sandbox of the map (a client that does not know a field must not take it away). Each known feature is
      * validated (400).
      */
-    private static Map<String, JsonNode> settings(Map<String, Object> body, Map<String, JsonNode> current) {
+    private Map<String, JsonNode> settings(Map<String, Object> body, Map<String, JsonNode> current) {
         Map<String, JsonNode> out = new LinkedHashMap<>(current);
         Object raw = body == null ? null : body.get("settings");
         if (raw != null) {
@@ -333,9 +507,13 @@ public class AdminApi {
     }
 
     /** Strict checks of the features this server knows; the stored form of the sandbox is its normalized one. */
-    private static void validate(Map<String, JsonNode> settings) {
+    private void validate(Map<String, JsonNode> settings) {
         JsonNode sb = settings.get(Role.SANDBOX);
-        if (sb != null && !sb.isNull()) settings.put(Role.SANDBOX, RoleSandbox.parse(sb).toJson());
+        if (sb != null && !sb.isNull()) {
+            RoleSandbox parsed = RoleSandbox.parse(sb);
+            images.check(parsed); // only images of the admin's list, with the mode the kind needs
+            settings.put(Role.SANDBOX, parsed.toJson());
+        }
         JsonNode modes = settings.get(Role.ALLOWED_MODES);
         if (modes != null && !modes.isNull()) settings.put(Role.ALLOWED_MODES, Role.modesJson(Role.modes(modes)));
         JsonNode ownKeys = settings.get(Role.OWN_PROVIDER_KEYS);
@@ -365,8 +543,14 @@ public class AdminApi {
             Map<String, JsonNode> next = new LinkedHashMap<>(role.settings());
             next.put(feature, MAPPER.valueToTree(value));
             validate(next);
-            return settingsView(permissions.save(new Role(role.name(), role.tools(), role.readOnly(), role.approval(),
-                    role.unattended(), role.toolPermissions(), next)));
+            Role candidate = new Role(role.name(), role.tools(), role.readOnly(), role.approval(),
+                    role.unattended(), role.toolPermissions(), next);
+            boolean confirm = Role.SANDBOX.equals(feature) && value instanceof Map<?, ?> m
+                    && Boolean.TRUE.equals(m.get("confirmMigration"));
+            Map<String, Object> saved = saveWithMigration(candidate, confirm);
+            Map<String, Object> view = settingsView(permissions.role(name).orElseThrow());
+            if (saved.containsKey("migration")) view.put("migration", saved.get("migration"));
+            return view;
         } catch (IllegalArgumentException e) {
             throw new ApiException(400, e.getMessage());
         }
@@ -376,7 +560,9 @@ public class AdminApi {
     public Map<String, Object> deleteRoleSetting(String name, String feature) {
         Role role = permissions.role(name).orElseThrow(() -> new ApiException(404, "Unknown role " + name));
         if (role.setting(feature) == null) throw new ApiException(404, "Role " + name + " has no settings '" + feature + "'");
-        return settingsView(permissions.save(role.withSetting(feature, null)));
+        Role saved = permissions.save(role.withSetting(feature, null));
+        audit("role.setting.delete", name, feature);
+        return settingsView(saved);
     }
 
     private static String text(Object o) {
@@ -405,6 +591,7 @@ public class AdminApi {
         if (!holders.isEmpty()) throw new ApiException(409, new RoleInUseException(name, holders).getMessage());
         try {
             permissions.delete(name);
+            audit("role.delete", name, "deleted");
             permissions.instructionRepository().deleteOwned(org.kendar.llm.harness.settings.InstructionRepository.Scope.ROLE, name);
         } catch (RoleInUseException e) { // a user got the role meanwhile
             throw new ApiException(409, e.getMessage());

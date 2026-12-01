@@ -6,7 +6,7 @@ This file directs the execution of everything open. Its sources are the plans in
 issues are not a source and are ignored here. Items marked *(review)* come from an earlier security review and must be
 re-checked against the code before work starts.
 
-Plans: [sandbox_hard](sandbox_hard.md), [litellm](litellm.md), [backup-restore](backup-restore.md),
+Plans: [litellm](litellm.md), [backup-restore](backup-restore.md),
 [docker-agent-tls](docker-agent-tls.md), [secdoc](secdoc.md), [saml](saml.md), [evalfolder](evalfolder.md),
 [harborswe](harborswe.md). A plan's tasks are not repeated here, only their place in the order. Every decision that
 shaped a step is written in the step as **Decided**, and in the owning plan.
@@ -25,37 +25,12 @@ shaped a step is written in the step as **Decided**, and in the owning plan.
 ## Order of execution
 
 ### Phase 1: sandbox and pilot blockers
-Plan: [sandbox_hard](sandbox_hard.md), on top of the role settings and the settings sink (both exist).
-
-**Decided for this phase**
-- Docker socket: rootless Docker, a documented deployment requirement. No code.
-- Network: documented only. `docker-isolated` keeps `network: none`; `docker-open` uses its own Docker network, and
-  blocking metadata and internal ranges (`curl` in `bash` bypasses the SSRF guard) is the admin's firewall job.
-- Allowed images per role: stored in a settings section (`web.*` through `SettingsSink`); digest optional (the admin UI
-  warns on a bare tag); only admins add entries; no user switch in a chat, the role default applies.
-- User deletion: a `UserLifecycle` service with registered cleanup steps, called by the admin delete API and the expiry
-  sweep. Other plans (LiteLLM key delete, session revoke) attach their step to it.
-- Multi-node: single node for the pilot, documented; registry, idle sweep and DNS pins are per JVM.
-- `run_js` on the remote storage: implicit, through the chat runner; no new setting.
-
-**Steps**
-- [ ] P1.1 Main `docker_host` and per-user override (plan task 1). Seam exists (`Placement.dockerHost`); `HarnessFactory` passes null.
-- [ ] P1.2 Role sandbox settings: limits, clean-up policy, quotas (plan task 2).
-- [ ] P1.3 SQL `BackupRecordStore` (plan task 3).
-- [ ] P1.4 `UserLifecycle` service, `dropUser` on delete and expiry (plan task 4). `dropUser` exists in the registry; nothing calls it.
-- [ ] P1.5 Allowed images per role, digest pinning of the default image (plan task 5).
-- [ ] P1.6 Role-level `localFallback` defaults to false (done); still open: document rootless Docker and the network
-  rule in the sandbox guide (plan task 6).
-- [ ] P1.7 Per-user allowed storages and picker (plan task 7).
-- [ ] P1.8 Tarball download and permission (plan task 8).
-- [ ] P1.9 Scope-change migration and warning (plan task 9).
-- [ ] P1.10 Admin UI for the above (plan task 10).
-- [ ] P1.11 `run_js` and the remote storage: verify the `fileJail` root against `Layout` (plan task 11).
-- [ ] P1.12 Tests and docs, including the single-node limit in the sandbox guide (plan tasks 12 and 13).
+Done (see the done log); the sandbox is documented in `docs/guides/sandbox.md`. Open leftovers, none scheduled: the
+LiteLLM key delete and the session revoke attach their steps to `UserLifecycle` (phases 2 and 3).
 
 ### Phase 2: model access
 Plan: [litellm](litellm.md). Per-user credentials and the provider admin API/UI are done; the key delete on user
-removal attaches to the `UserLifecycle` service of P1.4.
+removal attaches to the `UserLifecycle` service.
 
 **Decided for this phase**
 - The ops team runs and pins the LiteLLM proxy; documented, jllm ships no bundle.
@@ -76,7 +51,7 @@ records, role-mapping options and LiteLLM keys and providers.
 **Decided for this phase**
 - No audit store: the restore entry (who, when, archive checksum, result) goes through hooks/events.
 - Single node: maintenance-mode polling across nodes is not needed for the pilot.
-- Revoking sessions of removed users is a step of the `UserLifecycle` service (P1.4).
+- Revoking sessions of removed users is a step of the `UserLifecycle` service.
 
 **Steps**
 - [ ] P3.1 Backup/restore of all web settings with maintenance mode (plan tasks).
@@ -95,7 +70,7 @@ setup. Until then the interim documentation is "SSH tunnel or trusted network on
 
 ### Phase 5: operations
 No dependencies on each other.
-- [ ] P5.1 Document the single-node limit in the sandbox guide (only in `deployment.md`, `roadmap-and-limits.md` so far).
+- [x] P5.1 Document the single-node limit in the sandbox guide.
 - [ ] P5.2 Backup/restore of chat workspaces and files (not in the settings backup).
 - [ ] P5.3 Importer of an existing `webauth/` folder into the SQL store.
 - [ ] P5.4 Rate limiting beyond the sign-in lockout (per user/address request limits).
@@ -134,6 +109,16 @@ external security audit; SCIM not planned. See `docs/enterprise/roadmap-and-limi
 ## Done log
 
 Completed steps, newest first, with the date. Completed plans are deleted from this folder.
+
+- 2026-12-01: sandbox hardening finished (plan `sandbox_hard`, removed; docs `docs/guides/sandbox.md`): `Layout` split
+  from the runners, `LocalSandboxExecutor` and the daemon runner `RemoteExecSandboxExecutor` (standard and hardened
+  profiles, scope `chat` | `user`), `SandboxFactory`, per-role sandbox kind, limits and clean-up policy, allowed images
+  (digest-pinned default), docker host allowlist with per-user override, `BigFilesStorage` and SQL backup records
+  (zip plus `docker commit` image, retention), `UserLifecycle` with optional user expiry and its sweep, per-user allowed
+  scopes and picker, tarball download permission, scope-change migration, `run_js` jail root check, cross-platform mount
+  paths, `AUDIT` hook events and sandbox metrics (Micrometer adapter), orphan sweep over every allowlisted host.
+  Decisions: shell writes over a workspace quota are not blocked (documented); the CLI raises no sandbox events
+  (documented). Left: LiteLLM key delete and session revoke steps (phases 2 and 3).
 
 - 2026-11-30: LLM provider authentication (per-user key or OAuth login per provider, shared OAuth login or service token,
   `fast` provider, caller scope, fallback chain, admin and user UI, per-user metrics). Docs:

@@ -3,7 +3,7 @@ import {api, del, post, put} from '../api.js';
 import {connectSource, toast} from '../store.js';
 import ToolPicker from './ToolPicker.js';
 
-const TABS = [['password', 'Password'], ['tools', 'Tools'], ['connections', 'Connections']];
+const TABS = [['password', 'Password'], ['tools', 'Tools'], ['sandbox', 'Sandbox'], ['connections', 'Connections']];
 
 /** The signed-in user's own settings. Every change applies to all their chats from the next turn. */
 export default {
@@ -47,6 +47,43 @@ export default {
       } catch (e) { toast(e.message, 'error'); }
     }
 
+    // sandbox: the container scope (picked among the ones the role allows) and the download of the workspace backup
+    const sandbox = ref(null);
+    const chats = ref([]);
+    const chosenChat = ref('');
+    const backupNote = ref('');
+    async function loadSandbox() {
+      try {
+        sandbox.value = await api('/api/me/sandbox');
+        if (sandbox.value.downloadBackups) {
+          chats.value = await api('/api/chat');
+          if (!chosenChat.value && chats.value.length) chosenChat.value = chats.value[0].id || chats.value[0].chatId;
+        }
+      } catch (e) { toast(e.message, 'error'); }
+    }
+    async function pickScope(scope) {
+      if (scope === sandbox.value.scope) return;
+      if (!confirm('Changing the container scope drops your containers and keeps only your workspace (the files); '
+        + 'installed packages and other container state are lost. Running commands are stopped, your workspace is backed up '
+        + 'first and moved into the new layout (/workspace of a chat becomes /workspace/<chat>, or the reverse). Continue?')) return;
+      try {
+        const r = await put('/api/me/sandbox', {scope, confirmMigration: true});
+        sandbox.value = r;
+        const bad = Object.values(r.migration || {});
+        if (bad.some(m => m.failed.length)) toast('Scope changed, but a workspace was not moved: its backup is kept, pick the scope again to retry', 'error');
+        else if (bad.some(m => m.overQuota.length)) toast('Scope changed; a workspace is over its new maximum and must be reduced', 'error');
+        else toast('Scope changed', 'success');
+      } catch (e) { toast(e.message, 'error'); }
+    }
+    async function backupNow() {
+      backupNote.value = '';
+      try {
+        const r = await post('/api/me/sandbox/backup', {chat: chosenChat.value});
+        backupNote.value = r.message;
+      } catch (e) { backupNote.value = e.message; }
+    }
+    const backupUrl = () => '/api/me/sandbox/backup?chat=' + encodeURIComponent(chosenChat.value);
+
     // connections: OAuth logins of REST APIs and MCP servers (never a token here)
     const connections = ref(null);
     async function loadConnections() {
@@ -88,6 +125,7 @@ export default {
     function select(t) {
       tab.value = t;
       if (t === 'connections') loadConnections();
+      if (t === 'sandbox') loadSandbox();
       if (t === 'tools' && !catalog.value) loadTools();
     }
     function onKey(e) {
@@ -97,7 +135,7 @@ export default {
       select(TABS[(n + TABS.length) % TABS.length][0]);
       e.preventDefault();
     }
-    return {TABS, tab, select, onKey, pw, changePassword, catalog, disabled, toolsDirty, onTools, saveTools,
+    return {sandbox, chats, chosenChat, backupNote, pickScope, backupNow, backupUrl, TABS, tab, select, onKey, pw, changePassword, catalog, disabled, toolsDirty, onTools, saveTools,
       connections, loadConnections, connect, disconnect, expires, keys, tests, saveKey, testKey,
       me: props.me};
   },
@@ -132,6 +170,39 @@ export default {
           <div class="row-actions sticky-actions">
             <button class="btn-primary" :disabled="!toolsDirty" @click="saveTools">Save</button>
             <button class="btn-sm" :disabled="!toolsDirty" @click="loadTools">Discard</button>
+          </div>
+        </template>
+        <div v-else class="spinner"></div>
+      </div>
+
+      <div v-if="tab === 'sandbox'" role="tabpanel">
+        <template v-if="sandbox">
+          <p v-if="!['docker-isolated', 'docker-open'].includes(sandbox.kind)" class="card narrow">Your role has no container sandbox.</p>
+          <div v-else class="card narrow">
+            <p>Your commands and files live in a container, one <b>per {{ sandbox.scope }}</b>.</p>
+            <template v-if="sandbox.canChoose">
+              <p class="muted">Your role lets you pick. <b>Per user</b> shares one container, its installed packages and caches, across
+                all your chats; <b>per chat</b> isolates each chat. Changing it keeps only your workspace.</p>
+              <div class="row-actions">
+                <button v-for="s in sandbox.scopes" :key="s" class="btn-sm" :class="{'btn-primary': s === sandbox.scope}"
+                        :disabled="s === sandbox.scope" @click="pickScope(s)">per {{ s }}</button>
+              </div>
+            </template>
+            <p v-else class="muted">Your role allows only this one, so it is used automatically.</p>
+            <template v-if="sandbox.downloadBackups">
+              <h4>Workspace backup</h4>
+              <p class="muted">Download the zip of the container workspace of a chat (a per-user container holds all your chats).
+                Back up first to get the current files.</p>
+              <label for="bk-chat">Chat</label>
+              <select id="bk-chat" v-model="chosenChat">
+                <option v-for="c in chats" :key="c.id || c.chatId" :value="c.id || c.chatId">{{ c.title || c.id || c.chatId }}</option>
+              </select>
+              <div class="row-actions">
+                <button class="btn-sm" :disabled="!chosenChat" @click="backupNow">Back up now</button>
+                <a class="btn-sm" :class="{disabled: !chosenChat}" :href="chosenChat ? backupUrl() : null" download>Download</a>
+              </div>
+              <p v-if="backupNote" class="muted" role="status">{{ backupNote }}</p>
+            </template>
           </div>
         </template>
         <div v-else class="spinner"></div>

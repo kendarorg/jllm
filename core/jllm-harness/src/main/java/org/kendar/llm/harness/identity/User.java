@@ -28,10 +28,12 @@ import java.util.Set;
  * @param flowTools      the tools the user switched off for their runs of each flow ({@link FlowToolSwitches}); only
  *                       narrows. Set by the user for themselves ({@link UserRepository#setFlowTools}); the limit the
  *                       administrator sets for a flow is in the flow itself
+ * @param expiresAt      optional moment after which the user is removed with all their data by the expiry sweep
+ *                       ({@link UserRepository#setExpiry}); null = never (the default)
  */
 public record User(String id, String name, String role, Map<String, Map<String, String>> credentials,
                       String password, List<String> disabledTools, List<String> disabledSkills, String externalId, String email,
-                   String settings, UserLimits limits, FlowToolSwitches flowTools)
+                   String settings, UserLimits limits, FlowToolSwitches flowTools, java.time.Instant expiresAt)
         implements Principal {
 
     public static final String ADMIN_ROLE = "admin";
@@ -54,7 +56,12 @@ public record User(String id, String name, String role, Map<String, Map<String, 
     }
 
     public User(String id, String name, String role, Map<String, Map<String, String>> credentials) {
-        this(id, name, role, credentials, null, null, null, null, null, null, null, null);
+        this(id, name, role, credentials, null, null, null, null, null, null, null, null, null);
+    }
+
+    /** Whether the user has an expiry and it is not after {@code now}; a user without expiry never expires. */
+    public boolean expired(java.time.Instant now) {
+        return expiresAt != null && !expiresAt.isAfter(now);
     }
 
     @Override

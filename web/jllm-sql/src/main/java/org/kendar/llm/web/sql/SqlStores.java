@@ -23,7 +23,8 @@ public record SqlStores(Database database, UserRepository users, RoleRepository 
                         ChatSessionStore chats, StateStore state, MnemonicStore mnemonic,
                         SubAgentRunLog subAgentRuns, PluginStorages pluginStorages,
                         SqlInstructionRepository instructions, SqlAgentRepository agents,
-                        SqlConfigProvider config) implements AutoCloseable {
+                        SqlConfigProvider config,
+                        SqlBackupRecordStore backupRecords) implements AutoCloseable {
 
     public static SqlStores of(Database db, TokenCipher tokenCipher) {
         var skills = new SqlSkillRepository(db);
@@ -35,7 +36,7 @@ public record SqlStores(Database database, UserRepository users, RoleRepository 
                 new SqlLoginSessionRepository(db), new SqlTokenStore(db, tokenCipher), settings,
                 new SqlSettingsSink(db), new SqlChatStores.Sessions(db), new SqlChatStores.State(db),
                 new SqlChatStores.Mnemonic(db), new SqlChatStores.Runs(db), plugins, instructions, agents,
-                new SqlConfigProvider(settings, instructions, agents, skills, plugins, sqliteFiles(db.config())));
+                new SqlConfigProvider(settings, instructions, agents, skills, plugins, sqliteFiles(db.config())), new SqlBackupRecordStore(db));
     }
 
     /** The SQLite file and its directory (what the server keeps on disk); empty for another database or memory. */

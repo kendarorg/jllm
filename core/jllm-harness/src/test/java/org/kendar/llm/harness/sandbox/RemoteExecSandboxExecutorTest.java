@@ -60,24 +60,24 @@ class RemoteExecSandboxExecutorTest {
 
     private RemoteExecSandboxExecutor cli(Path project) {
         return new RemoteExecSandboxExecutor(config, docker, null, new CwdLayout(config, project),
-                RemoteExecSandboxExecutor.Kind.CLI, project, null, null, null);
+                RemoteExecSandboxExecutor.Kind.CLI, project, null, null, null, null);
     }
 
     private RemoteExecSandboxExecutor web(Path base) {
         return new RemoteExecSandboxExecutor(config, docker, null, new ChatDirLayout(base),
-                RemoteExecSandboxExecutor.Kind.WEB, base, null, null, null);
+                RemoteExecSandboxExecutor.Kind.WEB, base, null, null, null, null);
     }
 
     private RemoteExecSandboxExecutor web(Path base, java.util.function.Function<String, String> userOf,
                                           java.util.function.Function<String, SandboxPolicy> policy,
                                           BackupRecordStore store) {
         return new RemoteExecSandboxExecutor(config, docker, null, new ChatDirLayout(base),
-                RemoteExecSandboxExecutor.Kind.WEB, base, userOf, policy, store);
+                RemoteExecSandboxExecutor.Kind.WEB, base, userOf, policy, store, null);
     }
 
     private RemoteExecSandboxExecutor withHost(String host, Path dir) {
         return new RemoteExecSandboxExecutor(config, docker, host, new CwdLayout(config, dir),
-                RemoteExecSandboxExecutor.Kind.CLI, dir, null, null, null);
+                RemoteExecSandboxExecutor.Kind.CLI, dir, null, null, null, null);
     }
 
     private static ToolContext ctx(RemoteExecSandboxExecutor box, String chat, boolean plan) {
@@ -106,19 +106,22 @@ class RemoteExecSandboxExecutorTest {
     }
 
     @Test
-    void containerIsCreatedWithTheSecurityFlagsAndATokenOnlyInTheEnvironment() throws Exception {
+    void containerIsCreatedWithTheSecurityFlagsAndNoTokenInTheCreateCommand() throws Exception {
         RemoteExecSandboxExecutor box = cli(Files.createDirectories(tmp.resolve("project")));
         box.execute("c1", "true", Duration.ofSeconds(30));
         String create = String.join(" ", docker.first("create"));
         for (String flag : List.of("--read-only", "--cap-drop ALL", "no-new-privileges", "-p 127.0.0.1::8080",
-                "--label jllm=1", "--label jllm.kind=cli", "-e JLLM_TOKEN=", "-e JLLM_AGENT_B64=", ":/workspace")) {
+                "--label jllm=1", "--label jllm.kind=cli", "-e JLLM_AGENT_B64=", ":/workspace")) {
             assertTrue(create.contains(flag), flag + " in " + create);
         }
         assertFalse(create.contains(":/agent"), "no host directory of the daemon script is mounted: " + create);
         assertTrue(create.contains("--network jllm-cli-"), "a network of its own, not docker's default: " + create);
-        assertEquals(64, docker.token.length());
+        assertFalse(create.contains("JLLM_TOKEN"), "the token is never an argument of docker create: " + create);
+        assertFalse(create.contains("JLLM_TLS"), "a local daemon is plain http: " + create);
+        String token = docker.token();
+        assertEquals(64, token.length());
         ExecutionResult env = box.execute("c1", "env", Duration.ofSeconds(30));
-        assertFalse(env.stdout().contains(docker.token));
+        assertFalse(env.stdout().contains(token));
     }
 
     @Test
@@ -222,9 +225,9 @@ class RemoteExecSandboxExecutorTest {
         RemoteExecSandboxExecutor box = web(Files.createDirectories(tmp.resolve("web")));
         docker.listing = "jllm-web-live jllm=1,jllm.kind=web,jllm.owner=live,jllm.config=abc\n"
                 + "jllm-web-gone jllm=1,jllm.kind=web,jllm.owner=gone\n";
-        List<String> removed = box.sweepOrphans("live"::equals);
+        List<String> removed = box.sweepOrphans("live"::equals, List.of());
         assertEquals(List.of("jllm-web-gone"), removed);
-        assertTrue(cli(Files.createDirectories(tmp.resolve("p"))).sweepOrphans(c -> false).isEmpty());
+        assertTrue(cli(Files.createDirectories(tmp.resolve("p"))).sweepOrphans(c -> false, List.of()).isEmpty());
     }
 
     @Test
@@ -369,6 +372,8 @@ class RemoteExecSandboxExecutorTest {
     }
 
     private void remoteConfig() {
+        // a remote host is served over TLS by default: the daemon makes its certificate with openssl
+        Assumptions.assumeTrue(has("openssl", "version"), "openssl needed for the TLS of a remote daemon");
         config = config.withDockerRemote(true, "127.0.0.1");
     }
 
@@ -386,8 +391,11 @@ class RemoteExecSandboxExecutorTest {
         String create = String.join(" ", docker.first("create"));
         assertTrue(create.contains("-e JLLM_AGENT_B64="), "daemon script travels in the environment");
         assertTrue(create.contains("0.0.0.0::8080"), create);
+        assertTrue(create.contains("-e JLLM_TLS=generate"), "TLS is the default of a remote host: " + create);
+        assertFalse(create.contains("JLLM_TOKEN"), "token and key are made inside the container: " + create);
+        assertFalse(create.contains("PRIVATE KEY"), create);
         assertTrue(create.contains(" -v /workspace "), "volume, not a bind mount: " + create);
-        assertFalse(create.contains(project.toString().replace('\\', '/')), "project not mounted: " + create);
+        assertFalse(create.contains(project.toString().replace('\\', '/') + ":/workspace"), "project not mounted: " + create);
         assertFalse(create.contains(":/agent"), create);
 
         box.execute("c1", "echo remote >> file.txt; echo new > added.txt", Duration.ofSeconds(30));
@@ -395,6 +403,33 @@ class RemoteExecSandboxExecutorTest {
         assertEquals("local\nremote\n", Files.readString(project.resolve("file.txt")).replace("\r\n", "\n"));
         assertEquals("new", Files.readString(project.resolve("added.txt")).strip());
         assertEquals("scratch", Files.readString(project.resolve(".jllm/scratchpad/main/tmp.txt")));
+    }
+
+    @Test
+    void remoteDaemonHonoursBindAddressAndAllowedClientsOverTls() throws Exception {
+        remoteConfig();
+        var d = config.sandbox().docker();
+        config = config.withDocker(new HarnessConfig.Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(),
+                d.user(), d.network(), d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(),
+                d.trustStorePassword(), d.profile(), d.scope(), d.cleanup(), "", "", "10.1.2.3",
+                List.of("127.0.0.0/8", "10.0.0.0/8")));
+        Path project = Files.createDirectories(tmp.resolve("project"));
+        ExecutionResult r = remoteCli(project).execute("c1", "echo ok", Duration.ofSeconds(30));
+        assertTrue(r.stdout().contains("ok"), r.stdout());
+        String create = String.join(" ", docker.first("create"));
+        assertTrue(create.contains("-p 10.1.2.3::8080"), create);
+        assertTrue(create.contains("-e JLLM_ALLOWED_CLIENTS=127.0.0.0/8,10.0.0.0/8"), create);
+    }
+
+    @Test
+    void remotePlainHttpOnlyWithAllowInsecure() throws Exception {
+        var d = config.sandbox().docker();
+        config = config.withDocker(new HarnessConfig.Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(),
+                d.user(), d.network(), true, "127.0.0.1", true, d.trustStore(), d.trustStorePassword(), d.profile(),
+                d.scope(), d.cleanup(), "", "", "", List.of()));
+        Path project = Files.createDirectories(tmp.resolve("project"));
+        assertTrue(remoteCli(project).execute("c1", "echo ok", Duration.ofSeconds(30)).stdout().contains("ok"));
+        assertFalse(String.join(" ", docker.first("create")).contains("JLLM_TLS"), "the explicit opt-out is plain http");
     }
 
     private RemoteExecSandboxExecutor remoteCli(Path project) {
@@ -454,7 +489,7 @@ class RemoteExecSandboxExecutorTest {
         RemoteExecSandboxExecutor box = web(base);
         box.execute("chat-1", "echo kept > keep.txt", Duration.ofSeconds(30));
         box.close(); // backs up, then removes the container
-        assertTrue(Files.isRegularFile(base.resolve("chat-1/.jllm/workspace-backup.zip")));
+        assertTrue(Files.isRegularFile(base.resolve(".backups/chat/chat-1.bin")));
         assertTrue(docker.count("rm") >= 1);
         docker.stopDaemon();
         ExecutionResult r = web(base).execute("chat-1", "cat keep.txt", Duration.ofSeconds(30));
@@ -516,7 +551,7 @@ class RemoteExecSandboxExecutorTest {
         box.execute("chat-1", "mkdir -p .git/hooks .jllm && echo x > .git/hooks/pre-commit && echo y > .jllm/s.json"
                 + " && echo kept > keep.txt", Duration.ofSeconds(30));
         box.close();
-        byte[] zip = Files.readAllBytes(base.resolve("chat-1/.jllm/workspace-backup.zip"));
+        byte[] zip = Files.readAllBytes(base.resolve(".backups/chat/chat-1.bin"));
         List<String> names = entriesOf(zip);
         assertTrue(names.contains("keep.txt"), names.toString());
         assertTrue(names.stream().noneMatch(n -> n.startsWith(".git/") || n.startsWith(".jllm/")), names.toString());
@@ -567,7 +602,11 @@ class RemoteExecSandboxExecutorTest {
         final List<List<String>> calls = new CopyOnWriteArrayList<>();
         volatile boolean versionFails;
         volatile String listing = "";
-        String token;
+        /** Size answered for {@code docker image inspect --format {{.Size}}}; -1: the generic empty answer. */
+        volatile long imageSize = -1;
+        Path stateDir;
+        /** The JLLM_* settings of the daemon taken from the create command (TLS, allowed clients). */
+        final java.util.Map<String, String> daemonEnv = new java.util.HashMap<>();
         String labels = "";
         String env = "";
         boolean exists;
@@ -579,6 +618,11 @@ class RemoteExecSandboxExecutorTest {
 
         FakeDocker(Path workspace) throws IOException {
             this.workspace = Files.createDirectories(workspace);
+        }
+
+        /** The token the daemon made, as {@code docker exec cat} would show it. */
+        String token() throws IOException {
+            return Files.readString(stateDir.resolve("token")).strip();
         }
 
         long count(String cmd) {
@@ -614,7 +658,16 @@ class RemoteExecSandboxExecutorTest {
                 case "inspect":
                     if (!exists) return new Result("", "No such object", 1, false);
                     return new Result("[{\"State\":{\"Running\":" + (daemon != null) + "},\"Config\":{\"Labels\":{"
-                            + "\"jllm.config\":\"" + labels + "\"},\"Env\":[\"JLLM_TOKEN=" + token + "\"]}}]", "", 0, false);
+                            + "\"jllm.config\":\"" + labels + "\"},\"Env\":[]}}]", "", 0, false);
+                case "exec": {
+                    // docker exec <name> cat /dev/shm/jllm/<file>: the secrets the daemon wrote to its state dir
+                    String file = argv.get(argv.size() - 1);
+                    Path f = stateDir == null ? null : stateDir.resolve(file.substring(file.lastIndexOf('/') + 1));
+                    if (!file.startsWith("/dev/shm/jllm/") || f == null || !Files.isRegularFile(f)) {
+                        return new Result("", "cat: no such file", 1, false);
+                    }
+                    return new Result(Files.readString(f), "", 0, false);
+                }
                 case "create":
                     exists = true;
                     for (int i = 0; i < argv.size(); i++) {
@@ -622,7 +675,9 @@ class RemoteExecSandboxExecutorTest {
                         if (a.endsWith(":/workspace") && !a.startsWith("/") && !a.matches("[A-Za-z]:.*")) {
                             volumes.add(a.substring(0, a.length() - ":/workspace".length()));
                         }
-                        if (a.startsWith("JLLM_TOKEN=")) token = a.substring("JLLM_TOKEN=".length());
+                        if (a.startsWith("JLLM_TLS=") || a.startsWith("JLLM_ALLOWED_CLIENTS=")) {
+                            daemonEnv.put(a.substring(0, a.indexOf('=')), a.substring(a.indexOf('=') + 1));
+                        }
                         if (a.startsWith("jllm.config=")) labels = a.substring("jllm.config=".length());
                         if (a.endsWith(":/agent:ro")) agentDir = a.substring(0, a.length() - ":/agent:ro".length());
                         if (a.startsWith("JLLM_AGENT_B64=")) agentDir = unpackAgent(a.substring("JLLM_AGENT_B64=".length()));
@@ -635,6 +690,9 @@ class RemoteExecSandboxExecutorTest {
                     return new Result("127.0.0.1:" + port + "\n[::]:" + port + "\n", "", 0, false);
                 case "rm":
                     stopDaemon();
+                    return new Result("", "", 0, false);
+                case "image":
+                    if (imageSize >= 0 && argv.contains("{{.Size}}")) return new Result(imageSize + "\n", "", 0, false);
                     return new Result("", "", 0, false);
                 case "ps":
                     return new Result(listing, "", 0, false);
@@ -683,7 +741,9 @@ class RemoteExecSandboxExecutorTest {
             }
             ProcessBuilder pb = new ProcessBuilder(has("python", "--version") ? "python" : "python3",
                     Path.of(agentDir, "sandbox-agent.py").toString());
-            pb.environment().put("JLLM_TOKEN", token);
+            stateDir = Files.createTempDirectory(workspace.getParent(), "state");
+            pb.environment().put("JLLM_STATE_DIR", stateDir.toString());
+            pb.environment().putAll(daemonEnv);
             pb.environment().put("JLLM_PORT", String.valueOf(port));
             pb.environment().put("JLLM_BIND", "127.0.0.1");
             pb.environment().put("JLLM_WORKSPACE", workspace.toString());
