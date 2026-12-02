@@ -1,0 +1,82 @@
+name: Sandbox isolation tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seccomp-enforcement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Baseline sanity check (mount works without the profile)
+        run: docker run --rm --cap-add SYS_ADMIN alpine sh -c "mount -t tmpfs tmpfs /mnt"
+
+      - name: Denied syscall is blocked by the profile
+        run: |
+          set -e
+          if docker run --rm --cap-add SYS_ADMIN \
+            --security-opt seccomp=docker/sandbox/seccomp/jllm-sandbox.json \
+            alpine sh -c "mount -t tmpfs tmpfs /mnt"; then
+            echo "mount should have been denied by jllm-sandbox.json" >&2
+            exit 1
+          fi
+
+      - name: Allowed action still works with the profile
+        run: |
+          docker run --rm \
+            --security-opt seccomp=docker/sandbox/seccomp/jllm-sandbox.json \
+            alpine echo ok
+
+  apparmor-enforcement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure apparmor_parser is installed
+        run: |
+          if ! command -v apparmor_parser >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y apparmor-utils
+          fi
+
+      - name: Load the AppArmor profile
+        run: sudo apparmor_parser -r -W docker/sandbox/apparmor/jllm-sandbox.profile
+
+      - name: Baseline sanity check (mount works without the profile)
+        run: docker run --rm --cap-add SYS_ADMIN alpine sh -c "mount -t tmpfs tmpfs /mnt"
+
+      - name: Denied syscall is blocked by the profile
+        run: |
+          set -e
+          if docker run --rm --cap-add SYS_ADMIN \
+            --security-opt apparmor=jllm-sandbox \
+            alpine sh -c "mount -t tmpfs tmpfs /mnt"; then
+            echo "mount should have been denied by jllm-sandbox" >&2
+            exit 1
+          fi
+
+      - name: Raw network is blocked by the profile
+        run: |
+          set -e
+          if docker run --rm \
+            --security-opt apparmor=jllm-sandbox \
+            alpine ping -c1 -W1 127.0.0.1; then
+            echo "raw ping should have been denied by jllm-sandbox" >&2
+            exit 1
+          fi
+
+      - name: Allowed action still works with the profile
+        run: |
+          docker run --rm \
+            --security-opt apparmor=jllm-sandbox \
+            alpine echo ok
+
+      - name: Unload the AppArmor profile
+        if: always()
+        run: sudo apparmor_parser -R docker/sandbox/apparmor/jllm-sandbox.profile
