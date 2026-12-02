@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Set up GraalJS libraries
+        run: scripts/setup.sh --accept-license --no-build
       - name: Build and test
         run: mvn -B -ntp verify
       - name: Sandbox agent tests
@@ -35,6 +37,8 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Set up GraalJS libraries
+        run: scripts/setup.sh --accept-license --no-build
       - name: OWASP dependency check (fails on CVSS >= 7)
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}

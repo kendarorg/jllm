@@ -21,6 +21,8 @@ jobs:
           cache: maven
       - name: Build sandbox image
         run: docker build -t jllm-sandbox:ci docker/sandbox
+      - name: Set up GraalJS libraries
+        run: scripts/setup.sh --accept-license --no-build
       - name: Run tests tagged docker
         # Modules without docker-tagged tests are skipped via -Dsurefire.failIfNoSpecifiedTests=false.
         run: >
