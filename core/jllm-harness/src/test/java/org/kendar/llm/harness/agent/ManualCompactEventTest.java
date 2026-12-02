@@ -58,14 +58,19 @@ class ManualCompactEventTest {
 
         List<String> types = Collections.synchronizedList(new ArrayList<>());
         List<Boolean> manual = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch compacted = new CountDownLatch(1);
         h.subscribe(chat.chatId(), 0, ev -> {
             types.add(ev.type());
-            if (ev.type().equals("compaction")) manual.add(ev.data().path("manual").asBoolean());
+            if (ev.type().equals("compaction")) {
+                manual.add(ev.data().path("manual").asBoolean());
+                compacted.countDown();
+            }
         });
         var r = h.commands().execute(chat.chatId(), "/compact");
 
         assertTrue(r.output().startsWith("Compacted"), r.output());
-        assertTrue(types.contains("compaction"), types.toString());
+        // event delivery runs on the subscriber's own drain thread: wait for it instead of racing it
+        assertTrue(compacted.await(20, TimeUnit.SECONDS), types.toString());
         assertEquals(List.of(true), manual);
     }
 }

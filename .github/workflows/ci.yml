@@ -39,6 +39,16 @@ jobs:
           cache: maven
       - name: Set up GraalJS libraries
         run: scripts/setup.sh --accept-license --no-build
+      - name: Week number
+        id: week
+        run: echo "value=$(date -u +%Y-W%V)" >> "$GITHUB_OUTPUT"
+      - name: Cache OWASP dependency-check NVD database
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: dependency-check-data-${{ steps.week.outputs.value }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            dependency-check-data-${{ steps.week.outputs.value }}-
       - name: OWASP dependency check (fails on CVSS >= 7)
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
