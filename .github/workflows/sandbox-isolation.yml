@@ -14,12 +14,14 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Baseline sanity check (mount works without the profile)
-        run: docker run --rm --cap-add SYS_ADMIN alpine sh -c "mount -t tmpfs tmpfs /mnt"
+        # apparmor=unconfined isolates this to seccomp: Docker's own built-in docker-default AppArmor profile
+        # otherwise denies mount unconditionally on any AppArmor-enabled host, regardless of capabilities.
+        run: docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined alpine sh -c "mount -t tmpfs tmpfs /mnt"
 
       - name: Denied syscall is blocked by the profile
         run: |
           set -e
-          if docker run --rm --cap-add SYS_ADMIN \
+          if docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
             --security-opt seccomp=docker/sandbox/seccomp/jllm-sandbox.json \
             alpine sh -c "mount -t tmpfs tmpfs /mnt"; then
             echo "mount should have been denied by jllm-sandbox.json" >&2
@@ -48,8 +50,10 @@ jobs:
       - name: Load the AppArmor profile
         run: sudo apparmor_parser -r -W docker/sandbox/apparmor/jllm-sandbox.profile
 
-      - name: Baseline sanity check (mount works without the profile)
-        run: docker run --rm --cap-add SYS_ADMIN alpine sh -c "mount -t tmpfs tmpfs /mnt"
+      - name: Baseline sanity check (mount works without any AppArmor confinement)
+        # apparmor=unconfined is the real "no profile" baseline: omitting --security-opt still gets Docker's own
+        # built-in docker-default AppArmor profile, which denies mount unconditionally on its own.
+        run: docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined alpine sh -c "mount -t tmpfs tmpfs /mnt"
 
       - name: Denied syscall is blocked by the profile
         run: |
