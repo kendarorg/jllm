@@ -467,6 +467,10 @@ final class ContainerRegistry {
         if (d.hardened()) a.addAll(List.of("--label", "jllm.profile=hardened"));
         String runtime = runtimeArg(d);
         if (!runtime.isEmpty()) a.addAll(List.of("--runtime", runtime));
+        String seccomp = seccompProfileArg(d);
+        if (!seccomp.isEmpty()) a.addAll(List.of("--security-opt", "seccomp=" + seccomp));
+        String apparmor = apparmorProfileArg(d);
+        if (!apparmor.isEmpty()) a.addAll(List.of("--security-opt", "apparmor=" + apparmor));
         if (p.noNetwork()) {
             a.addAll(List.of("--network", "none"));
         } else {
@@ -940,6 +944,26 @@ final class ContainerRegistry {
         return r;
     }
 
+    /**
+     * The seccomp profile path as given, trimmed; empty when Docker's default seccomp profile applies. Not
+     * validated beyond trimming: the file lives wherever the container is created, possibly a remote Docker host
+     * jllm cannot inspect, so existence cannot be checked here.
+     */
+    static String seccompProfileArg(HarnessConfig.Docker d) {
+        return d.seccompProfile() == null ? "" : d.seccompProfile().strip();
+    }
+
+    /** The validated AppArmor profile name; empty when no profile is requested. */
+    static String apparmorProfileArg(HarnessConfig.Docker d) {
+        String r = d.apparmorProfile() == null ? "" : d.apparmorProfile().strip();
+        if (!r.isEmpty() && !r.matches("[A-Za-z0-9_.-]+")) {
+            throw new SandboxUnavailableException("Invalid sandbox.docker.apparmorProfile '" + r + "': only letters, "
+                    + "digits, '_', '.' and '-' are allowed (e.g. jllm-sandbox); load it on the Docker host first "
+                    + "with apparmor_parser -r -W.");
+        }
+        return r;
+    }
+
     private String configHash(Placement p) throws IOException {
         HarnessConfig.Docker d = p.docker();
         return Placement.hash(String.join("|", d.image(), d.memory(), d.cpus(), String.valueOf(d.pidsLimit()), d.user(),
@@ -947,7 +971,9 @@ final class ContainerRegistry {
                 tlsMode(p, null).name(), String.valueOf(d.tlsCert()), String.valueOf(d.tlsKey()),
                 AllowedClients.bind(d.bindAddress(), d.remote()), AllowedClients.join(d.allowedClients()),
                 d.hardened() ? "hardened" : "standard", String.valueOf(p.noNetwork()), "own-network")
-                + (runtimeArg(d).isEmpty() ? "" : "|runtime=" + runtimeArg(d))).substring(0, 12);
+                + (runtimeArg(d).isEmpty() ? "" : "|runtime=" + runtimeArg(d))
+                + (seccompProfileArg(d).isEmpty() ? "" : "|seccomp=" + seccompProfileArg(d))
+                + (apparmorProfileArg(d).isEmpty() ? "" : "|apparmor=" + apparmorProfileArg(d))).substring(0, 12);
     }
 
     private static volatile String agentHash;

@@ -91,7 +91,10 @@ from [issue #31](https://github.com/kendarorg/jllm/issues/31) and from an extern
 - [ ] H6.5 **Decided: deferred.** Mutual TLS. Revisit when daemons are reachable from outside a private network, or a
   leaked token must not be enough; client certificate rotation then joins H6.4.
 - [ ] H6.6 Least privilege for the Docker API credentials (they control every sandbox host and all users' containers).
-- [~] H6.7 Stronger isolation (partial: `sandbox.docker.runtime` option done; custom seccomp and AppArmor profile open): gVisor / Kata / Sysbox / userns-remap runtime option, custom seccomp and AppArmor profile.
+- [~] H6.7 Stronger isolation (partial: `sandbox.docker.runtime`, `sandbox.docker.seccompProfile` and
+  `sandbox.docker.apparmorProfile` options done, see [apparmor_test](apparmor_test.md); gVisor / Kata / Sysbox /
+  userns-remap runtime selection beyond `sandbox.docker.runtime` still open): gVisor / Kata / Sysbox / userns-remap
+  runtime option.
 - [ ] H6.8 Kubernetes backend for the sandbox.
 - [x] H6.9 Shared sandbox registry and lifecycle for several web nodes: `SandboxLeaseStore` (SQL table `sandbox_leases`, in memory by default); any node serves any container, the lease and the shared last use decide who reaps. Exec tunnels stay per node.
 - [ ] H6.10 Durable audit store (immutable records, actor, tool calls, approvals, admin changes, retention) and SIEM

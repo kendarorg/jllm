@@ -264,7 +264,7 @@ SQL, can be plugged in without touching controllers or the harness. File impleme
 - **`jllm-web-commons`:** `UserRepository`, `RoleRepository`, `SkillRepository`, `LoginSessionRepository`, the `Role`
   record, and an optional token store supplied by `HarnessIdentity`.
 - **`jllm-web`:** the file implementations (`FileUserRepository`, `FileRoleRepository`, `FileSkillRepository`,
-  `InMemoryLoginSessionRepository`). `webauth/` and `tmp/` moved under `runConfig/`.
+  `InMemoryLoginSessionRepository`). `webauth/` and `tmp/` moved under `runConfigs/`.
 - A MySQL store is documented in the `jllm-web` README, not shipped.
 
 ## 16. Workflows, web plugin host and OIDC

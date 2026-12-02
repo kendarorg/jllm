@@ -9,13 +9,18 @@ import org.kendar.llm.harness.HarnessConfig;
  * @param scope   {@code chat} or {@code user}
  * @param cleanup what happens to idle containers
  * @param runtime OCI runtime for the containers ({@code --runtime}, e.g. {@code runsc}, {@code kata}); empty = the Docker default
+ * @param seccompProfile path of a seccomp profile JSON file ({@code --security-opt seccomp=}); empty = the Docker
+ *                       default. Not validated beyond trimming: the file must exist wherever the container is
+ *                       created, which may be a remote Docker host
+ * @param apparmorProfile name of an AppArmor profile already loaded on the Docker host
+ *                        ({@code --security-opt apparmor=}); empty = no profile
  */
 public record DockerSettings(String binary, String image, String memory, String cpus, Integer pidsLimit, String user,
                              String network, Boolean remote, String remoteHost,
                              Boolean allowInsecure, String trustStore, String trustStorePassword,
                              String profile, String scope, CleanupSettings cleanup,
                              String tlsCert, String tlsKey, String bindAddress, java.util.List<String> allowedClients,
-                             String runtime) {
+                             String runtime, String seccompProfile, String apparmorProfile) {
 
     /** {@code sandbox.docker.cleanup}: unset values keep the defaults. */
     public record CleanupSettings(Integer idleMinutes, String action, Integer retentionDays, Long maxWorkspaceBytes,
@@ -43,7 +48,9 @@ public record DockerSettings(String binary, String image, String memory, String 
                 .tlsCert(notBlank(tlsCert, d.tlsCert())).tlsKey(notBlank(tlsKey, d.tlsKey()))
                 .bindAddress(notBlank(bindAddress, d.bindAddress()))
                 .allowedClients(allowedClients != null ? allowedClients : d.allowedClients())
-                .runtime(notBlank(runtime, d.runtime())).build();
+                .runtime(notBlank(runtime, d.runtime()))
+                .seccompProfile(notBlank(seccompProfile, d.seccompProfile()))
+                .apparmorProfile(notBlank(apparmorProfile, d.apparmorProfile())).build();
     }
 
     private static String notBlank(String v, String d) {

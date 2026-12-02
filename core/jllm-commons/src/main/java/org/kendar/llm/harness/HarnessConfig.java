@@ -46,14 +46,20 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
      * @param tlsKey  path (on the docker host) of the private key of {@code tlsCert}
      * @param bindAddress single IP the docker host publishes the daemon port on; blank: {@code 0.0.0.0} for a remote
      *                host, {@code 127.0.0.1} for a local one
-     * @param allowedClients CIDRs the daemon accepts connections from, checked before the TLS handshake; empty: all
-     */
+      * @param allowedClients CIDRs the daemon accepts connections from, checked before the TLS handshake; empty: all
+      * @param seccompProfile path of a seccomp profile JSON file passed as {@code --security-opt seccomp=<path>};
+      *                empty: Docker's built-in default profile. Not validated beyond trimming — the file must exist
+      *                wherever the container is created, which may be a remote Docker host jllm cannot inspect
+      * @param apparmorProfile name of an AppArmor profile already loaded on the Docker host's kernel (via
+      *                {@code apparmor_parser}), passed as {@code --security-opt apparmor=<name>}; empty: no profile.
+      *                Validated to letters, digits, {@code _}, {@code .} and {@code -} only
+      */
     public record Docker(String binary, String image, String memory, String cpus, int pidsLimit, String user,
                          String network, boolean remote, String remoteHost,
                          boolean allowInsecure, String trustStore, String trustStorePassword,
                          String profile, String scope, Cleanup cleanup,
                          String tlsCert, String tlsKey, String bindAddress, List<String> allowedClients,
-                         String runtime) {
+                         String runtime, String seccompProfile, String apparmorProfile) {
 
         /** The image of the containers unless a role or setting names another: pinned by digest, never a floating tag. */
         public static final String DEFAULT_IMAGE =
@@ -62,7 +68,7 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
         /** The defaults; the only way to build a Docker besides {@link #toBuilder()}. */
         public static Docker defaults() {
             return new Docker("docker", DEFAULT_IMAGE, "512m", "1.0", 256, "1000:1000", "none", false, "", false,
-                    "", "", "standard", "chat", Cleanup.defaults(), "", "", "", List.of(), "");
+                    "", "", "standard", "chat", Cleanup.defaults(), "", "", "", List.of(), "", "", "");
         }
 
         /** A builder starting from the defaults. */
@@ -93,6 +99,8 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
             b.bindAddress = bindAddress;
             b.allowedClients = allowedClients;
             b.runtime = runtime;
+            b.seccompProfile = seccompProfile;
+            b.apparmorProfile = apparmorProfile;
             return b;
         }
 
@@ -118,6 +126,8 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
             private String bindAddress;
             private List<String> allowedClients;
             private String runtime;
+            private String seccompProfile;
+            private String apparmorProfile;
 
             public Builder binary(String v) {
                 this.binary = v;
@@ -219,8 +229,18 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
                 return this;
             }
 
+            public Builder seccompProfile(String v) {
+                this.seccompProfile = v;
+                return this;
+            }
+
+            public Builder apparmorProfile(String v) {
+                this.apparmorProfile = v;
+                return this;
+            }
+
             public Docker build() {
-                return new Docker(binary, image, memory, cpus, pidsLimit, user, network, remote, remoteHost, allowInsecure, trustStore, trustStorePassword, profile, scope, cleanup, tlsCert, tlsKey, bindAddress, allowedClients, runtime);
+                return new Docker(binary, image, memory, cpus, pidsLimit, user, network, remote, remoteHost, allowInsecure, trustStore, trustStorePassword, profile, scope, cleanup, tlsCert, tlsKey, bindAddress, allowedClients, runtime, seccompProfile, apparmorProfile);
             }
         }
 

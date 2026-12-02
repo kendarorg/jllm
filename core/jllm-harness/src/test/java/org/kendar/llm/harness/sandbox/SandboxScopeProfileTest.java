@@ -360,6 +360,39 @@ class SandboxScopeProfileTest {
     }
 
     @Test
+    void seccompProfileOptionIsPassedAndPartOfTheHash() throws Exception {
+        RemoteExecSandboxExecutor box = web(Files.createDirectories(tmp.resolve("web")), null, null, null);
+        assertEquals(0, box.execute("c1", "echo a", T).exitCode());
+        assertFalse(String.join(" ", docker.first("create")).contains("seccomp="), "empty = the Docker default");
+        assertEquals(1, docker.count("create"));
+
+        config = config.withDocker(config.sandbox().docker().toBuilder()
+                .seccompProfile("/profiles/jllm-sandbox.json").build());
+        assertEquals(0, web(Files.createDirectories(tmp.resolve("web")), null, null, null).execute("c1", "echo b", T).exitCode());
+        assertEquals(2, docker.count("create"), "a changed seccomp profile recreates the container");
+        assertTrue(String.join(" ", docker.calls.stream().filter(c -> c.size() > 1 && c.get(1).equals("create"))
+                .reduce((a, b) -> b).orElseThrow()).contains("--security-opt seccomp=/profiles/jllm-sandbox.json"));
+    }
+
+    @Test
+    void apparmorProfileOptionIsValidatedAndPartOfTheHash() throws Exception {
+        RemoteExecSandboxExecutor box = web(Files.createDirectories(tmp.resolve("web")), null, null, null);
+        assertEquals(0, box.execute("c1", "echo a", T).exitCode());
+        assertFalse(String.join(" ", docker.first("create")).contains("apparmor="), "empty = no profile");
+        assertEquals(1, docker.count("create"));
+
+        config = config.withDocker(config.sandbox().docker().toBuilder().apparmorProfile("jllm-sandbox").build());
+        assertEquals(0, web(Files.createDirectories(tmp.resolve("web")), null, null, null).execute("c1", "echo b", T).exitCode());
+        assertEquals(2, docker.count("create"), "a changed apparmor profile recreates the container");
+        assertTrue(String.join(" ", docker.calls.stream().filter(c -> c.size() > 1 && c.get(1).equals("create"))
+                .reduce((a, b) -> b).orElseThrow()).contains("--security-opt apparmor=jllm-sandbox"));
+
+        config = config.withDocker(config.sandbox().docker().toBuilder().apparmorProfile("bad name;rm").build());
+        assertThrows(SandboxUnavailableException.class,
+                () -> web(Files.createDirectories(tmp.resolve("web")), null, null, null).execute("c1", "echo c", T));
+    }
+
+    @Test
     void anAdminGrantGivesTheHardenedProfileTheDefaultNetwork() throws Exception {
         config = config.withDockerProfile("hardened");
         RemoteExecSandboxExecutor box = web(Files.createDirectories(tmp.resolve("web")), null,

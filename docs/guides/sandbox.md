@@ -238,6 +238,8 @@ Settings file (unset keys keep the defaults):
 | `sandbox.docker.bindAddress` | `0.0.0.0` remote, `127.0.0.1` local | IP the daemon port is published on |
 | `sandbox.docker.allowedClients` | empty (refused when published on all interfaces) | list of CIDRs the daemon accepts |
 | `sandbox.docker.runtime` | empty (Docker default) | OCI runtime passed as `--runtime` (e.g. `runsc` for gVisor, `kata`); letters, digits, `_`, `.`, `-` only; a change recreates the container |
+| `sandbox.docker.seccompProfile` | empty (Docker default) | path of a seccomp profile JSON file passed as `--security-opt seccomp=<path>`; not validated beyond trimming (the file must exist wherever the container is created, which may be a remote Docker host); a change recreates the container |
+| `sandbox.docker.apparmorProfile` | empty (no profile) | name of an AppArmor profile already loaded on the Docker host's kernel (`apparmor_parser -r -W`), passed as `--security-opt apparmor=<name>`; letters, digits, `_`, `.`, `-` only; a change recreates the container |
 | `sandbox.docker.trustStore`, `trustStorePassword` | default JDK trust store | PKCS12/JKS file trusted for https daemon URLs |
 | `sandbox.backups.path` | `.backups` under the chats directory | directory of the workspace tarballs (`LocalBigFilesStorage`); web and library |
 | `sandbox.docker.cleanup` | none | idle clean-up: `idleMinutes`, `action` (`stop`, `backup-remove`, `remove`), `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`; see [Clean-up policy](#clean-up-policy-and-backups) |
@@ -261,6 +263,36 @@ Command line, winning over the settings file. The CLI and the web application ta
 `SandboxFactory` is the one place that turns settings into a runner; CLI and web both call
 `SandboxFactory.create(settings, config, layout, kind)`, so the selection rules cannot drift. `kind` is
 `RemoteExecSandboxExecutor.Kind.CLI` or `WEB`.
+
+### Sample seccomp and AppArmor profiles
+
+Two ready-to-use baseline profiles ship under `docker/sandbox/`, each a deny list layered on top of Docker's own
+defaults rather than written from scratch. They are starting points to copy and extend, not meant for production use
+unmodified.
+
+- **Seccomp** (`docker/sandbox/seccomp/jllm-sandbox.json`): Docker's own default seccomp profile with `mount`,
+  `umount2`, `ptrace`, `reboot`, `init_module` and `delete_module` removed from the allow list. No host-side setup
+  needed — point the setting straight at the file:
+
+  ```json
+  "docker": { "seccompProfile": "docker/sandbox/seccomp/jllm-sandbox.json" }
+  ```
+
+- **AppArmor** (`docker/sandbox/apparmor/jllm-sandbox.profile`): denies `mount` and raw network sockets on top of a
+  `docker-default`-style baseline. Must be loaded into the Docker host's kernel once, before use:
+
+  ```sh
+  apparmor_parser -r -W docker/sandbox/apparmor/jllm-sandbox.profile
+  ```
+
+  then:
+
+  ```json
+  "docker": { "apparmorProfile": "jllm-sandbox" }
+  ```
+
+`.github/workflows/sandbox-isolation.yml` (manual, `workflow_dispatch`) proves both profiles are actually enforced,
+independent of the harness.
 
 ### Profiles
 
