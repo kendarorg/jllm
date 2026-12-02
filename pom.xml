@@ -226,6 +226,10 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
                 <configuration>
+                    <!-- @{argLine} carries the JaCoCo javaagent; -Xss widens the forked JVM's thread stack so deep
+                         recursion in GraalJS sandbox tests throws a clean StackOverflowError instead of overrunning
+                         the guard page and crashing the JVM with SIGSEGV (exit 139). -->
+                    <argLine>@{argLine} -Xss8m</argLine>
                     <systemPropertyVariables>
                         <jllm.graal.dir>${maven.multiModuleProjectDirectory}/.downloaded-libs/graal/${graalvm.version}</jllm.graal.dir>
                     </systemPropertyVariables>
