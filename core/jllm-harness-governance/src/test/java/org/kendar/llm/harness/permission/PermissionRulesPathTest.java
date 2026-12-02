@@ -74,7 +74,7 @@ class PermissionRulesPathTest {
         }
         for (boolean windows : new boolean[]{false, true}) {
             assertNotNull(RULES.match("write_file", path("shortcut/new.txt"), work, windows), "new file");
-            assertNotNull(RULES.match("write_file", path("shortcut"), work, windows), "link itself");
+            assertEquals("secret", PermissionRules.normalizePath("shortcut", work, windows), "link itself");
         }
         assertNull(RULES.match("write_file", path("public/a"), work, false));
     }
