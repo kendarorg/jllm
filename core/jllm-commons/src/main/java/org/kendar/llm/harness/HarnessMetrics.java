@@ -34,6 +34,17 @@ public interface HarnessMetrics {
     default void credential(String user, String provider, String kind) {
     }
 
+    /**
+     * A sandbox lifecycle event: {@code start}, {@code stop}, {@code backup}, {@code remove}, {@code drop} (a user's data
+     * dropped) or {@code sweep} (one idle sweep that did something). Counters only: no user, no chat.
+     */
+    default void sandboxEvent(String action) {
+    }
+
+    /** The number of sandbox containers the server tracks now, reported at each lifecycle event. */
+    default void sandboxContainers(int count) {
+    }
+
     static HarnessMetrics noop() {
         return new HarnessMetrics() {
             @Override public void modelCall(String user, Duration d, String outcome) { }

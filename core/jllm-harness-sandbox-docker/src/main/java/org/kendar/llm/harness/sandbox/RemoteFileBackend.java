@@ -27,12 +27,16 @@ public final class RemoteFileBackend implements FileBackend {
     private final String workRoot;
     private final String scratchBase;
     private final String agentId;
+    private final java.util.function.Supplier<String> writeBlock;
 
     /**
      * @param scratchBase container path of the scratchpad ({@code /workspace/.jllm/scratchpad})
      * @param agentId     the agent whose scratch directory {@link Root#SCRATCH} means; null: the whole scratchpad
+     * @param writeBlock  the reason writes to the work dir are refused (a workspace over its quota), null when allowed
      */
-    public RemoteFileBackend(ClientSupplier client, String workRoot, String scratchBase, String agentId) {
+    public RemoteFileBackend(ClientSupplier client, String workRoot, String scratchBase, String agentId,
+                             java.util.function.Supplier<String> writeBlock) {
+        this.writeBlock = writeBlock;
         this.client = client;
         this.workRoot = workRoot;
         this.scratchBase = scratchBase;
@@ -56,7 +60,11 @@ public final class RemoteFileBackend implements FileBackend {
 
     @Override
     public Target writeTarget(String path, boolean planMode) {
-        if (!planMode) return new Target(Root.WORKSPACE, path);
+        if (!planMode) {
+            String blocked = writeBlock.get();
+            if (blocked != null) throw new IllegalArgumentException(blocked);
+            return new Target(Root.WORKSPACE, path);
+        }
         String scratch = scratchRoot();
         String rel;
         if (path.startsWith("/")) {

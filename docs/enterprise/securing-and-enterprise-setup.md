@@ -1,7 +1,7 @@
 # Securing a jllm-web deployment
 
 > **Defaults favour a quick start, not a security position.** Several shipped defaults suit one
-> trusted machine (`sandbox.docker.allowInsecure=true`, default passwords unless `use-real-password`, `scope` per role,
+> trusted machine (default passwords unless `use-real-password`, `scope` per role,
 > `approval` modes, `web.blockLocalHost` as the only egress control). Nothing here is a law: every one is a setting.
 > A copy-paste configuration with the strictest value of each is in [Hardened configuration](hardened-config.md).
 
@@ -198,9 +198,9 @@ container). `jllm.sandbox` is ignored on the web.
 | role kind | `none` (default), `shared-local`, `docker-isolated` (hardened profile: no network, limits; for temporary or untrusted users) or `docker-open` (standard profile: docker's default network) |
 | role network | `docker-isolated` only: `none` (default) or `default`; `docker-open` ignores it |
 | role scope | `chat` (default) or `user`. `user` is a **shared workspace**: one container for all of a user's chats, and `bash` can reach every chat directory in it by absolute path (only the file tools are jailed). Use `chat` for any isolation between chats |
-| `jllm.docker-image`, `sandbox.docker.*` | defaults of the containers: image, memory, cpus, clean-up |
-| remote daemon | `jllm.docker-remote=true`, `jllm.docker-remote-host`. The daemon protocol is plain HTTP by default |
-| `sandbox.docker.allowInsecure=false` | refuses plain http to a non-loopback remote host (default `true`: WARN only). Set it on shared setups |
+| `sandbox.docker.*` | defaults of the containers: memory, cpus, clean-up; the image of a role comes from the admin's allowed images (Administration, Images) |
+| remote daemon | `jllm.docker-remote=true`, `jllm.docker-remote-host`. The daemon is served over TLS with a certificate the daemon generates and jllm pins (needs `openssl` in the image), or your `sandbox.docker.tlsCert` / `tlsKey`; set `bindAddress` / `allowedClients` |
+| `sandbox.docker.allowInsecure=false` | the default: refuses plain http to a non-loopback remote host; `true` is the explicit opt-out |
 | `remoteHost: "https://..."` | TLS to a TLS-terminating proxy in front of the daemon; `sandbox.docker.trustStore` / `trustStorePassword` for a private CA |
 | alternative | SSH tunnel with `remoteHost` = `127.0.0.1` |
 
@@ -284,7 +284,7 @@ jllm.max-turns=40
 - [ ] `enforce-password-change-on-loopback=true` when anything forwards traffic without a forwarding header.
 - [ ] No role has `approval: "off"`; roles that need files or `bash` have a docker sandbox, no role is `shared-local` on a shared Windows or macOS host, the rest stay `none`; `auto-provision` default role is least privilege.
 - [ ] `web.blockLocalHost=true` and `blockExtraAddresses` for internal hosts.
-- [ ] Docker sandboxes (daemon) for the roles that need them; remote daemon over https or SSH tunnel with `allowInsecure=false`; JVM runs unprivileged.
+- [ ] Docker sandboxes (daemon) for the roles that need them; remote daemon over the built-in TLS (`allowInsecure=false`, `bindAddress` / `allowedClients` set); JVM runs unprivileged.
 - [ ] `permissions.deny` rules; visibility lists on every MCP/REST source.
 - [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; sticky routing if several instances.
 - [ ] Hook for audit events; backup and restore of database, workspaces and key tested.

@@ -66,6 +66,31 @@ public class AdminController {
         return Responses.noContent();
     }
 
+    @GetMapping("/sandbox/docker-hosts")
+    public Map<String, Object> dockerHosts() {
+        return admin.dockerHosts();
+    }
+
+    @PutMapping("/sandbox/docker-hosts")
+    public Map<String, Object> putDockerHosts(@RequestBody(required = false) Map<String, Object> body) {
+        return admin.putDockerHosts(body);
+    }
+
+    @GetMapping("/sandbox/images")
+    public Map<String, Object> sandboxImages() {
+        return admin.sandboxImages();
+    }
+
+    @PutMapping("/sandbox/images")
+    public Map<String, Object> putSandboxImages(@RequestBody(required = false) Map<String, Object> body) {
+        return admin.putSandboxImages(body);
+    }
+
+    @PutMapping("/users/{id}/docker-host")
+    public Map<String, Object> setUserDockerHost(@PathVariable String id, @RequestBody(required = false) Map<String, Object> body) {
+        return admin.setUserDockerHost(id, body);
+    }
+
     @GetMapping("/roles")
     public List<Map<String, Object>> roleList() {
         return admin.roleList();

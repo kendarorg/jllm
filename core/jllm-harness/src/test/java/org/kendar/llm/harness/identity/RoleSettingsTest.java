@@ -103,7 +103,7 @@ class RoleSettingsTest {
     @Test
     void withSettingReplacesAndRemoves() {
         Role r = role(Map.of("idp", TextNode.valueOf("a")));
-        Role sb = r.withSetting(Role.SANDBOX, RoleSandbox.of("docker-isolated", "user", "none", false).toJson());
+        Role sb = r.withSetting(Role.SANDBOX, RoleSandbox.of("docker-isolated", "user", "none", false, null, null).toJson());
         assertEquals(List.of("idp", "sandbox"), List.copyOf(sb.settings().keySet()));
         assertEquals(SandboxKind.DOCKER_ISOLATED, sb.sandbox().kind());
         assertEquals("user", sb.sandbox().scope());
@@ -134,28 +134,28 @@ class RoleSettingsTest {
 
     @Test
     void sharedLocalNetworkAndFallbackFields() throws Exception {
-        assertFalse(RoleSandbox.of("shared-local", null, null, false).networkGranted());
+        assertFalse(RoleSandbox.of("shared-local", null, null, false, null, null).networkGranted());
         assertTrue(RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"shared-local\",\"network\":true}")).networkGranted());
-        assertTrue(RoleSandbox.of("shared-local", null, "default", false).networkGranted());
+        assertTrue(RoleSandbox.of("shared-local", null, "default", false, null, null).networkGranted());
         assertFalse(RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"shared-local\",\"network\":false}")).networkGranted());
-        assertFalse(RoleSandbox.of("docker-open", null, "default", false).networkGranted());
+        assertFalse(RoleSandbox.of("docker-open", null, "default", false, null, null).networkGranted());
 
         RoleSandbox fb = RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-isolated\",\"localFallback\":true}"));
         assertTrue(fb.localFallback());
         assertEquals(fb, RoleSandbox.parse(fb.toJson()));
-        assertFalse(RoleSandbox.of("docker-open", null, null, false).localFallback(), "off by default");
-        assertFalse(RoleSandbox.of("shared-local", null, null, true).localFallback(), "only docker kinds fall back");
+        assertFalse(RoleSandbox.of("docker-open", null, null, false, null, null).localFallback(), "off by default");
+        assertFalse(RoleSandbox.of("shared-local", null, null, true, null, null).localFallback(), "only docker kinds fall back");
     }
 
     @Test
     void sandboxJsonRoundTrip() {
-        for (RoleSandbox sb : List.of(RoleSandbox.NONE, RoleSandbox.of("shared-local", null, null, false),
-                RoleSandbox.of("docker-open", "chat", null, false), RoleSandbox.of("docker-isolated", "user", "default", false))) {
+        for (RoleSandbox sb : List.of(RoleSandbox.NONE, RoleSandbox.of("shared-local", null, null, false, null, null),
+                RoleSandbox.of("docker-open", "chat", null, false, null, null), RoleSandbox.of("docker-isolated", "user", "default", false, null, null))) {
             assertEquals(sb, RoleSandbox.parse(sb.toJson()));
             assertEquals(sb, role(Map.of(Role.SANDBOX, sb.toJson())).sandbox());
         }
         assertEquals(RoleSandbox.NONE, RoleSandbox.parse(null));
-        assertFalse(RoleSandbox.of("docker-open", "chat", null, false).toJson().has("network"));
+        assertFalse(RoleSandbox.of("docker-open", "chat", null, false, null, null).toJson().has("network"));
     }
 
     @Test
@@ -165,5 +165,64 @@ class RoleSettingsTest {
         assertEquals(List.of("*"), a.tools());
         assertEquals("x", a.setting("idp").asText());
         assertTrue(Role.ADMIN.settings().isEmpty());
+    }
+
+    @Test
+    void sandboxLimitsAndCleanupAreValidatedNormalizedAndRoundTrip() throws Exception {
+        JsonNode in = MAPPER.readTree("{\"kind\":\"docker-isolated\",\"limits\":{\"memory\":\"2G\",\"cpus\":\"1.5\",\"pidsLimit\":64},"
+                + "\"cleanup\":{\"idleMinutes\":30,\"action\":\"backup+remove\",\"retentionDays\":7,"
+                + "\"maxWorkspaceBytes\":1048576,\"maxImageBytes\":2097152}}");
+        RoleSandbox sb = RoleSandbox.parse(in);
+        assertEquals("2G", sb.limits().memory());
+        assertEquals("backup-remove", sb.cleanup().action(), "backup+remove is read as backup-remove");
+        assertEquals(sb, RoleSandbox.parse(sb.toJson()));
+        var merged = sb.cleanup().over(org.kendar.llm.harness.HarnessConfig.Cleanup.defaults());
+        assertEquals(30, merged.idleMinutes());
+        assertEquals(2097152, merged.maxImageBytes());
+        // unset fields keep the configured default
+        var partial = RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\",\"cleanup\":{\"idleMinutes\":5}}"));
+        assertEquals(org.kendar.llm.harness.HarnessConfig.Cleanup.DEFAULT_MAX_IMAGE_BYTES,
+                partial.cleanup().over(org.kendar.llm.harness.HarnessConfig.Cleanup.defaults()).maxImageBytes());
+        // only docker kinds carry them
+        assertNull(RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"shared-local\",\"limits\":{\"memory\":\"1g\"}}")).limits());
+        for (String bad : List.of("{\"memory\":\"lots\"}", "{\"memory\":\"0m\"}", "{\"cpus\":\"-1\"}", "{\"cpus\":\"fast\"}",
+                "{\"pidsLimit\":2}", "{\"pidsLimit\":\"x\"}", "{\"swap\":\"1g\"}")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\",\"limits\":" + bad + "}")), bad);
+        }
+        for (String bad : List.of("{\"action\":\"explode\"}", "{\"idleMinutes\":-1}", "{\"retentionDays\":-1}",
+                "{\"maxWorkspaceBytes\":-5}", "{\"maxImageBytes\":-5}", "{\"maxImageBytes\":1.5}", "{\"idleMinutes\":\"soon\"}",
+                "{\"keep\":1}")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\",\"cleanup\":" + bad + "}")), bad);
+        }
+        assertThrows(IllegalArgumentException.class, () -> RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\",\"limits\":[1]}")));
+    }
+
+    @Test
+    void scopesAndTheDownloadPermissionAreValidatedNormalizedAndDockerOnly() throws Exception {
+        RoleSandbox two = RoleSandbox.parse(MAPPER.readTree(
+                "{\"kind\":\"docker-open\",\"scopes\":[\"chat\",\"user\",\"chat\"],\"downloadBackups\":true}"));
+        assertEquals(List.of("chat", "user"), two.scopes());
+        assertEquals("chat", two.scope(), "the default is chat when listed");
+        assertTrue(two.userChooses() && two.downloadBackups());
+        assertEquals("user", two.forUserChoice("user").scope());
+        assertEquals("chat", two.forUserChoice("cloud").scope(), "an unknown pick is ignored");
+        assertEquals(two, RoleSandbox.parse(two.toJson()), "round trip");
+
+        RoleSandbox one = RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\",\"scopes\":[\"user\"]}"));
+        assertEquals("user", one.scope());
+        assertFalse(one.userChooses());
+        assertEquals(List.of("user"), one.forUserChoice("chat").allowedScopes() , "a pick outside the allowed one is ignored");
+        assertEquals("user", one.forUserChoice("chat").scope());
+        assertEquals(List.of(), RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\"}")).allowedScopes());
+
+        RoleSandbox local = RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"shared-local\",\"scopes\":[\"chat\",\"user\"],\"downloadBackups\":true}"));
+        assertTrue(local.scopes().isEmpty() && !local.downloadBackups(), "container fields only apply to docker kinds");
+        for (String bad : List.of("\"scopes\":[\"cloud\"]", "\"scopes\":\"chat\"", "\"scopes\":[1]", "\"scopes\":[\"chat\",\"user\"],\"scope\":\"cloud\"",
+                "\"downloadBackups\":\"yes\"")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\"," + bad + "}")), bad);
+        }
     }
 }

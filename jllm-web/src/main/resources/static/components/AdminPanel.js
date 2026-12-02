@@ -6,8 +6,10 @@ import RoleMappingPanel from './RoleMappingPanel.js';
 import ConfigPanel from './ConfigPanel.js';
 import ProvidersPanel from './ProvidersPanel.js';
 import LimitsPanel from './LimitsPanel.js';
+import DockerHostsPanel from './DockerHostsPanel.js';
+import ImagesPanel from './ImagesPanel.js';
 
-const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers'], ['limits', 'Limits']];
+const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers'], ['limits', 'Limits'], ['hosts', 'Docker hosts'], ['images', 'Images']];
 const enc = encodeURIComponent;
 
 /**
@@ -15,7 +17,7 @@ const enc = encodeURIComponent;
  * (skills live in the Skills screen).
  */
 export default {
-  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel, LimitsPanel},
+  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel, LimitsPanel, DockerHostsPanel, ImagesPanel},
   props: {me: {type: Object, required: true}},
   setup(props) {
     const tab = ref('users');
@@ -24,7 +26,16 @@ export default {
     const catalog = ref(null);
 
     const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, 'error'); } };
-    const loadUsers = guard(async () => { users.value = await api('/api/admin/users'); });
+    const hostNames = ref([]);   // the allowed docker hosts, for the per-user override
+    const loadUsers = guard(async () => {
+      users.value = await api('/api/admin/users');
+      hostNames.value = ((await api('/api/admin/sandbox/docker-hosts')).hosts || []).map(h => h.name);
+    });
+    const setDockerHost = guard(async (u, name) => {
+      try { await put('/api/admin/users/' + enc(u.id) + '/docker-host', {dockerHost: name || null}); } finally { await loadUsers(); }
+    });
+    const sandboxImages = ref([]);   // the allowed images, for the role editor
+    const loadImages = guard(async () => { sandboxImages.value = (await api('/api/admin/sandbox/images')).images || []; });
     const loadRoles = guard(async () => { roles.value = await api('/api/admin/roles'); });
     const loadCatalog = guard(async () => { catalog.value = await api('/api/admin/catalog'); });
     const mappingEnabled = ref(false);
@@ -53,6 +64,13 @@ export default {
       const email = prompt('Email of ' + u.id + ' (empty = none)', u.email);
       if (email === null) return;
       await put('/api/admin/users/' + enc(u.id), {email: email.trim()});
+      await loadUsers();
+    });
+    const setExpiry = guard(async u => {
+      const cur = u.expiresAt || '';
+      const v = prompt('Expiry of ' + u.id + ' as an ISO date-time, e.g. 2027-01-31T12:00:00Z. At that moment the user and all their data (containers, volumes, backups) are removed. Empty = never.', cur);
+      if (v === null) return;
+      await put('/api/admin/users/' + enc(u.id), {expiresAt: v.trim() === '' ? null : v.trim()});
       await loadUsers();
     });
     const temp = ref(null);   // {id, password}: a one-time password, shown once
@@ -129,8 +147,17 @@ export default {
       pick(name);
     });
     const saveRole = guard(async body => {
-      await put('/api/admin/roles/' + enc(current.value), body);
-      toast('Role saved', 'success');
+      const saved = await put('/api/admin/roles/' + enc(current.value), body);
+      const m = saved && saved.migration ? Object.entries(saved.migration) : [];
+      const failed = m.filter(([, r]) => r.failed.length), over = m.filter(([, r]) => r.overQuota.length);
+      if (failed.length) {
+        toast('Role saved, but the workspace of ' + failed.map(([u, r]) => u + ' (' + r.failed.join('; ') + ')').join(', ')
+          + ' was not moved: its backup is kept; save again to retry.', 'error');
+      } else if (over.length) {
+        toast('Role saved; workspaces moved. Over the new maximum, to be reduced: ' + over.map(([u]) => u).join(', '), 'error');
+      } else {
+        toast(m.length ? 'Role saved; workspaces moved for ' + m.length + ' user(s)' : 'Role saved', 'success');
+      }
       await loadRoles();
     });
     const deleteRole = guard(async () => {
@@ -143,7 +170,7 @@ export default {
     function select(t) {
       tab.value = t;
       if (t === 'users') { loadUsers(); loadRoles(); }
-      if (t === 'roles') { loadRoles(); loadCatalog(); loadMapping(); }
+      if (t === 'roles') { loadRoles(); loadCatalog(); loadMapping(); loadImages(); }
     }
     function onKey(e) {
       const i = TABS.findIndex(t => t[0] === tab.value);
@@ -154,7 +181,7 @@ export default {
     }
     onMounted(() => select('users'));
 
-    return {TABS, tab, select, onKey, users, roles, catalog, nu, createUser, setRole, rename, setEmail,
+    return {sandboxImages, hostNames, setDockerHost, TABS, tab, select, onKey, users, roles, catalog, nu, createUser, setRole, rename, setEmail, setExpiry,
       pwFor, pwValue, setPassword, limFor, limGlobal, limForm, openLimits, saveLimits, hasLimits, temp, unlock, removeUser, lastAdmin, current, newRole, selectedRole, pick, createRole, saveRole,
       deleteRole, mappingEnabled, loadMapping};
   },
@@ -171,7 +198,7 @@ export default {
           <code>{{ temp.password }}</code> (shown once; the user must change it at the first sign-in)
           <button class="btn-sm" @click="temp = null">Dismiss</button></p>
         <table class="grid">
-          <thead><tr><th>Login</th><th>Name</th><th>Email</th><th>Role</th><th>Sign-in</th><th>Own skills</th><th></th></tr></thead>
+          <thead><tr><th>Login</th><th>Name</th><th>Email</th><th>Role</th><th>Expires</th><th>Sign-in</th><th>Own skills</th><th></th></tr></thead>
           <tbody>
             <template v-for="u in users" :key="u.id">
               <tr>
@@ -186,6 +213,7 @@ export default {
                   <span v-if="u.roleManagedByIdp" class="badge"
                         title="Set from the identity provider groups at each sign-in: a change here is overwritten at the next sign-in">managed by IdP</span>
                 </td>
+                <td>{{ u.expiresAt || 'never' }} <button class="copy-btn" @click="setExpiry(u)" :aria-label="'Expiry of ' + u.id">✎</button></td>
                 <td><span v-if="u.source === 'oidc'" class="badge">OIDC</span><span v-else-if="u.defaultPassword" class="badge warn">default</span><span v-else class="badge">password</span></td>
                 <td>{{ u.ownSkills }}
                   <small v-if="u.disabledTools.length" class="muted" :title="u.disabledTools.join(', ')">
@@ -197,6 +225,11 @@ export default {
                           :title="'Locked after failed sign-ins for ' + Math.ceil(u.lockedFor / 60) + ' more minute(s)'">Unlock</button>
                   <button class="btn-sm" @click="openLimits(u)" :aria-expanded="limFor === u.id"
                           :title="hasLimits(u) ? 'This user has their own limits' : 'The global limits apply'">Limits<span v-if="hasLimits(u)" class="badge">own</span></button>
+                  <select v-if="hostNames.length" :value="u.dockerHost || ''" @change="setDockerHost(u, $event.target.value)"
+                          :aria-label="'Docker host of ' + u.id" title="Docker host of this user's sandbox containers (admin only)">
+                    <option value="">docker host: main</option>
+                    <option v-for="n in hostNames" :key="n" :value="n">docker host: {{ n }}</option>
+                  </select>
                   <button v-if="u.source !== 'oidc'" class="btn-sm" @click="pwFor = pwFor === u.id ? null : u.id; pwValue = ''">Password</button>
                   <button class="btn-danger" @click="removeUser(u)" :disabled="u.id === me.id || lastAdmin(u)"
                           :title="u.id === me.id ? 'You cannot delete your own account' : ''">Delete</button>
@@ -275,7 +308,7 @@ export default {
         </aside>
         <div class="role-main">
           <RoleEditor v-if="selectedRole && catalog" :role="selectedRole" :catalog="catalog"
-                      :mapping-enabled="mappingEnabled" @save="saveRole" @delete="deleteRole" />
+                      :mapping-enabled="mappingEnabled" :images="sandboxImages" @save="saveRole" @delete="deleteRole" />
           <p v-else-if="selectedRole" class="spinner"></p>
           <p v-else class="empty">Select a role.</p>
         </div>
@@ -289,6 +322,12 @@ export default {
       </div>
       <div v-if="tab === 'providers'" role="tabpanel">
         <ProvidersPanel />
+      </div>
+      <div v-if="tab === 'hosts'" role="tabpanel">
+        <DockerHostsPanel @changed="loadUsers" />
+      </div>
+      <div v-if="tab === 'images'" role="tabpanel">
+        <ImagesPanel @changed="loadRoles" />
       </div>
       <div v-if="tab === 'limits'" role="tabpanel">
         <LimitsPanel />

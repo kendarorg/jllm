@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.HarnessConfig;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -95,5 +96,46 @@ class DockerHostsTest {
         assertTrue(e.getMessage().contains("--docker-remote"), e.getMessage());
         Duration unused = DockerEndpoint.CONTROL_TIMEOUT;
         assertNotNull(unused);
+    }
+
+    @Test
+    void windowsDrivePathsKeepTheDriveWithForwardSlashes() {
+        assertEquals("C:/Data/Dev/jllm", DockerHosts.mountSource("C:\\Data\\Dev\\jllm", false));
+        assertEquals("D:/p q/r", DockerHosts.mountSource("d:\\p q\\r", false), "drive letter upper-cased, spaces kept");
+        assertEquals("C:/", DockerHosts.mountSource("C:\\", false));
+        assertEquals("C:/Data/x", DockerHosts.mountSource("C:/Data/x", false));
+    }
+
+    @Test
+    void wslSharesSeenFromWindowsBecomeTheLinuxPath() {
+        assertEquals("/home/u/proj", DockerHosts.mountSource("\\\\wsl$\\Ubuntu\\home\\u\\proj", false));
+        assertEquals("/home/u/proj", DockerHosts.mountSource("\\\\wsl.localhost\\Ubuntu-22.04\\home\\u\\proj", false));
+        assertEquals("/", DockerHosts.mountSource("\\\\wsl$\\Ubuntu", false));
+    }
+
+    @Test
+    void wslPathsUnderMntPassAsIsForDockerDesktopWslIntegration() {
+        assertEquals("/mnt/c/Data/Dev/jllm", DockerHosts.mountSource("/mnt/c/Data/Dev/jllm", false));
+        assertEquals("/home/u/proj", DockerHosts.mountSource("/home/u/proj", false));
+    }
+
+    @Test
+    void macOsFirmlinkAliasesPointUnderPrivateWhichDockerDesktopShares() {
+        assertEquals("/private/tmp/x", DockerHosts.mountSource("/tmp/x", true));
+        assertEquals("/private/var/folders/ab/T/x", DockerHosts.mountSource("/var/folders/ab/T/x", true));
+        assertEquals("/private/etc", DockerHosts.mountSource("/etc", true));
+        assertEquals("/Users/me/proj", DockerHosts.mountSource("/Users/me/proj", true));
+        assertEquals("/Volumes/Data/p", DockerHosts.mountSource("/Volumes/Data/p", true));
+        assertEquals("/tmpx/a", DockerHosts.mountSource("/tmpx/a", true), "only whole path segments");
+        assertEquals("/tmp/x", DockerHosts.mountSource("/tmp/x", false), "Linux keeps /tmp");
+    }
+
+    @Test
+    void theMountArgumentsOfAWindowsProjectUseTheConvertedSource() throws Exception {
+        Path project = Files.createDirectories(tmp.resolve("p"));
+        Files.createDirectories(project.resolve(".jllm/scratchpad"));
+        List<String> a = ProjectMounts.args(project, "/workspace", d -> "C:/Data/" + project.relativize(d).toString().replace('\\', '/'));
+        assertTrue(a.contains("type=bind,src=C:/Data/.jllm,dst=/workspace/.jllm,readonly"), a.toString());
+        assertTrue(a.contains("type=bind,src=C:/Data/.jllm/scratchpad,dst=/workspace/.jllm/scratchpad"), a.toString());
     }
 }

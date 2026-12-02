@@ -76,6 +76,11 @@ public record HookContext(HookEvent event, String chatId, String text, String to
         return new HookContext(HookEvent.STOP, chatId, text, null, null, null, false, agent, 0L, null, null, attempt);
     }
 
+    /** AUDIT: no chat; {@code input} is the event ({@code action}, {@code actor}, {@code target}, {@code detail}). */
+    public static HookContext audit(JsonNode event, String summary) {
+        return new HookContext(HookEvent.AUDIT, null, summary, null, event, null, false, null, 0L, null, null, 0);
+    }
+
     /** ROLE_CHANGED: no chat; {@code input} is the change, {@code text} a one-line summary. */
     public static HookContext roleChanged(JsonNode change, String summary) {
         return new HookContext(HookEvent.ROLE_CHANGED, null, summary, null, change, null, false, null, 0L, null, null, 0);

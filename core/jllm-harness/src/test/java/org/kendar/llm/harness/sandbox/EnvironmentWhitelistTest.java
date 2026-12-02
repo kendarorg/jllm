@@ -32,7 +32,7 @@ class EnvironmentWhitelistTest {
 
         java.util.Set<String> allowed = new java.util.HashSet<>();
         EnvWhitelist.defaults().forEach(n -> allowed.add(n.toUpperCase()));
-        allowed.addAll(java.util.Set.of("PWD", "_", "SHLVL", "OLDPWD", "PROMPT"));
+        allowed.addAll(java.util.Set.of("PWD", "_", "SHLVL", "OLDPWD", "PROMPT", "LOGNAME"));
         assertTrue(names(box).stream().allMatch(n -> allowed.contains(n.toUpperCase())), names(box).toString());
     }
 
@@ -44,9 +44,10 @@ class EnvironmentWhitelistTest {
         List<String> names = names(box);
 
         assertFalse(names.isEmpty());
-        // the shell itself adds a few of its own (cmd: COMSPEC, PATHEXT, PROMPT, SystemRoot; bash: PWD, SHLVL, ...)
+        // the shell itself adds a few of its own (cmd: COMSPEC, PATHEXT, PROMPT, SystemRoot; bash: PWD, SHLVL, ...;
+        // zsh: HOME and LOGNAME even when they were not passed in)
         java.util.Set<String> shellOwn = java.util.Set.of("PATH", "PWD", "_", "SHLVL", "OLDPWD", "COMSPEC", "PATHEXT",
-                "PROMPT", "SYSTEMROOT");
+                "PROMPT", "SYSTEMROOT", "HOME", "LOGNAME");
         assertTrue(names.stream().allMatch(n -> shellOwn.contains(n.toUpperCase())), names.toString());
         assertTrue(names.stream().anyMatch(n -> n.equalsIgnoreCase("PATH")));
     }
@@ -57,7 +58,7 @@ class EnvironmentWhitelistTest {
         box.environmentWhitelist(List.of("*ath"));
 
         assertTrue(names(box).stream().anyMatch(n -> n.equalsIgnoreCase("PATH")));
-        assertFalse(names(box).stream().anyMatch(n -> n.equalsIgnoreCase("USERNAME") || n.equals("HOME")));
+        assertFalse(names(box).stream().anyMatch(n -> n.equalsIgnoreCase("USERNAME") || n.equalsIgnoreCase("LANG")));
     }
 
     @Test

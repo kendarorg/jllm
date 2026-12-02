@@ -48,6 +48,25 @@ class JllmMicrometerAutoConfigurationTest {
     }
 
     @Test
+    void sandboxMetricsInTheApplicationsRegistry() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        runner.withBean(MeterRegistry.class, () -> registry).run(ctx -> {
+            var m = ctx.getBean(org.kendar.llm.harness.HarnessMetrics.class);
+            m.sandboxEvent("start");
+            m.sandboxContainers(2);
+            assertEquals(1.0, registry.get("jllm.sandbox.events").tag("action", "start").counter().count());
+            assertEquals(2.0, registry.get("jllm.sandbox.containers").gauge().value());
+        });
+    }
+
+    @Test
+    void ownHarnessMetricsWins() {
+        var own = org.kendar.llm.harness.HarnessMetrics.noop();
+        runner.withBean("own", org.kendar.llm.harness.HarnessMetrics.class, () -> own)
+                .run(ctx -> assertSame(own, ctx.getBean(org.kendar.llm.harness.HarnessMetrics.class)));
+    }
+
+    @Test
     void fallsBackToTheGlobalRegistry() {
         SimpleMeterRegistry global = new SimpleMeterRegistry();
         Metrics.addRegistry(global);

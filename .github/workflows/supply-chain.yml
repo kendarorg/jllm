@@ -1,0 +1,62 @@
+name: Supply chain
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 1'
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  sbom-licenses:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: CycloneDX SBOM
+        run: mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom
+      - name: Collect SBOM
+        run: |
+          mkdir -p sbom
+          cp target/bom.json target/bom.xml sbom/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom/
+      - name: Attest SBOM provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: sbom/bom.json
+      # License check: report only (no failing policy yet); the third-party list is uploaded as an artifact.
+      - name: License report
+        run: mvn -B -ntp org.codehaus.mojo:license-maven-plugin:2.4.0:aggregate-add-third-party -Dlicense.outputDirectory=target/licenses
+      - uses: actions/upload-artifact@v4
+        with:
+          name: licenses
+          path: target/licenses/
+          if-no-files-found: warn
+
+  image-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build sandbox image
+        run: docker build -t jllm-sandbox:scan docker/sandbox
+      - name: Trivy scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: jllm-sandbox:scan
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: true

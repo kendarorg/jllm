@@ -170,6 +170,14 @@ public final class FileUserRepository implements UserRepository {
     }
 
     @Override
+    public User setExpiry(String id, java.time.Instant expiresAt) {
+        return update(id, n -> {
+            if (expiresAt == null) n.remove("expiresAt");
+            else n.put("expiresAt", expiresAt.toString());
+        });
+    }
+
+    @Override
     public User setName(String id, String name) {
         return update(id, n -> n.put("name", name == null || name.isBlank() ? id : name.strip()));
     }
@@ -260,6 +268,18 @@ public final class FileUserRepository implements UserRepository {
         }
     }
 
+    /** A stored expiry that is not a valid instant is ignored (no expiry): it never makes the user unreadable. */
+    private static java.time.Instant expiry(String id, JsonNode n) {
+        if (n == null || !n.isTextual()) return null;
+        try {
+            return java.time.Instant.parse(n.asText());
+        } catch (java.time.format.DateTimeParseException e) {
+            org.slf4j.LoggerFactory.getLogger(FileUserRepository.class)
+                    .warn("User {}: the stored expiry is ignored: {}", id, e.getMessage());
+            return null;
+        }
+    }
+
     private static User parse(String fileId, JsonNode n) {
         Map<String, Map<String, String>> creds = new LinkedHashMap<>();
         JsonNode c = n.path("credentials");
@@ -274,6 +294,6 @@ public final class FileUserRepository implements UserRepository {
                 n.path("externalId").isTextual() ? n.path("externalId").asText() : null,
                 n.path("email").isTextual() ? n.path("email").asText() : null,
                 n.path("settings").isObject() ? n.path("settings").toString() : null, limits(fileId, n.get("limits")),
-                flowTools(fileId, n.get("flowTools")));
+                flowTools(fileId, n.get("flowTools")), expiry(fileId, n.get("expiresAt")));
     }
 }

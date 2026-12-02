@@ -118,13 +118,16 @@ public class JllmWebAutoConfiguration {
                                      ObjectProvider<SubAgentRunLog> subAgentRunLog,
                                      ObjectProvider<MnemonicStore> mnemonicStore,
                                      ObjectProvider<StateStore> stateStore,
+                                     ObjectProvider<org.kendar.llm.harness.sandbox.BackupRecordStore> backupRecords,
                                      ObjectProvider<org.kendar.llm.harness.plugin.HarnessPlugin> plugins,
+                                     ObjectProvider<org.kendar.llm.harness.sandbox.SandboxLeaseStore> leases,
                                      ServiceRegistry services) {
+        leases.ifAvailable(l -> services.publish(org.kendar.llm.harness.sandbox.SandboxLeaseStore.class, l));
         return HarnessFactory.harness(p, modelClient.getIfAvailable(), pricing, mapper, identity,
                 configProvider.getIfAvailable(),
                 settingsSink.getIfAvailable(),
                 sessionStore.getIfAvailable(), subAgentRunLog.getIfAvailable(),
-                mnemonicStore.getIfAvailable(), stateStore.getIfAvailable(),
+                mnemonicStore.getIfAvailable(), stateStore.getIfAvailable(), backupRecords.getIfAvailable(),
                 plugins.orderedStream().toList(), services);
     }
 
@@ -135,8 +138,8 @@ public class JllmWebAutoConfiguration {
     }
 
     @Bean
-    SandboxSweep sandboxSweep(AgentHarness harness) {
-        return new SandboxSweep(harness);
+    SandboxSweep sandboxSweep(AgentHarness harness, HarnessIdentity identity) {
+        return new SandboxSweep(harness, identity);
     }
 
     // ── defaults the application replaces ─────────────────────────────────────

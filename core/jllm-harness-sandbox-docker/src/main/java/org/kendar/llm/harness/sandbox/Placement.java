@@ -17,12 +17,13 @@ import java.util.HexFormat;
  *                   (plus the chat id in {@code chat} scope)
  * @param name       container name
  * @param volume     named volume mounted at {@code /workspace}; null: an anonymous one (or the project, CLI)
- * @param project    CLI: hash of the project directory (label), else null
+ * @param project    CLI: first 12 hex of the sha256 of the canonical project path (label), else null
+ * @param projectPath CLI: the canonical project path itself (label {@code jllm.path}, shown by {@code /status}), else null
  * @param userId     owner user, null when unknown
  * @param userScope  one container for all the chats of the user, each in {@code /workspace/<chatId>}
  */
 record Placement(HarnessConfig.Docker docker, String dockerHost, String key, String name, String volume,
-                 String project, String userId, boolean userScope) {
+                 String project, String projectPath, String userId, boolean userScope) {
 
     /** The id when it is a valid chat id (so a valid docker name part), else a hash of it. */
     static String safe(String id) {

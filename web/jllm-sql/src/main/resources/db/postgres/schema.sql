@@ -31,7 +31,8 @@ CREATE TABLE users (
     email         TEXT,
     settings      TEXT,
     run_limits    TEXT,
-    flow_tools    TEXT
+    flow_tools    TEXT,
+    expires_at    BIGINT
 );
 CREATE INDEX idx_users_external ON users(external_id);
 CREATE INDEX idx_users_email ON users(email);
@@ -96,6 +97,16 @@ CREATE TABLE agents (
     name TEXT NOT NULL PRIMARY KEY,
     doc  TEXT NOT NULL
 );
+-- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); tarball is a BigFilesStorage key.
+CREATE TABLE sandbox_backups (
+    owner_key   TEXT PRIMARY KEY,
+    image       TEXT,
+    tarball     TEXT NOT NULL,
+    docker_host TEXT NOT NULL,
+    created_at  BIGINT NOT NULL,
+    expires_at  BIGINT NOT NULL,
+    user_id     TEXT
+);
 CREATE TABLE chats (
     chat_id                 TEXT PRIMARY KEY,
     agent_id                TEXT,
@@ -157,4 +168,13 @@ CREATE TABLE plugin_docs (
     PRIMARY KEY (plugin_id, owner, collection, doc_id)
 );
 -- The schema version (Schema.VERSION), written by the code; upgrades run the missing steps.
+CREATE TABLE sandbox_leases (
+    owner_key   TEXT PRIMARY KEY,
+    container   TEXT NOT NULL,
+    docker_host TEXT NOT NULL,
+    node_id     TEXT NOT NULL,
+    last_used   BIGINT NOT NULL,
+    lease_until BIGINT NOT NULL
+);
+
 CREATE TABLE schema_version (version INTEGER NOT NULL PRIMARY KEY);

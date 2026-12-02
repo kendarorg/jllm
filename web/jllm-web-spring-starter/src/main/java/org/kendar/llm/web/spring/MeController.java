@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -34,6 +36,29 @@ public class MeController {
                                          HttpServletRequest request) {
         me.password(body, principal, CookieAuthentication.token(Requests.cookies(request)).orElse(null));
         return Responses.noContent();
+    }
+
+    @GetMapping("/sandbox")
+    public Map<String, Object> sandbox(@RequestAttribute(value = Principal.ATTR, required = false) Principal principal) {
+        return me.sandbox(principal);
+    }
+
+    @PutMapping("/sandbox")
+    public Map<String, Object> setSandboxScope(@RequestBody(required = false) Map<String, Object> body,
+                                               @RequestAttribute(value = Principal.ATTR, required = false) Principal principal) {
+        return me.setSandboxScope(body, principal);
+    }
+
+    @GetMapping("/sandbox/backup")
+    public ResponseEntity<StreamingResponseBody> downloadBackup(@RequestParam("chat") String chat,
+                                                                @RequestAttribute(value = Principal.ATTR, required = false) Principal principal) {
+        return Responses.download(me.downloadBackup(chat, principal));
+    }
+
+    @PostMapping("/sandbox/backup")
+    public Map<String, Object> backupNow(@RequestBody(required = false) Map<String, Object> body,
+                                         @RequestAttribute(value = Principal.ATTR, required = false) Principal principal) {
+        return me.backupNow(body, principal);
     }
 
     @GetMapping("/tools")

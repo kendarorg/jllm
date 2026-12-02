@@ -119,6 +119,24 @@ public class WebAuthConfiguration {
                 auth.oidc() == null ? null : auth.oidc().defaultRole());
     }
 
+    /** The allowlist of docker hosts of the sandbox containers (stored settings; admin only). */
+    @Bean
+    public org.kendar.llm.web.commons.admin.DockerHostSettings dockerHostSettings(ObjectProvider<SettingsSink> sink) {
+        return new org.kendar.llm.web.commons.admin.DockerHostSettings(sink.getIfAvailable());
+    }
+
+    /** The container images roles may use (stored settings; admin only). */
+    @Bean
+    public org.kendar.llm.web.commons.admin.ImageSettings imageSettings(ObjectProvider<SettingsSink> sink) {
+        return new org.kendar.llm.web.commons.admin.ImageSettings(sink.getIfAvailable());
+    }
+
+    /** The clean-up steps of a deleted or expired user: the one the harness built, with the sandbox step registered. */
+    @Bean
+    public org.kendar.llm.harness.identity.UserLifecycle userLifecycle(AgentHarness harness) {
+        return harness.services().lookup(org.kendar.llm.harness.identity.UserLifecycle.class).orElseThrow();
+    }
+
     /** Role changes made by the mapping are raised to the harness hooks ({@code ROLE_CHANGED}). */
     @Bean
     public OidcApi oidcApi(OidcProperties auth, OidcClient client, UserRepository users,
@@ -139,14 +157,26 @@ public class WebAuthConfiguration {
     public MeApi meApi(UserRepository users, Permissions permissions, SkillRepository skills,
                        LoginSessionRepository sessions, LoginThrottle throttle, AgentHarness harness,
                        ToolCatalogView catalog) {
-        return new MeApi(users, permissions, skills, sessions, throttle, harness, catalog);
+        return new MeApi(users, permissions, skills, sessions, throttle, harness, catalog,
+                org.kendar.llm.web.commons.users.SandboxBackend.of(harness));
     }
 
     @Bean
     public AdminApi adminApi(UserRepository users, Permissions permissions, SkillRepository skills,
                              LoginSessionRepository sessions, AgentHarness harness, ToolCatalogView catalog,
-                             RoleMappingSettings roleMapping, LoginThrottle throttle) {
-        return new AdminApi(users, permissions, skills, sessions, harness, catalog, roleMapping, throttle);
+                             RoleMappingSettings roleMapping, LoginThrottle throttle,
+                             org.kendar.llm.web.commons.admin.DockerHostSettings dockerHosts,
+                             org.kendar.llm.web.commons.admin.ImageSettings images,
+                             org.kendar.llm.harness.identity.UserLifecycle lifecycle) {
+        return new AdminApi(users, permissions, skills, sessions, harness, catalog, roleMapping, throttle, dockerHosts,
+                images, lifecycle, org.kendar.llm.web.commons.users.SandboxBackend.of(harness));
+    }
+
+    /** Removes the users whose optional expiry has passed, every {@code jllm.user-expiry-sweep-minutes} (default 5). */
+    @Bean(destroyMethod = "close")
+    public org.kendar.llm.web.commons.admin.UserExpirySweep userExpirySweep(
+            AdminApi admin, @Value("${jllm.user-expiry-sweep-minutes:5}") long minutes) {
+        return new org.kendar.llm.web.commons.admin.UserExpirySweep(admin, minutes);
     }
 
     /** Both the {@code WebAuthentication} and the {@code ChatAccess} of the web API. */
@@ -164,6 +194,8 @@ public class WebAuthConfiguration {
     @Bean
     public HarnessIdentity harnessIdentity(UserRepository users, Permissions permissions, SkillRepository skills,
                                            ObjectProvider<TokenStore> tokenStoreBean,
+                                           org.kendar.llm.web.commons.admin.DockerHostSettings dockerHosts,
+                                           org.kendar.llm.web.commons.admin.ImageSettings images,
                                            @Value("${jllm.webauth-dir:webauth}") String webauthDir) {
         Path tokens = root(webauthDir).resolve("tokens");
         TokenStore tokenStore = tokenStoreBean.getIfAvailable();
@@ -171,7 +203,23 @@ public class WebAuthConfiguration {
         UserPolicyResolver policies = permissions.resolver(users, skills);
         Function<String, HarnessPrincipal> principals = id -> users.find(id).map(User::principal).orElse(null);
         Function<String, org.kendar.llm.harness.identity.RoleSandbox> sandboxes = id -> permissions.sandboxOf(users, id);
+        var hostOf = dockerHosts.forUsers(users);
         return new HarnessIdentity() {
+            @Override
+            public Function<org.kendar.llm.harness.identity.RoleSandbox, String> sandboxImages() {
+                return images::resolve;
+            }
+
+            @Override
+            public Function<String, org.kendar.llm.harness.sandbox.DockerHostSpec> dockerHosts() {
+                return hostOf;
+            }
+
+            @Override
+            public java.util.List<org.kendar.llm.harness.sandbox.DockerHostSpec> allDockerHosts() {
+                return dockerHosts.all();
+            }
+
             @Override
             public Function<String, org.kendar.llm.harness.identity.RoleSandbox> sandboxes() {
                 return sandboxes;

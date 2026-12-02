@@ -28,17 +28,17 @@ class DaemonClientUrlTest {
     }
 
     @Test
-    void defaultAllowsInsecureAndHttpsClientBuilds() {
+    void defaultRefusesInsecureAndHttpsClientBuilds() {
         var d = HarnessConfig.Docker.defaults();
-        assertTrue(d.allowInsecure());
+        assertFalse(d.allowInsecure());
         assertNotNull(new DaemonClient(d, "https://example.org", 443, "t"));
     }
 
     @Test
     void missingTruststoreFailsFast() {
         var d = HarnessConfig.defaults().sandbox().docker();
-        var bad = new HarnessConfig.Docker(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(),
-                d.network(), true, "", false, "no-such-store.p12", "", d.profile(), d.scope(), d.cleanup());
+        var bad = d.toBuilder().remote(true).remoteHost("").allowInsecure(false).trustStore("no-such-store.p12")
+                .trustStorePassword("").tlsCert("").tlsKey("").bindAddress("").allowedClients(java.util.List.of()).build();
         assertThrows(SandboxUnavailableException.class, () -> new DaemonClient(bad, "https://example.org", 443, "t"));
     }
 }

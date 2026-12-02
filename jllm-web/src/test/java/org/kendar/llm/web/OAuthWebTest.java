@@ -136,7 +136,11 @@ class OAuthWebTest {
                                 org.kendar.llm.web.commons.ClientAddress.direct()),
                         new AdminController(new AdminApi(users, permissions, skills, sessions, harness, catalog,
                                 new org.kendar.llm.web.commons.auth.RoleMappingSettings(
-                                        org.kendar.llm.web.commons.auth.RoleMappingProperties.NONE, null, null), new LoginThrottle())),
+                                        org.kendar.llm.web.commons.auth.RoleMappingProperties.NONE, null, null), new LoginThrottle(),
+                                new org.kendar.llm.web.commons.admin.DockerHostSettings(null),
+                                new org.kendar.llm.web.commons.admin.ImageSettings(null),
+                                new org.kendar.llm.harness.identity.UserLifecycle(),
+                                org.kendar.llm.web.commons.users.SandboxBackend.of(harness))),
                         new ChatController(new ChatApi(harness, MAPPER, new HarnessPricing(0, 0, 0, 0), auth), auth),
                         oauth)
                 .setControllerAdvice(new ApiExceptionAdvice())
@@ -177,7 +181,7 @@ class OAuthWebTest {
 
     private static JllmProperties props(String publicUrl) {
         return new JllmProperties(null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, new JllmProperties.Web(publicUrl, null, null, null, null, null, null));
+                null, null, null, null, null, null, new JllmProperties.Web(publicUrl, null, null, null, null, null, null));
     }
 
     private Cookie signIn(String id) throws Exception {

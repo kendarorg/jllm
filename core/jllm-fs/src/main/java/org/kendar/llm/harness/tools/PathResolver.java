@@ -260,11 +260,15 @@ public final class PathResolver {
         try {
             if (!(Files.getAttribute(file, "unix:nlink", LinkOption.NOFOLLOW_LINKS) instanceof Integer n) || n <= 1) return;
             UserPrincipal owner = Files.getOwner(file, LinkOption.NOFOLLOW_LINKS);
-            if (!owner.getName().equals(System.getProperty("user.name"))) {
+            if (isForeignLink(n, owner.getName(), System.getProperty("user.name"))) {
                 throw new IOException(shown + " is a hard link to a file owned by another user");
             }
         } catch (UnsupportedOperationException | IllegalArgumentException | NoSuchFileException e) {
             // no link count on this file system, or the file does not exist yet
         }
+    }
+
+    static boolean isForeignLink(int links, String owner, String user) {
+        return links > 1 && !owner.equals(user);
     }
 }

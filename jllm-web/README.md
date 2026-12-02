@@ -9,7 +9,7 @@ Vue 3 chat UI. The Spring layer is a thin adapter; all agent logic lives in the 
 
 ```sh
 mvn -pl jllm-web -am package
-java -jar jllm-web/target/jllm-web-2.1.0-jllm.jar --provider anthropic --jllm.webauth-dir=runConfigs/unsafe/webauth
+java -jar jllm-web/target/jllm-web-2.2.0-jllm.jar --provider anthropic --jllm.webauth-dir=runConfigs/unsafe/webauth
 ```
 
 Then open <http://localhost:8080>. The UI is plain static files in `src/main/resources/static`: Vue 3 as an ES module
@@ -19,7 +19,7 @@ reload the page (with the server running from `target/classes`, or restart it).
 ## Configuration
 
 Standard Spring Boot properties, prefix `jllm.` (`application.properties`, environment). On the command line use the same
-flags as the CLI, without the prefix: `--provider openai`, `--docker-image IMAGE`, `--docker-scope user`, `--small-model`
+flags as the CLI, without the prefix: `--provider openai`, `--docker-scope user`, `--small-model`
 (`--flag value` or `--flag=value`). Spring's own flags (`--server.port=9000`) are unchanged.
 
 The file tools never follow a symlink or junction that leaves a chat's work dir: the web application forces `files.externalLinks` to `none` and logs one WARN at startup when the settings ask for another value ([tools guide](../docs/guides/tools.md#links-that-leave-the-work-dir-filesexternallinks)).
@@ -38,7 +38,6 @@ The file tools never follow a symlink or junction that leaves a chat's work dir:
 | `jllm.context-strategy` | `compaction` | `compaction`, `mnemonic` or `scope`; wins over the settings file |
 | `jllm.small-model` | `false` | append the small-model rules to the system prompt |
 | `jllm.sandbox` | | ignored on the web: the sandbox kind is per role (see below). Still read by the CLI |
-| `jllm.docker-image` | `python:3.12-slim` | image of the docker sandbox; wins over the settings file |
 | `jllm.docker-scope` | `chat` | `chat` (one container per chat, removed with the chat) or `user` (one container per user, shared by the user's chats; the admin decides, see [SANDBOX](../docs/guides/sandbox.md)); wins over the settings file |
 | `jllm.docker-profile` | `standard` | not used for web roles: the role's kind decides (`docker-isolated` is `hardened`, `docker-open` is `standard`) |
 | `jllm.docker-remote` | `false` | flag `--docker-remote`: docker on another machine; each chat's workspace is uploaded to its container and backed up under `<X>/<chatId>/.jllm/` ([SANDBOX](../docs/guides/sandbox.md#remote-docker)) |

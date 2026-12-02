@@ -43,9 +43,9 @@ class PasswordHasherTest {
         assertTrue(t.startsWith(User.TEMPORARY_PREFIX + "pbkdf2$"));
         assertTrue(PasswordHasher.verify("x", "one-time-pass", t));
         assertFalse(PasswordHasher.verify("x", "other", t));
-        User u = new User("x", "x", "reader", null, t, null, null, null, null, null, null, null);
+        User u = new User("x", "x", "reader", null, t, null, null, null, null, null, null, null, null);
         assertTrue(u.temporaryPassword() && u.mustChangePassword() && !u.usesDefaultPassword());
-        User normal = new User("x", "x", "reader", null, PasswordHasher.hash("a-good-password"), null, null, null, null, null, null, null);
+        User normal = new User("x", "x", "reader", null, PasswordHasher.hash("a-good-password"), null, null, null, null, null, null, null, null);
         assertFalse(normal.mustChangePassword());
         assertTrue(new User("x", "x", "reader", null).mustChangePassword(), "the default password must be changed too");
     }

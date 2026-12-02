@@ -2,7 +2,9 @@ package org.kendar.llm.web.micrometer.spring;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
+import org.kendar.llm.harness.HarnessMetrics;
 import org.kendar.llm.micrometer.MicrometerPlugin;
+import org.kendar.llm.micrometer.MicrometerSandboxMetrics;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -26,5 +28,12 @@ public class JllmMicrometerAutoConfiguration {
     @ConditionalOnMissingBean(MicrometerPlugin.class)
     public MicrometerPlugin jllmMicrometerPlugin(ObjectProvider<MeterRegistry> registry) {
         return new MicrometerPlugin(registry.getIfUnique(() -> Metrics.globalRegistry));
+    }
+
+    /** The sandbox counters and container gauge; an application {@link HarnessMetrics} bean replaces it. */
+    @Bean
+    @ConditionalOnMissingBean(HarnessMetrics.class)
+    public MicrometerSandboxMetrics jllmSandboxMetrics(ObjectProvider<MeterRegistry> registry) {
+        return new MicrometerSandboxMetrics(registry.getIfUnique(() -> Metrics.globalRegistry));
     }
 }

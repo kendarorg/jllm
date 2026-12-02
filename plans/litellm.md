@@ -10,7 +10,7 @@ limits chosen by role. JLLM builds no budgets, rate limiting or price tables.
 ## Status
 
 LiteLLM itself not implemented. Shared prerequisites done (built for the IdP role mapping and
-`plans/sandbox_hard.md`):
+the sandbox work, see `docs/guides/sandbox.md`):
 - `Role` carries `Map<String, JsonNode> settings` (free JSON, unknown keys preserved, caps); `sandbox` is one key read
   through `Role.sandbox()` / `RoleSandbox`. File and SQL role repositories store the whole map; `AdminApi` role
   endpoints accept and return `settings`.

@@ -37,7 +37,7 @@ External tools without code: [MCP and REST APIs](mcp.md). Instructions without c
 
 ## Jars to import
 
-All artifacts: group `org.kendar.llm`, version `2.1.0-jllm` (`mvn install` from the root puts them in the local
+All artifacts: group `org.kendar.llm`, version `2.2.0-jllm` (`mvn install` from the root puts them in the local
 repository; JDK 21).
 
 | Artifact | Contains | Import when |
@@ -59,19 +59,19 @@ A plugin jar (loaded from the plugin directory by the CLI and the web app):
 <dependency>
     <groupId>org.kendar.llm</groupId>
     <artifactId>jllm-commons</artifactId>
-    <version>2.1.0-jllm</version>
+    <version>2.2.0-jllm</version>
     <scope>provided</scope>
 </dependency>
 <dependency>
     <groupId>org.kendar.llm</groupId>
     <artifactId>jllm-harness</artifactId>
-    <version>2.1.0-jllm</version>
+    <version>2.2.0-jllm</version>
     <scope>test</scope>
 </dependency>
 <dependency>
     <groupId>org.kendar.llm</groupId>
     <artifactId>jllm-test-support</artifactId>
-    <version>2.1.0-jllm</version>
+    <version>2.2.0-jllm</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -161,6 +161,7 @@ public interface Hook { HookResult run(HookContext ctx) throws Exception; }
 | `POST_TOOL` | after the tool ran | `tool`, `input`, `output`, `isError`, `durationMs` | add context to the result |
 | `POST_AGENT` | agent end, also on failure | `agent`, `text` (answer or error), `isError` | observe |
 | `ROLE_CHANGED` | the web sign-in changed a user's role ([IdP role mapping](../enterprise/idp-role-mapping.md)); no chat | `input` (`user`, `from`, `to`, `group`, `reason`), `text` (summary) | observe (audit) |
+| `AUDIT` | an admin changed a security-relevant setting, or a sandbox container changed state ([sandbox guide](sandbox.md#audit-and-metrics)); no chat | `input` (`action`, `actor`, `target`, `detail`), `text` (summary) | observe (audit) |
 | `STOP` | an agent (main or sub-agent) is about to finish; once per attempt; not in plan mode or on cancel | `agent` (`main` or the sub-agent label `"<type> #<n>"`), `text` (final answer), `attempt` (1, 2, ...) | veto with `HookResult.continueWith(message)`: the agent is told the message and keeps working |
 
 ```mermaid
@@ -614,11 +615,11 @@ public interface SandboxExecutor extends Layout, Exec, SandboxFiles, Lifecycle {
 Do not call the constructors for the container runner: `new SandboxFactory().runner(new ProcessDockerCommandRunner())
 .create(settings, config, layout, Kind.CLI | Kind.WEB)` is the single place that turns settings into a runner (CLI and web
 both use it). It also takes `userOf` (chat id to user id, `user` scope), `policy` (a `SandboxPolicy`: per user and per
-chat profile, limits and network), `backupRecords` (`BackupRecordStore`) and `onWarning`. The per-command docker runner
+chat profile, scope, limits, network, clean-up policy and `DockerHostSpec`, the docker host with its own truststore), `backupStore` (`BackupRecordStore`), `bigFiles` (`BigFilesStorage`, tarballs; default `LocalBigFilesStorage` on `<layout>/.backups`) and `onWarning`. The container runner also offers `migrateScope(userId, chatIds, from, to)` (a scope change: stop the commands, back up, rewrite the workspace into the new layout, drop the old containers; failures keep the backup) and `backupInfo` / `openBackup(ownerKey)` for a download; the web wraps them in `SandboxBackend` and decides who may call them. The per-command docker runner
 and `docker.mode` are removed.
 
-Docker settings come from `HarnessConfig.Docker` (`binary`, `image` default `python:3.12-slim`, `profile`, `scope`,
-`memory`, `cpus`, `pidsLimit`, `user`, `network`, clean-up policy), set in the settings file under `sandbox.docker`. With
+Docker settings come from `HarnessConfig.Docker` (`binary`, `image` default `python:3.12-slim@sha256:...` (`DEFAULT_IMAGE`; on the web a role's allowed image goes in `SandboxPolicy.image`), `profile`, `scope`,
+`memory`, `cpus`, `pidsLimit`, `user`, `network`, clean-up policy: `idleMinutes`, `action`, `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`), set in the settings file under `sandbox.docker`. With
 the local runner the file tools run in the JVM against `workDir` and only `bash` goes through the executor; `files(chatId,
 agentId)` returns a `FileBackend` for the container runner: then all file tools go through it and no host paths are used.
 To plug in another remote sandbox, implement `FileBackend` (read, write, stat, glob, grep and the browse calls) and return

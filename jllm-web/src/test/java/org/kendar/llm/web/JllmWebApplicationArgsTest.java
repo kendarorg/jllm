@@ -11,9 +11,9 @@ class JllmWebApplicationArgsTest {
 
     @Test
     void shortFlagsBecomeJllmProperties() {
-        assertArrayEquals(new String[]{"--jllm.sandbox=docker", "--jllm.docker-image=img", "--jllm.docker-scope=user",
+        assertArrayEquals(new String[]{"--jllm.sandbox=docker", "--jllm.docker-profile=hardened", "--jllm.docker-scope=user",
                         "--jllm.small-model=true", "--jllm.provider=openai", "--server.port=9", "--jllm.model=m", "--jllm.chats-dir=f", "--debug"},
-                JllmWebApplication.normalize(new String[]{"--sandbox", "docker", "--docker-image", "img",
+                JllmWebApplication.normalize(new String[]{"--sandbox", "docker", "--docker-profile", "hardened",
                         "--docker-scope=user", "--small-model", "--provider", "openai", "--server.port=9",
                         "--jllm.model=m", "--chats-dir", "f", "--debug"}));
     }

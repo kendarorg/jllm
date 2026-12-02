@@ -84,6 +84,9 @@ public final class HarnessFactory {
      * @param settingsSink   the settings an administrator stored at runtime: their sections join the layers last, so a
      *                       stored value wins (null: none). Read when the harness is built
      * @param sessionStore   the chats (null: files under each chat's history root)
+     * @param backupRecords  where the sandbox keeps the backup record of a removed container (the SQL store; null: a
+     *                       file per owner). The tarballs go to {@code sandbox.backups.path}, else to {@code .backups}
+     *                       under the chats directory
      * @param plugins        plugins supplied by the application (the tracing starters): installed like plugins passed in
      *                       code, so no entry under {@code plugins} is needed unless it says {@code enabled: false}
      */
@@ -95,6 +98,7 @@ public final class HarnessFactory {
                                        SubAgentRunLog subAgentRunLog,
                                        MnemonicStore mnemonicStore,
                                        StateStore stateStore,
+                                       org.kendar.llm.harness.sandbox.BackupRecordStore backupRecords,
                                        java.util.List<org.kendar.llm.harness.plugin.HarnessPlugin> plugins,
                                        org.kendar.llm.harness.plugin.ServiceRegistry services) {
         if (!(provider instanceof VirtualConfigProvider virtual)) {
@@ -136,9 +140,8 @@ public final class HarnessFactory {
         if (Boolean.TRUE.equals(p.smallModel())) b.smallModel(true);
         if (JllmProperties.blankToNull(p.sandbox()) != null) {
             LOG.warn("jllm.sandbox={} is ignored: on the web the sandbox (none, shared-local, docker-isolated or docker-open) is set per role by an "
-                    + "administrator; jllm.docker-* only set the defaults of the docker sandboxes", p.sandbox());
+                    + "administrator; jllm.docker-* only set the defaults of the docker sandboxes (the image comes from the role, see the allowed images)", p.sandbox());
         }
-        if (JllmProperties.blankToNull(p.dockerImage()) != null) b.dockerImage(p.dockerImage());
         if (JllmProperties.blankToNull(p.dockerScope()) != null) b.dockerScope(p.dockerScope());
         if (JllmProperties.blankToNull(p.dockerProfile()) != null) b.dockerProfile(p.dockerProfile());
         if (p.dockerRemote() != null || JllmProperties.blankToNull(p.dockerRemoteHost()) != null) {
@@ -179,6 +182,9 @@ public final class HarnessFactory {
         else if (java.nio.file.Files.isDirectory(Path.of("plugins"))) builder.pluginDir(Path.of("plugins"));
         // the sandbox is built before the harness: it asks the chat store, later, whose chat a container belongs to
         var harnessRef = new java.util.concurrent.atomic.AtomicReference<AgentHarness>();
+        // what must go with a user: the sandbox registers its step below, other parts attach theirs to this service
+        var lifecycle = new org.kendar.llm.harness.identity.UserLifecycle();
+        services.publish(org.kendar.llm.harness.identity.UserLifecycle.class, lifecycle);
         if (modelClient != null) {
             builder.modelClient(modelClient);
         } else {
@@ -192,7 +198,10 @@ public final class HarnessFactory {
                 .systemPromptReplace(promptReplace)
                 .sandbox(executor(identity, config, sandbox,
                         sharedLocalRequired(p, settings.sharedLocalSandbox(), identity.usesSharedLocal()),
-                        p.allowMissingBwrap(), harnessRef))
+                        p.allowMissingBwrap(), harnessRef, backupRecords,
+                        services.lookup(org.kendar.llm.harness.sandbox.SandboxLeaseStore.class).orElse(null), lifecycle,
+                        settings.sandboxBackupsPath() == null ? null
+                                : new org.kendar.llm.harness.sandbox.LocalBigFilesStorage(Path.of(settings.sandboxBackupsPath()))))
                 // chat history: files under each chat's history root, unless the application supplies the beans
                 .sessionStore(sessionStore != null ? sessionStore
                         : new FileChatSessionStore(sandbox::historyRoot, () -> chatHistoryRoots(sandbox), mapper))
@@ -264,7 +273,11 @@ public final class HarnessFactory {
                                                                           ChatDirLayout layout,
                                                                           boolean sharedLocalUsed,
                                                                           boolean allowUnconfined,
-                                                                          java.util.concurrent.atomic.AtomicReference<AgentHarness> harness) {
+                                                                          java.util.concurrent.atomic.AtomicReference<AgentHarness> harness,
+                                                                          org.kendar.llm.harness.sandbox.BackupRecordStore backupRecords,
+                                                                          org.kendar.llm.harness.sandbox.SandboxLeaseStore leases,
+                                                                          org.kendar.llm.harness.identity.UserLifecycle lifecycle,
+                                                                          org.kendar.llm.harness.sandbox.BigFilesStorage bigFiles) {
         java.util.function.Function<String, String> userOf = chatId -> {
             AgentHarness h = harness.get();
             return h == null ? null : h.sessions().find(chatId)
@@ -277,12 +290,22 @@ public final class HarnessFactory {
         var docker = new org.kendar.llm.harness.sandbox.RemoteExecSandboxExecutor(config,
                 new org.kendar.llm.harness.sandbox.ProcessDockerCommandRunner(), System.getenv("DOCKER_HOST"), layout,
                 org.kendar.llm.harness.sandbox.RemoteExecSandboxExecutor.Kind.WEB, layout.location(), userOf,
-                chatId -> {
-                    var rs = roleSandboxOf.apply(chatId);
-                    return new org.kendar.llm.harness.sandbox.SandboxPolicy(rs.profile(), rs.scope(), null, null, null,
-                            rs.network(), null, null);
-                }, null);
+                chatId -> policyOf(config, roleSandboxOf.apply(chatId), userOf.apply(chatId), identity), backupRecords, bigFiles);
+        if (leases != null) docker.shareRegistry(leases, java.util.UUID.randomUUID().toString());
         docker.onWarning(LOG::warn);
+        // lifecycle events (start, stop, backup, remove, drop, sweep): audit trail through the hooks, and the counters
+        docker.onEvent(e -> {
+            AgentHarness h = harness.get();
+            org.kendar.llm.web.commons.admin.AdminAudit.emit(h, "system", "sandbox." + e.action(),
+                    e.container() == null ? "sandbox" : e.container(),
+                    (e.user() == null ? "" : "user " + e.user() + ": ") + e.detail());
+            if (h != null) {
+                h.metrics().sandboxEvent(e.action());
+                h.metrics().sandboxContainers(e.containers());
+            }
+        });
+        // a deleted or expired user: their containers, volumes, tarballs and backup records, on every docker host
+        lifecycle.register("sandbox", docker::dropUser);
         // the role decides (admin-only); the web never falls back because of a setting
         // outside Linux the fallback would run unconfined as the server user: only under the testing flag
         boolean confinable = allowUnconfined || System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("linux");
@@ -296,6 +319,21 @@ public final class HarnessFactory {
                 chatId -> roleSandboxOf.apply(chatId).networkGranted(), sharedLocalUsed)
                 .ifPresent(r -> runners.put(SandboxKind.SHARED_LOCAL, r));
         return new RoutedSandboxExecutor(roleSandboxOf, runners, layout);
+    }
+
+    /**
+     * What a role and its user decide for a container: profile, scope and network, the limits and clean-up policy of
+     * the role's {@code sandbox} key over the configured defaults, and the docker host of the user.
+     */
+    static org.kendar.llm.harness.sandbox.SandboxPolicy policyOf(HarnessConfig config,
+                                                                 org.kendar.llm.harness.identity.RoleSandbox rs,
+                                                                 String userId, HarnessIdentity identity) {
+        var limits = rs.limits();
+        var cleanup = rs.cleanup() == null ? null : rs.cleanup().over(config.sandbox().docker().cleanup());
+        var host = userId == null ? null : identity.dockerHosts().apply(userId);
+        return new org.kendar.llm.harness.sandbox.SandboxPolicy(rs.profile(), rs.scope(),
+                limits == null ? null : limits.memory(), limits == null ? null : limits.cpus(),
+                limits == null ? null : limits.pidsLimit(), rs.network(), host, cleanup, identity.sandboxImages().apply(rs));
     }
 
     /**
@@ -379,15 +417,18 @@ public final class HarnessFactory {
 
     /**
      * At startup, with the container runner, removes the web sandbox containers whose chat no longer exists (left behind by
-     * a crash or a chat deleted while the application was down). CLI containers are never touched.
+     * a crash or a chat deleted while the application was down), on the main docker host and on every host of the
+     * {@code web.dockerHosts} allowlist. A host that cannot be reached is skipped and the others go on. CLI containers
+     * are never touched.
      */
-    public static void sweepOrphanContainers(AgentHarness harness) {
+    public static void sweepOrphanContainers(AgentHarness harness, HarnessIdentity identity) {
         if (!(harness.sandbox() instanceof RoutedSandboxExecutor routed)
                 || !(routed.docker() instanceof org.kendar.llm.harness.sandbox.RemoteExecSandboxExecutor remote)) {
             return;
         }
         try {
-            var removed = remote.sweepOrphans(chatId -> harness.sessions().find(chatId).isPresent());
+            var removed = remote.sweepOrphans(chatId -> harness.sessions().find(chatId).isPresent(),
+                    identity.allDockerHosts());
             if (!removed.isEmpty()) LOG.info("Removed orphan sandbox containers: {}", removed);
         } catch (RuntimeException e) { // boundary: no docker on this host must not stop the server
             LOG.info("Orphan container sweep skipped: {}", e.toString());

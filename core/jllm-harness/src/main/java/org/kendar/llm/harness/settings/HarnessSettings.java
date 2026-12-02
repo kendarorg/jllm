@@ -188,6 +188,12 @@ public record HarnessSettings(List<McpServerSettings> mcpServers, List<RestApiSe
         return LocalShell.of(sandbox == null ? null : sandbox.shell());
     }
 
+    /** {@code sandbox.backups.path}: the directory of the workspace tarballs; null when not set. */
+    public String sandboxBackupsPath() {
+        String p = sandbox == null || sandbox.backups() == null ? null : sandbox.backups().path();
+        return p == null || p.isBlank() ? null : p.strip();
+    }
+
     /** {@code sandbox.outputLogMaxBytes}, or its default; 0 = unlimited (a negative value is the default too). */
     public long sandboxOutputLogMaxBytes() {
         Long v = sandbox == null ? null : sandbox.outputLogMaxBytes();

@@ -87,7 +87,7 @@ class ProviderTokenApiTest {
 
     private OAuthApi api(Predicate<String> may) {
         return new OAuthApi(harness, new JllmProperties(null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null), may);
+                null, null, null, null, null, null, null, null, null, null, null), may);
     }
 
     @SuppressWarnings("unchecked")

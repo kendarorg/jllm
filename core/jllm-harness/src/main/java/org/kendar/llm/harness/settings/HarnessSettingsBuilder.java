@@ -111,7 +111,7 @@ public final class HarnessSettingsBuilder {
         }
         SandboxSettings s = currentSandbox();
         sandbox = new SandboxSettings(s.tempDir(), s.timeoutSeconds(), backend.toLowerCase(), s.localFallback(),
-                s.docker(), s.outputLogMaxBytes(), s.shell());
+                s.docker(), s.outputLogMaxBytes(), s.shell(), s.backups());
         return this;
     }
 
@@ -120,7 +120,8 @@ public final class HarnessSettingsBuilder {
         DockerSettings d = currentDocker();
         return docker(new DockerSettings(d.binary(), image, d.memory(), d.cpus(), d.pidsLimit(), d.user(),
                 d.network(), d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(),
-                d.profile(), d.scope(), d.cleanup()));
+                d.profile(), d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients(),
+                d.runtime()));
     }
 
     /** Replaces {@code sandbox.docker.scope}. @throws IllegalArgumentException unless {@code chat} or {@code user} */
@@ -131,7 +132,8 @@ public final class HarnessSettingsBuilder {
         DockerSettings d = currentDocker();
         return docker(new DockerSettings(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(),
                 d.network(), d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(),
-                d.profile(), scope.toLowerCase(), d.cleanup()));
+                d.profile(), scope.toLowerCase(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients(),
+                d.runtime()));
     }
 
     /** Replaces {@code sandbox.docker.profile}. @throws IllegalArgumentException unless {@code standard} or {@code hardened} */
@@ -142,7 +144,8 @@ public final class HarnessSettingsBuilder {
         DockerSettings d = currentDocker();
         return docker(new DockerSettings(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(),
                 d.network(), d.remote(), d.remoteHost(), d.allowInsecure(), d.trustStore(), d.trustStorePassword(),
-                profile.toLowerCase(), d.scope(), d.cleanup()));
+                profile.toLowerCase(), d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients(),
+                d.runtime()));
     }
 
     /** Replaces {@code sandbox.docker.remote} and {@code remoteHost}; a null argument keeps the current value. */
@@ -151,7 +154,8 @@ public final class HarnessSettingsBuilder {
         return docker(new DockerSettings(d.binary(), d.image(), d.memory(), d.cpus(), d.pidsLimit(), d.user(),
                 d.network(), remote != null ? remote : d.remote(),
                 remoteHost != null ? remoteHost : d.remoteHost(),
-                d.allowInsecure(), d.trustStore(), d.trustStorePassword(), d.profile(), d.scope(), d.cleanup()));
+                d.allowInsecure(), d.trustStore(), d.trustStorePassword(), d.profile(), d.scope(), d.cleanup(), d.tlsCert(), d.tlsKey(), d.bindAddress(), d.allowedClients(),
+                d.runtime()));
     }
 
     /** Replaces {@code context.maxTokens}. */
@@ -182,17 +186,17 @@ public final class HarnessSettingsBuilder {
     private HarnessSettingsBuilder docker(DockerSettings d) {
         SandboxSettings s = currentSandbox();
         sandbox = new SandboxSettings(s.tempDir(), s.timeoutSeconds(), s.backend(), s.localFallback(), d,
-                s.outputLogMaxBytes(), s.shell());
+                s.outputLogMaxBytes(), s.shell(), s.backups());
         return this;
     }
 
     private SandboxSettings currentSandbox() {
-        return sandbox == null ? new SandboxSettings(null, null, null, null, null, null, null) : sandbox;
+        return sandbox == null ? new SandboxSettings(null, null, null, null, null, null, null, null) : sandbox;
     }
 
     private DockerSettings currentDocker() {
         DockerSettings d = currentSandbox().docker();
-        return d == null ? new DockerSettings(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null) : d;
+        return d == null ? new DockerSettings(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null) : d;
     }
 
     private ContextSettings currentContext() {

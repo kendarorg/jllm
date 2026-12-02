@@ -20,7 +20,8 @@ from pathlib import Path
 
 AGENT = (Path(__file__).resolve().parents[2] / "main" / "resources" / "org" / "kendar" / "llm" / "harness"
          / "sandbox" / "sandbox-agent.py")
-TOKEN = "a" * 64
+TOKEN = ""  # made by the daemon, read from its state dir when it is up
+_UNSET = object()
 
 
 def free_port():
@@ -37,12 +38,16 @@ class Base(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.ws = os.path.realpath(cls.tmp.name)
         cls.port = free_port()
-        env = dict(os.environ, JLLM_TOKEN=TOKEN, JLLM_PORT=str(cls.port), JLLM_BIND="127.0.0.1",
+        cls.state = tempfile.TemporaryDirectory()
+        env = dict(os.environ, JLLM_STATE_DIR=cls.state.name, JLLM_PORT=str(cls.port), JLLM_BIND="127.0.0.1",
                    JLLM_WORKSPACE=cls.ws, **cls.extra_env)
+        env.pop("JLLM_TOKEN", None)
         env.pop("JLLM_SCRATCH", None)
         cls.proc = subprocess.Popen([sys.executable, str(AGENT)], env=env, stderr=subprocess.DEVNULL)
+        global TOKEN
         for _ in range(100):
             try:
+                TOKEN = Path(cls.state.name, "token").read_text()
                 cls.call("GET", "/health")
                 return
             except Exception:
@@ -54,9 +59,11 @@ class Base(unittest.TestCase):
         cls.proc.kill()
         cls.proc.wait()
         cls.tmp.cleanup()
+        cls.state.cleanup()
 
     @classmethod
-    def call(cls, method, path, body=None, token=TOKEN, raw=False):
+    def call(cls, method, path, body=None, token=_UNSET, raw=False):
+        token = TOKEN if token is _UNSET else token
         data = body if isinstance(body, bytes) else (json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request("http://127.0.0.1:%d%s" % (cls.port, path), data=data, method=method)
         if token is not None:
@@ -102,6 +109,9 @@ class TokenTest(Base):
     def test_right_token(self):
         self.assertEqual(200, self.call("GET", "/health")[0])
 
+    def test_rotate_cert_is_refused_without_tls(self):
+        self.assertEqual(409, self.call("POST", "/rotate-cert")[0])
+
     def raw_request(self, head):
         with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
             s.sendall(head.encode())
@@ -122,6 +132,53 @@ class TokenTest(Base):
         resp = self.raw_request("PUT /file?path=big HTTP/1.1\r\nHost: x\r\nX-Jllm-Token: %s\r\n"
                                 "Content-Length: 99999999999\r\n\r\n" % TOKEN)
         self.assertTrue(resp.startswith(b"HTTP/1.1 413"), resp)
+
+
+class LimitsTest(Base):
+    extra_env = {"JLLM_MAX_BODY": "1000", "JLLM_MAX_UPLOAD": "5000", "JLLM_MAX_CONNECTIONS": "2",
+                 "JLLM_IDLE_TIMEOUT": "2"}
+
+    def raw(self, head, body=b""):
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
+            s.sendall(head.encode() + body)
+            data = b""
+            try:
+                while True:
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        return data
+                    data += chunk
+            except ConnectionError:
+                return data
+
+    def test_control_route_body_limit(self):
+        resp = self.raw("POST /exec HTTP/1.1\r\nHost: x\r\nX-Jllm-Token: %s\r\nContent-Length: 2000\r\n\r\n" % TOKEN)
+        self.assertTrue(resp.startswith(b"HTTP/1.1 413"), resp)
+
+    def test_upload_routes_have_their_own_limit(self):
+        code, _ = self.call("PUT", "/file?path=" + urllib.parse.quote(self.ws + "/up.bin"), b"x" * 3000)
+        self.assertEqual(200, code)
+        resp = self.raw("PUT /file?path=big HTTP/1.1\r\nHost: x\r\nX-Jllm-Token: %s\r\nContent-Length: 6000\r\n\r\n"
+                        % TOKEN)
+        self.assertTrue(resp.startswith(b"HTTP/1.1 413"), resp)
+
+    def test_idle_connection_is_dropped(self):
+        started = time.time()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
+            self.assertEqual(b"", s.recv(10))  # the daemon closes it after JLLM_IDLE_TIMEOUT
+        self.assertLess(time.time() - started, 8)
+
+    def test_connection_cap(self):
+        held = [socket.create_connection(("127.0.0.1", self.port), timeout=10) for _ in range(2)]
+        try:
+            time.sleep(0.3)
+            resp = self.raw("GET /health HTTP/1.1\r\nHost: x\r\nX-Jllm-Token: %s\r\n\r\n" % TOKEN)
+            self.assertEqual(b"", resp)  # over the cap: closed without an answer
+        finally:
+            for c in held:
+                c.close()
+        time.sleep(0.5)
+        self.assertEqual(200, self.call("GET", "/health")[0])  # the slots are free again
 
 
 class ExecTest(Base):
@@ -576,3 +633,126 @@ class ExternalLinksReadWriteTest(ExternalLinksBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelfTest(unittest.TestCase):
+    def test_selftest_passes(self):
+        r = subprocess.run([sys.executable, str(AGENT), "--selftest"], capture_output=True, timeout=60)
+        self.assertEqual(0, r.returncode, r.stderr.decode())
+
+    def test_token_and_key_are_not_world_readable(self):
+        with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as ws:
+            port = free_port()
+            env = dict(os.environ, JLLM_STATE_DIR=state, JLLM_PORT=str(port), JLLM_BIND="127.0.0.1",
+                       JLLM_WORKSPACE=ws, JLLM_TLS="generate")
+            proc = subprocess.Popen([sys.executable, str(AGENT)], env=env, stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(100):
+                    if (Path(state) / "token").exists() or proc.poll() is not None:
+                        break
+                    time.sleep(0.1)
+                if proc.poll() is not None:  # no openssl here
+                    self.skipTest("the daemon did not start (openssl missing?)")
+                if os.name == "posix":
+                    for name in ("token", "key.pem"):
+                        self.assertEqual(0o600, (Path(state) / name).stat().st_mode & 0o777, name)
+                self.assertTrue((Path(state) / "cert.pem").exists())
+            finally:
+                proc.kill()
+                proc.wait()
+
+    def test_rotate_cert_serves_a_new_certificate_to_new_connections(self):
+        import http.client
+        import ssl
+        with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as ws:
+            port = free_port()
+            env = dict(os.environ, JLLM_STATE_DIR=state, JLLM_PORT=str(port), JLLM_BIND="127.0.0.1",
+                       JLLM_WORKSPACE=ws, JLLM_TLS="generate")
+            proc = subprocess.Popen([sys.executable, str(AGENT)], env=env, stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(100):
+                    if (Path(state) / "token").exists() or proc.poll() is not None:
+                        break
+                    time.sleep(0.1)
+                if proc.poll() is not None:
+                    self.skipTest("the daemon did not start (openssl missing?)")
+                token = (Path(state) / "token").read_text()
+                before = ssl.get_server_certificate(("127.0.0.1", port))
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=20)
+                c.request("POST", "/rotate-cert", headers={"X-Jllm-Token": token})
+                self.assertEqual(200, c.getresponse().status)
+                after = ssl.get_server_certificate(("127.0.0.1", port))
+                self.assertNotEqual(before, after)
+                self.assertEqual(after.strip(), (Path(state) / "cert.pem").read_text().strip())
+            finally:
+                proc.kill()
+                proc.wait()
+
+    def test_files_mode_reloads_the_replaced_certificate_and_reports_expiry(self):
+        import http.client
+        import shutil
+        import ssl
+        if not shutil.which("openssl"):
+            self.skipTest("openssl missing")
+        with tempfile.TemporaryDirectory() as state, tempfile.TemporaryDirectory() as ws, \
+                tempfile.TemporaryDirectory() as certs:
+            cert, key = os.path.join(certs, "c.pem"), os.path.join(certs, "k.pem")
+
+            def make(days):
+                subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                                "-nodes", "-keyout", key, "-out", cert, "-days", str(days), "-subj", "/CN=op"],
+                               check=True, capture_output=True)
+
+            make(5)
+            port = free_port()
+            env = dict(os.environ, JLLM_STATE_DIR=state, JLLM_PORT=str(port), JLLM_BIND="127.0.0.1", JLLM_WORKSPACE=ws,
+                       JLLM_TLS="files", JLLM_TLS_CERT=cert, JLLM_TLS_KEY=key)
+            proc = subprocess.Popen([sys.executable, str(AGENT)], env=env, stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(100):
+                    if (Path(state) / "token").exists() or proc.poll() is not None:
+                        break
+                    time.sleep(0.1)
+                self.assertIsNone(proc.poll())
+                token = (Path(state) / "token").read_text()
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+
+                def call(method, path):
+                    c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=20)
+                    c.request(method, path, headers={"X-Jllm-Token": token})
+                    r = c.getresponse()
+                    return r.status, json.loads(r.read() or b"{}")
+
+                import datetime
+                status, body = call("GET", "/health")
+                self.assertEqual(200, status)
+                left = datetime.datetime.strptime(body["certNotAfter"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                    tzinfo=datetime.timezone.utc) - datetime.datetime.now(datetime.timezone.utc)
+                self.assertTrue(datetime.timedelta(days=4) < left <= datetime.timedelta(days=5, minutes=1), left)
+                before = ssl.get_server_certificate(("127.0.0.1", port))
+                make(300)
+                self.assertEqual(before, ssl.get_server_certificate(("127.0.0.1", port)))  # not reloaded by itself
+                self.assertEqual(200, call("POST", "/rotate-cert")[0])
+                self.assertNotEqual(before, ssl.get_server_certificate(("127.0.0.1", port)))
+                self.assertEqual(Path(cert).read_text().strip(), ssl.get_server_certificate(("127.0.0.1", port)).strip())
+                body = call("GET", "/health")[1]
+                self.assertGreater(datetime.datetime.strptime(body["certNotAfter"], "%Y-%m-%dT%H:%M:%SZ"),
+                                   datetime.datetime.utcnow() + datetime.timedelta(days=200))
+                Path(cert).write_text("garbage")  # a failed reload keeps the served certificate
+                self.assertEqual(500, call("POST", "/rotate-cert")[0])
+                self.assertEqual(200, call("GET", "/health")[0])
+            finally:
+                proc.kill()
+                proc.wait()
+
+    def test_plain_is_never_served_when_tls_requested_without_files(self):
+        with tempfile.TemporaryDirectory() as state:
+            env = dict(os.environ, JLLM_STATE_DIR=state, JLLM_PORT=str(free_port()), JLLM_BIND="127.0.0.1",
+                       JLLM_TLS="files", JLLM_TLS_CERT="/no/such.pem", JLLM_TLS_KEY="/no/such.key")
+            r = subprocess.run([sys.executable, str(AGENT)], env=env, capture_output=True, timeout=30)
+            self.assertNotEqual(0, r.returncode)

@@ -26,5 +26,13 @@ public enum HookEvent {
      * {@link HookContext#input()} holds {@code user}, {@code from}, {@code to}, {@code group} (the matched group, or
      * null) and {@code reason}. Observation only: an audit trail.
      */
-    ROLE_CHANGED
+    ROLE_CHANGED,
+    /**
+     * Raised by the host, outside any chat: an administrator changed a security-relevant setting (sandbox scope, docker
+     * host, images, policy, permissions), or a sandbox container changed state (start, stop, backup, remove, drop).
+     * {@link HookContext#input()} holds {@code action}, {@code actor} (the administrator, or {@code system}),
+     * {@code target} (the role, user or container) and {@code detail}. Observation only: an audit trail; there is no
+     * audit store, a hook decides where it goes.
+     */
+    AUDIT
 }

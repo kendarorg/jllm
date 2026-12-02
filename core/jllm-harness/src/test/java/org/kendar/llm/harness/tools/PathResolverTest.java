@@ -3,7 +3,11 @@ package org.kendar.llm.harness.tools;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.kendar.llm.harness.tools.PathResolver.JailedPath;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -15,6 +19,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Adversarial tests of {@link PathResolver} alone: nothing here opens a file through {@link PathJail}. */
 class PathResolverTest {
+
+    private static final Logger LOG = LoggerFactory.getLogger(PathResolverTest.class);
 
     @TempDir
     Path tmp;
@@ -250,8 +256,7 @@ class PathResolverTest {
                 // refused
             }
         });
-        JailedPath jp = resolve("loop-a");
-        JailedPath l = jp;
+        JailedPath l = new JailedPath(root, root.toRealPath(), List.of("loop-a"), a, ExternalLinks.NONE);
         assertThrows(IllegalArgumentException.class, () -> PathResolver.followLink(a, l.components(), 0, l, false,
                 PathResolver.MAX_LINK_HOPS, "loop-a"));
     }
@@ -261,7 +266,7 @@ class PathResolverTest {
         Path link = root.resolve("dangling");
         assumeTrue(JailTestSupport.linkDir(link, root.resolve("nowhere")) || JailTestSupport.linkFile(link, root.resolve("nowhere")),
                 "no links here");
-        JailedPath jp = resolve("dangling");
+        JailedPath jp = new JailedPath(root, root.toRealPath(), List.of("dangling"), link, ExternalLinks.NONE);
         assertDoesNotThrow(() -> PathResolver.followLink(link, jp.components(), 0, jp, false, 0, "dangling"));
     }
 
@@ -276,9 +281,7 @@ class PathResolverTest {
     @Test
     void symlinkToFileOutsideRefused() throws IOException {
         assumeTrue(JailTestSupport.linkFile(root.resolve("s.txt"), outside.resolve("secret.txt")), "no file symlinks here");
-        // a file link is only caught when the walk follows it; the early check judges the existing entry itself
-        JailedPath jp = resolve("s.txt");
-        assertNotNull(jp);
+        JailedPath jp = new JailedPath(root, root.toRealPath(), List.of("s.txt"), root.resolve("s.txt"), ExternalLinks.NONE);
         assertThrows(IllegalArgumentException.class, () -> PathResolver.followLink(root.toRealPath().resolve("s.txt"),
                 jp.components(), 0, jp, false, 0, "s.txt"));
     }
@@ -310,8 +313,14 @@ class PathResolverTest {
         assertDoesNotThrow(() -> PathResolver.refuseForeignHardLink(root.resolve("missing.txt"), "missing.txt"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"2,root,ubuntu,true", "1,root,ubuntu,false", "2,ubuntu,ubuntu,false"})
+    void hardLinkOfAnotherUserIsForeign(int links, String owner, String user, boolean foreign) {
+        assertEquals(foreign, PathResolver.isForeignLink(links, owner, user));
+    }
+
     @Test
-    void foreignHardLinkIsRefused() throws IOException {
+    void foreignHardLinkOnSystemFileIsRefusedWhenAvailable() throws IOException {
         assumeTrue(!PathResolver.WINDOWS, "the link count is not exposed on Windows");
         // a root-owned file with several links, e.g. /usr/bin/* or /etc/passwd copies, cannot be created without
         // privileges: use an existing multi-link system file when this user does not own it
@@ -327,7 +336,10 @@ class PathResolverTest {
                 break;
             }
         }
-        assumeTrue(candidate != null, "no multi-link file owned by another user on this machine");
+        if (candidate == null) {
+            LOG.warn("no multi-link system file owned by another user here: the system-file hard link check did not run");
+            return;
+        }
         Path c = candidate;
         IOException e = assertThrows(IOException.class, () -> PathResolver.refuseForeignHardLink(c, "shown"));
         assertTrue(e.getMessage().contains("shown"));

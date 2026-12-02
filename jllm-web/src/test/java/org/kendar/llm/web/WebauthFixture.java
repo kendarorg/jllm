@@ -68,13 +68,18 @@ final class WebauthFixture {
     final LoginSessionRepository sessions = new InMemoryLoginSessionRepository(clock);
     /** The stored settings ({@code stored-settings.json}), holding the role mapping options. */
     final org.kendar.llm.harness.settings.SettingsSink settingsSink;
+    final org.kendar.llm.harness.identity.UserLifecycle lifecycle = new org.kendar.llm.harness.identity.UserLifecycle();
     /** No role mapping properties: the options come from {@link #settingsSink}; default role {@code reader}. */
     final org.kendar.llm.web.commons.auth.RoleMappingSettings roleMapping;
     final LoginThrottle throttle = new LoginThrottle();
+    /** The container runner stand-in: backups and scope migrations are recorded here. */
+    final FakeSandboxBackend sandbox = new FakeSandboxBackend();
+    /** The AUDIT events the hooks received: {@code action actor target}. */
+    final java.util.List<String> audit = new java.util.concurrent.CopyOnWriteArrayList<>();
     final AgentHarness harness;
     final MockMvc mvc;
     private final CookieAuthentication auth;
-    private final ToolCatalogView catalog;
+    final ToolCatalogView catalog;
     private final Gate gate;
 
     /** A clock that stands still unless moved. */
@@ -154,7 +159,12 @@ final class WebauthFixture {
                 tool("write_file", ToolKind.FILE_EDIT), tool("web_fetch", ToolKind.READ_ONLY),
                 toolWithStatus("run_js", "edition community, profile isolated, isolate available"));
         harness = new AgentHarnessBuilder().modelClient(unused).sessionStore(new InMemoryChatSessionStore())
-                .objectMapper(MAPPER).withoutStandardTools().tools(tools).settings(settings)
+                .objectMapper(MAPPER).withoutStandardTools()
+                .hook(org.kendar.llm.harness.hooks.HookEvent.AUDIT, ctx -> {
+                    audit.add(ctx.input().path("action").asText() + " " + ctx.input().path("actor").asText() + " "
+                            + ctx.input().path("target").asText());
+                    return org.kendar.llm.harness.hooks.HookResult.allow();
+                }).tools(tools).settings(settings)
                 .userPolicyResolver(permissions.resolver(users, skills))
                 .principalDirectory(id -> users.find(id).map(u -> u.principal()).orElse(null))
                 .build();
@@ -170,8 +180,10 @@ final class WebauthFixture {
                         new AuthController(new AuthApi(users, auth, sessions, throttle,
                                 new org.kendar.llm.web.commons.auth.OidcProperties(null, null),
                                 java.time.Duration.ofDays(30), clock), org.kendar.llm.web.commons.ClientAddress.direct()),
-                        new MeController(new MeApi(users, permissions, skills, sessions, throttle, harness, catalog)),
-                        new AdminController(new AdminApi(users, permissions, skills, sessions, harness, catalog, roleMapping, throttle)),
+                        new MeController(new MeApi(users, permissions, skills, sessions, throttle, harness, catalog, sandbox)),
+                        new AdminController(new AdminApi(users, permissions, skills, sessions, harness, catalog, roleMapping, throttle,
+                                new org.kendar.llm.web.commons.admin.DockerHostSettings(settingsSink),
+                                new org.kendar.llm.web.commons.admin.ImageSettings(settingsSink), lifecycle, sandbox)),
                         new ChatController(new ChatApi(harness, MAPPER, new HarnessPricing(0, 0, 0, 0), auth), auth))
                 .setControllerAdvice(new ApiExceptionAdvice())
                 .addInterceptors(new ApiInterceptor(gate, auth, MAPPER, onLoopback, boundToLoopback, null),

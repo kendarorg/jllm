@@ -117,6 +117,10 @@ class DockerWslIntegrationTest {
             if (h != null) daemonHost = h;
         }
         config = HarnessConfig.defaults().withDockerRemote(true, daemonHost).withDockerScope("user");
+        // this test reads the published port over plain http: the explicit opt-out of the default TLS
+        var d0 = config.sandbox().docker();
+        config = config.withDocker(d0.toBuilder().allowInsecure(true).tlsCert("").tlsKey("").bindAddress("")
+                .allowedClients(List.of()).build());
     }
 
     @AfterEach
@@ -136,7 +140,7 @@ class DockerWslIntegrationTest {
 
     private RemoteExecSandboxExecutor cli(Path project) {
         return new RemoteExecSandboxExecutor(config, wslDocker, null, new CwdLayout(config, project),
-                RemoteExecSandboxExecutor.Kind.CLI, project, null, null, null);
+                RemoteExecSandboxExecutor.Kind.CLI, project, null, null, null, null);
     }
 
     private static String run(RemoteExecSandboxExecutor box, String tool, String chat, String json) throws Exception {
@@ -169,8 +173,7 @@ class DockerWslIntegrationTest {
         Path project = Files.createDirectories(tmp.resolve("project"));
         Files.writeString(project.resolve("secret.txt"), "project data");
         RemoteExecSandboxExecutor box = cli(project);
-        created.add(RemoteExecSandboxExecutor.containerName(RemoteExecSandboxExecutor.Kind.CLI,
-                Placement.hash(project.toAbsolutePath().normalize().toString()).substring(0, 12)));
+        created.add(box.placement("c1").name());
         assertTrue(ok(box, "cat secret.txt").contains("project data"));
         // another agent of the chat has a file of its own
         run(box, "write_file", "c1", "{\"path\":\"/workspace/.jllm/scratchpad/other/theirs.txt\",\"content\":\"x\"}");
@@ -197,8 +200,7 @@ class DockerWslIntegrationTest {
         Files.writeString(project.resolve("hello.txt"), "from windows\n");
         Files.createDirectories(project.resolve("bin"));
         RemoteExecSandboxExecutor box = cli(project);
-        String name = RemoteExecSandboxExecutor.containerName(RemoteExecSandboxExecutor.Kind.CLI,
-                Placement.hash(project.toAbsolutePath().normalize().toString()).substring(0, 12));
+        String name = box.placement("c1").name();
         created.add(name);
 
         // upload at creation, and a Linux shell
@@ -210,8 +212,9 @@ class DockerWslIntegrationTest {
         assertNotEquals(0, box.execute("c1", "touch /etc/x", Duration.ofSeconds(30)).exitCode(), "read-only rootfs");
         assertEquals(0, box.execute("c1", "touch /tmp/ok && touch /workspace/ok", Duration.ofSeconds(30)).exitCode());
         String inspect = wslDocker.run(List.of("docker", "inspect", name), Duration.ofSeconds(60)).stdout();
-        String token = JSON.readTree(inspect).get(0).path("Config").path("Env").toString()
-                .replaceAll(".*JLLM_TOKEN=([0-9a-f]+).*", "$1");
+        assertFalse(inspect.contains("JLLM_TOKEN"), "the token is not in docker inspect");
+        String token = wslDocker.run(List.of("docker", "exec", name, "cat", "/dev/shm/jllm/token"),
+                Duration.ofSeconds(60)).stdout().strip();
         assertEquals(64, token.length());
         assertFalse(ok(box, "env").contains(token), "token hidden from commands");
         assertEquals("0", ok(box, "ls /agent 2>/dev/null | wc -l").strip(), "script not mounted when remote");
@@ -284,14 +287,14 @@ class DockerWslIntegrationTest {
         wslDocker.run(List.of("docker", "rm", "-f", "-v", "jllm-web-chat-1"), Duration.ofSeconds(60));
         RemoteExecSandboxExecutor next = web(base, null, null);
         assertEquals("precious", next.execute("chat-1", "cat data.txt", Duration.ofSeconds(120)).stdout().strip());
-        assertEquals(List.of("jllm-web-chat-1"), next.sweepOrphans(id -> false));
+        assertEquals(List.of("jllm-web-chat-1"), next.sweepOrphans(id -> false, List.of()));
         assertTrue(inspectMissing("jllm-web-chat-1"));
     }
 
     private RemoteExecSandboxExecutor web(Path base, java.util.function.Function<String, String> userOf,
                                           java.util.function.Function<String, SandboxPolicy> policy) {
         return new RemoteExecSandboxExecutor(config, wslDocker, null, new ChatDirLayout(base),
-                RemoteExecSandboxExecutor.Kind.WEB, base, userOf, policy, null).onWarning(System.err::println);
+                RemoteExecSandboxExecutor.Kind.WEB, base, userOf, policy, null, null).onWarning(System.err::println);
     }
 
     private static String id() {
@@ -339,6 +342,40 @@ class DockerWslIntegrationTest {
     }
 
     @Test
+    void parallelChatsOfOneUserShareTheContainerAndASweepNeverTouchesABusyOne() throws Exception {
+        String user = id();
+        config = config.withDockerScope("user");
+        Path base = Files.createDirectories(tmp.resolve("web"));
+        var stopAfterIdle = new SandboxPolicy(null, null, null, null, null, null, null,
+                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0), null);
+        RemoteExecSandboxExecutor box = web(base, c -> user, c -> stopAfterIdle);
+        created.add("jllm-web-user-" + user);
+        createdVolumes.add("jllm-" + user);
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofMinutes(4), () -> {
+            java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+            try {
+                List<java.util.concurrent.Future<String>> all = new ArrayList<>();
+                for (int i = 1; i <= 4; i++) {
+                    String chat = "par" + i + "-" + user;
+                    all.add(pool.submit(() -> sh(box, chat, "echo " + chat + " > own.txt; sleep 1; cat own.txt")));
+                }
+                for (int i = 1; i <= 4; i++) {
+                    assertEquals("par" + i + "-" + user, all.get(i - 1).get(120, java.util.concurrent.TimeUnit.SECONDS).strip());
+                }
+                assertEquals(1, countCreates(), "one container however many chats start together");
+                // a command is running: the sweep, even far past the idle time, leaves the container alone
+                String busyChat = "par1-" + user;
+                var running = pool.submit(() -> sh(box, busyChat, "sleep 8; echo done"));
+                Thread.sleep(2000);
+                assertEquals(List.of(), box.sweep(System.currentTimeMillis() + 10 * 60_000), "busy: skipped");
+                assertEquals("done", running.get(60, java.util.concurrent.TimeUnit.SECONDS).strip());
+            } finally {
+                pool.shutdownNow();
+            }
+        });
+    }
+
+    @Test
     void hardenedProfileHasNoNetworkAndIsReachedThroughTheExecTunnel() throws Exception {
         String chat = id();
         config = config.withDockerScope("chat").withDockerProfile("hardened");
@@ -361,7 +398,7 @@ class DockerWslIntegrationTest {
         String chat2 = id();
         created.add("jllm-web-" + chat2);
         RemoteExecSandboxExecutor granted = web(base, null,
-                c -> new SandboxPolicy(null, null, null, null, null, "default", null, null));
+                c -> new SandboxPolicy(null, null, null, null, null, "default", null, null, null));
         sh(granted, chat2, "echo up");
         assertNotEquals("none", JSON.readTree(docker("inspect", "jllm-web-" + chat2)).get(0).path("HostConfig")
                 .path("NetworkMode").asText());
@@ -380,7 +417,7 @@ class DockerWslIntegrationTest {
         box.close(); // backup (tarball, image, record), then the container goes
         assertNull(docker("inspect", "jllm-web-" + chat));
         assertNotNull(docker("image", "inspect", image), "the committed image");
-        assertTrue(Files.isRegularFile(base.resolve(chat + "/.jllm/workspace-backup.zip")));
+        assertTrue(Files.isRegularFile(base.resolve(".backups/chat/" + chat + ".bin")));
         assertTrue(Files.isRegularFile(base.resolve(chat + "/.jllm/backup.json")));
 
         RemoteExecSandboxExecutor next = web(base, c -> "alice", null);
@@ -394,7 +431,7 @@ class DockerWslIntegrationTest {
                 System.currentTimeMillis() - 1000, rec.userId()));
         assertEquals(List.of("expired backup chat/" + chat), next.sweep());
         assertNull(docker("image", "inspect", image));
-        assertFalse(Files.exists(base.resolve(chat + "/.jllm/workspace-backup.zip")));
+        assertFalse(Files.exists(base.resolve(".backups/chat/" + chat + ".bin")));
     }
 
     @Test
@@ -406,7 +443,7 @@ class DockerWslIntegrationTest {
         created.add("jllm-web-" + chat2);
         Path base = Files.createDirectories(tmp.resolve("web"));
         var removeAfterIdle = new SandboxPolicy(null, null, null, null, null, null, null,
-                new HarnessConfig.Cleanup(1, "backup-remove", 0, 0));
+                new HarnessConfig.Cleanup(1, "backup-remove", 0, 0, 0), null);
         RemoteExecSandboxExecutor box = web(base, null, c -> removeAfterIdle);
         sh(box, chat, "echo idle > i.txt");
         assertEquals(List.of(), box.sweep(System.currentTimeMillis()));
@@ -416,7 +453,7 @@ class DockerWslIntegrationTest {
         assertEquals("idle", sh(box, chat, "cat i.txt").strip());
 
         var stopAfterIdle = new SandboxPolicy(null, null, null, null, null, null, null,
-                new HarnessConfig.Cleanup(1, "stop", 0, 0));
+                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0), null);
         RemoteExecSandboxExecutor s = web(base, null, c -> stopAfterIdle);
         sh(s, chat2, "echo s > s.txt");
         assertEquals(List.of("stopped jllm-web-" + chat2), s.sweep(System.currentTimeMillis() + 2 * 60_000));
@@ -436,13 +473,13 @@ class DockerWslIntegrationTest {
         RemoteExecSandboxExecutor box = web(base, c -> user, null);
         sh(box, chat, "echo mine > m.txt");
         assertTrue(box.backup(chat).startsWith("Backed up"));
-        assertTrue(Files.isRegularFile(base.resolve(".sandbox/" + user + "/workspace-backup.zip")));
+        assertTrue(Files.isRegularFile(base.resolve(".backups/user/" + user + ".bin")));
         List<String> removed = box.dropUser(user);
         assertTrue(removed.contains("jllm-web-user-" + user), removed.toString());
         assertNull(docker("inspect", "jllm-web-user-" + user));
         assertNull(docker("volume", "inspect", "jllm-" + user));
         assertNull(docker("image", "inspect", "jllm-backup/web-user-" + user.toLowerCase()));
-        assertFalse(Files.exists(base.resolve(".sandbox/" + user + "/workspace-backup.zip")));
+        assertFalse(Files.exists(base.resolve(".backups/user/" + user + ".bin")));
     }
 
 

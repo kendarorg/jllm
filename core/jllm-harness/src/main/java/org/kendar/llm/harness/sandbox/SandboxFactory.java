@@ -25,6 +25,7 @@ public final class SandboxFactory {
     private Function<String, SandboxPolicy> policy;
     private Consumer<String> warn;
     private BackupRecordStore backupStore;
+    private BigFilesStorage bigFiles;
     private boolean confinePaths = true;
 
     /** The docker CLI runner; default: the docker binary as a subprocess. */
@@ -57,6 +58,12 @@ public final class SandboxFactory {
         return this;
     }
 
+    /** Where workspace tarballs are kept (default: {@link LocalBigFilesStorage} on {@code <layout>/.backups}). */
+    public SandboxFactory bigFiles(BigFilesStorage files) {
+        this.bigFiles = files;
+        return this;
+    }
+
     /**
      * False: the local runner is {@link LocalSandboxExecutor#unconfined} (no path jail); default true. Ignored when the
      * settings select docker.
@@ -79,7 +86,7 @@ public final class SandboxFactory {
             return confinePaths ? new LocalSandboxExecutor(layout) : LocalSandboxExecutor.unconfined(layout);
         }
         RemoteExecSandboxExecutor box = new RemoteExecSandboxExecutor(config, runner, System.getenv("DOCKER_HOST"),
-                layout, kind, layout.location(), userOf, policy, backupStore);
+                layout, kind, layout.location(), userOf, policy, backupStore, bigFiles);
         if (warn != null) box.onWarning(warn);
         return box;
     }
