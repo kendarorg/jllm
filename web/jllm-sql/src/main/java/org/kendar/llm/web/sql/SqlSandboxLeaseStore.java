@@ -26,10 +26,10 @@ public final class SqlSandboxLeaseStore implements SandboxLeaseStore {
         return db.tx(tx -> {
             if (db.dialect() == Dialect.MYSQL) {
                 tx.update(insert + " AS new_row ON DUPLICATE KEY UPDATE "
-                        + "node_id = IF(node_id = ? OR lease_until < ?, new_row.node_id, node_id), "
-                        + "container = IF(node_id = ?, new_row.container, container), "
-                        + "docker_host = IF(node_id = ?, new_row.docker_host, docker_host), "
-                        + "lease_until = IF(node_id = ?, new_row.lease_until, lease_until)",
+                        + "node_id = IF(sandbox_leases.node_id = ? OR sandbox_leases.lease_until < ?, new_row.node_id, sandbox_leases.node_id), "
+                        + "container = IF(sandbox_leases.node_id = ?, new_row.container, sandbox_leases.container), "
+                        + "docker_host = IF(sandbox_leases.node_id = ?, new_row.docker_host, sandbox_leases.docker_host), "
+                        + "lease_until = IF(sandbox_leases.node_id = ?, new_row.lease_until, sandbox_leases.lease_until)",
                         key, container, dockerHost, nodeId, now, until, nodeId, now, nodeId, nodeId, nodeId);
             } else {
                 tx.update(insert + " ON CONFLICT (owner_key) DO UPDATE SET container = excluded.container, "

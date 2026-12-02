@@ -122,6 +122,7 @@ def resolve(root, path, must_exist=False, write=False):
 
     A link leaving the root is followed only as JLLM_EXTERNAL_LINKS allows (write: the access changes something)."""
     real_root = os.path.realpath(root)
+    given_root = os.path.normpath(os.path.abspath(root))
     p = unalias(path or ".")
     candidate = p if os.path.isabs(p) else os.path.join(real_root, p)
     candidate = os.path.normpath(candidate)
@@ -134,7 +135,9 @@ def resolve(root, path, must_exist=False, write=False):
         existing = parent
     real_existing = os.path.realpath(existing)
     if candidate != real_root and not candidate.startswith(real_root + os.sep):
-        raise HttpError(400, "path escapes the root: " + p)
+        if candidate != given_root and not candidate.startswith(given_root + os.sep):
+            raise HttpError(400, "path escapes the root: " + p)
+        candidate = real_root + candidate[len(given_root):]
     if real_existing != real_root and not real_existing.startswith(real_root + os.sep):
         check_external(p, write)
     if must_exist and not os.path.lexists(candidate):

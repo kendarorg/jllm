@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -418,13 +419,23 @@ class RemoteExecSandboxExecutorTest {
         remoteConfig();
         Path project = Files.createDirectories(tmp.resolve("project"));
         RemoteExecSandboxExecutor box = withHost("tcp://10.9.9.9:2375", project);
-        box.execute("c1", "setsid nohup sleep 300 >/dev/null 2>&1 < /dev/null & echo $! > bg.pid", Duration.ofSeconds(30));
+        CompletableFuture<ExecutionResult> running = CompletableFuture.supplyAsync(() ->
+                box.execute("c1", "nohup sleep 300 >/dev/null 2>&1 </dev/null & echo $! > bg.pid; sleep 8",
+                        Duration.ofSeconds(30)));
+        long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        String pid = "";
+        while (pid.isBlank() && System.nanoTime() < until) {
+            pid = box.execute("c1", "cat bg.pid 2>/dev/null; true", Duration.ofSeconds(30)).stdout().strip();
+            if (pid.isBlank()) Thread.sleep(50);
+        }
+        assertFalse(pid.isBlank(), "background job started");
         String before = Files.readString(docker.stateDir.resolve("cert.pem"));
         ContainerRegistry.Container c = box.containerOf("c1");
         String name = c.name;
         c.certExpiry = java.time.Instant.now().plusSeconds(60);
         ExecutionResult r = box.execute("c1", "kill -0 $(cat bg.pid) && echo alive", Duration.ofSeconds(30));
         assertTrue(r.stdout().contains("alive"), r.stdout());
+        running.join();
         assertEquals(1, docker.count("create"), "rotated in place, not recreated");
         assertSame(c, box.containerOf("c1"));
         assertEquals(name, box.containerOf("c1").name);
