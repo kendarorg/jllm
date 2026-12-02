@@ -6,7 +6,7 @@ The full feature tour that used to be the project README. The short pitch is in 
 
 Add one library, give it a model, and your application gets a tool-using AI agent that can call **your own Java code**, **MCP servers**, and **REST APIs**, all under a permission system you control.
 
-Includes a **JavaScript sandbox** (`jllm-js`): the agent can run scripts with no host access, reaching your tools only through the secured tools.
+Includes a **JavaScript sandbox** (`jllm-js`): the agent can run scripts with no host access of their own, reaching your tools only through the tools its role allows, each under the usual approval rules.
 
 Includes optional **deterministic flows** (`jllm-workflows`): business processes written as JSON maps of steps, where your application decides the path and the model only does bounded fuzzy work inside a step.
 
@@ -38,8 +38,8 @@ What is still missing (more in [FUTURE](../enterprise/roadmap-and-limits.md)):
 * Provider (model) OAuth logins: the `OAuthLogin` SPI exists, no provider login is shipped
 * Flows: question routing by `who` is a label only, not enforced ([WORKFLOW](../guides/workflow.md#12-runs-history-and-resume))
 * Authentication & authorization on the web UI: `jllm-web` is a reference front end meant for localhost or a trusted
-  network. Sign-in is password or one OpenID Connect provider ([setup](../../jllm-web/README.md#sign-in-with-openid-connect)); no
-  other providers; IdP group to role mapping is optional ([IdP role mapping](../enterprise/idp-role-mapping.md)). Do not expose it publicly without a reverse proxy or TLS.
+  network. Sign-in is password or one OpenID Connect identity provider ([setup](../../jllm-web/README.md#sign-in-with-openid-connect)); no
+  other identity providers; IdP group to role mapping is optional ([IdP role mapping](../enterprise/idp-role-mapping.md)). Do not expose it publicly without a reverse proxy or TLS.
 
 ## The idea
 
@@ -131,7 +131,7 @@ MCP servers and REST APIs need no code, only configuration:
   `--sandbox docker`: a long-running container, optionally `--sandbox-profile hardened` and `--sandbox-scope user`) or use your own `SandboxExecutor`.
 
 Details: [harness README](../../core/jllm-harness/README.md), [EXTENDING](../guides/extending.md) (custom tools, hooks, policies,
-providers, stores), [MCP and REST](../guides/mcp.md), [TOOLS](../guides/tools.md).
+model providers, stores), [MCP and REST](../guides/mcp.md), [TOOLS](../guides/tools.md).
 
 ## Flows
 
@@ -212,7 +212,7 @@ Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`, `GROK_API_KEY`, `QWEN_API_KEY`) fi
 | [SANDBOX](../guides/sandbox.md) | the four sandbox executors: directories, isolation, Docker settings |
 | [MCP](../guides/mcp.md) | MCP servers and OpenAPI REST APIs as tools |
 | [SKILLS](../guides/skills.md) | skills, instruction files, agent prompts |
-| [EXTENDING](../guides/extending.md) | custom tools, hooks, plugins, policies, providers, agent types, context strategies, stores, sandbox, tests |
+| [EXTENDING](../guides/extending.md) | custom tools, hooks, plugins, policies, model providers, agent types, context strategies, stores, sandbox, tests |
 | [CACHES](caches.md) | prompt-cache layout, compaction, mnemonic and scope algorithms |
 | [INTERNALS](internals.md) | architecture, run lifecycle, loop, approvals, sub-agents, concurrency, persistence |
 | [WORKFLOW](../guides/workflow.md) | optional `jllm-workflows` plugin: deterministic flows (JSON steps, Java actions, three choosers, questions and `clarify`, nested flows, task approvals, personal and global flows with roles, unattended runs, error handler), chat commands, command line, web API and flow editor |

@@ -135,8 +135,8 @@ Per-chat containers, no network, approvals on, only the tools the role needs:
 These are not settings of JLLM; hardened needs them around it.
 
 - **TLS proxy** in front, SSE unbuffered, no read timeout on `/api/chat/*/events`, security headers kept.
-- **Egress proxy or firewall** for the JVM. `web.blockLocalHost` covers only `web_fetch` and `web_download`; MCP, REST
-  sources, OIDC and model calls are unguarded. Allow only the model provider, the IdP and approved MCP/REST hosts.
+- **Egress proxy or firewall** for the JVM. `web.blockLocalHost` covers `web_fetch` and `web_download`, plus a text check on
+  shell command lines (not a boundary); MCP, REST sources, OIDC and model calls are unguarded. Allow only the model provider, the IdP and approved MCP/REST hosts.
 - **Run the JVM unprivileged**; the Docker socket stays out of the JVM's reach beyond what the sandbox needs.
 - **Disk encryption** for the database and the chat workspaces: chat history is not encrypted at rest and tool output is
   not redacted (add a `POST_TOOL` hook for secrets).
@@ -149,7 +149,7 @@ These are not settings of JLLM; hardened needs them around it.
 ## What this does not give you
 
 - Not a public multi-tenant service: no per-user quotas, no built-in audit log, no health or metrics endpoints, one
-  OIDC provider, sticky routing per chat, workspace files outside SQL. See [Known gaps](securing-and-enterprise-setup.md#known-gaps).
+  OIDC identity provider, sticky routing per chat, workspace files outside SQL. See [Known gaps](securing-and-enterprise-setup.md#known-gaps).
 - A failing tool-argument validator does not block the call: the call runs unvalidated and a WARN is logged
   (`Input validator failed for tool ...`). Alert on that line. The permission gate, approvals and sandbox still apply.
 - CLI: MCP stdio servers are child processes of the JVM user, outside the Docker sandbox. Treat them as trusted host

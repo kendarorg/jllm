@@ -1,7 +1,7 @@
 # Identity provider role mapping
 
 At each OpenID Connect sign-in, the groups in the ID token pick the user's role, so an administrator no longer assigns
-roles by hand. It works with any OIDC provider, including a broker (Keycloak or similar) in front of a SAML provider.
+roles by hand. It works with any OIDC identity provider, including a broker (Keycloak or similar) in front of a SAML identity provider.
 Authorization itself does not change: the role still decides the tools, the sandbox and the approvals
 ([Identity and access](identity-and-access.md)).
 
@@ -65,7 +65,7 @@ without a match. It works while the mapping is disabled.
 
 ### 5. Sign in and check
 
-Sign in through the provider and check the role in the Users tab. Each change is logged:
+Sign in through the identity provider and check the role in the Users tab. Each change is logged:
 
 ```
 Role mapping: role of ann changed from reader to dev (group engineering, matched)
@@ -97,31 +97,31 @@ Admin API (admins only):
 | `DELETE /api/admin/auth/role-mapping` | | drops the stored options; the properties apply |
 | `POST /api/admin/auth/role-mapping/preview` | `{"groups": [...]}` or `{"groups": "a, b"}` | `role`, `group`, `pattern`, `matches`, `outcome`, `notes` |
 
-The users list has `roleManagedByIdp: true` for the users linked to the provider while the mapping is enabled, with or
-without a password: their next provider sign-in sets the role (the UI shows *managed by IdP*).
+The users list has `roleManagedByIdp: true` for the users linked to the identity provider while the mapping is enabled, with or
+without a password: their next identity provider sign-in sets the role (the UI shows *managed by IdP*).
 
 ## Rules
 
-- **Who is mapped**: the user who signs in through the provider, at each such sign-in, whether or not that user also
-  has a password. A linked user's role is set at each provider sign-in; a password sign-in never runs the mapping and
+- **Who is mapped**: the user who signs in through the identity provider, at each such sign-in, whether or not that user also
+  has a password. A linked user's role is set at each identity provider sign-in; a password sign-in never runs the mapping and
   does not change the role.
-- **Break-glass admin**: keep a local admin that signs in with its password, or that is not linked to the provider. A
-  provider sign-in of a linked admin applies the mapping like for anyone else (only the last-admin guard below holds).
+- **Break-glass admin**: keep a local admin that signs in with its password, or that is not linked to the identity provider. A
+  identity provider sign-in of a linked admin applies the mapping like for anyone else (only the last-admin guard below holds).
 - **Last admin**: the mapping never demotes the last admin (skipped and logged).
 - **Overwrite**: while the mapping is enabled, a role set by hand on a mapped user is overwritten at the next sign-in,
   unless `onNoMatch` is `keep` and no group matches.
 - **Claim caps**: over 200 groups, or a group over 256 characters, makes the claim unusable (logged); `onNoMatch`
   applies. Nothing is cut.
-- **When it applies**: at sign-in only. A user removed from a group at the provider keeps the role until their next
-  provider sign-in, so the delay is the session lifetime (7 days sliding). Set `max-age` to bound it. There is no
+- **When it applies**: at sign-in only. A user removed from a group at the identity provider keeps the role until their next
+  identity provider sign-in, so the delay is the session lifetime (7 days sliding). Set `max-age` to bound it. There is no
   back-channel logout and no token refresh.
 
 ## Troubleshooting
 
 | Symptom | Cause |
 |---|---|
-| log `OIDC claim 'groups' missing from the ID token; claims seen: [...]` | the provider does not put the claim in the ID token (step 1), or the claim path is wrong: pick one of the claims listed |
+| log `OIDC claim 'groups' missing from the ID token; claims seen: [...]` | the identity provider does not put the claim in the ID token (step 1), or the claim path is wrong: pick one of the claims listed |
 | log `OIDC claim truncated` | Entra overage, see step 1 |
 | sign-in page says the account is in no group that gives access (`no_role`) | `onNoMatch=refuse` and no role matched: check with the preview |
-| the role does not change | mapping disabled; the user signed in with the password (the mapping runs on provider sign-ins only); the user is the last admin; `onNoMatch=keep` and no match; the admin role without `allowAdmin`; the change applies at the next provider sign-in, not to the open session |
+| the role does not change | mapping disabled; the user signed in with the password (the mapping runs on identity provider sign-ins only); the user is the last admin; `onNoMatch=keep` and no match; the admin role without `allowAdmin`; the change applies at the next identity provider sign-in, not to the open session |
 | a role is ignored with a note in the log | its `idp` setting is invalid (saved before validation or edited by hand); save it again |

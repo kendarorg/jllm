@@ -23,9 +23,9 @@ Pick the path that matches your role.
 | [Try the CLI and web app](getting-started/cli-and-web.md) | the two reference front ends |
 | [Tools](guides/tools.md), [MCP and REST](guides/mcp.md), [Skills](guides/skills.md) | what the agent can use |
 | [Provider authentication](guides/provider-auth.md) | a global key, or each user's own key or OAuth login, per LLM provider |
-| [JavaScript sandbox](guides/js.md) | scripting with no host access |
+| [JavaScript sandbox](guides/js.md) | scripting with no host access of its own; reaches the world only through the role's tools |
 | [Flows](guides/workflow.md) | deterministic business processes |
-| [Extending](guides/extending.md) | custom tools, hooks, plugins, policies, providers, stores |
+| [Extending](guides/extending.md) | custom tools, hooks, plugins, policies, model providers, stores |
 
 ## Operating
 

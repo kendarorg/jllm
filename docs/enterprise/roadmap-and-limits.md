@@ -1,18 +1,20 @@
 # Roadmap and limits
 
+> **Terms.** An *identity provider* is the OIDC sign-in service (`jllm.auth.oidc.*`, one in the web app). A *model provider* is an LLM endpoint from the `providers` settings. Each mention below says which one it means.
+
 ## Known limits today
 
 | Area | Limit |
 |---|---|
-| Identity | one OpenID Connect provider; no native SAML: a SAML-only IdP is reached through a broker (Keycloak or similar) that speaks OIDC to jllm; IdP group to role mapping (off by default) applies at sign-in only, from the ID token only (no Graph or userinfo call); no SCIM ([Identity and access](identity-and-access.md), [IdP role mapping](idp-role-mapping.md)) |
-| Web application | a reference front end: no TLS termination, sign-in lockout is the only rate limit (no per-user or per-address request limits); run behind a proxy |
+| Identity | no native SAML: a SAML-only IdP is reached through a broker (Keycloak or similar) that speaks OIDC to jllm; IdP group to role mapping (off by default) applies at sign-in only, from the ID token only (no Graph or userinfo call); no SCIM ([Identity and access](identity-and-access.md), [IdP role mapping](idp-role-mapping.md)) |
+| Web application | one OpenID Connect identity provider (`jllm.auth.oidc.*`, used in `oidc` or `both` mode; no second identity provider, no per-identity-provider settings); a reference front end: no TLS termination, sign-in lockout is the only rate limit (no per-user or per-address request limits); run behind a proxy |
 | Deployment | several web nodes can share the sandbox containers (lease table in the SQL store, see [Sandboxes](../guides/sandbox.md)); the DNS pins and the exec tunnels stay per node, and an idle chat can go to any node, but a run in flight lives on the node that started it: without sticky routing it is lost, and cancel, steer, approvals and stream reconnects sent elsewhere do not reach it ([Deployment](deployment.md)) |
 | Stores | memory and files in the library; `jllm-web` ships SQL stores (SQLite, MySQL, PostgreSQL); no importer of an existing `webauth/` folder; file mode is one instance only |
-| Backup | no backup or restore of the web settings (users, roles, providers, skills) or of chat workspaces and files; back up the database and the data folder with your own tools |
-| User removal | deleting a user runs the `UserLifecycle` steps: the sandbox containers, volumes, tarballs and backup records go (main docker host only), sessions are revoked; provider (LiteLLM) keys are not deleted yet. An optional per-user expiry is swept the same way ([sandbox guide](../guides/sandbox.md#optional-user-expiry)); admin changes and sandbox lifecycle events are raised as `AUDIT` hooks |
-| Network guard | `web.blockLocalHost` / `web.blockExtraAddresses` cover only `web_fetch` and `web_download` (checked address pinned for the connection); MCP, REST, OIDC and model traffic is not guarded (use an egress proxy); `curl` in `bash` inside `docker-open` is not guarded either (firewall the sandbox network). If another `InetAddressResolverProvider` is installed in the JVM the pin is off and a warning is logged. The remote Docker daemon is served over TLS with a pinned self-signed certificate (or your own) unless `sandbox.docker.allowInsecure=true`; there is no mutual TLS (token + pinned certificate + `allowedClients` IP filtering); a plain `tcp://` `DOCKER_HOST` is refused unless `allowInsecure=true`; the in-container daemon of a local Docker speaks plain HTTP on loopback only; Docker API credentials give control of every sandbox host they reach and all users' containers there |
+| Backup | no operator backup or restore tool for the web settings (users, roles, model providers, skills) or for chat workspaces and files; back up the database and the data folder with your own tools. Docker sandbox containers are the exception: with `cleanup.action` `backup-remove` an idle container's workspace is saved as a tarball (and a `docker commit` image) and restored on next use, which is automatic, not a restore you run ([sandbox guide](../guides/sandbox.md#clean-up-policy-and-backups)) |
+| User removal | deleting a user runs the `UserLifecycle` steps: the sandbox containers, volumes, tarballs and backup records go (main docker host only), sessions are revoked; model provider (LiteLLM) keys are not deleted yet. An optional per-user expiry is swept the same way ([sandbox guide](../guides/sandbox.md#optional-user-expiry)); admin changes and sandbox lifecycle events are raised as `AUDIT` hooks |
+| Network guard | `web.blockLocalHost` / `web.blockExtraAddresses` cover only `web_fetch` and `web_download` (checked address pinned for the connection); MCP, REST, OIDC and model traffic is not guarded (use an egress proxy); `curl` in `bash` is not guarded by the fetch guard: when `blockLocalHost` or `blockExtraAddresses` is set, a best-effort check refuses shell command lines that name a blocked address (URLs, IP literals, host operands of `curl`, `wget`, `ssh` and similar), but a script or a DNS name built at run time gets past it, so firewall the sandbox network for `docker-open` and for `docker-isolated` with network granted. If another `InetAddressResolverProvider` is installed in the JVM the pin is off and a warning is logged. The remote Docker daemon is served over TLS with a pinned self-signed certificate (or your own) unless `sandbox.docker.allowInsecure=true`; there is no mutual TLS (token + pinned certificate + `allowedClients` IP filtering); a plain `tcp://` `DOCKER_HOST` is refused unless `allowInsecure=true`; the in-container daemon of a local Docker speaks plain HTTP on loopback only; Docker API credentials give control of every sandbox host they reach and all users' containers there |
 | Integrations | Spring Boot starters for the web API (`jllm-web-spring-starter`), the harness alone (`jllm-harness-spring-starter`), Micrometer (`jllm-micrometer-spring-starter`) and OpenTelemetry (`jllm-otel-spring-starter`) ([Spring Boot](../getting-started/spring-boot.md)); no messaging-app gateway |
-| Model credentials | a global key, or each user's own key or OAuth login, per provider, plus a shared OAuth login or service token ([Provider authentication](../guides/provider-auth.md)); the shared OAuth login cannot be limited to chosen users or roles; no OAuth login for a vendor subscription; no LiteLLM key provisioning and no per-user or per-role budget or token cap |
+| Model credentials | a global key, or each user's own key or OAuth login, per model provider, plus a shared OAuth login or service token ([Provider authentication](../guides/provider-auth.md)); the shared OAuth login cannot be limited to chosen users or roles; no OAuth login for a vendor subscription; no LiteLLM key provisioning and no per-user or per-role budget or token cap |
 | Model input | text only: no image input in the model clients |
 | Flows | the `who` label of a question is shown, not enforced; agent-level model overrides are not pinned on resume |
 | Isolation | the web gives a role no sandbox by default (no files, no shell); the `shared-local` sandbox is confined only on Linux with `bwrap`; on the CLI, MCP stdio servers run as the JVM user (the web ignores them) |
@@ -42,14 +44,14 @@ Talk to the agent from Telegram, Discord, Slack, WhatsApp and similar apps inste
   split to the app's message limit; messages sent during a run go to `steer` or `followUp`.
 - Best as a separate module (for example `jllm-gateway`), so the harness keeps no chat-app SDKs.
 
-## Provider subscription logins
+## Model provider subscription logins
 
 Log in to a model provider with a subscription account instead of an API key (Pi, OpenCode, Qwen Code and Hermes Agent
-do). Per-user keys and generic OAuth per provider exist ([Provider authentication](../guides/provider-auth.md)); a login for a specific vendor's subscription is separate work. jllm has the generic OAuth utilities, MCP, REST API and provider OAuth (per user or shared), the `TokenStore` (file or OS secret store) and `/login`, but no vendor-specific subscription login.
+do). Per-user keys and generic OAuth per model provider exist ([Provider authentication](../guides/provider-auth.md)); a login for a specific vendor's subscription is separate work. jllm has the generic OAuth utilities, MCP, REST API and model provider OAuth (per user or shared), the `TokenStore` (file or OS secret store) and `/login`, but no vendor-specific subscription login.
 
-- Implement `OAuthLogin` per provider, discovered through `ServiceLoader` as now, and let a provider entry in the
+- Implement `OAuthLogin` per model provider, discovered through `ServiceLoader` as now, and let a model provider entry in the
   settings use the stored token instead of `apiKey`, refreshing it when it expires.
-- Each provider has its own flow (device code or browser redirect) and its own terms of use for third-party clients;
+- Each model provider has its own flow (device code or browser redirect) and its own terms of use for third-party clients;
   check both before building one.
 
 ## Browser automation

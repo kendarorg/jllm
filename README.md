@@ -65,7 +65,7 @@ Untrusted tool output tagged, approvals inline (<a href="jllm-cli/README.md">jll
 |---|---|
 | **Framework-free core** | Jackson, the JDK `HttpClient`, jsoup, json-schema-validator, swagger-parser (with its transitive libraries) and `slf4j-api` (full list: `mvn dependency:tree -pl core/jllm-harness`). No Spring, JPA or Micrometer in the library. Fits Spring Boot, Quarkus, Jakarta EE or plain Java ([Spring recipes](docs/getting-started/spring-boot.md)) |
 | **Governed tool calls** | tool kinds, permission modes, regex deny rules, hidden tools, per-host network approval, hooks to deny, rewrite or audit ([security model](docs/enterprise/security-model.md)) |
-| **Isolation** | path jail for file tools, Docker sandbox per chat or per user, standard or hardened profile (also remote), and a JavaScript sandbox with no host access ([JS](docs/guides/js.md)) |
+| **Isolation** | path jail for file tools, Docker sandbox per chat or per user, standard or hardened profile (also remote), and a JavaScript sandbox (`run_js`) whose scripts have no host access; they reach the world only through the tools the role allows, each under the usual approval and permission rules ([JS](docs/guides/js.md)) |
 | **Deterministic flows** | business processes as JSON maps of steps: your engine decides the path, the model does bounded work inside a step ([flows](docs/guides/workflow.md)) |
 | **Your infrastructure** | ports for chat stores, tokens, metrics, approvals and sandbox; OIDC sign-in and roles in the reference web app ([identity](docs/enterprise/identity-and-access.md), [governance](docs/enterprise/governance-and-audit.md)) |
 | **Open license** | Apache-2.0, small dependency footprint ([compliance](docs/enterprise/compliance-and-licensing.md)) |
@@ -83,7 +83,7 @@ with fallback chains and an optional fast model for summaries and classification
 
 Built-in tools (files in a path jail, shell, web, sub-agents, skills) are also there and can be switched on and off.
 See [MCP and REST](docs/guides/mcp.md) and [TOOLS](docs/guides/tools.md).
-Per-user LLM keys and OAuth logins for providers: [Provider authentication](docs/guides/provider-auth.md).
+Per-user LLM keys and OAuth logins for model providers: [Provider authentication](docs/guides/provider-auth.md).
 
 ## Where it fits
 
@@ -196,13 +196,13 @@ judge. Every run is recorded in the [eval history](eval/jllm-eval/eval-results/h
 
 ## Known limits and what is next
 
-Today: single OIDC provider (with optional [IdP group to role mapping](docs/enterprise/idp-role-mapping.md)); one global API key per model provider; the web app is a
+Today: the web app takes one OIDC identity provider (with optional [IdP group to role mapping](docs/enterprise/idp-role-mapping.md)); one global API key per model provider; the web app is a
 reference front end to run behind your proxy; no Spring Boot starter for the harness itself (only the web API starter `jllm-web-spring-starter`; harness beans are recipes); no external security audit.
 
 Stores (chat history, users, roles, tokens): memory or files in the library and the CLI; `jllm-web` uses SQL when `jllm-sql-spring-starter` is present, else files. To use your own storage, implement the store
 interfaces and register them as beans or on the builder ([ports](docs/enterprise/governance-and-audit.md#ports-for-your-stores)).
 
-Next: per-user model credentials (own API key or OAuth login per provider, in development). Details: [roadmap and limits](docs/enterprise/roadmap-and-limits.md).
+Next: per-user model credentials (own API key or OAuth login per model provider, in development). Details: [roadmap and limits](docs/enterprise/roadmap-and-limits.md).
 
 ## Credits
 

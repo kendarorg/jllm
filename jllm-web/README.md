@@ -28,8 +28,8 @@ The file tools never follow a symlink or junction that leaves a chat's work dir:
 |---|---|---|
 | `jllm.provider` | `anthropic` | `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`, `llamacpp`, `ollama` |
 | `jllm.api-key` | `<PROVIDER>_API_KEY` env var | API key |
-| `jllm.model` | per provider | model name |
-| `jllm.base-url` | per provider | endpoint override |
+| `jllm.model` | per model provider | model name |
+| `jllm.base-url` | per model provider | endpoint override |
 | `jllm.max-tokens` | 32000 | output limit of one response |
 | `jllm.context-tokens` | harness default (100000) | context window; wins over the settings file |
 | `jllm.max-turns` | harness default (40) | model calls per user turn |
@@ -82,7 +82,7 @@ Instructions of a role or a user are added to the system prompt of their chats. 
 `scoped-instructions` set to `true` (`PUT /api/admin/roles/{role}/settings/scoped-instructions`), and then they reach the model
 labelled as content of the user, not as administrator instructions.
 
-`jllm-web --import-config <dir>` imports a file configuration once into the provider of the store in use and exits: `settings.json`
+`jllm-web --import-config <dir>` imports a file configuration once into the configuration store in use and exits: `settings.json`
 (agent prompt files and skill paths read and stored inline, `instructionFiles` stored as global instructions), `SYSTEM.md`,
 `APPEND_SYSTEM.md`, and the instruction files `AGENTS.md`, `CLAUDE.md`, `KENDAR.md`. Existing entries of the same name are replaced.
 
@@ -162,7 +162,7 @@ jllm.auth.oidc.default-role=user                       # required (and must exis
 - The link is `issuer#sub` (`externalId` in the user file). A user without it is linked on the first login when the
   token has `email_verified=true`, an allowed domain, and the email equals the `email` of exactly one unlinked user
   (the admin sets it in the Users tab). Otherwise, with `auto-provision`, a user is created with `default-role`
-  (id = the email local part, a number is added on a collision). Otherwise the sign-in is refused. The provider
+  (id = the email local part, a number is added on a collision). Otherwise the sign-in is refused. The identity provider
   never changes a role, unless the role mapping is enabled (below).
 - A user with an `externalId` and no password cannot use `/api/login`, has no default password, and the page
   hides password changes for them.
@@ -179,13 +179,13 @@ jllm.auth.oidc.default-role=user                       # required (and must exis
   jllm.auth.oidc.role-mapping.claim=groups      # dotted path for nested claims (realm_access.roles)
   jllm.auth.oidc.role-mapping.on-no-match=default   # default | keep | refuse (code no_role)
   jllm.auth.oidc.role-mapping.allow-admin=false # true: a group may grant the admin role
-  jllm.auth.oidc.role-mapping.max-age=8h        # optional: a provider session older than this signs in again
+  jllm.auth.oidc.role-mapping.max-age=8h        # optional: an identity provider session older than this signs in again
   ```
 
   Options saved in the admin screen are stored (`stored-settings.json` or the `settings_section` table, section
-  `web.roleMapping`) and win over the properties. A linked user's role is set at each provider sign-in,
+  `web.roleMapping`) and win over the properties. A linked user's role is set at each identity provider sign-in,
   with or without a password; password sign-ins never change it, and the last admin is never demoted. The break-glass
-  admin should sign in with its password, or not be linked to the provider. Setup,
+  admin should sign in with its password, or not be linked to the identity provider. Setup,
   rules and troubleshooting: [IdP role mapping](../docs/enterprise/idp-role-mapping.md).
 - `GET /api/auth/config` (open): `{password, oidc?: {name, loginUrl}}`. Mode `oidc` answers 404 on `/api/login`; mode
   `password` answers 404 on `/auth/oidc/*`. `/api/logout` ends the local session only.
@@ -270,7 +270,7 @@ user connects their own account, and every call of their chats carries their own
   typed in a chat answers with the same link. The authorization page opens in a new tab; when it comes back the chat
   gets a `login` event; resend or steer ("retry").
 - Every user can `/login` and `/logout` their own per-user sources; the shared logins (`perUser: false`, and the
-  discovery login of a per-user MCP server: `/login mcp:<x> shared`) and provider logins are for the admin.
+  discovery login of a per-user MCP server: `/login mcp:<x> shared`) and model provider logins are for the admin.
 - The callback is the only route without sign-in. Its `state` is single-use, expires after 10 minutes and must come
   back in the browser of the user who started the login (another signed-in user gets 403: no login CSRF, no account
   mix-up). It never shows tokens or the authorization server's messages.

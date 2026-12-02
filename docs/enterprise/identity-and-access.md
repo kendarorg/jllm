@@ -1,5 +1,7 @@
 # Identity and access
 
+> **Terms.** An *identity provider* is the OIDC sign-in service (`jllm.auth.oidc.*`, one in the web app). A *model provider* is an LLM endpoint from the `providers` settings. Each mention below says which one it means.
+
 Who may use the agent, which tools they get, and whose credentials a tool call carries. The library knows nothing
 about sign-in; the web layer asks three small interfaces, so you can plug in your own identity system.
 
@@ -22,12 +24,12 @@ A chat a user may not see answers 404, as if it did not exist.
 
 - **Password** sign-in with a sliding session cookie; the user's other sessions are revoked on a password change;
   five failed attempts lock a login or address for 30 s, and an unknown login and a wrong password give the same answer.
-- **OpenID Connect**: authorization code with PKCE against one provider (Entra, Keycloak, Okta, Google, ...). Optional
+- **OpenID Connect**: authorization code with PKCE against one identity provider (Entra, Keycloak, Okta, Google, ...). Optional
   `allowed-domains`, linking by verified email, optional auto-provisioning with a default role. Modes
   `password`, `oidc` or `both`. Setup: [jllm-web](../../jllm-web/README.md#sign-in-with-openid-connect).
 - **Role mapping** (off by default): the groups of the ID token pick the role at each sign-in, through an `idp` setting
   on each role (groups, priority); never the admin role unless allowed, never the last admin demoted; a password sign-in never changes the role. A broker
-  (Keycloak) in front of a SAML provider works the same way. See [IdP role mapping](idp-role-mapping.md).
+  (Keycloak) in front of a SAML identity provider works the same way. See [IdP role mapping](idp-role-mapping.md).
 - **Roles** are files listing tool patterns (`read_file`, `mcp__docs__*`, `billing__*`), an optional `readOnly` flag,
   an `approval` setting (`ask`, `always`, `off` or `whitelist`; any other value is refused), an `unattended` flag (only with `whitelist`, with no question-asking tool granted; the `admin` role can be neither), optional per-tool `toolPermissions` (allow, ask, deny) and settings, free JSON per feature, among them a `sandbox` (`none` by default, `shared-local`, `docker-isolated`, `docker-open`: where the role's users get files and a shell, see [Sandboxes](../guides/sandbox.md#the-web-a-sandbox-per-role)). One role per user, which must exist (SQL: foreign key `users.role` -> `roles`; files: checked in code). A role held by users cannot be deleted (409 naming them). `admin` always has every tool: only its approval, tool permissions and settings can change, and it cannot be removed.
 - **Narrowing, never widening**: a user can switch off tools and skills their role allows, but cannot add any.
@@ -45,10 +47,10 @@ A chat a user may not see answers 404, as if it did not exist.
 
 ## Not there yet
 
-- One OIDC provider. Group to role mapping is evaluated at sign-in only: a group removed at the provider applies at
+- The web app takes one OIDC identity provider (`jllm.auth.oidc.*`); a second one needs a broker in front. Group to role mapping is evaluated at sign-in only: a group removed at the identity provider applies at
   the next sign-in (bound it with `role-mapping.max-age`); no SCIM, no back-channel logout ([limits](roadmap-and-limits.md)).
-- Model credentials are a global key, or each user's own key or OAuth login, per provider: [Provider authentication](../guides/provider-auth.md).
-- No SAML or SCIM. Put an OIDC bridge (Keycloak, Entra, Okta) in front of a SAML provider; its groups reach the
+- Model credentials are a global key, or each user's own key or OAuth login, per model provider: [Provider authentication](../guides/provider-auth.md).
+- No SAML or SCIM. Put an OIDC bridge (Keycloak, Entra, Okta) in front of a SAML identity provider; its groups reach the
   [role mapping](idp-role-mapping.md) when the bridge puts them in the ID token.
 - Users, roles, skills and sessions are stored in SQL (`jllm-sql-spring-starter`: SQLite, MySQL, PostgreSQL), as files
   (`jllm.store=file`) or in memory (sessions in file mode). The repository interfaces are in `jllm-harness`, so another

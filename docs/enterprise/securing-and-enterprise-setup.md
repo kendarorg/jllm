@@ -76,7 +76,7 @@ cloud tunnel, or a sidecar makes remote requests look local. The exemption is al
 Passwords are PBKDF2 (210000 iterations); 5 failed attempts lock a login or address for 30 s (429); changing a password
 signs out the user's other sessions; minimum 8 characters.
 
-OIDC (authorization code + PKCE, one provider):
+OIDC (authorization code + PKCE, one identity provider):
 
 ```properties
 jllm.web.public-url=https://jllm.example.com
@@ -91,11 +91,11 @@ jllm.auth.oidc.default-role=guest
 
 Register `<public-url>/auth/oidc/callback` exactly. Discovery and token endpoints must be HTTPS; startup fails naming the
 key if something is missing. Users link by `issuer#sub`, or on first login by a verified email equal to exactly one
-unlinked user's email. By default the provider never changes a role and an administrator assigns roles; the
+unlinked user's email. By default the identity provider never changes a role and an administrator assigns roles; the
 [IdP role mapping](idp-role-mapping.md), off by default, sets the role from the token's groups at each sign-in
-(never the admin role unless `allow-admin`, never demoting the last admin; a linked user's role is set at each provider
+(never the admin role unless `allow-admin`, never demoting the last admin; a linked user's role is set at each identity provider
 sign-in, password sign-ins do not change it; the break-glass admin signs in with its password, or is not linked to the
-provider). With mapping on, set `max-age` so a group removed at the provider takes effect within hours.
+identity provider). With mapping on, set `max-age` so a group removed at the identity provider takes effect within hours.
 With `auto-provision` use a least-privilege `default-role`. Mode `oidc` disables `/api/login`.
 
 ### Roles and permissions
@@ -133,7 +133,7 @@ it (see [Sandbox](#sandbox)), and without a sandbox a role has no file tools and
 | Rotation | set the new key in `JLLM_TOKEN_KEY` and the old one in `JLLM_TOKEN_KEY_OLD`. An invalid key stops the start |
 | `TokenKeyGuard` | no key and exposed (`jllm.web.use-real-password=true` or non-loopback or unset `server.address`): refuses to start. No key and local-only: starts with a loud WARN |
 | `jllm.web.allow-unencrypted-tokens=true` | overrides the refusal; clear-text tokens, WARN stays. Do not use on a shared host |
-| Provider API key | `jllm.api-key=${ANTHROPIC_API_KEY}` or the `<PROVIDER>_API_KEY` env var; never a literal in a file. One key for all users (per-user model keys are not available) |
+| Model provider API key | `jllm.api-key=${ANTHROPIC_API_KEY}` or the `<PROVIDER>_API_KEY` env var; never a literal in a file. One key for all users (per-user model keys are not available) |
 | `jllm.sql.password` | `${JLLM_SQL_PASSWORD}` |
 | `jllm.admin.provider-env-allow` | which `${NAME}` the settings document may reference, for every writer (admin API, import). Default `*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*` also matches unrelated keys such as `STRIPE_API_KEY`; on a shared host use `JLLM_PROVIDER_*` only |
 | OIDC secret, user credentials | `env:NAME` references only |
@@ -256,7 +256,7 @@ Not available yet, from the other pages of this section:
 | Backups with tested restore | not documented or tested beyond the notes above |
 | Dependency scanning in CI | not set up |
 | Tool-argument validator failure | the call runs unvalidated, WARN logged (`Input validator failed for tool ...`); alert on it |
-| SAML, SCIM | not available; one OIDC provider (IdP group to role mapping is available, off by default) |
+| SAML, SCIM | not available; one OIDC identity provider (IdP group to role mapping is available, off by default) |
 | Per-user model credentials | model key is global |
 | Plugin storage, workspace files | on disk, not in SQL |
 | External security audit | none |

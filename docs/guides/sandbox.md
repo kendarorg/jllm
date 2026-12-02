@@ -402,9 +402,12 @@ container per OS user; the full path is the label `jllm.path` and `/status` show
 - **Network rule.** `docker-isolated` keeps `network: none` unless the admin grants it. `docker-open` containers get a
   network of their own (never the default bridge) with docker's normal outbound access: reaching the cloud metadata
   address, the server's own network and any internal range is not blocked by jllm.
-- **`curl` in `bash` bypasses the SSRF guard.** The guard of `web_fetch` and the HTTP tools runs in the server process;
-  a command in the container opens its own connections. For `docker-open` (and `docker-isolated` with the network
-  granted) **the admin must filter egress at the firewall or the docker host**: drop the metadata address
+- **`curl` in `bash` is not covered by the SSRF guard.** The guard of `web_fetch` and the HTTP tools runs in the server
+  process; a command in the container opens its own connections. When `web.blockLocalHost` or `web.blockExtraAddresses`
+  is set, the shell tool also refuses command lines that name a blocked address (`ShellAddresses`: URLs, IP literals,
+  host operands of common network programs). It is a text check: variables, scripts and run-time DNS names get past it.
+  For `docker-open` (and `docker-isolated` with the network granted) **the admin must filter egress at the firewall or
+  the docker host**: drop the metadata address
   (`169.254.169.254`), loopback and link-local, the private ranges the containers must not reach, and the docker host's
   own bridge addresses. Without that filter a `docker-open` role can probe your internal network.
 - **Fallback.** `localFallback` is a per-role flag, off by default and settable by admins only: when docker is down the
@@ -812,8 +815,8 @@ limit, but a backup download is still capped at 1 GiB); daemon answers are size-
   the web `docker-isolated` for the role), `hardened` profile for temporary users.
 - A web role that should only chat, search and run `run_js`: leave its sandbox at `none`.
 - Installed tools that must persist across a user's chats: `user` scope (trusted chats only); otherwise `chat` scope.
-- Untrusted input where the model only needs to scrape or transform data: `run_js` without `bash` (no host access at
-  all, no container needed).
+- Untrusted input where the model only needs to scrape or transform data: `run_js` without `bash` (the scripts have no
+  host access of their own and no container is needed; they can still call the other tools the role grants).
 
 Permission rules (`deny`, `ask`, `allow` on `bash(...)`) are a guard rail, not a boundary: quoting, variables or
 `python -c` bypass a regex. Only a container limits what a command can do.

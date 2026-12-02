@@ -1,6 +1,8 @@
 # Provider authentication
 
-A provider (`providers[]` in the settings) can authenticate with one global key, with a key each user enters, or with an
+> **Terms.** In this guide a *model provider* is an LLM endpoint from the `providers` settings. The sign-in service is an *identity provider* ([Identity and access](../enterprise/identity-and-access.md)).
+
+A model provider (`providers[]` in the settings) can authenticate with one global key, with a key each user enters, or with an
 OAuth login each user makes. The administrator chooses per provider. The default is one global key.
 
 | Mode | Credential | Set by | `userAuth` |

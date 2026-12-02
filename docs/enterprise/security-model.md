@@ -54,7 +54,7 @@ For your own tools, validate inside the tool as you would any user-supplied inpu
 | no files, no `bash` | role sandbox `none` (web default) | every file tool and `bash` fails with an error the model sees |
 | `bash` on the host | `local` sandbox (CLI default); on the web `shared-local` | `local`: **none**, commands run as the user of the JVM. `shared-local`: minimal environment, `bwrap` on Linux, none elsewhere |
 | `bash` in a container | `docker` (CLI) or `docker-isolated` / `docker-open` (web role) (`RemoteExecSandboxExecutor`), optionally remote | one long-running container per chat (`chat` scope) or per user (`user` scope), `standard` or `hardened` profile; file tools go through it too, so no host path is used |
-| Scripting | [`jllm-js`](../guides/js.md) | GraalJS with no host access; reaches the world only through the tools you allow |
+| Scripting | [`jllm-js`](../guides/js.md) | GraalJS with no host access of its own; reaches the world only through the tools the role allows, each under the usual approval rules |
 
 For untrusted input or multi-user hosting, use `docker` (on the web `docker-isolated` for the role; `chat` scope for untrusted chats) or the JavaScript sandbox, and withhold `bash`
 from roles that do not need it. The daemon listens on `127.0.0.1` only, requires a per-container token compared in
@@ -131,7 +131,7 @@ isolate (no silent fallback).
   OpenAI-compatible endpoint.
 - Chat history is not encrypted at rest (files under `.jllm/history`, or the `messages` column with the SQL store). Use
   disk or database encryption, or your own `ChatSessionStore`.
-- IdP role mapping is off by default and evaluated at sign-in only: a group removed at the provider applies at the
+- IdP role mapping is off by default and evaluated at sign-in only: a group removed at the identity provider applies at the
   next sign-in, bounded by `role-mapping.max-age` ([IdP role mapping](idp-role-mapping.md)).
 - There has been no external security audit.
 
