@@ -17,8 +17,9 @@
     <description>Test-only module: evaluates the harness with real language models. Built only with -Peval.</description>
 
     <properties>
-        <!-- test groups to run: smoke, full, strategy, compaction, unit (no model needed) -->
-        <groups>smoke,unit</groups>
+        <!-- test groups to run: smoke, full, strategy, compaction, unit (no model needed).
+             Default unit only: model groups run only when asked with -Dgroups (the smoke scripts do this) -->
+        <groups>unit</groups>
         <!-- test classes run concurrently when run.parallelism > 1; cases of one class stay sequential -->
         <run.parallelism>1</run.parallelism>
         <run.parallel.enabled>false</run.parallel.enabled>
