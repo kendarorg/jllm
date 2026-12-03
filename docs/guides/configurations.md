@@ -5,11 +5,13 @@ Three ready-made configurations ship in the repository (`runConfigs/`) and in th
 | Name | For | Runners |
 |---|---|---|
 | `unsafe` | development only | IntelliJ `Web *` and `CLI *`; `run-web unsafe`, `run-cli unsafe` |
-| `webSafe` | web application, real use | IntelliJ `Web Safe Apple\|Cubi\|Haiku`; `run-web` (default) |
-| `cliSafe` | terminal, real use | IntelliJ `CLI Safe Apple\|Cubi\|Haiku`; `run-cli` (default) |
+| `webSafe` | web application, testing | IntelliJ `Web Safe Apple\|Cubi\|Haiku`; `run-web` (default) |
+| `cliSafe` | terminal, testing | IntelliJ `CLI Safe Apple\|Cubi\|Haiku`; `run-cli` (default) |
 
-In the release zip `run-web.sh|.cmd` and `run-cli.sh|.cmd` take the configuration name as an optional first argument. Without
-it the safe one runs; `unsafe` must be named explicitly.
+`run-web` and `run-cli` take the configuration name as an optional first argument, both in the release zip
+(`run-web.sh|.cmd`, from `configs/`) and in a source checkout (`scripts/run-web.sh|.ps1|.cmd`, from `runConfigs/`).
+Without it the safe one runs; `unsafe` must be named explicitly. From source the web app runs in `runConfigs/<name>/tmp`
+with its chats in `tmp/chats`; the CLI works on the current directory.
 
 Even `webSafe` and `cliSafe` are a baseline for one trusted user, not a ceiling. For shared or exposed deployments go
 further with [Hardened configuration](../enterprise/hardened-config.md). `webSafe` runs `docker-isolated` with

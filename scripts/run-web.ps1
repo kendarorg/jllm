@@ -1,7 +1,14 @@
 # Runs the built web app (jllm-web\target) with the GraalJS set of .downloaded-libs\graal\<graalvm.version>\repo on the loader path.
-# Needs scripts\setup first, then mvn -DskipTests package. Usage: scripts\run-web.ps1 [web arguments]
+# Needs scripts\setup first, then mvn -DskipTests package.
+# Usage: scripts\run-web.ps1 [config] [web arguments]. config is a folder of runConfigs\: webSafe (default) or unsafe
+# (development and testing only).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$rest = @($args)
+$cfg = 'webSafe'
+if ($rest.Count -gt 0 -and -not "$($rest[0])".StartsWith('-')) { $cfg = "$($rest[0])"; $rest = @($rest | Select-Object -Skip 1) }
+$cdir = Join-Path $root "runConfigs\$cfg"
+if (-not (Test-Path (Join-Path $cdir 'webauth'))) { throw "unknown configuration '$cfg' (see runConfigs\: webSafe, unsafe)" }
 $pom = Get-Content (Join-Path $root 'pom.xml') -Raw
 $gver = ([regex]::Match($pom, '<graalvm.version>(.*?)</graalvm.version>')).Groups[1].Value
 $dir = Join-Path $root ".downloaded-libs\graal\$gver"
@@ -10,8 +17,16 @@ $version = ([regex]::Match($pom, '<revision>(.*?)</revision>')).Groups[1].Value
 $jar = Join-Path $root "jllm-web\target\jllm-web-$version.jar"
 if (-not (Test-Path $jar)) { throw "missing ${jar}: run mvn -DskipTests package" }
 $jars = @(Get-ChildItem (Join-Path $dir 'repo') -Recurse -Filter *.jar | Sort-Object FullName | ForEach-Object { $_.FullName })
-Write-Host "GraalJS $gver from $dir"
-$plugins = @(); $pd = Join-Path $root 'target\plugins'
-if (Test-Path $pd) { $plugins = @("--jllm.plugin-dir=$pd") }
-& java "-Dloader.path=$($jars -join ',')" "-Djllm.graal.dir=$dir" -jar $jar @plugins @args
+$tmp = Join-Path $cdir 'tmp'
+New-Item -ItemType Directory -Force $tmp | Out-Null
+$opts = @("--jllm.webauth-dir=$(Join-Path $cdir 'webauth')", "--jllm.chats-dir=$(Join-Path $tmp 'chats')")
+if (Test-Path (Join-Path $cdir 'application.properties')) { $opts += "--spring.config.additional-location=file:$cdir\" }
+if (Test-Path (Join-Path $cdir 'config')) { $opts += "--jllm.config-dir=$(Join-Path $cdir 'config')" }
+if (Test-Path (Join-Path $cdir 'flows')) { $opts += "--jllm.flows-seed-dir=$(Join-Path $cdir 'flows')" }
+$pd = Join-Path $root 'target\plugins'
+if (Test-Path $pd) { $opts += "--jllm.plugin-dir=$pd" }
+if ($cfg -eq 'unsafe') { [Console]::Error.WriteLine('WARNING: unsafe configuration: local shell with full host access, default passwords. Development and testing only.') }
+Write-Host "GraalJS $gver from $dir, configuration $cfg"
+Set-Location $tmp
+& java "-Dloader.path=$($jars -join ',')" "-Djllm.graal.dir=$dir" -jar $jar @opts @rest
 exit $LASTEXITCODE

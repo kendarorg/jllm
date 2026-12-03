@@ -1,7 +1,7 @@
 # webSafe
 
-Web application for real use. Start it with `Web Safe Apple|Cubi|Haiku` (IntelliJ) or `run-web` with the argument
-`webSafe` (release zip).
+Web application for testing on one trusted machine. Start it with `Web Safe Apple|Cubi|Haiku` (IntelliJ) or `run-web` with the argument
+`webSafe` (release zip, `scripts/run-web` from source; the default of both).
 
 | Setting | Value |
 |---|---|

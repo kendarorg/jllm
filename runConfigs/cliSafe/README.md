@@ -1,7 +1,7 @@
 # cliSafe
 
-Terminal chat for real use. Start it with `CLI Safe Apple|Cubi|Haiku` (IntelliJ) or `run-cli` with the argument
-`cliSafe` (release zip).
+Terminal chat for testing. Start it with `CLI Safe Apple|Cubi|Haiku` (IntelliJ) or `run-cli` with the argument
+`cliSafe` (release zip, `scripts/run-cli` from source; the default of both).
 
 | Setting | Value |
 |---|---|

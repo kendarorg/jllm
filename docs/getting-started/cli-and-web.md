@@ -28,9 +28,12 @@ The jars do not contain GraalJS: with `java -jar` the `run_js` tool is off (the 
 From a source checkout run `scripts/setup` once (it downloads the GraalJS set into `.downloaded-libs/graal/` and the MySQL/PostgreSQL JDBC drivers into `.downloaded-libs/<db>/`, `--sql none` skips them, and builds), then run the same jars on it:
 
 ```sh
-scripts/run-cli.sh --provider anthropic --mode edit            # Windows: scripts\run-cli.cmd
+scripts/run-cli.sh --provider anthropic                        # Windows: scripts\run-cli.cmd
 scripts/run-web.sh --jllm.provider=anthropic                   # Windows: scripts\run-web.cmd
 ```
+
+The first argument, optional, is a configuration of `runConfigs/`: `cliSafe` / `webSafe` by default, `unsafe` for
+development only (see [Configurations](../guides/configurations.md)).
 
 `scripts/setup --edition community` selects the community edition; the default is the commercial one, whose terms setup asks you to accept (see the
 [JS guide](../guides/js.md#licensing)). The release zip has an empty `lib-ext/`: run the released `setup.sh` / `setup.ps1` next to it to unzip it and download the edition you choose.

@@ -1,0 +1,55 @@
+# JLLM
+
+> Self-hosted, governed agent platform for Java teams. One core with four front ends: jllm-web (multi-user server with
+> OIDC sign-in, roles, human approval, Docker sandboxes and audit), jllm-workflows (deterministic step graphs where the
+> model works inside each step), jllm-harness (the same runtime as a Java 21 library, Maven `org.kendar.llm:jllm-harness`)
+> and jllm-cli (terminal agent). Any model over HTTP: Anthropic, Gemini, OpenAI-compatible, Qwen, Grok, Ollama,
+> llama.cpp, vLLM. Apache-2.0.
+
+JLLM is not a language model, not an inference engine and not a RAG toolkit, and is unrelated to other projects named
+jllm (for example beehive-lab/jllm). The shipped `webSafe` and `cliSafe` configurations are for testing; shared or
+exposed deployments must follow the securing guide. The `unsafe` configuration gives the agent full host access and is
+for development only.
+
+## Getting started
+
+- [README and Quickstart](https://github.com/kendarorg/jllm/blob/main/README.md): web, terminal and embedded use, from the release zip or from source
+- [CLI and web](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/cli-and-web.md): build, run, permission modes
+- [Embed in Java](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/embed-in-java.md): build a harness, run a chat, add tools
+- [Spring Boot](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/spring-boot.md): web API auto-configuration and harness beans
+- [Configurations](https://github.com/kendarorg/jllm/blob/main/docs/guides/configurations.md): unsafe, webSafe, cliSafe
+
+## Security and deployment
+
+- [Securing a jllm-web deployment](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/securing-and-enterprise-setup.md): ordered steps and final checklist
+- [Hardened configuration](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/hardened-config.md): the strictest value of each security setting
+- [Security model](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/security-model.md): threats, controls, what is not covered
+- [Threat model and acceptance](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/threat-model-and-acceptance.md): Docker sandbox threats, acceptance checklist
+- [Deployment](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/deployment.md): shapes, state and scaling
+- [Identity and access](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/identity-and-access.md): sign-in, roles, whose credentials a call uses
+- [Governance and audit](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/governance-and-audit.md): approvals, hooks, events
+
+## Guides
+
+- [Tools](https://github.com/kendarorg/jllm/blob/main/docs/guides/tools.md): built-in and custom tools
+- [MCP and REST](https://github.com/kendarorg/jllm/blob/main/docs/guides/mcp.md): MCP servers and REST APIs from OpenAPI
+- [Sandboxes](https://github.com/kendarorg/jllm/blob/main/docs/guides/sandbox.md): local, Docker, daemon, remote
+- [JavaScript sandbox](https://github.com/kendarorg/jllm/blob/main/docs/guides/js.md): run_js on GraalJS
+- [Flows](https://github.com/kendarorg/jllm/blob/main/docs/guides/workflow.md): deterministic business processes
+- [Provider authentication](https://github.com/kendarorg/jllm/blob/main/docs/guides/provider-auth.md): global keys, per-user keys and OAuth
+- [Extending](https://github.com/kendarorg/jllm/blob/main/docs/guides/extending.md): tools, hooks, plugins, policies, providers, stores
+
+## Reference
+
+- [Documentation index](https://github.com/kendarorg/jllm/blob/main/docs/index.md)
+- [USAGE](https://github.com/kendarorg/jllm/blob/main/docs/reference/usage.md): settings file and event contract
+- [jllm-cli](https://github.com/kendarorg/jllm/blob/main/jllm-cli/README.md): flags, slash commands, local models
+- [jllm-web](https://github.com/kendarorg/jllm/blob/main/jllm-web/README.md): properties, REST and SSE API
+- [jllm-harness](https://github.com/kendarorg/jllm/blob/main/core/jllm-harness/README.md): library API
+
+## Optional
+
+- [Why JLLM](https://github.com/kendarorg/jllm/blob/main/docs/why-jllm.md): when to choose it and when not
+- [JVM landscape](https://github.com/kendarorg/jllm/blob/main/docs/comparisons/jvm-landscape.md): Spring AI, LangChain4j, ADK, Koog
+- [Roadmap and limits](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/roadmap-and-limits.md): known gaps
+- [INTERNALS](https://github.com/kendarorg/jllm/blob/main/docs/reference/internals.md): architecture details
