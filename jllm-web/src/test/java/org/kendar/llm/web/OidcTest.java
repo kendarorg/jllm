@@ -70,8 +70,15 @@ class OidcTest {
     private volatile int tokenStatus = 200;
     private WebauthFixture f;
     private WebauthFixture.MutableClock clock;
-    /** What the sign-in raised to the hooks. */
+    /** The role changes the sign-in raised to the hooks. */
     private final List<HookContext> events = new ArrayList<>();
+    /** The {@code AUDIT} events (sign-in, sign-out) raised to the hooks. */
+    private final List<HookContext> audits = new ArrayList<>();
+
+    private void raised(HookContext e) {
+        (e.event() == org.kendar.llm.harness.hooks.HookEvent.AUDIT ? audits : events).add(e);
+    }
+    private org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm = org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled();
 
     @BeforeEach
     void start() throws Exception {
@@ -118,18 +125,28 @@ class OidcTest {
 
     private OidcProperties props(String mode, boolean provision, List<String> domains) {
         return new OidcProperties(mode, new OidcProperties.Oidc("Company SSO", issuer, CLIENT, "env:IDP_SECRET",
-                null, domains, provision, "reader"));
+                null, domains, provision, "reader", null, null));
+    }
+
+    private OidcApi lastApi;
+    private final org.kendar.llm.web.commons.DisabledUsers disabled = org.kendar.llm.web.commons.DisabledUsers.none();
+
+    private OidcProperties capped(Integer maxUsers, Integer expiresAfterDays) {
+        return new OidcProperties("oidc", new OidcProperties.Oidc("Company SSO", issuer, CLIENT, "env:IDP_SECRET",
+                null, List.of(), true, "reader", maxUsers, expiresAfterDays));
     }
 
     private MockMvc mvc(OidcProperties p) throws Exception {
         UnaryOperator<String> env = n -> "IDP_SECRET".equals(n) ? SECRET : null;
         OidcClient client = new OidcClient(p, "http://127.0.0.1:8080", env, WebauthFixture.MAPPER,
                 java.net.http.HttpClient.newHttpClient(), clock);
-        OidcApi c = new OidcApi(p, client, f.users, f.sessions, f.throttle, f.roleMapping, f.permissions, events::add,
-                java.time.Duration.ofDays(30), clock);
+        OidcApi c = new OidcApi(p, client, f.users, f.sessions, f.throttle, f.roleMapping, f.permissions, this::raised,
+                java.time.Duration.ofDays(30), clock, liteLlm).disabledUsers(disabled);
+        lastApi = c;
         CookieAuthentication auth = new CookieAuthentication(f.users, f.sessions);
         return MockMvcBuilders.standaloneSetup(new OidcController(c, org.kendar.llm.web.commons.ClientAddress.direct()),
-                new AuthController(new AuthApi(f.users, auth, f.sessions, f.throttle, p, java.time.Duration.ofDays(30), clock),
+                new AuthController(new AuthApi(f.users, auth, f.sessions, f.throttle, p, java.time.Duration.ofDays(30), clock, liteLlm,
+                        this::raised).disabledUsers(disabled),
                         org.kendar.llm.web.commons.ClientAddress.direct()))
                 .setControllerAdvice(new ApiExceptionAdvice()).build();
     }
@@ -301,6 +318,72 @@ class OidcTest {
         assertTrue(ann.passwordless());
         assertEquals("ann-2", signInAs(mvc, "s2", "ann@other.org"));
         assertEquals("ann-3", signInAs(mvc, "s3", "Ann@third.org"));
+    }
+
+    @Test
+    void autoProvisionIsRefusedAboveTheUserCap() throws Exception {
+        int existing = f.users.all().size();
+        MockvcHolder h = new MockvcHolder(mvc(capped(existing + 1, null)));
+        assertEquals("ann", signInAs(h.mvc, "s1", "ann@example.com")); // the last free place
+        Started s = begin(h.mvc);
+        idToken = sign(claims(s.nonce(), "s2", "bob@example.com").build());
+        assertEquals("user_limit", error(callback(h.mvc, s.state(), s.binding())));
+        assertTrue(f.users.find("bob").isEmpty());
+        assertTrue(audits.stream().anyMatch(a -> a.input().path("action").asText().equals("auth.provision.refused")));
+        // a user that exists still signs in at the cap
+        assertEquals("ann", signInAs(h.mvc, "s1", "ann@example.com"));
+        // no cap (0): provisioning goes on
+        MockMvc open = mvc(capped(0, null));
+        assertEquals("bob", signInAs(open, "s2", "bob@example.com"));
+    }
+
+    private record MockvcHolder(MockMvc mvc) {
+    }
+
+    @Test
+    void autoProvisionedUsersGetTheDefaultExpiry() throws Exception {
+        MockMvc mvc = mvc(capped(null, 7));
+        assertEquals("ann", signInAs(mvc, "s1", "ann@example.com"));
+        User ann = f.users.find("ann").orElseThrow();
+        assertEquals(clock.instant().plus(java.time.Duration.ofDays(7)), ann.expiresAt());
+        // not set by default, and not for an existing user
+        MockMvc plain = mvc(capped(null, null));
+        assertEquals("bob", signInAs(plain, "s2", "bob@example.com"));
+        assertNull(f.users.find("bob").orElseThrow().expiresAt());
+    }
+
+    @Test
+    void aDisabledUserCannotSignInThroughTheProviderOrWithAPassword() throws Exception {
+        MockMvc mvc = mvc(capped(null, null));
+        assertEquals("ann", signInAs(mvc, "s1", "ann@example.com"));
+        disabled.disable("ann", "admin", "abuse");
+        Started s = begin(mvc);
+        idToken = sign(claims(s.nonce(), "s1", "ann@example.com").build());
+        assertEquals("disabled", error(callback(mvc, s.state(), s.binding())));
+        disabled.enable("ann");
+        assertEquals("ann", signInAs(mvc, "s1", "ann@example.com"));
+
+        // the password sign-in too: 403 with a clear message, no session
+        MockMvc both = mvc(props("both", true, List.of()));
+        String body = "{\"id\":\"rita\",\"password\":\"rita\"}";
+        disabled.disable("rita", "admin", null);
+        var denied = both.perform(post("/api/login").contentType("application/json").content(body)).andReturn().getResponse();
+        assertEquals(403, denied.getStatus());
+        assertTrue(denied.getContentAsString().contains("disabled"), denied.getContentAsString());
+        assertNull(denied.getCookie(CookieAuthentication.COOKIE));
+        disabled.enable("rita");
+        assertEquals(200, both.perform(post("/api/login").contentType("application/json").content(body)).andReturn().getResponse().getStatus());
+    }
+
+    @Test
+    void theAuthConfigCarriesTheAbuseContactAsALink() throws Exception {
+        mvc(capped(null, null));
+        lastApi.abuseContact("abuse@example.com");
+        assertEquals("mailto:abuse@example.com", lastApi.config().get("abuseContact"));
+        assertEquals("https://example.com/abuse", OidcApi.normalizeContact(" https://example.com/abuse "));
+        assertNull(OidcApi.normalizeContact(" "));
+        assertThrows(IllegalArgumentException.class, () -> OidcApi.normalizeContact("javascript:alert(1)"));
+        assertThrows(IllegalArgumentException.class, () -> OidcApi.normalizeContact("a b@example.com"));
     }
 
     @Test
@@ -495,22 +578,22 @@ class OidcTest {
         UnaryOperator<String> noEnv = n -> null;
         UnaryOperator<String> env = n -> "x";
         java.util.function.Predicate<String> roles = r -> r.equals("reader");
-        OidcProperties.Oidc ok = new OidcProperties.Oidc("n", "https://idp", "id", "env:S", null, null, false, null);
+        OidcProperties.Oidc ok = new OidcProperties.Oidc("n", "https://idp", "id", "env:S", null, null, false, null, null, null);
 
         new OidcProperties("password", null).validate(null, noEnv, roles);
         new OidcProperties("both", ok).validate("https://jllm", env, roles);
         assertTrue(msg(new OidcProperties("both", ok), null, env, roles).contains("jllm.web.public-url"));
         assertTrue(msg(new OidcProperties("both", new OidcProperties.Oidc("n", null, "id", "env:S", null, null, false,
-                null)), "https://j", env, roles).contains("jllm.auth.oidc.issuer"));
+                null, null, null)), "https://j", env, roles).contains("jllm.auth.oidc.issuer"));
         assertTrue(msg(new OidcProperties("oidc", new OidcProperties.Oidc("n", "https://idp", " ", "env:S", null, null,
-                false, null)), "https://j", env, roles).contains("jllm.auth.oidc.client-id"));
+                false, null, null, null)), "https://j", env, roles).contains("jllm.auth.oidc.client-id"));
         assertTrue(msg(new OidcProperties("oidc", ok), "https://j", noEnv, roles).contains("jllm.auth.oidc.client-secret"));
         assertTrue(msg(new OidcProperties("oidc", new OidcProperties.Oidc("n", "https://idp", "id", "literal", null,
-                null, false, null)), "https://j", env, roles).contains("jllm.auth.oidc.client-secret"));
+                null, false, null, null, null)), "https://j", env, roles).contains("jllm.auth.oidc.client-secret"));
         assertTrue(msg(new OidcProperties("oidc", new OidcProperties.Oidc("n", "https://idp", "id", "env:S", null, null,
-                true, " ")), "https://j", env, roles).contains("jllm.auth.oidc.default-role"));
+                true, " ", null, null)), "https://j", env, roles).contains("jllm.auth.oidc.default-role"));
         assertTrue(msg(new OidcProperties("oidc", new OidcProperties.Oidc("n", "https://idp", "id", "env:S", null, null,
-                true, "nope")), "https://j", env, roles).contains("jllm.auth.oidc.default-role"));
+                true, "nope", null, null)), "https://j", env, roles).contains("jllm.auth.oidc.default-role"));
         assertTrue(msg(new OidcProperties("sideways", ok), "https://j", env, roles).contains("jllm.auth.mode"));
     }
 
@@ -522,7 +605,7 @@ class OidcTest {
     @Test
     void discoveryRefusesPlainHttpToARemoteHost() {
         OidcProperties p = new OidcProperties("oidc", new OidcProperties.Oidc("n", "http://idp.example.com", "id",
-                "env:S", null, null, false, null));
+                "env:S", null, null, false, null, null, null));
         OidcClient c = new OidcClient(p, "https://j", n -> "x", WebauthFixture.MAPPER);
         assertTrue(assertThrows(java.io.IOException.class, c::discover).getMessage().contains("https"));
     }
@@ -561,6 +644,31 @@ class OidcTest {
 
     private String roleOf(String user) {
         return f.users.find(user).orElseThrow().role();
+    }
+
+    @Test
+    void signInAndSignOutAreAuditedWithoutPasswords() throws Exception {
+        MockMvc both = mvc(props("both", true, List.of()));
+        both.perform(post("/api/login").contentType("application/json")
+                        .content("{\"id\":\"rita\",\"password\":\"Wrong-Secret-1\"}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
+        both.perform(post("/api/login").contentType("application/json")
+                        .content("{\"id\":\"Typed-Password-2\",\"password\":\"x\"}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
+        Cookie session = both.perform(post("/api/login").contentType("application/json")
+                        .content("{\"id\":\"rita\",\"password\":\"rita\"}"))
+                .andReturn().getResponse().getCookie(CookieAuthentication.COOKIE);
+        both.perform(post("/api/logout").cookie(session));
+        assertEquals("ann", signInAs(both, "s1", "ann@example.com"));
+
+        List<String> got = audits.stream().map(e -> e.input().path("action").asText() + " "
+                + e.input().path("actor").asText() + " " + e.input().path("target").asText(null)).toList();
+        assertEquals(List.of("auth.signin.failed anonymous rita", "auth.signin.failed anonymous null",
+                "auth.signin rita rita", "auth.signout rita rita", "auth.signin ann ann"), got);
+        assertTrue(audits.get(4).input().path("detail").asText().startsWith("oidc"));
+        String all = audits.stream().map(e -> e.input().toString()).toList().toString();
+        assertFalse(all.contains("Wrong-Secret-1"));
+        assertFalse(all.contains("Typed-Password-2"), "an unknown login is not recorded: it may be a password");
     }
 
     /** rita (no password of her own) linked to {@code sub-r} with the mapping off; the events cleared. */
@@ -782,5 +890,44 @@ class OidcTest {
         Cookie local = f.signIn("gus");
         clock.now = clock.now.plus(Duration.ofHours(5));
         assertEquals("gus", f.sessions.find(local.getValue()).orElseThrow());
+    }
+
+    private LiteLlmWebTest.FakeProvisioner liteLlmOn() {
+        f.harness.reloadProviders(List.of(new org.kendar.llm.harness.llm.ProviderSettings("litellm", "litellm",
+                "http://127.0.0.1:9/v1", null, "m", null, 0, 1, null, null, null, null, null, null, null, null, "token",
+                null, null, null, null, null, null, null, true)), null);
+        for (String u : List.of("rita", "ann", "bob")) f.harness.auth().tokenStore().remove(u, "provider:litellm");
+        var prov = new LiteLlmWebTest.FakeProvisioner();
+        liteLlm = new org.kendar.llm.web.commons.admin.LiteLlmKeys(f.harness, f.users, f.permissions, prov,
+                u -> java.util.Optional.empty(), org.kendar.llm.harness.llm.LiteLlmLimits.NONE,
+                java.time.Clock.systemUTC(), Runnable::run);
+        return prov;
+    }
+
+    @Test
+    void aNewOidcUserGetsAKeyAndAFailingProxyDoesNotBreakTheSignIn() throws Exception {
+        var prov = liteLlmOn();
+        MockMvc mvc = mvc(props("oidc", true, List.of()));
+        assertEquals("ann", signInAs(mvc, "s1", "ann@example.com"));
+        assertEquals(List.of("create ann reader"), prov.calls);
+        assertEquals(prov.keyByUser.get("ann"), f.harness.auth().tokenStore().get("ann", "provider:litellm")
+                .orElseThrow().access());
+        prov.failCreate = true;
+        assertEquals("bob", signInAs(mvc, "s2", "bob@example.com"));
+        assertTrue(f.harness.auth().tokenStore().get("bob", "provider:litellm").isEmpty());
+        assertTrue(f.audit.contains("litellm.sync.failed system bob"), f.audit.toString());
+    }
+
+    @Test
+    void anExistingOidcUserWithoutAKeyGetsOneAndAMappedRoleChangeUpdatesIt() throws Exception {
+        var prov = liteLlmOn();
+        MockMvc mvc = ritaLinked(false);
+        mapping("{\"enabled\":true,\"onNoMatch\":\"keep\"}");
+        idp("guest", "{\"groups\":[\"eng\"],\"priority\":10}");
+        userOf(signInWithGroups(mvc, "sub-r", "rita@example.com", List.of("staff")));
+        assertEquals(List.of("create rita reader"), prov.calls, "an existing user without a key gets one");
+        userOf(signInWithGroups(mvc, "sub-r", "rita@example.com", List.of("eng")));
+        assertEquals("guest", roleOf("rita"));
+        assertEquals(List.of("create rita reader", "update rita"), prov.calls);
     }
 }

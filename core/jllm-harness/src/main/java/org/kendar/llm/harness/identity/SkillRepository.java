@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.identity;
 
+import org.kendar.llm.harness.error.HarnessFailure;
+
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
@@ -7,7 +9,7 @@ import java.util.regex.Pattern;
 
 /**
  * Skills managed from the web: global ones (written by the admin, offered to every user) and each user's own. Read on
- * each use. The reference application keeps them as markdown files.
+ * each use. jllm-web keeps them as markdown files.
  */
 public interface SkillRepository {
 
@@ -75,7 +77,7 @@ public interface SkillRepository {
     List<String> ownersOf(String name);
 
     /** The skill would be larger than {@link #MAX_BYTES}. */
-    final class SkillTooLargeException extends IllegalArgumentException {
+    final class SkillTooLargeException extends IllegalArgumentException implements HarnessFailure {
         public SkillTooLargeException() {
             super("Skill larger than " + (MAX_BYTES / 1024) + " KB");
         }

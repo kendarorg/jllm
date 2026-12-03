@@ -518,6 +518,21 @@ public final class Workflows {
         engine.cancel(runId);
     }
 
+    /**
+     * A deleted user: cancels every run of theirs that has not ended (children go with their parent), then removes all
+     * their runs. Idempotent, so a failed delete of the user can be retried.
+     */
+    public void dropUser(String user) {
+        if (user == null || user.isBlank()) throw new IllegalArgumentException("no user");
+        for (RunRecord r : engine.store().list(user)) {
+            if (r.status.equals(RunRecord.PENDING) || r.status.equals(RunRecord.RUNNING)
+                    || r.status.equals(RunRecord.WAITING)) {
+                engine.cancel(r.runId);
+            }
+        }
+        for (RunRecord r : engine.store().list(user)) engine.store().delete(r.runId);
+    }
+
     /** The history of a run, as stored. */
     public ArrayNode history(String user, String runId) {
         return run(user, runId).history;

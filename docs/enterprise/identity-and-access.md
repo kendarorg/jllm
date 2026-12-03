@@ -2,7 +2,7 @@
 
 > **Terms.** An *identity provider* is the OIDC sign-in service (`jllm.auth.oidc.*`, one in the web app). A *model provider* is an LLM endpoint from the `providers` settings. Each mention below says which one it means.
 
-Who may use the agent, which tools they get, and whose credentials a tool call carries. The library knows nothing
+Who may use the agent, which tools they get, and whose credentials a tool call carries. How the pieces fit together, in order: [Authentication and authorization](authn-and-authz.md). The library knows nothing
 about sign-in; the web layer asks three small interfaces, so you can plug in your own identity system.
 
 ## Three interfaces
@@ -23,7 +23,7 @@ A chat a user may not see answers 404, as if it did not exist.
 ![Role editor in jllm-web](../images/roles_web.png)
 
 - **Password** sign-in with a sliding session cookie; the user's other sessions are revoked on a password change;
-  five failed attempts lock a login or address for 30 s, and an unknown login and a wrong password give the same answer.
+  3 failed sign-ins lock a login (for that address) for 30 minutes, 100 attempts in 10 minutes lock an address for 10 minutes, and an unknown login and a wrong password give the same answer.
 - **OpenID Connect**: authorization code with PKCE against one identity provider (Entra, Keycloak, Okta, Google, ...). Optional
   `allowed-domains`, linking by verified email, optional auto-provisioning with a default role. Modes
   `password`, `oidc` or `both`. Setup: [jllm-web](../../jllm-web/README.md#sign-in-with-openid-connect).
@@ -35,7 +35,7 @@ A chat a user may not see answers 404, as if it did not exist.
 - **Narrowing, never widening**: a user can switch off tools and skills their role allows, but cannot add any.
 - **Own skills** per user, bounded in size and count.
 - **Tools per flow**: besides the global switches above, a user can switch tools off for their runs of one flow or catalogue task (kept in the user profile in the file or the SQL store: `flowTools`, column `flow_tools`; keyed `personal/<flow>` or `global/<flow>`; at most 500 flows, 200 patterns each of 200 characters). It narrows only, is written by the user for themselves through the flow endpoints (`PUT /api/plugins/jllm-workflow-web/flows/{scope}/{name}/tools`), is read-only for administrators in the user list, and goes when the flow is deleted. The administrator's own limit of a flow, `allowedTools`, is part of the flow definition and only an administrator can write it; see [workflows](../guides/workflow.md#tool-limit-of-a-flow). A run of a flow may use the role's tools that the limit lets through, minus the user's switches.
-- **Run limits** (sub-agent and `task` call timeouts, extra turns on request) are global settings, and an administrator can override each for one user (a field left empty uses the global value). Only the administration endpoints write them (`PUT /api/admin/users/{id}/limits`); the user's own profile endpoints cannot, so a user cannot raise their own limits. Values are validated against the same ranges as the global ones (timeouts 1 to 86400 s, extensions 1 to 100, turns per extension 1 to 1000). A run uses the owner's override, else the global value read at that moment (no restart).
+- **Run limits** (sub-agent and `task` call timeouts, extra turns on request) are global settings, and an administrator can override each for one user (a field left empty uses the global value). These `UserLimits` are not the per-role model limits of LiteLLM (`litellm` role setting, [per-role limits](role-limits.md)). Only the administration endpoints write them (`PUT /api/admin/users/{id}/limits`); the user's own profile endpoints cannot, so a user cannot raise their own limits. Values are validated against the same ranges as the global ones (timeouts 1 to 86400 s, extensions 1 to 100, turns per extension 1 to 1000). A run uses the owner's override, else the global value read at that moment (no restart).
 
 ## Whose rights a tool call uses
 
@@ -49,9 +49,9 @@ A chat a user may not see answers 404, as if it did not exist.
 
 - The web app takes one OIDC identity provider (`jllm.auth.oidc.*`); a second one needs a broker in front. Group to role mapping is evaluated at sign-in only: a group removed at the identity provider applies at
   the next sign-in (bound it with `role-mapping.max-age`); no SCIM, no back-channel logout ([limits](roadmap-and-limits.md)).
-- Model credentials are a global key, or each user's own key or OAuth login, per model provider: [Provider authentication](../guides/provider-auth.md).
-- No SAML or SCIM. Put an OIDC bridge (Keycloak, Entra, Okta) in front of a SAML identity provider; its groups reach the
-  [role mapping](idp-role-mapping.md) when the bridge puts them in the ID token.
+- Model credentials are a global key, or each user's own key or OAuth login, per model provider: [Provider authentication](../guides/provider-auth.md). With a LiteLLM proxy the server makes one virtual key per user, with the limits of the role: [LiteLLM](../guides/litellm.md), [per-role limits](role-limits.md). A run with no user, or whose owner was deleted, gets the connect error, never the global key (unless the provider has `allowGlobalFallback`).
+- No native SAML and no SCIM. Put an OIDC broker (Keycloak or similar) in front of a SAML identity provider, with the email marked verified; its groups reach the
+  [role mapping](idp-role-mapping.md) when the broker puts them in the ID token. Setup: [Authentication and authorization](authn-and-authz.md#saml-through-a-broker).
 - Users, roles, skills and sessions are stored in SQL (`jllm-sql-spring-starter`: SQLite, MySQL, PostgreSQL), as files
   (`jllm.store=file`) or in memory (sessions in file mode). The repository interfaces are in `jllm-harness`, so another
   implementation does not touch the controllers or the harness ([SQL starter](../../web/jllm-sql-spring-starter/README.md)).

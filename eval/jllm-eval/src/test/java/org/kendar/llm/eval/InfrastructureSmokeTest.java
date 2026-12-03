@@ -16,7 +16,7 @@ class InfrastructureSmokeTest {
     void targetAnswersAndMetadataIsWritten() throws Exception {
         EvalRun run = EvalRun.get();
         ModelClient target = EvalModels.target();
-        String answer = target.simpleComplete("", "Name one color.", 256);
+        String answer = target.simpleComplete(null, "", "Name one color.", 256);
         assertNotNull(answer);
         assertFalse(answer.isBlank());
         assertTrue(Files.isRegularFile(run.metadataFile()));

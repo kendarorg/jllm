@@ -52,6 +52,17 @@ final class FakeSandboxBackend implements SandboxBackend {
     }
 
     @Override
+    public List<String> backupOwners() {
+        return new ArrayList<>(archives.keySet());
+    }
+
+    @Override
+    public void importBackup(String ownerKey, String userId, InputStream zip) throws IOException {
+        archives.put(ownerKey, zip.readAllBytes());
+        archiveUser.put(ownerKey, userId);
+    }
+
+    @Override
     public String backupNow(String chatId) {
         String key = backupOwnerOf(chatId);
         archives.putIfAbsent(key, "fresh".getBytes(StandardCharsets.UTF_8));

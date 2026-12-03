@@ -60,12 +60,22 @@ public class OAuthApi {
     private final Map<String, Thread> running = new ConcurrentHashMap<>();
 
     private final Predicate<String> mayOwnProviderKey;
+    private volatile java.util.function.Function<String, HarnessPrincipal> principals = HarnessPrincipal::of;
+
+    /** How a user id becomes a principal with its roles (the shared-credential allow-list reads them). */
+    public OAuthApi principals(java.util.function.Function<String, HarnessPrincipal> principals) {
+        this.principals = principals;
+        return this;
+    }
+    private final org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm;
 
     /**
      * @param mayOwnProviderKey whether the user (by id) may enter their own key for a provider; the administrator
      *                          always may. {@code id -> true} when the application has no roles
      */
-    public OAuthApi(AgentHarness harness, JllmProperties props, Predicate<String> mayOwnProviderKey) {
+    public OAuthApi(AgentHarness harness, JllmProperties props, Predicate<String> mayOwnProviderKey,
+                    org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm) {
+        this.liteLlm = liteLlm;
         this.harness = harness;
         this.mayOwnProviderKey = mayOwnProviderKey;
         String url = props.web() == null ? null : props.web().publicUrl();
@@ -310,9 +320,22 @@ public class OAuthApi {
                     m.put("sharedState", harness.auth().oauth().sharedState(source));
                     m.put("sharedServiceAccount", harness.auth().oauth().sharedServiceAccount(source));
                 } else {
-                    m.put("usesSharedCredential", harness.auth().oauth().usesSharedCredential(source));
+                    m.put("usesSharedCredential", harness.auth().oauth().usesSharedCredential(source, principals.apply(user.id())));
                 }
-                if ("token".equals(kind)) m.put("canSetToken", mayOwn(user));
+                var settings = harness.providers().find(harness.auth().oauth().providerName(source));
+                boolean provisioned = settings != null && settings.isProvisioned();
+                if ("token".equals(kind)) m.put("canSetToken", mayOwn(user) && !provisioned);
+                if (provisioned) {
+                    m.put("provisioned", true);
+                    liteLlm.spend(user.id()).ifPresent(sp -> {
+                        Map<String, Object> budget = new LinkedHashMap<>();
+                        budget.put("spent", sp.spend());
+                        budget.put("max", sp.maxBudget());
+                        budget.put("remaining", sp.maxBudget() == null ? null : Math.max(0, sp.maxBudget() - sp.spend()));
+                        budget.put("resetsAt", sp.resetsAt() == null ? null : sp.resetsAt().toString());
+                        m.put("budget", budget);
+                    });
+                }
             }
             if (!service) {
                 Optional<OAuthToken> t = harness.auth().tokenStore().get(perUser ? user.id() : null, source);
@@ -347,6 +370,10 @@ public class OAuthApi {
      */
     public void setToken(String source, String key, Principal user) {
         tokenSource(source, user);
+        var settings = harness.providers().find(harness.auth().oauth().providerName(source));
+        if (settings != null && settings.isProvisioned()) {
+            throw new ApiException(403, "The key of this provider is made by the server: it cannot be entered");
+        }
         if (key == null || key.isBlank()) throw new ApiException(400, "No key given");
         if (key.length() > 4096 || key.chars().anyMatch(Character::isISOControl)) throw new ApiException(400, "Not a valid key");
         harness.auth().saveLogin(user.id(), source, ProviderTokenLogin.token(key.strip()));
@@ -367,7 +394,7 @@ public class OAuthApi {
         Map<String, Object> out = new LinkedHashMap<>();
         var settings = harness.providers().find(name);
         if (settings != null) {
-            var state = harness.providers().stateOf(settings, HarnessPrincipal.of(user.id()));
+            var state = harness.providers().stateOf(settings, principals.apply(user.id()));
             out.put("credential", switch (state) {
                 case CONNECTED -> "user";
                 case SHARED_KEY -> "shared";
@@ -376,8 +403,8 @@ public class OAuthApi {
             });
         }
         try {
-            CallerScope.run(HarnessPrincipal.of(user.id()),
-                    () -> harness.providers().client(name).simpleComplete("Reply with OK.", "ping", 8));
+            CallerScope.run(principals.apply(user.id()),
+                    () -> harness.providers().client(name).simpleComplete(null, "Reply with OK.", "ping", 8));
             out.put("ok", true);
         } catch (SharedCredentialUnavailableException e) {
             out.put("ok", false);

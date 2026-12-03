@@ -53,6 +53,7 @@ class JllmSqlAutoConfigurationTest {
             assertNull(c.getStartupFailure());
             for (Class<?> t : TYPES) assertEquals(1, c.getBeansOfType(t).size(), t.getSimpleName());
             assertInstanceOf(SqlUserRepository.class, c.getBean(UserRepository.class));
+            assertEquals(1, c.getBeansOfType(javax.sql.DataSource.class).size(), "the pool, for the readiness probe");
             assertInstanceOf(SqlChatStores.Sessions.class, c.getBean(ChatSessionStore.class));
             assertTrue(Files.isRegularFile(dir.resolve("jllm.db")), "default file under jllm.webauth-dir");
         });

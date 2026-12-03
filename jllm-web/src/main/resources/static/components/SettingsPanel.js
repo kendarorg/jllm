@@ -99,6 +99,8 @@ export default {
         await loadConnections();
       } catch (e) { toast(e.message, 'error'); }
     }
+    const usd = v => v === null || v === undefined ? '' : '$' + Number(v).toFixed(2);
+    const resets = iso => iso ? new Date(iso).toLocaleDateString() : '';
     const expires = s => s ? new Date(s * 1000).toLocaleString() : '';
 
     // per-user API keys of LLM providers: write-only, the key is cleared from the form once sent
@@ -136,7 +138,7 @@ export default {
       e.preventDefault();
     }
     return {sandbox, chats, chosenChat, backupNote, pickScope, backupNow, backupUrl, TABS, tab, select, onKey, pw, changePassword, catalog, disabled, toolsDirty, onTools, saveTools,
-      connections, loadConnections, connect, disconnect, expires, keys, tests, saveKey, testKey,
+      connections, loadConnections, connect, disconnect, expires, usd, resets, keys, tests, saveKey, testKey,
       me: props.me};
   },
   template: `
@@ -223,6 +225,9 @@ export default {
                     <span v-if="c.connected">connected<span v-if="c.expiresAt" class="muted"> (expires {{ expires(c.expiresAt) }})</span></span>
                     <span v-else-if="c.usesSharedCredential" class="muted">using the shared account</span>
                     <span v-else class="muted">not connected</span>
+                    <span v-if="c.provisioned" class="badge">key managed by the server</span>
+                    <span v-if="c.provisioned && !c.connected" class="muted"> · no key yet: ask an administrator to sync</span>
+                    <span v-if="c.budget" class="muted"> · spent {{ usd(c.budget.spent) }}<template v-if="c.budget.max !== null"> of {{ usd(c.budget.max) }} ({{ usd(c.budget.remaining) }} left<template v-if="c.budget.resetsAt">, resets {{ resets(c.budget.resetsAt) }}</template>)</template></span>
                     <span v-if="c.kind === 'token' && tests[c.source]" class="muted"> · {{ tests[c.source] }}</span>
                     <span v-if="!c.perUser" class="badge">shared</span>
                     <span v-if="c.perUser && me.role === 'admin'" class="muted"> · shared login: {{ c.sharedConnected ? 'connected' : 'none' }}</span>

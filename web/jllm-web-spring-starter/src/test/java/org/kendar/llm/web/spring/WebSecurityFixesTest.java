@@ -1,5 +1,7 @@
 package org.kendar.llm.web.spring;
 
+import org.kendar.llm.web.commons.limits.RateLimits;
+
 import org.kendar.llm.web.commons.FilesApi;
 import org.kendar.llm.harness.identity.Principal;
 
@@ -54,7 +56,7 @@ class WebSecurityFixesTest {
             }
 
             @Override
-            public String simpleComplete(String system, String user, int maxTokens) {
+            public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 return "";
             }
         };
@@ -64,7 +66,7 @@ class WebSecurityFixesTest {
         chats = MockMvcBuilders.standaloneSetup(TestUser.chatController(harness, mapper))
                 .setControllerAdvice(new ApiExceptionAdvice())
                 .build();
-        files = MockMvcBuilders.standaloneSetup(new FilesController(new FilesApi(harness)))
+        files = MockMvcBuilders.standaloneSetup(new FilesController(new FilesApi(harness, RateLimits.NONE)))
                 .setControllerAdvice(new ApiExceptionAdvice()).build();
     }
 

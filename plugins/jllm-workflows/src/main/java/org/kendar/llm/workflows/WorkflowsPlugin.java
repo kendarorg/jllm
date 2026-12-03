@@ -55,8 +55,12 @@ public final class WorkflowsPlugin implements HarnessPlugin {
                 .orElseGet(() -> new FileFlowToolSwitches(dir.resolve("tool-switches"))));
         WorkflowApiImpl api = WorkflowApiImpl.create(registry, runs, flows, tasks, admin,
                 services.lookup(org.kendar.llm.harness.workflows.UnattendedRoles.class)
-                        .<java.util.function.Predicate<Set<String>>>map(u -> u::allowed).orElse(null));
+                        .<java.util.function.Predicate<Set<String>>>map(u -> u::allowed).orElse(null),
+                () -> services.lookup(org.kendar.llm.harness.workflows.RunStartGate.class).orElse(null));
         services.publish(WorkflowApi.class, api);
+        // a deleted or expired user: their runs are cancelled and removed, so a run never outlives its owner
+        services.lookup(org.kendar.llm.harness.identity.UserLifecycle.class)
+                .ifPresent(l -> l.register("flow-runs", api.workflows()::dropUser));
 
         FlowCommands c = new FlowCommands(api, user, roles);
         registrar.command("/flows", "List the flows you can start", c::list);

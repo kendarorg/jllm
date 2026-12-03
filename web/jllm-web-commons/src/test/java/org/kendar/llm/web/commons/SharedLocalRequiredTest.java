@@ -7,8 +7,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class SharedLocalRequiredTest {
 
     private static JllmProperties props(Boolean allowMissingBwrap) {
-        return new JllmProperties(null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, new JllmProperties.Web(null, null, null, null, allowMissingBwrap, null, null));
+        return new JllmProperties(null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, new JllmProperties.Web(null, null, null, null, allowMissingBwrap, null, null, null));
     }
 
     @Test

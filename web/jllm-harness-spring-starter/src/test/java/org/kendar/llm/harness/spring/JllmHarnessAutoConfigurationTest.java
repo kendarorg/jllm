@@ -62,14 +62,13 @@ class JllmHarnessAutoConfigurationTest {
     void propertiesBind() {
         withModel().withPropertyValues("jllm.harness.provider=ollama", "jllm.harness.model=m1",
                 "jllm.harness.max-turns=7", "jllm.harness.unattended=true", "jllm.harness.standard-tools=false",
-                "jllm.harness.system-prompt=Be brief", "jllm.harness.pricing.input=3.5").run(c -> {
+                "jllm.harness.system-prompt=Be brief").run(c -> {
             assertNull(c.getStartupFailure());
             HarnessProperties p = c.getBean(HarnessProperties.class);
             assertEquals("ollama", p.provider());
             assertEquals(7, p.maxTurns());
             assertTrue(p.unattended());
             assertFalse(p.standardTools());
-            assertEquals(3.5, p.pricing().input());
         });
     }
 
@@ -149,7 +148,7 @@ class JllmHarnessAutoConfigurationTest {
             assertTrue(p.toString().contains("<redacted>"));
             assertFalse(c.getBean(ModelClient.class).toString().contains(SECRET));
         });
-        assertFalse(new LlmSettings("openai", "u", SECRET, "m", 1, 1, 1, true, false, false).toString().contains(SECRET));
+        assertFalse(new LlmSettings("openai", "u", SECRET, "m", 1, 1, 1, true, false, false, 0).toString().contains(SECRET));
         assertFalse(AnthropicSettings.defaults(SECRET).toString().contains(SECRET));
     }
 
@@ -166,11 +165,11 @@ class JllmHarnessAutoConfigurationTest {
             public ModelResponse complete(org.kendar.llm.harness.llm.ModelRequest request) {
                 var content = JsonNodeFactory.instance.arrayNode();
                 content.addObject().put("type", "text").put("text", "hi");
-                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0));
+                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
             }
 
             @Override
-            public String simpleComplete(String system, String user, int maxTokens) {
+            public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 return "hi";
             }
         };

@@ -54,9 +54,9 @@ SQLite is bundled. MySQL (GPLv2 with the Universal FOSS Exception) and PostgreSQ
 bundled: their versions are pinned in the root pom (`mysql.version`, `postgresql.version`) and their SHA-256 in
 `jllm-sql/src/main/resources/db/drivers/<db>.manifest` (a test checks both agree).
 
-- Source checkout: `scripts/setup` (`.sh`, `.ps1`, `.cmd`) fetches all drivers into the git-ignored
+- Source checkout: `scripts/setup/setup` (`.sh`, `.ps1`, `.cmd`) fetches all drivers into the git-ignored
   `.downloaded-libs/<db>/<version>/`, next to the GraalJS set (`.downloaded-libs/graal/<version>`). `--sql
-  mysql|postgres|all|none` (default `all`). Or only the drivers: `scripts/fetch-sql-driver [mysql|postgres|all]`.
+  mysql|postgres|all|none` (default `all`). Or only the drivers: `scripts/setup/fetch-sql-driver [mysql|postgres|all]`.
 - Release zip: `setup.sh` / `setup.ps1` do the same into `lib-ext/` (manifests in `lib-ext/manifests/`, copied to
   `lib-ext/`); `--sql` / `-Sql` selects. `fetch-sql-driver.sh | .cmd | .ps1` later. `fetch-graaljs` leaves the driver
   jars alone, and the driver fetch leaves the GraalJS ones alone.
@@ -70,7 +70,7 @@ bundled: their versions are pinned in the root pom (`mysql.version`, `postgresql
 
 OAuth tokens are encrypted when `JLLM_TOKEN_KEY` (and optionally `JLLM_TOKEN_KEY_OLD`, for rotation) is set, else stored
 in clear; an invalid key stops the start. A new database (no users and no roles besides `admin`) gets the roles and users of
-`release/template/webauth` (admin, poweru, guest; password equal to the user name) unless `jllm.sql.seed=false`;
+`scripts/release/template/webauth` (admin, poweru, guest; password equal to the user name) unless `jllm.sql.seed=false`;
 `jllm.web.use-real-password=true` replaces those passwords with random ones at startup. Seeding happens when the stores
 are created, before anything reads the roles.
 

@@ -26,6 +26,9 @@ public interface RunStore {
     /** All runs of all users; for system tasks such as expiring waits, never for user-facing calls. */
     List<RunRecord> listAll();
 
+    /** Removes a run; a run that is not stored is ignored. */
+    void delete(String runId);
+
     /** Runs of {@code user} that wait for an answer: "what is waiting for me". */
     default List<RunRecord> waiting(String user) {
         return list(user).stream().filter(r -> RunRecord.WAITING.equals(r.status)).toList();
@@ -44,6 +47,11 @@ public interface RunStore {
         public Optional<RunRecord> load(String runId) {
             String s = data.get(runId);
             return s == null ? Optional.empty() : Optional.of(RunRecord.fromJson(Json.parse(s)));
+        }
+
+        @Override
+        public void delete(String runId) {
+            data.remove(runId);
         }
 
         @Override
@@ -93,6 +101,15 @@ public interface RunStore {
             if (!java.nio.file.Files.exists(f)) return Optional.empty();
             try {
                 return Optional.of(RunRecord.fromJson(Json.parse(java.nio.file.Files.readString(f))));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+
+        @Override
+        public synchronized void delete(String runId) {
+            try {
+                java.nio.file.Files.deleteIfExists(file(runId));
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }

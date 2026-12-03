@@ -131,6 +131,8 @@ CREATE TABLE chats (
     principal               VARCHAR(255) NULL,
     chat_tools              MEDIUMTEXT NULL,
     tainted_tool_uses       MEDIUMTEXT NULL,
+    cost_usd                DOUBLE NOT NULL DEFAULT 0,
+    unpriced_turns          INT NOT NULL DEFAULT 0,
     INDEX idx_chats_updated (updated_at),
     INDEX idx_chats_principal (principal, updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
@@ -181,6 +183,31 @@ CREATE TABLE sandbox_leases (
     node_id     VARCHAR(255) NOT NULL,
     last_used   BIGINT NOT NULL,
     lease_until BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE user_spend (
+    user_id        VARCHAR(64) NOT NULL,
+    period_key     VARCHAR(32) NOT NULL,
+    cost_usd       DOUBLE NOT NULL DEFAULT 0,
+    unpriced_turns INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, period_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE audit_events (
+    seq       BIGINT NOT NULL PRIMARY KEY,
+    id        VARCHAR(64) NOT NULL,
+    at        BIGINT NOT NULL,
+    actor     VARCHAR(255) NULL,
+    action    VARCHAR(255) NOT NULL,
+    target    VARCHAR(255) NULL,
+    detail    TEXT NULL,
+    node      VARCHAR(255) NULL,
+    chat_id   VARCHAR(255) NULL,
+    prev_hash CHAR(64) NULL,
+    hash      CHAR(64) NOT NULL,
+    INDEX idx_audit_at (at),
+    INDEX idx_audit_actor (actor),
+    INDEX idx_audit_action (action)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE schema_version (version INT NOT NULL PRIMARY KEY);

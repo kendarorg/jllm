@@ -44,7 +44,7 @@ class TracePluginTest {
         install(new TracePlugin(dir));
         String chat = "chat/1:x"; // not a valid folder name as is
         fire(HookContext.before(HookEvent.PRE_AGENT, chat, HookContext.MAIN, "hi"));
-        fire(HookContext.afterLlm(chat, HookContext.MAIN, "t", false, 120, new Usage(10, 5, 2, 1)));
+        fire(HookContext.afterLlm(chat, HookContext.MAIN, "t", false, 120, new Usage(10, 5, 2, 1, 0, 0, 0)));
         fire(HookContext.before(HookEvent.PRE_AGENT, chat, "explore", "sub"));
         fire(HookContext.postTool(chat, "read_file", null, "out", true, 7));
         fire(HookContext.after(HookEvent.POST_AGENT, chat, "explore", "x", true));

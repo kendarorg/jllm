@@ -202,6 +202,8 @@ public final class WorkflowWebPlugin implements WebPlugin {
         ctx.route(method, pattern, r -> {
             try {
                 return h.handle(r);
+            } catch (org.kendar.llm.harness.workflows.RunsDisabledException e) { // the kill switch
+                return WebResponse.error(503, e.getMessage());
             } catch (IllegalArgumentException | IllegalStateException e) {
                 return WebResponse.error(400, e.getMessage());
             } catch (RuntimeException e) { // boundary: plugin boundary: mapped to an HTTP status

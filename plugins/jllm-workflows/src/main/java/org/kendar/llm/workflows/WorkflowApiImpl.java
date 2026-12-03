@@ -3,6 +3,8 @@ package org.kendar.llm.workflows;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.workflows.RunStartGate;
+import org.kendar.llm.harness.workflows.RunsDisabledException;
 import org.kendar.llm.harness.workflows.WorkflowApi;
 
 import java.util.List;
@@ -13,18 +15,39 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class WorkflowApiImpl implements WorkflowApi {
     private final Workflows workflows;
     private final ConcurrentHashMap<String, Set<String>> roles;
+    private final java.util.function.Supplier<RunStartGate> gate;
 
-    private WorkflowApiImpl(Workflows workflows, ConcurrentHashMap<String, Set<String>> roles) {
+    private WorkflowApiImpl(Workflows workflows, ConcurrentHashMap<String, Set<String>> roles,
+                            java.util.function.Supplier<RunStartGate> gate) {
         this.workflows = workflows;
         this.roles = roles;
+        this.gate = gate;
     }
 
     /** Builds the facade and the API together; the host's roles arrive with every call. */
     public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks, String adminRole,
                                          java.util.function.Predicate<Set<String>> mayRunUnattended) {
+        return create(registry, runs, flows, tasks, adminRole, mayRunUnattended, () -> null);
+    }
+
+    /**
+     * @param gate the kill switch of the host, read at each call (it may be published after the plugin loads); a null
+     *             value or no gate = runs are never refused
+     */
+    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks, String adminRole,
+                                         java.util.function.Predicate<Set<String>> mayRunUnattended,
+                                         java.util.function.Supplier<RunStartGate> gate) {
         ConcurrentHashMap<String, Set<String>> roles = new ConcurrentHashMap<>();
         return new WorkflowApiImpl(new Workflows(registry, runs, flows, tasks,
-                u -> roles.getOrDefault(u, Set.of()), adminRole, mayRunUnattended), roles);
+                u -> roles.getOrDefault(u, Set.of()), adminRole, mayRunUnattended), roles, gate);
+    }
+
+    /** Remembers the caller and refuses when an administrator switched runs off (administrators are never refused). */
+    private void whoStarts(String user, Set<String> r) {
+        who(user, r);
+        RunStartGate g = gate.get();
+        String refusal = g == null ? null : g.refusal(workflows.isAdmin(user));
+        if (refusal != null) throw new RunsDisabledException(refusal);
     }
 
     public Workflows workflows() {
@@ -187,13 +210,13 @@ public final class WorkflowApiImpl implements WorkflowApi {
 
     @Override
     public JsonNode prepareTaskRun(String user, Set<String> r, String name, String scope, Integer version, JsonNode vars) {
-        who(user, r);
+        whoStarts(user, r);
         return view(workflows.run(user, workflows.prepareTask(user, name, scope, version, vars)));
     }
 
     @Override
     public JsonNode start(String user, Set<String> r, String name, String scope, JsonNode input, JsonNode chatHistory) {
-        who(user, r);
+        whoStarts(user, r);
         ObjectNode in = input != null && input.isObject() ? ((ObjectNode) input).deepCopy() : Json.M.createObjectNode();
         if (chatHistory != null) in.set("chat", chatHistory); // optional input; never part of the flow history
         return view(workflows.run(user, workflows.start(user, name, scope, in).runId()));
@@ -201,34 +224,34 @@ public final class WorkflowApiImpl implements WorkflowApi {
 
     @Override
     public JsonNode prepareStart(String user, Set<String> r, String name, String scope, JsonNode input) {
-        who(user, r);
+        whoStarts(user, r);
         ObjectNode in = input != null && input.isObject() ? ((ObjectNode) input).deepCopy() : Json.M.createObjectNode();
         return view(workflows.run(user, workflows.prepare(user, name, scope, in)));
     }
 
     @Override
     public void prepareAnswer(String user, Set<String> r, String runId, JsonNode answer) {
-        who(user, r);
+        whoStarts(user, r);
         workflows.accept(user, runId, answer);
     }
 
     @Override
     public JsonNode proceed(String user, Set<String> r, String runId) {
-        who(user, r);
+        whoStarts(user, r);
         workflows.proceed(user, runId);
         return view(workflows.run(user, runId));
     }
 
     @Override
     public JsonNode answer(String user, Set<String> r, String runId, JsonNode answer) {
-        who(user, r);
+        whoStarts(user, r);
         workflows.answer(user, runId, answer);
         return view(workflows.run(user, runId));
     }
 
     @Override
     public JsonNode request(String user, Set<String> r, String runId, String kind, JsonNode payload) {
-        who(user, r);
+        whoStarts(user, r);
         FlowEngine.RequestOutcome o = workflows.request(user, runId, kind, payload);
         ObjectNode v = view(workflows.run(user, runId));
         v.put("handledBy", String.valueOf(o.handledBy())).put("action", String.valueOf(o.action()));

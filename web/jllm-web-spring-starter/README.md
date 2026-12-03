@@ -16,7 +16,7 @@ Add `org.kendar.llm:jllm-web-spring-starter`. Its auto-configuration (`JllmWebAu
 | Bean | Role |
 |---|---|
 | `JllmProperties`, `OidcProperties` | the `jllm.*` and `jllm.auth.*` properties, bound from the environment |
-| `ModelClient`, `HarnessPricing`, `AgentHarness`, `WebPluginHost` | from `HarnessFactory`; the application must supply a `ConfigProvider` bean that is a `VirtualConfigProvider` (SQL or server-only files; without it the start fails): settings, instructions, agents, skills and plugin storage come from it, never from a working or chat directory. Beans of the application (e.g. from [jllm-sql-spring-starter](../jllm-sql-spring-starter/README.md)) for `SettingsSink` (stored settings, joined last), `ChatSessionStore`, `SubAgentRunLog`, `MnemonicStore` and `StateStore` replace the file defaults. `jllm.chats-dir` is the folder of the chat directories; the start fails when a server file is inside it |
+| `ModelClient`, `AgentHarness`, `WebPluginHost` | from `HarnessFactory`; the application must supply a `ConfigProvider` bean that is a `VirtualConfigProvider` (SQL or server-only files; without it the start fails): settings, instructions, agents, skills and plugin storage come from it, never from a working or chat directory. Beans of the application (e.g. from [jllm-sql-spring-starter](../jllm-sql-spring-starter/README.md)) for `SettingsSink` (stored settings, joined last), `ChatSessionStore`, `SubAgentRunLog`, `MnemonicStore` and `StateStore` replace the file defaults. `jllm.chats-dir` is the folder of the chat directories; the start fails when a server file is inside it |
 | `WebAuthentication`, `ChatAccess`, `HarnessIdentity` | defaults (`@ConditionalOnMissingBean`): nobody signs in, no chat is visible, no tool is allowed |
 | `Gate`, `WebConfig` | the `/api/**` and `/api/admin/**` interceptors, delegating to `Gate`. `ApiInterceptor` strips the context path, takes the chat id from the matched handler pattern variable (`/api/chat/{id}/...`), and while a user is on the default password answers `403 password_change_required` (loopback exemption only when `server.address` is a loopback address and `jllm.web.enforce-password-change-on-loopback` is not true) |
 | `SecurityHeadersFilter` | `Content-Security-Policy` (`jllm.web.content-security-policy`: blank = built-in, `off` = none), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` |
@@ -29,7 +29,7 @@ Add `org.kendar.llm:jllm-web-spring-starter`. Its auto-configuration (`JllmWebAu
 The stores (users, roles, chats, tokens, settings) are beans of the application. With
 [jllm-sql-spring-starter](../jllm-sql-spring-starter/README.md) on the class path they live in SQL: SQLite by default,
 MySQL or PostgreSQL by `jllm.sql.url` (`jdbc:mysql:` / `jdbc:postgresql:`); `jllm.store=file` turns it off. The MySQL and
-PostgreSQL drivers are not bundled: fetch them with `scripts/fetch-sql-driver` (`.sh`, `.ps1`, `.cmd`). Tokens are
+PostgreSQL drivers are not bundled: fetch them with `scripts/setup/fetch-sql-driver` (`.sh`, `.ps1`, `.cmd`). Tokens are
 encrypted with `JLLM_TOKEN_KEY` when set.
 
 ## Translation

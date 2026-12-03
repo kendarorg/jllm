@@ -72,13 +72,13 @@ class CancellationTest {
 
     private OpenAiCompatModelClient openai(int retries, long backoff) {
         return new OpenAiCompatModelClient(new LlmSettings("t", baseUrl() + "/v1", "k", "m", 100, retries, 60,
-                true, true, false), mapper, backoff);
+                true, true, false, 0), mapper, backoff);
     }
 
     private ModelRequest req() {
         ArrayNode m = mapper.createArrayNode();
         m.addObject().put("role", "user").put("content", "q");
-        return new ModelRequest("pin", "", m, java.util.List.of(), 0);
+        return new ModelRequest(null, "pin", "", m, java.util.List.of(), 0);
     }
 
     private void assertCancelsFast(ModelClient c, long cancelAfterMs) throws Exception {
@@ -134,7 +134,7 @@ class CancellationTest {
                 return text("ok");
             }
 
-            public String simpleComplete(String s, String u, int m) {
+            public String simpleComplete(String chatId, String s, String u, int m) {
                 return "";
             }
         };
@@ -168,7 +168,7 @@ class CancellationTest {
                 throw new ModelCancelledException();
             }
 
-            public String simpleComplete(String s, String u, int m) {
+            public String simpleComplete(String chatId, String s, String u, int m) {
                 return "";
             }
         };

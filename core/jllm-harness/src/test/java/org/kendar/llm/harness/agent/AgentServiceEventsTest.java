@@ -55,7 +55,7 @@ class AgentServiceEventsTest {
         for (int i = 0; i < n; i++) {
             c.addObject().put("type", "tool_use").put("id", "u" + i).put("name", "work").set("input", json("{}"));
         }
-        return new ModelResponse(c, "tool_use", new Usage(10, 5, 0, 0));
+        return new ModelResponse(c, "tool_use", new Usage(10, 5, 0, 0, 0, 0, 0));
     }
 
     private static void assertContiguousFromOne(List<AgentEvent> got) {

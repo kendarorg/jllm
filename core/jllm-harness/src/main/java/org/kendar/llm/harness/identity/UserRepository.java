@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * Where the web users are kept. Read on each use, so a change applies at once. The reference application keeps one
+ * Where the web users are kept. Read on each use, so a change applies at once. jllm-web keeps one
  * file per user.
  */
 public interface UserRepository {

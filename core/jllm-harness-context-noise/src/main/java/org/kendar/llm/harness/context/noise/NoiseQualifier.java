@@ -76,9 +76,10 @@ public final class NoiseQualifier {
     }
 
     /**
+     * @param chatId    the chat the command ran in
      * @param usageSink receives the tokens of the model call, if one was made
      */
-    public Decision decide(String command, Consumer<Usage> usageSink) {
+    public Decision decide(String chatId, String command, Consumer<Usage> usageSink) {
         if (command == null || command.isBlank() || command.length() >= MAX_COMMAND_CHARS) return Decision.KEEP;
         if (obviousNoise(command)) return Decision.DROP;
         if (obviousInformation(command) || model == null) return Decision.KEEP;
@@ -86,7 +87,7 @@ public final class NoiseQualifier {
         for (int attempt = 0; attempt < 2; attempt++) { // one retry at most
             try {
                 String answer = CompletableFuture
-                        .supplyAsync(CallerScope.wrap(() -> model.simpleComplete(SYSTEM, user, 8, 0.0, usageSink)))
+                        .supplyAsync(CallerScope.wrap(() -> model.simpleComplete(chatId, SYSTEM, user, 8, 0.0, usageSink)))
                         .get(timeoutSeconds, TimeUnit.SECONDS);
                 Decision d = parse(answer);
                 if (d != null) return d;

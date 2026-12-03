@@ -56,7 +56,7 @@ Package `org.kendar.llm.web.commons`, with sub-packages `auth`, `me`, `admin`, `
 | `me.MeApi` | the user's own password, tools and skills |
 | `admin.AdminApi`, `admin.ToolCatalogView` | users, roles and global skills, the catalog a role can be granted |
 | `Gate` | `decide(path, principal)`: allow or 401; `decideChat(principal, chatId)`: 401 or 404 for a chat the user cannot see (the framework layer passes the chat id it matched as path variable, never parsed from the URI); `decideAdmin(principal)`: 401 or 403. `isOpen(path)` takes the path without the context path and fails closed (dot, empty or encoded segments, `;`, `\` need sign-in). Pure functions of their inputs |
-| `HarnessFactory` | builds `ModelClient`, `HarnessPricing`, `AgentHarness` and the web plugin host (same wiring and precedence as the CLI); `sweepOrphanContainers` |
+| `HarnessFactory` | builds `ModelClient`, `AgentHarness` and the web plugin host (same wiring and precedence as the CLI); `sweepOrphanContainers` |
 | `JllmProperties`, `auth.OidcProperties` | the `jllm.*` and `jllm.auth.*` settings, plain records the framework layer binds |
 | `auth.CookieAuthentication` | `WebAuthentication` and `ChatAccess` by session cookie: the owner and the admin see a chat; `visibility` is the same rule for the store |
 | `auth.PasswordHasher`, `auth.LoginThrottle`, `auth.OidcClient`, `users.Permissions`, `users.UserCredentialResolver` | password hashing, failed-attempt lock, the OIDC protocol, roles to tool policy, credentials per user |

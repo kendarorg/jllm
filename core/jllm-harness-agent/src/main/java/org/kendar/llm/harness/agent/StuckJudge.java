@@ -43,13 +43,14 @@ public final class StuckJudge {
     }
 
     /**
+     * @param chatId   the chat of the run, null when none
      * @param what     the detector's sentence
      * @param messages the run's message log
      */
-    Verdict judge(String what, JsonNode messages) {
+    Verdict judge(String chatId, String what, JsonNode messages) {
         String prompt = "Detector: " + what + "\n\nLast steps:\n" + transcript(messages);
         try {
-            String answer = CompletableFuture.supplyAsync(CallerScope.wrap(() -> model.simpleComplete(SYSTEM, prompt, 120)))
+            String answer = CompletableFuture.supplyAsync(CallerScope.wrap(() -> model.simpleComplete(chatId, SYSTEM, prompt, 120)))
                     .get(timeoutSeconds, TimeUnit.SECONDS);
             return parse(answer);
         } catch (InterruptedException e) {

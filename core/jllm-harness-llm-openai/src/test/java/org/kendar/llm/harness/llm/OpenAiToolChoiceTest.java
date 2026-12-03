@@ -15,7 +15,7 @@ class OpenAiToolChoiceTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final OpenAiCompatModelClient client = new OpenAiCompatModelClient(
-            new LlmSettings("t", "http://x/v1", "k", "m", 100, 0, 5, true, false, false), mapper, 1);
+            new LlmSettings("t", "http://x/v1", "k", "m", 100, 0, 5, true, false, false, 0), mapper, 1);
 
     private HarnessTool tool() {
         return new HarnessTool() {
@@ -29,7 +29,7 @@ class OpenAiToolChoiceTest {
     }
 
     private JsonNode body(String choice, boolean noParallel) {
-        return client.buildBody(new ModelRequest("s", "", mapper.createArrayNode(), List.of(tool()), 0, choice, noParallel));
+        return client.buildBody(new ModelRequest(null, "s", "", mapper.createArrayNode(), List.of(tool()), 0, choice, noParallel));
     }
 
     @Test
@@ -47,7 +47,7 @@ class OpenAiToolChoiceTest {
 
     @Test
     void existingFiveArgConstructorStillWorks() {
-        ModelRequest r = new ModelRequest("s", "", mapper.createArrayNode(), List.of(), 10);
+        ModelRequest r = new ModelRequest(null, "s", "", mapper.createArrayNode(), List.of(), 10);
         assertNull(r.toolChoice());
         assertFalse(r.disableParallelToolUse());
     }

@@ -21,7 +21,7 @@ class ProvidersTemperatureTest {
 
     private static ProviderSettings local(String name, Integer ctx, Double temp) {
         return new ProviderSettings(name, "llamacpp", "http://localhost:1/v1", null, "m", null, null, null, null, null,
-                ctx, null, temp, null, null, null, null, null, null, null, null, null);
+                ctx, null, temp, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     private AgentHarness harness(List<ProviderSettings> providers) {
@@ -43,7 +43,7 @@ class ProvidersTemperatureTest {
 
     @Test
     void temperatureIsSentToOpenAiCompatAndNeverToAnthropic() {
-        ModelRequest req = new ModelRequest("p", "", MAPPER.createArrayNode(), List.of(), 100).withTemperature(0.3);
+        ModelRequest req = new ModelRequest(null, "p", "", MAPPER.createArrayNode(), List.of(), 100).withTemperature(0.3);
         OpenAiCompatModelClient oa = new OpenAiCompatModelClient(local("q", null, null).toLlmSettings(), MAPPER);
         assertEquals(0.3, oa.buildBody(req).get("temperature").asDouble());
         assertFalse(oa.buildBody(req.withTemperature(null)).has("temperature"));
@@ -64,8 +64,8 @@ class ProvidersTemperatureTest {
         ModelClient c = new TemperatureModelClient(inner, 0.5);
         ArrayNode m = MAPPER.createArrayNode();
 
-        c.complete(new ModelRequest("p", "", m, List.of(), 10));
-        c.complete(new ModelRequest("p", "", m, List.of(), 10).withTemperature(0.9));
+        c.complete(new ModelRequest(null, "p", "", m, List.of(), 10));
+        c.complete(new ModelRequest(null, "p", "", m, List.of(), 10).withTemperature(0.9));
 
         assertEquals(List.of(0.5, 0.9), seen);
     }

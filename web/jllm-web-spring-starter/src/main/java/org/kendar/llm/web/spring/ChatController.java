@@ -86,8 +86,10 @@ public class ChatController {
     }
 
     @PostMapping("/api/chat/{id}/steer")
-    public ResponseEntity<Map<String, Object>> steer(@PathVariable String id, @RequestBody Map<String, String> body) {
-        return Responses.entity(chat.steer(id, body));
+    public ResponseEntity<Map<String, Object>> steer(@PathVariable String id, @RequestBody Map<String, String> body,
+                                                     @RequestAttribute(value = Principal.ATTR, required = false)
+                                                     Principal user) {
+        return Responses.entity(chat.steer(id, body, user));
     }
 
     @PostMapping("/api/chat/{id}/cancel")

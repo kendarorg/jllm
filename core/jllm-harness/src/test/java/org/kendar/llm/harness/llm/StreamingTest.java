@@ -74,14 +74,14 @@ class StreamingTest {
     }
 
     private OpenAiCompatModelClient openai() {
-        return new OpenAiCompatModelClient(new LlmSettings("openai", url() + "/v1", "k", "m", 1024, 2, 10, true, false, false),
+        return new OpenAiCompatModelClient(new LlmSettings("openai", url() + "/v1", "k", "m", 1024, 2, 10, true, false, false, 0),
                 M, 1);
     }
 
     private static ModelRequest request() {
         ArrayNode msgs = M.createArrayNode();
         msgs.addObject().put("role", "user").put("content", "hi");
-        return new ModelRequest("sys", "", msgs, List.of(), 1024);
+        return new ModelRequest(null, "sys", "", msgs, List.of(), 1024);
     }
 
     private static void json(HttpExchange ex, String body) throws IOException {
@@ -425,7 +425,7 @@ class StreamingTest {
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             return "";
         }
     }

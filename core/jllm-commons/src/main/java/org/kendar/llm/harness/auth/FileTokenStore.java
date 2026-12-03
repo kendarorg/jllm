@@ -158,6 +158,11 @@ public final class FileTokenStore implements TokenStore {
             }
             return null;
         });
+        try { // the lock file is named after the user too: nothing of them stays (best effort, it holds no data)
+            Files.deleteIfExists(f.resolveSibling(f.getFileName() + ".lock"));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot delete the lock file of " + f, e);
+        }
     }
 
     @Override

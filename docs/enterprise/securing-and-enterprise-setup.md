@@ -70,10 +70,11 @@ cloud tunnel, or a sidecar makes remote requests look local. The exemption is al
 |---|---|
 | `jllm.web.use-real-password=true` | at startup every user on the default password (password = login) gets a random 24-character one. The admin password is logged once at WARN; other users are only logged as generated, reset them in the admin screen. Never regenerated; OIDC-linked users skipped. Also counts as "exposed" for the token key check |
 | `jllm.auth.mode` | `password` (default), `oidc`, `both` |
-| `jllm.auth.oidc.*` | `name`, `issuer`, `client-id`, `client-secret` (`env:NAME` only), `scopes`, `allowed-domains`, `auto-provision`, `default-role` |
+| `jllm.auth.oidc.*` | `name`, `issuer`, `client-id`, `client-secret` (`env:NAME` only), `scopes`, `allowed-domains`, `auto-provision`, `default-role`, `max-users` (cap on total users, auto-provision refused above it; default 0 = no cap), `expires-after-days` (expiry of an auto-provisioned user; default 0 = never) |
+| `jllm.web.abuseContact` | where to report abuse: an `https:` or `mailto:` link or an email address; shown as "Report abuse" in the page footer. Default none |
 | `jllm.auth.oidc.role-mapping.*` | `enabled` (false), `claim` (`groups`), `on-no-match` (`default`, `keep`, `refuse`), `allow-admin` (false), `max-age` (none): roles from IdP groups, see [IdP role mapping](idp-role-mapping.md). Initial values; the admin screen can store others, which win |
 
-Passwords are PBKDF2 (210000 iterations); 5 failed attempts lock a login or address for 30 s (429); changing a password
+Passwords are PBKDF2 (210000 iterations); 3 failed sign-ins lock a login from an address for 30 minutes, 100 attempts in 10 minutes lock an address for 10 minutes (429; an admin can unlock a login); changing a password
 signs out the user's other sessions; minimum 8 characters.
 
 OIDC (authorization code + PKCE, one identity provider):
@@ -133,7 +134,7 @@ it (see [Sandbox](#sandbox)), and without a sandbox a role has no file tools and
 | Rotation | set the new key in `JLLM_TOKEN_KEY` and the old one in `JLLM_TOKEN_KEY_OLD`. An invalid key stops the start |
 | `TokenKeyGuard` | no key and exposed (`jllm.web.use-real-password=true` or non-loopback or unset `server.address`): refuses to start. No key and local-only: starts with a loud WARN |
 | `jllm.web.allow-unencrypted-tokens=true` | overrides the refusal; clear-text tokens, WARN stays. Do not use on a shared host |
-| Model provider API key | `jllm.api-key=${ANTHROPIC_API_KEY}` or the `<PROVIDER>_API_KEY` env var; never a literal in a file. One key for all users (per-user model keys are not available) |
+| Model provider API key | `jllm.api-key=${ANTHROPIC_API_KEY}` or the `<PROVIDER>_API_KEY` env var; never a literal in a file. One shared key, unless users enter their own or LiteLLM issues per-user keys ([provider auth](../guides/provider-auth.md)) |
 | `jllm.sql.password` | `${JLLM_SQL_PASSWORD}` |
 | `jllm.admin.provider-env-allow` | which `${NAME}` the settings document may reference, for every writer (admin API, import). Default `*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*` also matches unrelated keys such as `STRIPE_API_KEY`; on a shared host use `JLLM_PROVIDER_*` only |
 | OIDC secret, user credentials | `env:NAME` references only |
@@ -168,9 +169,8 @@ Multi-instance:
   flows and runs included) is in SQL; with `jllm.store=file` it is `.jllm/plugin-data`.
 - No importer from an existing `webauth/` folder.
 
-Backups: no built-in procedure yet. Back up the database (SQLite: copy `jllm.db` while the app is stopped, or use the
-SQLite online backup), the chat workspace directories, and keep `JLLM_TOKEN_KEY` separately from the backup. Test a
-restore yourself.
+Backups: use the built-in procedure, [Backup and restore](backup-and-restore.md), and run its manual restore exercise.
+Also back up the database yourself for SQL stores, and keep `JLLM_TOKEN_KEY` separately from the backup.
 
 ## 5. Tool safety
 
@@ -232,16 +232,16 @@ Example settings fragment (rule syntax: [usage](../reference/usage.md#5-settings
 ## 6. Operations
 
 - Logging: startup WARN with the admin password once (`use-real-password`), WARN on missing `JLLM_TOKEN_KEY`, on a
-  non-loopback plain-http remote sandbox, on `files.externalLinks` set to another value, and on missing GraalJS. Tool calls
-  and approvals are events, not a log: forward them with a hook ([Governance](governance-and-audit.md)). Protect the
+  non-loopback plain-http remote sandbox, on `files.externalLinks` set to another value, and on missing GraalJS. Tool calls,
+  approvals, sign-ins and admin changes go to the audit store ([Governance](governance-and-audit.md#audit-store)). Protect the
   startup log: it holds the admin password.
 - SSE: each subscriber has a bounded queue; a slow client is dropped (`subscriber_dropped`) and reconnects with
   `?after=<seq>` to replay from the buffer. Text deltas are live only.
 - Limits: `jllm.max-turns` (40), `jllm.max-tokens` (32000), `jllm.context-tokens` (100000), uploads, 50 own skills of
   64 KB per user, approval wait 600 s.
-- Cost: `jllm.pricing.*` gives an estimate only; nothing enforces it.
-- Updates: dependencies are pinned in the poms, SQL drivers and GraalJS by SHA-256 manifests; no vulnerability scan is
-  shipped. The SQL schema upgrades itself at start (versioned steps); a database newer than the server is refused.
+- Cost: provider `pricing` gives an estimate; role `cost-budget` limits it per user (checked before each turn, one turn can overshoot, estimate only). Provider-side limits stay with the provider or LiteLLM ([Observability](observability.md#cost-control)).
+- Updates: dependencies are pinned in the poms, SQL drivers and GraalJS by SHA-256 manifests; CI runs OWASP dependency-check
+  and Trivy. The SQL schema upgrades itself at start (versioned steps); a database newer than the server is refused.
 - Metrics and tracing: recipes in [Observability](observability.md).
 
 ## Known gaps
@@ -250,14 +250,15 @@ Not available yet, from the other pages of this section:
 
 | Gap | Today |
 |---|---|
-| Rate limits and spend caps per user | none; only sign-in lockout (30 s) |
-| Audit log | none built in; use hooks and events |
-| Health and metrics endpoints | no `/api/health`; no shipped metrics module |
-| Backups with tested restore | not documented or tested beyond the notes above |
-| Dependency scanning in CI | not set up |
-| Tool-argument validator failure | the call runs unvalidated, WARN logged (`Input validator failed for tool ...`); alert on it |
-| SAML, SCIM | not available; one OIDC identity provider (IdP group to role mapping is available, off by default) |
-| Per-user model credentials | model key is global |
+| Rate limits and spend caps per user | requests, runs, tool calls, sandbox time, uploads and chats per user from the role setting `limits` ([per-role limits](role-limits.md#limits-per-user-rate-limits)), counted in memory on each node (behind several nodes each node counts its own); per address limit for the sign-in endpoints; model spend and tokens stay in LiteLLM, estimated cost in `cost-budget` |
+| Audit log | built in (`jllm.audit.store`, file or SQL, hash chain, `/api/admin/audit`); SIEM export is not (use the JSON-lines export) |
+| Health and metrics endpoints | `/api/health/live`, `/api/health/ready` and `/api/admin/health` exist ([Deployment](deployment.md#health-probes)); metrics modules `jllm-micrometer` and `jllm-otel` ([Observability](observability.md)) |
+| Deleting a user's data, data-subject export | done: user delete and the expiry sweep remove chats, files, workspaces, skills, plugin storage, tokens, sessions, sandbox data on every allowlisted host and the user row; `GET /api/admin/users/{id}/export` gives a zip ([UserLifecycle](../guides/sandbox.md#deleting-a-user-userlifecycle)). Left on purpose: audit records and settings backups (state it in the privacy notice); a docker host that is down is skipped and named in the audit, repeat the delete |
+| Backups with tested restore | built in: [Backup and restore](backup-and-restore.md) (settings, users, roles, plugin storage, optionally chats, files and secrets; dry run, maintenance mode). Same store kind only. Tested on file and SQLite; PostgreSQL/MySQL restore and the manual restore exercise are not verified |
+| Dependency scanning in CI | OWASP dependency-check in `ci.yml`, Trivy in `supply-chain.yml` |
+| Tool-argument validator failure | the call runs unvalidated, WARN logged (`Input validator failed for tool ...`); alert on it ([Alerting](alerting.md)) |
+| SAML, SCIM | no native SAML: reach a SAML IdP through a broker (Keycloak or similar) that speaks OIDC to jllm; one OIDC identity provider, IdP group to role mapping (off by default, role evaluated at sign-in only); no SCIM |
+| Per-user model credentials | available (per-user provider keys, role setting `own-provider-keys`); LiteLLM per-user keys ([provider auth](../guides/provider-auth.md)) |
 | Plugin storage, workspace files | on disk, not in SQL |
 | External security audit | none |
 
@@ -287,5 +288,5 @@ jllm.max-turns=40
 - [ ] Docker sandboxes (daemon) for the roles that need them; remote daemon over the built-in TLS (`allowInsecure=false`, `bindAddress` / `allowedClients` set); JVM runs unprivileged.
 - [ ] `permissions.deny` rules; visibility lists on every MCP/REST source.
 - [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; sticky routing if several instances.
-- [ ] Hook for audit events; backup and restore of database, workspaces and key tested.
+- [ ] Audit store on (`jllm.audit.store`) and its retention chosen; backup and restore of database, workspaces and key tested.
 - [ ] Known gaps above reviewed and accepted.

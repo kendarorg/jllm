@@ -47,13 +47,14 @@ final class AuthAssembler {
     }
 
     static Auth assemble(Sources sources, CredentialResolver credentials, UserPolicyResolver userPolicies,
-                         Function<String, HarnessPrincipal> principalDirectory, ChatSessionService sessions) {
+                         Function<String, HarnessPrincipal> principalDirectory, ChatSessionService sessions,
+                         org.kendar.llm.harness.auth.BudgetGuard budget) {
         OAuthSources oauth = sources.oauth();
         // the OAuth header wins over the embedder's (settings headers < user file headers < OAuth)
         CredentialResolver resolver = oauth.resolver().isEmpty() ? credentials
                 : CredentialResolver.chain(credentials, oauth.resolver());
         Identity identity = new Identity(resolver, userPolicies, principalDirectory,
-                chatId -> sessions.find(chatId).map(ChatSessionData::principal).orElse(null));
+                chatId -> sessions.find(chatId).map(ChatSessionData::principal).orElse(null)).withBudget(budget);
         return new Auth(sources.tokenStore(), oauth, identity, sources.multiUser(), sources.http());
     }
 

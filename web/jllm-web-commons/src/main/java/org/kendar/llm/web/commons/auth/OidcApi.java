@@ -71,7 +71,41 @@ public class OidcApi {
     private final Consumer<HookContext> hooks;
     private final Duration sessionMaxAge;
     private final Clock clock;
+    private final org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm;
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    private volatile org.kendar.llm.web.commons.DisabledUsers disabled = org.kendar.llm.web.commons.DisabledUsers.none();
+    private volatile String abuseContact;
+    private final Object provisionLock = new Object();
+
+    /**
+     * The abuse contact as a link: an email address becomes {@code mailto:}; only {@code https:}, {@code http:} and
+     * {@code mailto:} are accepted (it is put in a page link).
+     *
+     * @throws IllegalArgumentException when it is anything else, or longer than 200 characters
+     */
+    public static String normalizeContact(String contact) {
+        if (contact == null || contact.isBlank()) return null;
+        String c = contact.strip();
+        String lower = c.toLowerCase(Locale.ROOT);
+        if (c.length() > 200 || c.chars().anyMatch(ch -> ch < 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == ' ')) {
+            throw new IllegalArgumentException("jllm.web.abuseContact must be one link or email address of at most 200 characters");
+        }
+        if (lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("mailto:")) return c;
+        if (c.matches("[^@/:]+@[^@/:]+")) return "mailto:" + c;
+        throw new IllegalArgumentException("jllm.web.abuseContact must be an https: or mailto: link or an email address");
+    }
+
+    /** A disabled user is refused at sign-in (code {@code disabled}). */
+    public OidcApi disabledUsers(org.kendar.llm.web.commons.DisabledUsers disabled) {
+        this.disabled = disabled == null ? org.kendar.llm.web.commons.DisabledUsers.none() : disabled;
+        return this;
+    }
+
+    /** {@code jllm.web.abuseContact}, shown by the sign-in page and the footer ({@code /api/auth/config}). */
+    public OidcApi abuseContact(String contact) {
+        this.abuseContact = normalizeContact(contact);
+        return this;
+    }
 
     /**
      * @param mapping     the role mapping options
@@ -81,7 +115,9 @@ public class OidcApi {
      */
     public OidcApi(OidcProperties props, OidcClient client, UserRepository users,
                    LoginSessionRepository sessions, LoginThrottle throttle, RoleMappingSettings mapping,
-                   Permissions permissions, Consumer<HookContext> hooks, Duration sessionMaxAge, Clock clock) {
+                   Permissions permissions, Consumer<HookContext> hooks, Duration sessionMaxAge, Clock clock,
+                   org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm) {
+        this.liteLlm = liteLlm;
         this.sessionMaxAge = sessionMaxAge;
         this.props = props;
         this.client = client;
@@ -100,6 +136,7 @@ public class OidcApi {
         if (props.oidcEnabled()) {
             out.put("oidc", Map.of("name", props.oidc().nameOrDefault(), "loginUrl", LOGIN));
         }
+        if (abuseContact != null) out.put("abuseContact", abuseContact);
         return out;
     }
 
@@ -139,7 +176,10 @@ public class OidcApi {
                                 boolean secure) {
         if (!props.oidcEnabled()) return Reply.empty(404);
         String key = key(remoteAddress);
-        if (throttle.begin(key) > 0) return failure("denied", secure);
+        if (throttle.begin(key) > 0) {
+            audit("anonymous", "auth.signin.failed", null, "oidc, locked, from " + remoteAddress);
+            return failure("denied", secure);
+        }
         purge();
         Pending p = state == null ? null : pending.remove(state); // single use, whatever follows
         try {
@@ -165,8 +205,11 @@ public class OidcApi {
             } else {
                 user = resolve(id, null, options);
             }
+            if (disabled.isDisabled(user.id())) throw new OidcException("disabled", "User " + user.id() + " is disabled");
             throttle.success(key);
+            liteLlm.signedIn(user); // best effort: never fails the sign-in
             String token = sessions.create(user.id(), notAfter);
+            audit(user.id(), "auth.signin", user.id(), "oidc, from " + remoteAddress);
             return Reply.empty(302).header("Location", "/")
                     .cookie(AuthApi.sessionCookie(token, Math.min(LoginSessionRepository.TTL.toSeconds(),
                             Duration.between(clock.instant(), notAfter).toSeconds()), secure))
@@ -174,6 +217,7 @@ public class OidcApi {
         } catch (OidcException e) {
             throttle.failure(key);
             log.warn("OIDC sign-in refused ({}): {}", e.code(), e.getMessage());
+            audit("anonymous", "auth.signin.failed", null, "oidc, " + e.code() + ", from " + remoteAddress);
             return failure(e.code(), secure);
         }
     }
@@ -237,7 +281,12 @@ public class OidcApi {
             return user;
         }
         roleChanged(user.id(), user.role(), target, d.group(), d.matched() ? "matched" : "no_match");
+        liteLlm.roleChanged(updated);
         return updated;
+    }
+
+    private void audit(String actor, String action, String target, String detail) {
+        org.kendar.llm.web.commons.admin.AdminAudit.raise(hooks, actor, action, target, detail);
     }
 
     /** Logs the change and raises it to the hooks (an audit trail). */
@@ -306,14 +355,28 @@ public class OidcApi {
             throws OidcException {
         String base = sanitize(email.substring(0, Math.max(0, email.lastIndexOf('@'))));
         String name = id.name() == null || id.name().isBlank() ? null : id.name().strip();
-        for (int n = 1; n < 1000; n++) {
-            String suffix = n == 1 ? "" : "-" + n;
-            String candidate = base.substring(0, Math.min(base.length(), 64 - suffix.length())) + suffix;
-            if (users.exists(candidate)) continue;
-            try {
-                return users.createExternal(candidate, name == null ? candidate : name, role, email, externalKey);
-            } catch (IllegalStateException taken) {
-                // created meanwhile: try the next id
+        synchronized (provisionLock) { // the cap counts and creates in one step
+            int cap = props.oidc().userCap();
+            if (cap > 0 && users.all().size() >= cap) {
+                audit("anonymous", "auth.provision.refused", null, "oidc, user cap " + cap + " reached");
+                throw new OidcException("user_limit", "The instance has " + cap + " users already");
+            }
+            for (int n = 1; n < 1000; n++) {
+                String suffix = n == 1 ? "" : "-" + n;
+                String candidate = base.substring(0, Math.min(base.length(), 64 - suffix.length())) + suffix;
+                if (users.exists(candidate)) continue;
+                try {
+                    User created = users.createExternal(candidate, name == null ? candidate : name, role, email, externalKey);
+                    int days = props.oidc().expiryDays();
+                    if (days > 0) {
+                        Instant end = clock.instant().plus(Duration.ofDays(days));
+                        created = users.setExpiry(created.id(), end);
+                        audit("system", "user.expiry", created.id(), "auto-provisioned, expires at " + end);
+                    }
+                    return created;
+                } catch (IllegalStateException taken) {
+                    // created meanwhile: try the next id
+                }
             }
         }
         throw new OidcException("unknown_user", "No free id for " + base);

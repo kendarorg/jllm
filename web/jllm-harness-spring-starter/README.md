@@ -9,7 +9,7 @@ jllm-harness  <-  jllm-harness-spring-starter  ->  ModelClient + AgentHarness be
 
 - The harness picks up the `HarnessTool` and `HarnessPlugin` beans and one bean each of `HarnessMetrics`,
   `ToolApprovalPolicy`, `ChatSessionStore`, `SubAgentRunLog`, `StateStore`, `SandboxExecutor`, `CredentialResolver`,
-  `TokenStore`, `UserPolicyResolver`, `HarnessPrincipalDirectory` (user id to principal with roles). A bean of the application replaces any default (`ModelClient`, `HarnessPricing`,
+  `TokenStore`, `UserPolicyResolver`, `HarnessPrincipalDirectory` (user id to principal with roles). A bean of the application replaces any default (`ModelClient`,
   `AgentHarness`).
 - Hooks: a `HarnessHookRegistration(event, hook)` bean registers `hook` on `event` (`@Order` orders them). A `Hook` has no
   event, so a bare `Hook` bean is ignored.

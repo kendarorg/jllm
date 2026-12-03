@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.tools;
 
+import org.kendar.llm.harness.error.HarnessException;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.Collection;
@@ -32,7 +34,7 @@ public interface ToolCatalog {
     String invoke(ToolContext ctx, String name, JsonNode input);
 
     /** An inner call that was refused or failed; the message is the tool's. */
-    class ToolCallException extends RuntimeException {
+    class ToolCallException extends HarnessException {
         public ToolCallException(String message) {
             super(message);
         }

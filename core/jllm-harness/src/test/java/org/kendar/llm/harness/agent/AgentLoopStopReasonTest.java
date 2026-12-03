@@ -71,7 +71,7 @@ class AgentLoopStopReasonTest {
     }
 
     private static Usage atLimit() {
-        return new Usage(10, 1024, 0, 0);
+        return new Usage(10, 1024, 0, 0, 0, 0, 0);
     }
 
     @Test

@@ -78,6 +78,11 @@ public interface HarnessIdentity {
         return false;
     }
 
+    /** The cost budget of the users, checked before every model turn; none by default. */
+    default org.kendar.llm.harness.auth.BudgetGuard budget() {
+        return org.kendar.llm.harness.auth.BudgetGuard.NONE;
+    }
+
     /** The principal of a user id; null when unknown. */
     Function<String, HarnessPrincipal> principals();
 

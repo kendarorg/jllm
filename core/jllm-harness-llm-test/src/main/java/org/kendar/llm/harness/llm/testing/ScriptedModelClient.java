@@ -25,7 +25,7 @@ public final class ScriptedModelClient implements ModelClient {
     public static ModelResponse text(String text) {
         ArrayNode content = MAPPER.createArrayNode();
         content.addObject().put("type", "text").put("text", text);
-        return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0));
+        return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
     }
 
     public ScriptedModelClient then(ModelResponse response) {
@@ -55,10 +55,10 @@ public final class ScriptedModelClient implements ModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
         ArrayNode messages = MAPPER.createArrayNode();
         messages.addObject().put("role", "user").put("content", user);
-        ModelResponse r = complete(new ModelRequest(system, null, messages, List.of(), maxTokens));
+        ModelResponse r = complete(new ModelRequest(null, system, null, messages, List.of(), maxTokens));
         StringBuilder sb = new StringBuilder();
         r.content().forEach(b -> {
             if ("text".equals(b.path("type").asText())) sb.append(b.path("text").asText());

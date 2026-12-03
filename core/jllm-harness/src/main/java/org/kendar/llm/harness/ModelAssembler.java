@@ -6,6 +6,7 @@ import org.kendar.llm.harness.llm.LimitedModelClient;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.ModelSwitch;
 import org.kendar.llm.harness.llm.ProviderCatalog;
+import org.kendar.llm.harness.llm.ProviderNames;
 import org.kendar.llm.harness.llm.ProviderSettings;
 import org.kendar.llm.harness.settings.HarnessSettings;
 
@@ -32,12 +33,14 @@ final class ModelAssembler {
      *                         by the catalog
      * @param injectedProvider the provider {@code injected} comes from, or the one to build when none is injected
      * @param injectedFast     a helper client built by the host; null: the provider marked {@code fast}, if any
+     * @param noProviderMessage when no client, active provider or default provider exists: null throws; else the
+     *                         harness starts and every model call fails with this message
      * @throws IllegalArgumentException when two providers are marked {@code fast} or a provider is unknown
      */
     static Models assemble(HarnessSettings settings, HarnessConfig config, ObjectMapper mapper,
                            ModelClient injected, ModelClient injectedFast, String injectedProvider,
                            ProviderSettings sessionProvider, OAuthCredentialResolver credentials,
-                           org.kendar.llm.harness.HarnessMetrics metrics) {
+                           org.kendar.llm.harness.HarnessMetrics metrics, String noProviderMessage) {
         ProviderCatalog providers = new ProviderCatalog(settings.providers(), mapper, config.maxTokens(), credentials);
         providers.onCredentialUse(metrics::credential);
         if (sessionProvider != null) providers.setCustom(sessionProvider);
@@ -49,11 +52,14 @@ final class ModelAssembler {
             client = providers.client(settings.defaultProvider());
             activeProvider = settings.defaultProvider();
         }
+        if (client == null && noProviderMessage != null) client = ModelSwitch.none(noProviderMessage);
         if (client == null) throw new IllegalStateException("modelClient is required");
         ProviderSettings active = providers.find(activeProvider);
         ModelSwitch modelSwitch = new ModelSwitch(client, activeProvider, active == null ? null : active.contextTokens());
         client = modelSwitch;
-        int maxParallel = settings.maxParallel();
+        // the fake provider's state is shared and consumed in call order: nothing runs in parallel with it
+        boolean fake = ProviderNames.FAKE.equals(activeProvider) || (active != null && ProviderNames.FAKE.equals(active.type()));
+        int maxParallel = fake ? 1 : settings.maxParallel();
         if (maxParallel > 0) client = new LimitedModelClient(client, maxParallel);
         ProviderSettings fastProvider = providers.fastProvider();
         // the client of a fast provider is switchable, so a reload of the providers can replace it

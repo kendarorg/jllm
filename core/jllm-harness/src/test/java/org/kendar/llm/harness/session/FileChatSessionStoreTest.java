@@ -30,7 +30,7 @@ class FileChatSessionStoreTest {
     @Test
     void savedChatSurvivesANewStoreWithRowAndLog() {
         ChatSessionData c = chat("c1", "Fix login").withToolGroups("a,b").withMode("PLAN")
-                .withUsageAdded(1, 2, 3, 4).withMessagesJson(msg("user", "hi") + "\n" + msg("assistant", "yo"));
+                .withUsageAdded(new org.kendar.llm.harness.llm.Usage(1, 2, 3, 4, 0, 0.5, 2)).withMessagesJson(msg("user", "hi") + "\n" + msg("assistant", "yo"));
         store().save(c);
 
         ChatSessionData back = store().find("c1").orElseThrow();
@@ -40,6 +40,8 @@ class FileChatSessionStoreTest {
         assertEquals("a,b", back.toolGroups());
         assertEquals(1, back.inputTokens());
         assertEquals(4, back.cacheCreationTokens());
+        assertEquals(0.5, back.costUsd(), 1e-12);
+        assertEquals(2, back.unpricedTurns());
         assertEquals(c.messagesJson(), back.messagesJson());
         assertEquals(2, back.messageCount());
         assertEquals(c.createdAt(), back.createdAt());

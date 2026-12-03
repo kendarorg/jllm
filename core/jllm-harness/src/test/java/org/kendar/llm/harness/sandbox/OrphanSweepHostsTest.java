@@ -28,6 +28,8 @@ class OrphanSweepHostsTest {
         final Map<String, String> listings = new ConcurrentHashMap<>();
         volatile java.util.Set<String> unreachable = java.util.Set.of();
         final List<String> removed = new CopyOnWriteArrayList<>();
+        final List<String> volumes = new CopyOnWriteArrayList<>();
+        final List<String> stopped = new CopyOnWriteArrayList<>();
 
         @Override
         public Result run(List<String> argv, Duration timeout) {
@@ -39,6 +41,14 @@ class OrphanSweepHostsTest {
                 case "ps" -> new Result(listings.getOrDefault(host, ""), "", 0, false);
                 case "rm" -> {
                     removed.add(host + "|" + rest.get(rest.size() - 1));
+                    yield new Result("", "", 0, false);
+                }
+                case "stop" -> {
+                    stopped.add(host + "|" + rest.get(rest.size() - 1));
+                    yield new Result("", "", 0, false);
+                }
+                case "volume" -> {
+                    volumes.add(host + "|" + rest.get(rest.size() - 1));
                     yield new Result("", "", 0, false);
                 }
                 default -> new Result("", "", 0, false);
@@ -103,5 +113,40 @@ class OrphanSweepHostsTest {
         docker.listings.put("tcp://a:2376", "jllm-web-gone-a " + GONE + "\n");
         assertTrue(web(docker, RemoteExecSandboxExecutor.Kind.CLI)
                 .sweepOrphans(c -> false, List.of(spec("a", "tcp://a:2376"))).isEmpty());
+    }
+
+    @Test
+    void droppingAUserRemovesTheirContainersAndVolumeOnEveryAllowlistedHost() {
+        var docker = new HostsDocker();
+        docker.listings.put("", "jllm-web-main\n");
+        docker.listings.put("tcp://a:2376", "jllm-web-a\n");
+        docker.listings.put("ssh://u@b", "jllm-web-b\n");
+        docker.unreachable = java.util.Set.of("ssh://u@b");
+        var removed = web(docker, RemoteExecSandboxExecutor.Kind.WEB).dropUser("alice",
+                List.of(spec("a", "tcp://a:2376"), spec("b", "ssh://u@b")));
+        assertTrue(removed.contains("jllm-web-main") && removed.contains("jllm-web-a"), removed.toString());
+        assertTrue(removed.stream().anyMatch(r -> r.contains("ssh://u@b") && r.contains("skipped")), "the dead host is reported");
+        assertTrue(docker.removed.contains("tcp://a:2376|jllm-web-a"), "removed on the host it lives on");
+        assertTrue(docker.volumes.contains("|jllm-alice") && docker.volumes.contains("tcp://a:2376|jllm-alice"),
+                docker.volumes.toString());
+    }
+
+    @Test
+    void stoppingAUserStopsTheirContainersOnEveryHostAndKeepsEverythingElse() {
+        var docker = new HostsDocker();
+        docker.listings.put("", "jllm-web-main\n");
+        docker.listings.put("tcp://a:2376", "jllm-web-a\n");
+        docker.listings.put("ssh://u@b", "jllm-web-b\n");
+        docker.unreachable = java.util.Set.of("ssh://u@b");
+        var box = web(docker, RemoteExecSandboxExecutor.Kind.WEB);
+        List<String> events = new CopyOnWriteArrayList<>();
+        box.onEvent(e -> events.add(e.action() + " " + e.detail()));
+        var stopped = box.stopUser("alice", List.of(spec("a", "tcp://a:2376"), spec("b", "ssh://u@b")));
+        assertTrue(stopped.contains("jllm-web-main") && stopped.contains("jllm-web-a"), stopped.toString());
+        assertTrue(stopped.stream().anyMatch(r -> r.contains("ssh://u@b") && r.contains("skipped")), "the dead host is reported");
+        assertTrue(docker.stopped.contains("|jllm-web-main"), docker.stopped.toString());
+        assertTrue(docker.stopped.contains("tcp://a:2376|jllm-web-a"), "stopped on the host it lives on");
+        assertTrue(docker.removed.isEmpty() && docker.volumes.isEmpty(), "nothing is removed: the data stays");
+        assertTrue(events.stream().anyMatch(e -> e.startsWith("stop user disabled")), events.toString());
     }
 }

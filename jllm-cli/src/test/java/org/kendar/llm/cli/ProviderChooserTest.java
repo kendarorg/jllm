@@ -40,28 +40,73 @@ class ProviderChooserTest {
 
     @Test
     void withoutFlagsTheDefaultProviderOfTheSettingsIsUsedAsIs() throws Exception {
-        var c = ProviderChooser.choose(Map.of(), settings(LOCAL), MAPPER, 32000);
+        var c = ProviderChooser.choose(Map.of(), settings(LOCAL), MAPPER, 32000, null);
         assertEquals("local", c.name());
         assertNull(c.session(), "no session entry without overrides");
     }
 
     @Test
-    void withoutSettingsTheDefaultIsAnthropic() {
-        var c = ProviderChooser.choose(Map.of(), HarnessSettings.empty(), MAPPER, 32000);
-        assertEquals("anthropic", c.name());
-        assertNull(c.session());
+    void withoutSettingsAndFlagsThereIsNoProviderAndItIsAnError() {
+        var e = assertThrows(IllegalArgumentException.class,
+                () -> ProviderChooser.choose(Map.of(), HarnessSettings.empty(), MAPPER, 32000, null));
+        assertEquals(ProviderChooser.NO_PROVIDER, e.getMessage());
+    }
+
+    @Test
+    void aSingleConfiguredProviderIsUsedWithoutADefault() throws Exception {
+        String one = "{\"providers\": [{\"name\": \"local\", \"type\": \"openai\", \"baseUrl\": \"http://h/v1\"}]}";
+        var c = ProviderChooser.choose(Map.of(), settings(one), MAPPER, 32000, null);
+        assertEquals("local", c.name());
+    }
+
+    @Test
+    void severalConfiguredProvidersAreAskedOnATerminalElseRejected() throws Exception {
+        String two = """
+                {"providers": [{"name": "a", "type": "openai", "baseUrl": "http://h/v1"},
+                               {"name": "b", "type": "openai", "baseUrl": "http://h/v1"}]}
+                """;
+        var asked = new java.util.ArrayList<String>();
+        var c = ProviderChooser.choose(Map.of(), settings(two), MAPPER, 32000, answers(asked, "b"));
+        assertEquals("b", c.name());
+        assertEquals(1, asked.size());
+        assertThrows(IllegalArgumentException.class,
+                () -> ProviderChooser.choose(Map.of(), settings(two), MAPPER, 32000, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> ProviderChooser.choose(Map.of(), settings(two), MAPPER, 32000, answers(new java.util.ArrayList<>(), "")));
+    }
+
+    @Test
+    void aModelFlagAloneDoesNotInventAProvider() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ProviderChooser.choose(args("model", "m"), HarnessSettings.empty(), MAPPER, 32000, null));
+    }
+
+    @Test
+    void aDefaultProviderNamingAnUnknownProviderFailsNamingItEvenWithOverrides() throws Exception {
+        var s = settings(LOCAL.replace("\"defaultProvider\": \"local\"", "\"defaultProvider\": \"ghost\""));
+        for (var a : java.util.List.of(Map.<String, String>of(), args("model", "m", "base-url", "http://h/v1"))) {
+            var e = assertThrows(IllegalArgumentException.class, () -> ProviderChooser.choose(a, s, MAPPER, 32000, null));
+            assertTrue(e.getMessage().contains("Unknown provider 'ghost'"), e.getMessage());
+            assertTrue(e.getMessage().contains("local") && e.getMessage().contains("anthropic"), e.getMessage());
+        }
+    }
+
+    @Test
+    void aBuiltInIsStillSelectableExplicitly() {
+        assertEquals("anthropic", ProviderChooser.choose(args("provider", "anthropic"), HarnessSettings.empty(),
+                MAPPER, 32000, null).name());
     }
 
     @Test
     void aBuiltInIsPickedByName() {
-        var c = ProviderChooser.choose(args("provider", "ollama"), HarnessSettings.empty(), MAPPER, 32000);
+        var c = ProviderChooser.choose(args("provider", "ollama"), HarnessSettings.empty(), MAPPER, 32000, null);
         assertEquals("ollama", c.name());
     }
 
     @Test
     void anUnknownProviderWithoutAnEndpointIsRejectedListingTheKnownOnes() throws Exception {
         var e = assertThrows(IllegalArgumentException.class,
-                () -> ProviderChooser.choose(args("provider", "nope"), settings(LOCAL), MAPPER, 32000));
+                () -> ProviderChooser.choose(args("provider", "nope"), settings(LOCAL), MAPPER, 32000, null));
         assertTrue(e.getMessage().contains("Unknown provider 'nope'"), e.getMessage());
         assertTrue(e.getMessage().contains("local"), e.getMessage());
         assertTrue(e.getMessage().contains("--base-url and --model"), e.getMessage());
@@ -70,7 +115,7 @@ class ProviderChooserTest {
     @Test
     void anUnknownProviderWithAnEndpointBecomesAnOpenAiSessionEntry() {
         var c = ProviderChooser.choose(args("provider", "mine", "base-url", "http://h/v1", "model", "m",
-                "api-key", "k"), HarnessSettings.empty(), MAPPER, 1234);
+                "api-key", "k"), HarnessSettings.empty(), MAPPER, 1234, null);
         assertEquals(ProviderCatalog.CUSTOM, c.name());
         assertEquals("openai", c.session().type());
         assertEquals("http://h/v1", c.session().baseUrl());
@@ -81,7 +126,7 @@ class ProviderChooserTest {
 
     @Test
     void overridesKeepTheRestOfTheConfiguredEntry() throws Exception {
-        var c = ProviderChooser.choose(args("model", "flag-model"), settings(LOCAL), MAPPER, 32000);
+        var c = ProviderChooser.choose(args("model", "flag-model"), settings(LOCAL), MAPPER, 32000, null);
         assertEquals(ProviderCatalog.CUSTOM, c.name());
         assertEquals("flag-model", c.session().model());
         assertEquals("http://127.0.0.1:1/v1", c.session().baseUrl());
@@ -93,10 +138,57 @@ class ProviderChooserTest {
     @Test
     void anApiKeyAloneOverridesABuiltIn() {
         var c = ProviderChooser.choose(args("provider", "openai", "api-key", "k2"), HarnessSettings.empty(), MAPPER,
-                32000);
+                32000, null);
         assertEquals(ProviderCatalog.CUSTOM, c.name());
         assertEquals("openai", c.session().type());
         assertEquals("k2", c.session().apiKey());
         assertEquals(32000, c.session().maxTokens());
+    }
+
+    private static java.util.function.Function<String, String> answers(java.util.List<String> asked, String... lines) {
+        java.util.Iterator<String> it = java.util.List.of(lines).iterator();
+        return q -> {
+            asked.add(q);
+            return it.hasNext() ? it.next() : null;
+        };
+    }
+
+    @Test
+    void aNewCustomEntryAsksForItsPricesAndKeepsThem() {
+        var asked = new java.util.ArrayList<String>();
+        var c = ProviderChooser.choose(args("provider", "mine", "base-url", "http://h/v1", "model", "m"),
+                HarnessSettings.empty(), MAPPER, 1234, answers(asked, "3", "15", "", "3.75"));
+        assertEquals(5, asked.size()); // input, output, cache read, cache write, reasoning
+        var p = c.session().pricing();
+        assertEquals(3.0, p.inputPerMillion(), 1e-9);
+        assertEquals(15.0, p.outputPerMillion(), 1e-9);
+        assertNull(p.cacheReadInputTokenCost());
+        assertEquals(3.75, p.cacheCreationPerMillion(), 1e-9);
+    }
+
+    @Test
+    void thePriceQuestionsCanBeSkippedAndInvalidAnswersAreAskedAgain() {
+        var asked = new java.util.ArrayList<String>();
+        var c = ProviderChooser.choose(args("provider", "mine", "base-url", "http://h/v1", "model", "m"),
+                HarnessSettings.empty(), MAPPER, 1234, answers(asked, ""));
+        assertEquals(1, asked.size(), "an empty first answer skips all five");
+        assertNull(c.session().pricing());
+
+        asked.clear();
+        c = ProviderChooser.choose(args("provider", "mine", "base-url", "http://h/v1", "model", "m"),
+                HarnessSettings.empty(), MAPPER, 1234, answers(asked, "abc", "-2", "1", "2", "", ""));
+        assertEquals(7, asked.size());
+        assertEquals(1.0, c.session().pricing().inputPerMillion(), 1e-9);
+        assertEquals(2.0, c.session().pricing().outputPerMillion(), 1e-9);
+    }
+
+    @Test
+    void nothingIsAskedWithoutAnAskerOrForAnEntryThatExists() throws Exception {
+        var asked = new java.util.ArrayList<String>();
+        var c = ProviderChooser.choose(args("provider", "mine", "base-url", "http://h/v1", "model", "m"),
+                HarnessSettings.empty(), MAPPER, 1234, null);
+        assertNull(c.session().pricing());
+        ProviderChooser.choose(args("model", "x"), settings(LOCAL), MAPPER, 1234, answers(asked, "1"));
+        assertTrue(asked.isEmpty());
     }
 }

@@ -36,12 +36,12 @@ class ScopeStrategyFixesTest {
 
     private ScopeStrategy strategy(HarnessConfig cfg, ScopeStrategy.Options options) {
         ModelClient model = mock(ModelClient.class);
-        when(model.simpleComplete(any(), any(), anyInt(), any())).thenAnswer(inv -> {
-            prompts.add(inv.getArgument(1));
+        when(model.simpleComplete(any(), any(), any(), anyInt(), any())).thenAnswer(inv -> {
+            prompts.add(inv.getArgument(2));
             return "SUMMARY";
         });
-        when(model.simpleComplete(any(), any(), anyInt())).thenAnswer(inv -> {
-            prompts.add(inv.getArgument(1));
+        when(model.simpleComplete(any(), any(), any(), anyInt())).thenAnswer(inv -> {
+            prompts.add(inv.getArgument(2));
             return "SUMMARY";
         });
         ContextManager cm = new ContextManager(cfg, model, new ApprovalService(5), MAPPER);

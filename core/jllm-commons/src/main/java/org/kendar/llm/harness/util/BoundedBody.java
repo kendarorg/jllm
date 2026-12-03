@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.util;
 
+import org.kendar.llm.harness.error.HarnessFailure;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.http.HttpResponse;
@@ -20,7 +22,7 @@ public final class BoundedBody {
     }
 
     /** The response was larger than the limit. */
-    public static final class TooLargeException extends IOException {
+    public static final class TooLargeException extends IOException implements HarnessFailure {
         public TooLargeException(String message) {
             super(message);
         }

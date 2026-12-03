@@ -73,6 +73,15 @@ public class JllmSqlAutoConfiguration {
         return stores;
     }
 
+    /**
+     * The pool, for the readiness probe of the web app (store check: {@code SELECT 1}). Owned and closed by
+     * {@link SqlStores}, hence no destroy method.
+     */
+    @Bean(destroyMethod = "")
+    public javax.sql.DataSource sqlDataSource(SqlStores s) {
+        return s.database().dataSource();
+    }
+
     @Bean
     public UserRepository sqlUserRepository(SqlStores s) {
         return s.users();
@@ -130,6 +139,22 @@ public class JllmSqlAutoConfiguration {
     @Bean
     public org.kendar.llm.harness.sandbox.SandboxLeaseStore sqlSandboxLeaseStore(SqlStores s) {
         return s.sandboxLeases();
+    }
+
+    /** The estimated spend per user and period, for the role budgets: table {@code user_spend}. */
+    @Bean
+    public org.kendar.llm.harness.identity.UserSpendRepository sqlUserSpendRepository(SqlStores s) {
+        return s.userSpend();
+    }
+
+    /**
+     * The audit trail: table {@code audit_events}, unless {@code jllm.audit.store} is {@code none} or {@code file}
+     * (the audit plugin is made by the application, see {@code jllm-audit}).
+     */
+    @Bean
+    @ConditionalOnProperty(name = "jllm.audit.store", havingValue = "sql", matchIfMissing = true)
+    public org.kendar.llm.harness.audit.AuditStore sqlAuditStore(SqlStores s) {
+        return s.audit();
     }
 
     @Bean

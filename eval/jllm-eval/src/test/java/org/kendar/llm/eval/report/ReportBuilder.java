@@ -6,7 +6,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.eval.EvalRun;
-import org.kendar.llm.harness.HarnessPricing;
+import org.kendar.llm.harness.llm.ModelPricing;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -22,7 +22,7 @@ import java.util.Map;
 /**
  * Builds the per-run report (summary.json, report.md, report.html) in the run folder.
  * Money is reported only when a price is set through the system properties {@code eval.price.input},
- * {@code eval.price.output}, {@code eval.price.cacheRead}, {@code eval.price.cacheWrite} (USD per million tokens).
+ * {@code eval.price.output}, {@code eval.price.cacheRead}, {@code eval.price.cacheWrite}, {@code eval.price.reasoning} (USD per million tokens).
  * The baseline of the model lives in {@code <runDir parent>/baselines/<model>.json}.
  */
 public final class ReportBuilder {
@@ -42,11 +42,10 @@ public final class ReportBuilder {
             throw new IllegalStateException("Refusing to store a baseline from a run on a dirty working tree ("
                     + ResultLoader.text(run.meta().path("build"), "commit") + "): commit the changes and run again");
         }
-        HarnessPricing pricing = new HarnessPricing(price("input"), price("output"), price("cacheRead"),
-                price("cacheWrite"));
-        boolean priced = price("input") > 0 || price("output") > 0 || price("cacheRead") > 0
-                || price("cacheWrite") > 0;
-        ObjectNode summary = RunStats.summarize(run, pricing, priced);
+        // eval-only override (USD per 1M tokens: eval.price.input, .output, .cacheRead, .cacheWrite, .reasoning), kept in ModelPricing
+        ModelPricing pricing = ModelPricing.fromPerMillion(price("input"), price("output"), price("cacheRead"),
+                price("cacheWrite"), price("reasoning"));
+        ObjectNode summary = RunStats.summarize(run, pricing, !pricing.isEmpty());
 
         Path baseFile = runDir.toAbsolutePath().getParent().resolve("baselines").resolve(safe(run.model()) + ".json");
         summary.set("baseline", compare(summary, baseFile));
@@ -61,8 +60,10 @@ public final class ReportBuilder {
         return summary;
     }
 
-    private static double price(String k) {
-        return Double.parseDouble(System.getProperty("eval.price." + k, "0"));
+    /** The override in USD per 1M tokens; null (unpriced) when not given or 0. */
+    private static Double price(String k) {
+        double v = Double.parseDouble(System.getProperty("eval.price." + k, "0"));
+        return v > 0 ? v : null;
     }
 
     static String safe(String model) {

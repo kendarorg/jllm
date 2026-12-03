@@ -13,7 +13,7 @@ library; where the web application adds something, it says so.
 | The model, or text it read, asks for a destructive action | tool kinds, approval policy, `deny` rules, hooks | [Tool control](#1-tool-control) |
 | The model reads or writes outside its workspace | path jail, sandbox | [Isolation](#2-isolation) |
 | The model sends data to an unexpected host | per-host approval, `deny` rules, optional address guard (`web.blockLocalHost`) | [Network egress](#3-network-egress) |
-| A user reaches tools or chats they should not | roles, per-user tool narrowing, chat access check | [Identity and access](identity-and-access.md) |
+| A user reaches tools or chats they should not | roles, per-user tool narrowing, chat access check | [Authentication and authorization](authn-and-authz.md), [Identity and access](identity-and-access.md) |
 | Secrets leak through settings, logs or tool output | `env:` references, token store encryption, redaction hooks | [Secrets](#4-secrets) |
 | Nobody can tell afterwards what the agent did | events, hooks, metrics | [Governance and audit](governance-and-audit.md) |
 
@@ -97,7 +97,7 @@ It does not protect against code already inside the container, and a local daemo
 
 ## 5. Web application
 
-`jllm-web` is a reference front end: password and OpenID Connect sign-in, roles, per-user tool narrowing and lockout
+`jllm-web` is the web front end: password and OpenID Connect sign-in, roles, per-user tool narrowing and lockout
 after repeated failed sign-ins. It does not terminate TLS; put it behind your reverse proxy. Defaults and controls:
 the release listens on `127.0.0.1` only (`server.address`); a user still on the default password (password = login) is
 held to the password change by the server (`403 password_change_required`, loopback exempt only when the server is bound

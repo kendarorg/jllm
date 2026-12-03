@@ -271,7 +271,7 @@ public class SubAgentRunner {
             });
         } else {
             // the registry holds neither task nor request_tool_group: sub-agents never see them
-            tools = new ArrayList<>(deps.toolSelector().select(prompt,
+            tools = new ArrayList<>(deps.toolSelector().select(chatId, prompt,
                     deps.registry().all().stream().filter(t -> !readOnly || t.kind() == ToolKind.READ_ONLY)
                             .filter(t -> agentType == null || agentType.tools().isEmpty()
                                     || agentType.tools().contains(t.name()))
@@ -319,7 +319,8 @@ public class SubAgentRunner {
             else if ("warning".equals(type)) warning[0] = data.path("message").asText(null);
             else if ("usage".equals(type)) {
                 used[0] = used[0].plus(new Usage(data.path("inputTokens").asLong(), data.path("outputTokens").asLong(),
-                        data.path("cacheReadTokens").asLong(), data.path("cacheCreationTokens").asLong()));
+                        data.path("cacheReadTokens").asLong(), data.path("cacheCreationTokens").asLong(), 0,
+                        data.path("costUsd").asDouble(), data.path("unpricedTurns").asInt()));
             }
         };
         AgentLoop.LoopResult result = new AgentLoop.LoopResult("", AgentLoop.Outcome.FAILED);

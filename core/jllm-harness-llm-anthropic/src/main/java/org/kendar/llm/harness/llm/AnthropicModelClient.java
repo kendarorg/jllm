@@ -101,7 +101,7 @@ public class AnthropicModelClient implements ConfigurableModelClient {
         boolean binding = bindsThinking(body);
         JsonNode json = StreamingCall.run(http, () -> request(payload, binding, auth), auth, cancel, listener, props.maxRetries(),
                 backoffBaseMs, s -> s == 429 || s == 529 || s >= 500, s -> "Anthropic API error " + s,
-                "Anthropic API call failed: ", () -> this::assemble);
+                "Anthropic API call failed: ", ResponseHooks.NONE, () -> this::assemble);
         return toResponse(json);
     }
 
@@ -256,18 +256,18 @@ public class AnthropicModelClient implements ConfigurableModelClient {
         ArrayNode content = json.path("content").isArray() ? (ArrayNode) json.get("content") : mapper.createArrayNode();
         JsonNode u = json.path("usage");
         Usage usage = new Usage(u.path("input_tokens").asLong(0), u.path("output_tokens").asLong(0),
-                u.path("cache_read_input_tokens").asLong(0), u.path("cache_creation_input_tokens").asLong(0));
+                u.path("cache_read_input_tokens").asLong(0), u.path("cache_creation_input_tokens").asLong(0), 0, 0, 0);
         return new ModelResponse(content, json.path("stop_reason").asText("end_turn"), usage);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return simpleComplete(system, user, maxTokens, null);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return simpleComplete(chatId, system, user, maxTokens, null);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, java.util.function.Consumer<Usage> usageSink) {
-        return SimpleCompletion.run(this, system, user, maxTokens, null, usageSink);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, java.util.function.Consumer<Usage> usageSink) {
+        return SimpleCompletion.run(this, chatId, system, user, maxTokens, null, usageSink);
     }
 
     ObjectNode buildBody(ModelRequest req) {
@@ -569,7 +569,7 @@ public class AnthropicModelClient implements ConfigurableModelClient {
         }
         boolean binding = bindsThinking(body);
         return readJson(StreamingCall.send(http, () -> request(payload, binding, auth), auth, cancel, props.maxRetries(), backoffBaseMs,
-                st -> st == 429 || st == 529 || st >= 500, st -> "Anthropic" + " API error " + st, "Anthropic" + " API call failed: "));
+                st -> st == 429 || st == 529 || st >= 500, st -> "Anthropic" + " API error " + st, "Anthropic" + " API call failed: ", ResponseHooks.NONE));
     }
 
     /** A 200 body must be a JSON object; anything else (HTML from a proxy or a wrong baseUrl) fails at once. */

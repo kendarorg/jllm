@@ -39,7 +39,7 @@ import java.nio.file.Path;
 import java.util.function.Function;
 
 /**
- * Sign-in, users, roles and skills of the reference implementation, over whichever {@link UserRepository},
+ * Sign-in, users, roles and skills of the web application, over whichever {@link UserRepository},
  * {@link RoleRepository}, {@link SkillRepository} and {@link LoginSessionRepository} beans exist: SQL ones from the
  * SQL starter, else the file ones of {@link FileStoresAutoConfiguration}. Supplies the authentication and
  * authorization the common web API needs.
@@ -59,7 +59,7 @@ public class WebAuthConfiguration {
 
     /** The administration of the virtual configuration (settings, instructions, agents); only with such a provider. */
     @Bean
-    public ConfigAdminApi configAdminApi(ObjectProvider<ConfigProvider> config,
+    public ConfigAdminApi configAdminApi(ObjectProvider<ConfigProvider> config, SettingsSink sink,
             @Value("${jllm.admin.provider-env-allow:*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*}") String envAllow) {
         ConfigProvider c = config.getIfAvailable();
         if (!(c instanceof VirtualConfigProvider v)) {
@@ -67,15 +67,16 @@ public class WebAuthConfiguration {
         }
         // every writer of the settings document (the admin API, the import) is held to the same allowlist
         v.envAllow(java.util.Arrays.stream(envAllow.split(",")).map(String::trim).filter(x -> !x.isEmpty()).toList());
-        return new ConfigAdminApi(v);
+        return new ConfigAdminApi(v, sink);
     }
 
     /** The administration of the LLM providers and their per-user credentials. */
     @Bean
     public org.kendar.llm.web.commons.admin.ProviderAdminApi providerAdminApi(ConfigAdminApi unused,
-            ObjectProvider<ConfigProvider> config, org.kendar.llm.harness.AgentHarness harness, UserRepository users) {
-        return new org.kendar.llm.web.commons.admin.ProviderAdminApi((VirtualConfigProvider) config.getObject(), harness,
-                users);
+            ObjectProvider<ConfigProvider> config, SettingsSink sink, org.kendar.llm.harness.AgentHarness harness,
+            UserRepository users) {
+        return new org.kendar.llm.web.commons.admin.ProviderAdminApi((VirtualConfigProvider) config.getObject(), sink,
+                harness, users);
     }
 
     /** Random passwords instead of the default ones when {@code jllm.web.use-real-password=true}. */
@@ -131,26 +132,222 @@ public class WebAuthConfiguration {
         return new org.kendar.llm.web.commons.admin.ImageSettings(sink.getIfAvailable());
     }
 
+    /**
+     * The LiteLLM keys of the users; the proxy client exists only when {@code jllm.litellm.url} and {@code master-key}
+     * are set. A bad master-key reference stops the server.
+     */
+    @Bean
+    public org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlmKeys(org.kendar.llm.web.commons.LiteLlmProperties props,
+            AgentHarness harness, UserRepository users, Permissions permissions, ObjectMapper mapper,
+            @Value("${jllm.admin.provider-env-allow:*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*}") String envAllow) {
+        if (!props.configured()) return org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled();
+        var providerAllow = java.util.Arrays.stream(envAllow.split(",")).map(String::trim).filter(x -> !x.isEmpty()).toList();
+        String master = props.resolveMasterKey(providerAllow, System::getenv);
+        var admin = new org.kendar.llm.harness.llm.LiteLlmAdminClient(props.url(), master, mapper, props.timeout());
+        var keys = org.kendar.llm.web.commons.admin.LiteLlmKeys.over(harness, users, permissions, admin, props.limits());
+        keys.installResetLookup();
+        return keys;
+    }
+
     /** The clean-up steps of a deleted or expired user: the one the harness built, with the sandbox step registered. */
     @Bean
-    public org.kendar.llm.harness.identity.UserLifecycle userLifecycle(AgentHarness harness) {
-        return harness.services().lookup(org.kendar.llm.harness.identity.UserLifecycle.class).orElseThrow();
+    public org.kendar.llm.harness.identity.UserLifecycle userLifecycle(AgentHarness harness,
+            org.kendar.llm.harness.identity.UserSpendRepository spend,
+            org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm,
+            org.kendar.llm.web.commons.limits.RateLimits rateLimits) {
+        var lifecycle = harness.services().lookup(org.kendar.llm.harness.identity.UserLifecycle.class).orElseThrow();
+        // a failing step keeps the user (500, retry); the LiteLLM key step does nothing when no proxy is configured
+        org.kendar.llm.web.commons.admin.UserDataSteps.registerRateLimits(lifecycle, rateLimits);
+        lifecycle.registerExport("spend", (id, sink) -> {
+            var all = new java.util.LinkedHashMap<String, Object>();
+            for (var period : org.kendar.llm.harness.identity.CostBudget.Period.values()) {
+                String key = period.key(java.time.Instant.now()); // the current day, week, month and the total
+                all.put(key, spend.get(id, key));
+            }
+            sink.json("spend.json", all);
+        });
+        return lifecycle.register("spend", spend::deleteUser).register("litellm-key", liteLlm::delete);
+    }
+
+    /**
+     * The rate limits of the users, from the {@code limits} setting of their role. Counters are per user and per node.
+     * {@code jllm.web.rateLimit.anonymousPerMinute}: per address limit of the sign-in endpoints (default 0 = none).
+     */
+    @Bean
+    public org.kendar.llm.web.commons.limits.RateLimits rateLimits(UserRepository users, Permissions permissions,
+            ObjectProvider<AgentHarness> harness,
+            @Value("${jllm.web.rate-limit.anonymous-per-minute:${jllm.web.rateLimit.anonymousPerMinute:0}}") int anonymous) {
+        java.util.function.ToIntFunction<String> running = id -> (int) harness.getObject().sessions().list(id).stream()
+                .filter(s -> harness.getObject().isRunning(s.chatId())).count();
+        java.util.function.ToIntFunction<String> chats = id -> harness.getObject().sessions().list(id).size();
+        return new org.kendar.llm.web.commons.limits.RateLimits(
+                id -> users.find(id).flatMap(u -> permissions.role(u.role()))
+                        .map(r -> org.kendar.llm.web.commons.limits.RoleLimits.of(r.settings()))
+                        .orElse(org.kendar.llm.web.commons.limits.RoleLimits.NONE),
+                running, chats, ctx -> harness.getObject().runHooks(ctx), java.time.Clock.systemUTC(), anonymous);
+    }
+
+    /** The limits inside a run: start of a run, tool calls, sandbox time. */
+    @Bean
+    public org.kendar.llm.web.commons.limits.LimitHooks limitHooks(org.kendar.llm.web.commons.limits.RateLimits limits,
+            ObjectProvider<AgentHarness> harness) {
+        return new org.kendar.llm.web.commons.limits.LimitHooks(limits,
+                chatId -> harness.getObject().sessions().find(chatId)
+                        .map(org.kendar.llm.harness.session.ChatSessionData::principal).orElse(null));
+    }
+
+    /** Installs the limit hooks into the harness (a plugin passed in code). */
+    @Bean
+    public org.kendar.llm.harness.plugin.HarnessPlugin rateLimitsPlugin(
+            org.kendar.llm.web.commons.limits.LimitHooks hooks) {
+        return new org.kendar.llm.web.commons.limits.LimitsPlugin(hooks);
+    }
+
+    /** The budget of a user: the cost-budget of their role, their own limit in place of the role's. */
+    @Bean
+    public org.kendar.llm.web.commons.users.UserBudgets userBudgets(UserRepository users, Permissions permissions) {
+        return new org.kendar.llm.web.commons.users.UserBudgets(users, permissions);
+    }
+
+    /** Spend of the users against their budgets: {@code /api/me/usage}, {@code /api/admin/spend}, the reset. */
+    @Bean
+    public org.kendar.llm.web.commons.admin.SpendApi spendApi(UserRepository users,
+            org.kendar.llm.web.commons.users.UserBudgets budgets,
+            org.kendar.llm.harness.identity.UserSpendRepository spend, AgentHarness harness) {
+        return new org.kendar.llm.web.commons.admin.SpendApi(users, budgets, spend, harness,
+                java.time.Clock.systemUTC());
+    }
+
+    /** Usage per user for administrators: {@code /api/admin/usage} and its CSV. */
+    @Bean
+    public org.kendar.llm.web.commons.admin.UsageApi usageApi(UserRepository users,
+            org.kendar.llm.harness.identity.UserSpendRepository spend, org.kendar.llm.web.commons.limits.RateLimits limits,
+            org.kendar.llm.web.commons.UserActivity activity, AgentHarness harness) {
+        return new org.kendar.llm.web.commons.admin.UsageApi(users, spend, limits, activity, harness,
+                java.time.Clock.systemUTC());
+    }
+
+    /** Dangerous configuration shown to administrators (auto-provision into a role without limits); logged at startup. */
+    @Bean(initMethod = "logAtStartup")
+    public org.kendar.llm.web.commons.admin.AdminWarnings adminWarnings(OidcProperties auth, RoleMappingSettings mapping,
+            Permissions permissions) {
+        return new org.kendar.llm.web.commons.admin.AdminWarnings(auth, mapping::defaultRole, permissions);
+    }
+
+    /**
+     * Wipes idle chats and workspaces once a day: {@code jllm.retention.idleChatDays} and
+     * {@code jllm.retention.idleWorkspaceDays} (0 = off, the default).
+     */
+    @Bean(destroyMethod = "close")
+    public org.kendar.llm.web.commons.admin.RetentionSweep retentionSweep(AgentHarness harness,
+            @Value("${jllm.retention.idleChatDays:0}") int chatDays,
+            @Value("${jllm.retention.idleWorkspaceDays:0}") int workspaceDays) {
+        return new org.kendar.llm.web.commons.admin.RetentionSweep(harness, java.time.Clock.systemUTC(), chatDays,
+                workspaceDays).start(10);
+    }
+
+    /**
+     * The legal pages ({@code jllm.web.legal.enabled}, {@code .dir}, {@code .version}) and the acceptance of them; off by
+     * default.
+     */
+    @Bean
+    public org.kendar.llm.web.commons.legal.LegalApi legalApi(AgentHarness harness, SettingsSink sink,
+            org.kendar.llm.harness.identity.UserLifecycle lifecycle, JllmProperties jllm,
+            @Value("${jllm.web.legal.enabled:false}") boolean enabled,
+            @Value("${jllm.web.legal.dir:legal}") String dir,
+            @Value("${jllm.web.legal.version:}") String version) {
+        var pages = new org.kendar.llm.web.commons.legal.LegalPages(enabled, enabled ? root(dir) : null, version);
+        return new org.kendar.llm.web.commons.legal.LegalApi(pages, sink, harness::runHooks, java.time.Clock.systemUTC(),
+                jllm.web() == null ? null : jllm.web().abuseContact()).register(lifecycle);
+    }
+
+    /** In-app feedback, kept in the plugin storage of the host (files or SQL). */
+    @Bean
+    public org.kendar.llm.web.commons.admin.FeedbackApi feedbackApi(AgentHarness harness,
+            org.kendar.llm.harness.identity.ChatAccess access) {
+        return new org.kendar.llm.web.commons.admin.FeedbackApi(harness, access, java.time.Clock.systemUTC());
+    }
+
+    /**
+     * Demo skills, flow and getting-started chat. {@code jllm.demo.install=true} installs the skills and the flow at
+     * startup (never overwriting); {@code jllm.demo.roles} (comma separated) shares the flow with those roles only.
+     */
+    @Bean
+    public org.kendar.llm.web.commons.admin.DemoContent demoContent(SkillRepository skills, AgentHarness harness) {
+        return new org.kendar.llm.web.commons.admin.DemoContent(skills, harness);
+    }
+
+    @Bean
+    public org.springframework.boot.ApplicationRunner demoInstaller(org.kendar.llm.web.commons.admin.DemoContent demo,
+            @Value("${jllm.demo.install:false}") boolean install, @Value("${jllm.demo.roles:}") String roles) {
+        return args -> {
+            if (!install) return;
+            var done = demo.install(java.util.Arrays.stream(roles.split(",")).map(String::trim).filter(x -> !x.isEmpty()).toList());
+            org.slf4j.LoggerFactory.getLogger(WebAuthConfiguration.class).info("Demo content: {}", done);
+        };
     }
 
     /** Role changes made by the mapping are raised to the harness hooks ({@code ROLE_CHANGED}). */
     @Bean
     public OidcApi oidcApi(OidcProperties auth, OidcClient client, UserRepository users,
                            LoginSessionRepository sessions, LoginThrottle throttle, RoleMappingSettings roleMapping,
-                           Permissions permissions, AgentHarness harness, JllmProperties jllm) {
+                           Permissions permissions, AgentHarness harness, JllmProperties jllm,
+                           org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm,
+                           org.kendar.llm.web.commons.DisabledUsers disabled) {
         return new OidcApi(auth, client, users, sessions, throttle, roleMapping, permissions, harness::runHooks,
-                jllm.sessionMaxAge(), java.time.Clock.systemUTC());
+                jllm.sessionMaxAge(), java.time.Clock.systemUTC(), liteLlm)
+                .disabledUsers(disabled).abuseContact(jllm.web() == null ? null : jllm.web().abuseContact());
     }
 
     @Bean
     public AuthApi authApi(UserRepository users, CookieAuthentication authentication, LoginSessionRepository sessions,
-                           LoginThrottle throttle, OidcProperties auth, JllmProperties jllm) {
+                           LoginThrottle throttle, OidcProperties auth, JllmProperties jllm,
+                           org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm, AgentHarness harness,
+                           org.kendar.llm.web.commons.DisabledUsers disabled) {
         return new AuthApi(users, authentication, sessions, throttle, auth, jllm.sessionMaxAge(),
-                java.time.Clock.systemUTC());
+                java.time.Clock.systemUTC(), liteLlm, harness::runHooks).disabledUsers(disabled);
+    }
+
+    /** The runs kill switch, the one-shot disable of a user and the active users list. */
+    @Bean
+    public org.kendar.llm.web.commons.admin.AbuseControlApi abuseControlApi(UserRepository users,
+            org.kendar.llm.harness.identity.UserLifecycle lifecycle, AgentHarness harness,
+            org.kendar.llm.web.commons.RunsSwitch runs, org.kendar.llm.web.commons.DisabledUsers disabled,
+            org.kendar.llm.web.commons.UserActivity activity, org.kendar.llm.web.commons.limits.RateLimits limits,
+            org.kendar.llm.harness.identity.UserSpendRepository spend) {
+        return new org.kendar.llm.web.commons.admin.AbuseControlApi(users, lifecycle, harness, runs, disabled,
+                activity, limits, spend, java.time.Clock.systemUTC());
+    }
+
+    /** The audit trail for administrators ({@code /api/admin/audit}); answers 404 when the audit store is off. */
+    @Bean
+    public org.kendar.llm.web.commons.admin.AuditApi auditApi(
+            ObjectProvider<org.kendar.llm.harness.audit.AuditStore> store) {
+        return new org.kendar.llm.web.commons.admin.AuditApi(store.getIfAvailable());
+    }
+
+    /**
+     * Liveness and readiness ({@code /api/health/*}, {@code /api/admin/health}). Checks: the store, the default
+     * provider, the main Docker host (only when a role uses a docker sandbox) and every {@code HealthApi.Check} bean
+     * (the maintenance mode of the backup adds one). {@code jllm.health.timeout}: seconds per check (default 2).
+     */
+    @Bean
+    public org.kendar.llm.web.commons.HealthApi healthApi(AgentHarness harness, Permissions permissions,
+            ObjectProvider<javax.sql.DataSource> dataSource,
+            ObjectProvider<org.kendar.llm.web.commons.HealthApi.Check> extra,
+            @Value("${jllm.webauth-dir:webauth}") String webauthDir,
+            @Value("${jllm.health.timeout:2}") long timeoutSeconds) {
+        java.time.Duration timeout = java.time.Duration.ofSeconds(Math.max(1, timeoutSeconds));
+        java.util.List<org.kendar.llm.web.commons.HealthApi.Check> checks = new java.util.ArrayList<>();
+        javax.sql.DataSource ds = dataSource.getIfAvailable();
+        checks.add(ds != null ? org.kendar.llm.web.commons.HealthChecks.sql(ds)
+                : org.kendar.llm.web.commons.HealthChecks.files(root(webauthDir)));
+        checks.add(org.kendar.llm.web.commons.HealthChecks.provider(harness));
+        checks.add(org.kendar.llm.web.commons.HealthChecks.docker(
+                () -> permissions.roles().stream().anyMatch(r -> r.sandbox().kind().docker()),
+                new org.kendar.llm.harness.sandbox.ProcessDockerCommandRunner(), timeout));
+        extra.orderedStream().forEach(checks::add);
+        return new org.kendar.llm.web.commons.HealthApi(checks, timeout);
     }
 
     @Bean
@@ -167,9 +364,10 @@ public class WebAuthConfiguration {
                              RoleMappingSettings roleMapping, LoginThrottle throttle,
                              org.kendar.llm.web.commons.admin.DockerHostSettings dockerHosts,
                              org.kendar.llm.web.commons.admin.ImageSettings images,
-                             org.kendar.llm.harness.identity.UserLifecycle lifecycle) {
+                             org.kendar.llm.harness.identity.UserLifecycle lifecycle,
+                             org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm) {
         return new AdminApi(users, permissions, skills, sessions, harness, catalog, roleMapping, throttle, dockerHosts,
-                images, lifecycle, org.kendar.llm.web.commons.users.SandboxBackend.of(harness));
+                images, lifecycle, org.kendar.llm.web.commons.users.SandboxBackend.of(harness), liteLlm);
     }
 
     /** Removes the users whose optional expiry has passed, every {@code jllm.user-expiry-sweep-minutes} (default 5). */
@@ -181,8 +379,9 @@ public class WebAuthConfiguration {
 
     /** Both the {@code WebAuthentication} and the {@code ChatAccess} of the web API. */
     @Bean
-    public CookieAuthentication cookieAuthentication(UserRepository users, LoginSessionRepository sessions) {
-        return new CookieAuthentication(users, sessions);
+    public CookieAuthentication cookieAuthentication(UserRepository users, LoginSessionRepository sessions,
+                                                     org.kendar.llm.web.commons.DisabledUsers disabled) {
+        return new CookieAuthentication(users, sessions).disabledUsers(disabled);
     }
 
     @Bean
@@ -196,7 +395,14 @@ public class WebAuthConfiguration {
                                            ObjectProvider<TokenStore> tokenStoreBean,
                                            org.kendar.llm.web.commons.admin.DockerHostSettings dockerHosts,
                                            org.kendar.llm.web.commons.admin.ImageSettings images,
+                                           org.kendar.llm.web.commons.users.UserBudgets budgets,
+                                           org.kendar.llm.harness.identity.UserSpendRepository spend,
+                                           ObjectProvider<AgentHarness> harnessLate,
                                            @Value("${jllm.webauth-dir:webauth}") String webauthDir) {
+        // the harness is built from this identity: looked up when a user is blocked, not now
+        var budget = new org.kendar.llm.web.commons.users.RoleBudgetGuard(budgets, spend, java.time.Clock.systemUTC())
+                .onBlocked((user, message) -> org.kendar.llm.web.commons.admin.AdminAudit.emit(
+                        harnessLate.getIfAvailable(), "system", "budget.blocked", user, message));
         Path tokens = root(webauthDir).resolve("tokens");
         TokenStore tokenStore = tokenStoreBean.getIfAvailable();
         CredentialResolver credentials = new UserCredentialResolver(users);
@@ -205,6 +411,11 @@ public class WebAuthConfiguration {
         Function<String, org.kendar.llm.harness.identity.RoleSandbox> sandboxes = id -> permissions.sandboxOf(users, id);
         var hostOf = dockerHosts.forUsers(users);
         return new HarnessIdentity() {
+            @Override
+            public org.kendar.llm.harness.auth.BudgetGuard budget() {
+                return budget;
+            }
+
             @Override
             public Function<org.kendar.llm.harness.identity.RoleSandbox, String> sandboxImages() {
                 return images::resolve;

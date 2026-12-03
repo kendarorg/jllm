@@ -73,7 +73,7 @@ class ContextManagerTurnTest {
         String last = m.get(m.size() - 1).toString();
         model.simpleReplies.add("TURN");
 
-        CompactResult r = manager(small()).compactOverflow(m, 10_000, u -> { });
+        CompactResult r = manager(small()).compactOverflow(null, m, 10_000, u -> { });
 
         assertTrue(r.changed());
         assertEquals(1, model.simpleUserPrompts.size());
@@ -116,7 +116,7 @@ class ContextManagerTurnTest {
         int before = m.size();
         model.simpleReplies.add("TURN");
 
-        boolean changed = cm.compactIfNeeded("c", m, new Usage(30_000, 1, 0, 0), new Events(), () -> false);
+        boolean changed = cm.compactIfNeeded("c", m, new Usage(30_000, 1, 0, 0, 0, 0, 0), new Events(), () -> false);
 
         assertTrue(changed);
         assertTrue(m.size() < before);
@@ -134,7 +134,7 @@ class ContextManagerTurnTest {
 
         assertFalse(s.prepare(turn(m, null)).changed());
         // the provider counted 1.5 times the estimate of the request just sent
-        assertFalse(s.prepare(turn(m, new Usage(plain * 3 / 2, 1, 0, 0))).changed());
+        assertFalse(s.prepare(turn(m, new Usage(plain * 3 / 2, 1, 0, 0, 0, 0, 0))).changed());
 
         assertEquals(plain * 1.5, s.contextTokens("c", "a", m), plain * 0.01);
         s.forget("c");

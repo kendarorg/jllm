@@ -37,7 +37,7 @@ What is still missing (more in [FUTURE](../enterprise/roadmap-and-limits.md)):
 
 * Provider (model) OAuth logins: the `OAuthLogin` SPI exists, no provider login is shipped
 * Flows: question routing by `who` is a label only, not enforced ([WORKFLOW](../guides/workflow.md#12-runs-history-and-resume))
-* Authentication & authorization on the web UI: `jllm-web` is a reference front end meant for localhost or a trusted
+* Authentication & authorization on the web UI: `jllm-web` is meant for localhost or a trusted
   network. Sign-in is password or one OpenID Connect identity provider ([setup](../../jllm-web/README.md#sign-in-with-openid-connect)); no
   other identity providers; IdP group to role mapping is optional ([IdP role mapping](../enterprise/idp-role-mapping.md)). Do not expose it publicly without a reverse proxy or TLS.
 
@@ -167,7 +167,7 @@ Run them from any front end with `/flows`, `/flow-start`, `/flow-resume`, `/flow
 command line with `WorkflowCli` (`list`, `start`, `resume`, `history`, `cancel`; no chat needed); or from the `jllm-web`
 Flows screen (graph designer with server-side validation, personal and global flows) and Runs screen (history, cancel,
 open questions, a badge with the waiting count). Enable both plugins under `plugins` in the settings file. A sample
-flow, `develop-app` (plan, implement, review loop, test loop), is in [runConfigs/unsafe/flows](../../runConfigs/unsafe/flows) and seeded as a
+flow, `develop-app` (plan, implement, review loop, test loop), is in [samples/runConfigs/unsafe/flows](../../samples/runConfigs/unsafe/flows) and seeded as a
 global flow by `jllm.flows-seed-dir` ([jllm-web](../../jllm-web/README.md#sample-global-flows)).
 
 Not yet: the `who` label of a question (operator, customer) is shown but not enforced; the run's owner answers every

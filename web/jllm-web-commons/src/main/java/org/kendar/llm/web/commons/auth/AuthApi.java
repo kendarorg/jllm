@@ -1,5 +1,6 @@
 package org.kendar.llm.web.commons.auth;
 
+import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.identity.LoginSessionRepository;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.identity.UserRepository;
@@ -15,8 +16,14 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 
-/** Sign-in with login and password; the session cookie names a {@link LoginSessionRepository} session. */
+/**
+ * Sign-in with login and password; the session cookie names a {@link LoginSessionRepository} session. Sign-in,
+ * refused sign-in and sign-out are raised as {@code AUDIT} ({@code auth.signin}, {@code auth.signin.failed},
+ * {@code auth.signout}); a refused sign-in names the login only when such a user exists, so a password typed into the
+ * login field is not recorded.
+ */
 public class AuthApi {
 
     private final UserRepository users;
@@ -26,13 +33,26 @@ public class AuthApi {
     private final OidcProperties auth;
     private final Duration sessionMaxAge;
     private final Clock clock;
+    private final org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm;
+    private final Consumer<HookContext> hooks;
+    private volatile org.kendar.llm.web.commons.DisabledUsers disabled = org.kendar.llm.web.commons.DisabledUsers.none();
+
+    /** A disabled user is refused at sign-in (403). */
+    public AuthApi disabledUsers(org.kendar.llm.web.commons.DisabledUsers disabled) {
+        this.disabled = disabled == null ? org.kendar.llm.web.commons.DisabledUsers.none() : disabled;
+        return this;
+    }
 
     /**
      * @param sessionMaxAge the absolute lifetime of a session: it ends then whatever its use ({@link
      *                      LoginSessionRepository#TTL} only slides while it is used)
+     * @param hooks         where the sign-in events are raised ({@code AUDIT}); null = logged only
      */
     public AuthApi(UserRepository users, CookieAuthentication authentication, LoginSessionRepository sessions,
-                   LoginThrottle throttle, OidcProperties auth, Duration sessionMaxAge, Clock clock) {
+                   LoginThrottle throttle, OidcProperties auth, Duration sessionMaxAge, Clock clock,
+                   org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm, Consumer<HookContext> hooks) {
+        this.liteLlm = liteLlm;
+        this.hooks = hooks;
         this.auth = auth;
         this.sessionMaxAge = sessionMaxAge;
         this.clock = clock;
@@ -64,7 +84,10 @@ public class AuthApi {
         // the address first: a locked address must not use up the attempts of the login it names
         long locked = throttle.begin(addressKey);
         if (locked == 0) locked = throttle.begin(idKey);
-        if (locked > 0) throw new ApiException(429, "Too many sign-in attempts; retry in " + locked + " s");
+        if (locked > 0) {
+            audit("anonymous", "auth.signin.failed", id != null && users.exists(id) ? id : null, "password, locked, from " + remoteAddress);
+            throw new ApiException(429, "Too many sign-in attempts; retry in " + locked + " s");
+        }
         Optional<User> user = users.find(id);
         boolean ok;
         if (user.isPresent()) {
@@ -81,11 +104,18 @@ public class AuthApi {
         if (!ok) {
             throttle.failure(idKey);
             throttle.failure(addressKey);
+            audit("anonymous", "auth.signin.failed", user.map(User::id).orElse(null), "password, from " + remoteAddress);
             throw new ApiException(401, "Invalid credentials");
         }
+        if (disabled.isDisabled(user.get().id())) {
+            audit(user.get().id(), "auth.signin.failed", user.get().id(), "password, account disabled, from " + remoteAddress);
+            throw new ApiException(403, "This account is disabled. Contact the administrator.");
+        }
         throttle.success(idKey);
+        liteLlm.signedIn(user.get()); // best effort: never fails the sign-in
         Instant notAfter = clock.instant().plus(sessionMaxAge);
         String token = sessions.create(user.get().id(), notAfter);
+        audit(user.get().id(), "auth.signin", user.get().id(), "password, from " + remoteAddress);
         return Reply.status(200, visible(user.get()))
                 .cookie(sessionCookie(token, Math.min(LoginSessionRepository.TTL.toSeconds(), sessionMaxAge.toSeconds()),
                         secure));
@@ -93,8 +123,13 @@ public class AuthApi {
 
     /** Ends the session of the request (204) and clears the cookie. */
     public Reply<Void> logout(Cookies cookies, boolean secure) {
+        authentication.signedIn(cookies).ifPresent(u -> audit(u.id(), "auth.signout", u.id(), null));
         CookieAuthentication.token(cookies).ifPresent(sessions::revoke);
         return Reply.empty(204).cookie(sessionCookie("", 0, secure));
+    }
+
+    private void audit(String actor, String action, String target, String detail) {
+        org.kendar.llm.web.commons.admin.AdminAudit.raise(hooks, actor, action, target, detail);
     }
 
     static CookieOut sessionCookie(String value, long maxAge, boolean secure) {

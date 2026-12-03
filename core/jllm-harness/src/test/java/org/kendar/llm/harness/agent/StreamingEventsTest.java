@@ -74,8 +74,8 @@ class StreamingEventsTest {
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
-            return inner.simpleComplete(system, user, maxTokens);
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+            return inner.simpleComplete(chatId, system, user, maxTokens);
         }
     }
 

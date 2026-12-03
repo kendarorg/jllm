@@ -107,27 +107,63 @@ public class ApprovalService {
         PendingApproval approval = new PendingApproval(Uuids.v7String(), chatId, type, title, preview, proposed);
         Pending p = new Pending(approval, new CompletableFuture<>());
         pending.computeIfAbsent(chatId, k -> new ConcurrentHashMap<>()).put(approval.id(), p);
+        ApprovalDecision d = ApprovalDecision.REJECTED;
+        String how = "timeout";
         try {
             if (onCreated != null) onCreated.accept(approval);
             long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
             while (System.currentTimeMillis() < deadline) {
-                if (cancelled != null && cancelled.getAsBoolean()) return ApprovalDecision.REJECTED;
+                if (cancelled != null && cancelled.getAsBoolean()) {
+                    how = "cancelled";
+                    return d;
+                }
                 try {
-                    return p.future().get(500, TimeUnit.MILLISECONDS);
+                    d = p.future().get(500, TimeUnit.MILLISECONDS);
+                    how = "user";
+                    return d;
                 } catch (TimeoutException ignored) {
                     // poll again
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    return ApprovalDecision.REJECTED;
+                    how = "cancelled";
+                    return d;
                 } catch (Exception e) { // boundary: an approval listener failing means rejected
                     log.debug("Approval failed, rejected: {}", e.toString());
-                    return ApprovalDecision.REJECTED;
+                    how = "error";
+                    return d;
                 }
             }
-            return ApprovalDecision.REJECTED;
+            return d;
         } finally {
             Map<String, Pending> m = pending.get(chatId);
             if (m != null) m.remove(approval.id());
+            decided(new Decided(approval, d, how));
+        }
+    }
+
+    /**
+     * An answered dialog, for the audit trail.
+     *
+     * @param how {@code user} (answered), {@code timeout}, {@code cancelled} (run cancelled or interrupted) or
+     *            {@code error}; all but {@code user} are rejections
+     */
+    public record Decided(PendingApproval approval, ApprovalDecision decision, String how) {
+    }
+
+    private volatile Consumer<Decided> onDecided;
+
+    /** Called on the waiting thread after every dialog shown (not for calls allowed by an earlier grant). */
+    public void onDecided(Consumer<Decided> listener) {
+        this.onDecided = listener;
+    }
+
+    private void decided(Decided d) {
+        Consumer<Decided> l = onDecided;
+        if (l == null) return;
+        try {
+            l.accept(d);
+        } catch (RuntimeException e) { // boundary: the audit listener never changes the decision
+            log.warn("Approval listener failed: {}", e.toString());
         }
     }
 

@@ -1,11 +1,12 @@
 package org.kendar.llm.web.spring;
 
+import org.kendar.llm.web.commons.limits.RateLimits;
+
 import org.kendar.llm.harness.identity.Principal;
 import org.kendar.llm.harness.identity.ChatAccess;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.AgentHarness;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.web.commons.ChatApi;
 import org.kendar.llm.web.commons.WebAuthentication;
 
@@ -16,7 +17,7 @@ record TestUser(String id, boolean admin) implements Principal {
             && (user.admin() || chat.principal().equals(user.id()));
 
     static ChatController chatController(AgentHarness harness, ObjectMapper mapper) {
-        return new ChatController(new ChatApi(harness, mapper, new HarnessPricing(0, 0, 0, 0), OWNER_OR_ADMIN),
+        return new ChatController(new ChatApi(harness, mapper, OWNER_OR_ADMIN, RateLimits.NONE),
                 WebAuthentication.NONE);
     }
 }

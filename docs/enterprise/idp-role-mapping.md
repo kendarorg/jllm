@@ -112,6 +112,7 @@ without a password: their next identity provider sign-in sets the role (the UI s
   unless `onNoMatch` is `keep` and no group matches.
 - **Claim caps**: over 200 groups, or a group over 256 characters, makes the claim unusable (logged); `onNoMatch`
   applies. Nothing is cut.
+- **LiteLLM**: when a role change (by the mapping or by hand) gives a user another role and [LiteLLM](../guides/litellm.md) is configured, the user's virtual key is updated to the limits of the new role in the background; a failure is audited (`litellm.sync.failed`) and never blocks the sign-in.
 - **When it applies**: at sign-in only. A user removed from a group at the identity provider keeps the role until their next
   identity provider sign-in, so the delay is the session lifetime (7 days sliding). Set `max-age` to bound it. There is no
   back-channel logout and no token refresh.

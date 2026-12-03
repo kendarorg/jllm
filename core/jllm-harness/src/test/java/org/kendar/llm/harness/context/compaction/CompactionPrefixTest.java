@@ -37,7 +37,7 @@ class CompactionPrefixTest {
         ArrayNode m = conversation(3);
         String firstTurns = m.get(0).toString() + m.get(1).toString();
 
-        var r = cm.compactNow(m, null, u -> { },
+        var r = cm.compactNow(null, m, null, u -> { },
                 new RequestPrefix("PIN", "EXTRA", List.of(), model, false));
 
         assertTrue(r.changed());
@@ -59,7 +59,7 @@ class CompactionPrefixTest {
         ContextManager cm = new ContextManager(cfg, model, new ApprovalService(5), MAPPER);
         ArrayNode m = conversation(3);
 
-        cm.compactNow(m, null, u -> { }, new RequestPrefix("P", "E", List.of(), new ScriptedModel(), false));
+        cm.compactNow(null, m, null, u -> { }, new RequestPrefix("P", "E", List.of(), new ScriptedModel(), false));
 
         assertEquals(1, model.simpleUserPrompts.size());
         assertTrue(model.requests.isEmpty());
@@ -81,7 +81,7 @@ class CompactionPrefixTest {
         ContextManager cm = new ContextManager(cfg, model, new ApprovalService(5), MAPPER);
         ArrayNode m = conversation(40);
 
-        assertTrue(cm.compactNow(m, null, u -> { }, new RequestPrefix("P", "E", List.of(), model, false))
+        assertTrue(cm.compactNow(null, m, null, u -> { }, new RequestPrefix("P", "E", List.of(), model, false))
                 .changed());
 
         assertEquals(3, sizes.size());
@@ -98,7 +98,7 @@ class CompactionPrefixTest {
         ArrayNode m = conversation(5);
         String before = m.toString();
 
-        var r = cm.compactNow(m, null, u -> { });
+        var r = cm.compactNow(null, m, null, u -> { });
 
         assertFalse(r.changed());
         assertEquals(before, m.toString());

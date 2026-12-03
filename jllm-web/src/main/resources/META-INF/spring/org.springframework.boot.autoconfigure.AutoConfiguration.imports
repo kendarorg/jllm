@@ -1,1 +1,2 @@
 org.kendar.llm.web.FileStoresAutoConfiguration
+org.kendar.llm.web.AuditAutoConfiguration

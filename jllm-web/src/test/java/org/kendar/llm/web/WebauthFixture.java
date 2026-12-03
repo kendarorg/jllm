@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.ModelRequest;
 import org.kendar.llm.harness.llm.ModelResponse;
@@ -32,6 +31,7 @@ import org.kendar.llm.harness.identity.SkillRepository;
 import org.kendar.llm.harness.identity.UserRepository;
 import org.kendar.llm.web.commons.ChatApi;
 import org.kendar.llm.web.commons.Gate;
+import org.kendar.llm.web.commons.MaintenanceState;
 import org.kendar.llm.web.spring.AdminController;
 import org.kendar.llm.web.spring.AdminInterceptor;
 import org.kendar.llm.web.spring.ApiExceptionAdvice;
@@ -72,15 +72,23 @@ final class WebauthFixture {
     /** No role mapping properties: the options come from {@link #settingsSink}; default role {@code reader}. */
     final org.kendar.llm.web.commons.auth.RoleMappingSettings roleMapping;
     final LoginThrottle throttle = new LoginThrottle();
+    /** The runs kill switch, the disabled users and the last-seen times (E21, E27). */
+    final org.kendar.llm.web.commons.RunsSwitch runsSwitch = org.kendar.llm.web.commons.RunsSwitch.none();
+    final org.kendar.llm.web.commons.DisabledUsers disabledUsers = org.kendar.llm.web.commons.DisabledUsers.none();
+    final org.kendar.llm.web.commons.UserActivity activity = new org.kendar.llm.web.commons.UserActivity();
+    /** The spend ledger of the fixture. */
+    final org.kendar.llm.harness.identity.UserSpendRepository spend;
     /** The container runner stand-in: backups and scope migrations are recorded here. */
     final FakeSandboxBackend sandbox = new FakeSandboxBackend();
     /** The AUDIT events the hooks received: {@code action actor target}. */
     final java.util.List<String> audit = new java.util.concurrent.CopyOnWriteArrayList<>();
     final AgentHarness harness;
-    final MockMvc mvc;
+    MockMvc mvc;
     private final CookieAuthentication auth;
     final ToolCatalogView catalog;
-    private final Gate gate;
+    private Gate gate;
+    /** The rate limits of the users, from the {@code limits} setting of their role. */
+    org.kendar.llm.web.commons.limits.RateLimits limits;
 
     /** A clock that stands still unless moved. */
     static final class MutableClock extends java.time.Clock {
@@ -123,8 +131,17 @@ final class WebauthFixture {
         return new SimpleTool(name, name + " tool", MAPPER.createObjectNode(), "g", kind, (c, i) -> "");
     }
 
+    /** The LiteLLM keys the sign-in and admin APIs use; {@link #useLiteLlm} swaps them. */
+    org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm = org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled();
+
+    void useLiteLlm(org.kendar.llm.web.commons.admin.LiteLlmKeys keys) {
+        liteLlm = keys;
+        mvc = mvc(false, true);
+    }
+
     WebauthFixture(Path root) throws Exception {
         this.root = root;
+        this.spend = new org.kendar.llm.web.users.FileUserSpendRepository(root.resolve("spend"), MAPPER);
         Files.createDirectories(root.resolve("users"));
         Files.createDirectories(root.resolve("permissions"));
         Files.writeString(root.resolve("permissions/reader.json"),
@@ -148,7 +165,7 @@ final class WebauthFixture {
             }
 
             @Override
-            public String simpleComplete(String system, String user, int maxTokens) {
+            public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 return "";
             }
         };
@@ -168,25 +185,52 @@ final class WebauthFixture {
                 .userPolicyResolver(permissions.resolver(users, skills))
                 .principalDirectory(id -> users.find(id).map(u -> u.principal()).orElse(null))
                 .build();
-        auth = new CookieAuthentication(users, sessions);
+        auth = new CookieAuthentication(users, sessions).disabledUsers(disabledUsers);
         catalog = new ToolCatalogView(harness);
-        gate = new Gate(auth, auth, harness.sessions());
+        anonymousLimit(0);
+    }
+
+    /** The per address limit of the sign-in endpoints ({@code jllm.web.rateLimit.anonymousPerMinute}); starts the counters again. */
+    void anonymousLimit(int perMinute) {
+        limits = new org.kendar.llm.web.commons.limits.RateLimits(
+                id -> users.find(id).flatMap(u -> permissions.role(u.role()))
+                        .map(r -> org.kendar.llm.web.commons.limits.RoleLimits.of(r.settings()))
+                        .orElse(org.kendar.llm.web.commons.limits.RoleLimits.NONE),
+                id -> (int) harness.sessions().list(id).stream().filter(s -> harness.isRunning(s.chatId())).count(),
+                id -> harness.sessions().list(id).size(), harness::runHooks, java.time.Clock.systemUTC(), perMinute);
+        gate = new Gate(auth, auth, harness.sessions(), limits, MaintenanceState.none()).activity(activity);
         mvc = mvc(false, true);
     }
 
     /** The API with the default-password enforcement; {@code onLoopback}: also for loopback callers; {@code boundToLoopback}: the server listens on loopback only. */
     MockMvc mvc(boolean onLoopback, boolean boundToLoopback) {
-        return MockMvcBuilders.standaloneSetup(
+        return mvc(onLoopback, boundToLoopback, List.of());
+    }
+
+    /** The default API plus more controllers (they sit behind the same gates). */
+    MockMvc mvcWith(List<Object> more) {
+        return mvc(false, true, more);
+    }
+
+    private MockMvc mvc(boolean onLoopback, boolean boundToLoopback, List<Object> more) {
+        List<Object> controllers = new java.util.ArrayList<>(List.of(
                         new AuthController(new AuthApi(users, auth, sessions, throttle,
                                 new org.kendar.llm.web.commons.auth.OidcProperties(null, null),
-                                java.time.Duration.ofDays(30), clock), org.kendar.llm.web.commons.ClientAddress.direct()),
+                                java.time.Duration.ofDays(30), clock, liteLlm, harness::runHooks).disabledUsers(disabledUsers),
+                                org.kendar.llm.web.commons.ClientAddress.direct()),
                         new MeController(new MeApi(users, permissions, skills, sessions, throttle, harness, catalog, sandbox)),
                         new AdminController(new AdminApi(users, permissions, skills, sessions, harness, catalog, roleMapping, throttle,
                                 new org.kendar.llm.web.commons.admin.DockerHostSettings(settingsSink),
-                                new org.kendar.llm.web.commons.admin.ImageSettings(settingsSink), lifecycle, sandbox)),
-                        new ChatController(new ChatApi(harness, MAPPER, new HarnessPricing(0, 0, 0, 0), auth), auth))
+                                new org.kendar.llm.web.commons.admin.ImageSettings(settingsSink), lifecycle, sandbox, liteLlm)),
+                        new ChatController(new ChatApi(harness, MAPPER, auth, limits).runsSwitch(runsSwitch), auth),
+                        new org.kendar.llm.web.spring.AbuseControlController(new org.kendar.llm.web.commons.admin.AbuseControlApi(users, lifecycle, harness, runsSwitch, disabledUsers, activity, limits, spend, java.time.Clock.systemUTC())),
+                        new org.kendar.llm.web.spring.LimitsController(limits)));
+        controllers.addAll(more);
+        return MockMvcBuilders.standaloneSetup(controllers.toArray())
                 .setControllerAdvice(new ApiExceptionAdvice())
                 .addInterceptors(new ApiInterceptor(gate, auth, MAPPER, onLoopback, boundToLoopback, null),
+                        new MappedInterceptor(new String[]{"/api/login"}, new org.kendar.llm.web.spring.AnonymousLimitInterceptor(
+                                limits, org.kendar.llm.web.commons.ClientAddress.direct(), MAPPER)),
                         new MappedInterceptor(new String[]{"/api/admin/**"}, new AdminInterceptor(gate, auth, MAPPER)))
                 .build();
     }

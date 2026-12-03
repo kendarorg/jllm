@@ -1,5 +1,7 @@
 package org.kendar.llm.web.spring;
 
+import org.kendar.llm.web.commons.limits.RateLimits;
+
 import org.kendar.llm.web.commons.FilesApi;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -49,7 +51,7 @@ class FilesControllerTest {
             }
 
             @Override
-            public String simpleComplete(String system, String user, int maxTokens) {
+            public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 return "";
             }
         };
@@ -59,7 +61,7 @@ class FilesControllerTest {
                 .sessionStore(new InMemoryChatSessionStore())
                 .objectMapper(mapper)
                 .build();
-        mvc = MockMvcBuilders.standaloneSetup(new FilesController(new FilesApi(harness)))
+        mvc = MockMvcBuilders.standaloneSetup(new FilesController(new FilesApi(harness, RateLimits.NONE)))
                 .setControllerAdvice(new ApiExceptionAdvice()).build();
         base = "/api/chat/" + harness.sessions().create(null).chatId() + "/fs";
     }

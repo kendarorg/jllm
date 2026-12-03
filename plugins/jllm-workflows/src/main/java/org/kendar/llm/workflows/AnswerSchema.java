@@ -1,5 +1,7 @@
 package org.kendar.llm.workflows;
 
+import org.kendar.llm.harness.error.HarnessException;
+
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
@@ -206,7 +208,7 @@ final class AnswerSchema {
     }
 
     /** The validation ran out of its budget; control flow, no stack trace. */
-    private static final class Budget extends RuntimeException {
+    private static final class Budget extends HarnessException {
         Budget(String m) {
             super(m, null, false, false);
         }

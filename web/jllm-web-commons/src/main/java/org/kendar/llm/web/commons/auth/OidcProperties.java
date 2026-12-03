@@ -23,9 +23,24 @@ public record OidcProperties(String mode, Oidc oidc) {
      * @param scopes        space separated
      * @param allowedDomains email domains that may sign in; empty = any verified email
      * @param autoProvision create unknown users with {@code defaultRole}
+     * @param maxUsers      {@code jllm.auth.oidc.max-users}: auto-provision is refused (sign-in code
+     *                      {@code user_limit}) when the instance already has this many users; null or 0 = no cap
+     * @param expiresAfterDays {@code jllm.auth.oidc.expires-after-days}: an auto-provisioned user expires (is removed with
+     *                      all their data by the expiry sweep) this many days after creation; null or 0 = never
      */
     public record Oidc(String name, String issuer, String clientId, String clientSecret, String scopes,
-                       List<String> allowedDomains, Boolean autoProvision, String defaultRole) {
+                       List<String> allowedDomains, Boolean autoProvision, String defaultRole, Integer maxUsers,
+                       Integer expiresAfterDays) {
+
+        /** The cap on total users; 0 = none. */
+        public int userCap() {
+            return maxUsers == null ? 0 : Math.max(0, maxUsers);
+        }
+
+        /** The days an auto-provisioned user lives; 0 = forever. */
+        public int expiryDays() {
+            return expiresAfterDays == null ? 0 : Math.max(0, expiresAfterDays);
+        }
 
         public String nameOrDefault() {
             return name == null || name.isBlank() ? "Single sign-on" : name.strip();
@@ -98,6 +113,9 @@ public record OidcProperties(String mode, Oidc oidc) {
         if (secret(env) == null) {
             throw new IllegalStateException("jllm.auth.oidc.client-secret is missing: set it to env:NAME with NAME "
                     + "defined in the environment");
+        }
+        if ((oidc.maxUsers() != null && oidc.maxUsers() < 0) || (oidc.expiresAfterDays() != null && oidc.expiresAfterDays() < 0)) {
+            throw new IllegalStateException("jllm.auth.oidc.max-users and expires-after-days must not be negative");
         }
         if (oidc.provisioning()) {
             if (oidc.defaultRole() == null || oidc.defaultRole().isBlank()) {

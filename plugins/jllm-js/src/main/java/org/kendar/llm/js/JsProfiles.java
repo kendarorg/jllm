@@ -41,7 +41,7 @@ final class JsProfiles {
         };
         return "run_js is disabled: it needs the GraalJS isolate (engine=isolated, the default) and this runtime has none"
                 + (caps.isolateNote().isEmpty() ? "" : " (" + caps.isolateNote() + ")")
-                + ". Add " + artifact + " with the jar of this platform (the release's lib-ext, or scripts/setup), "
+                + ". Add " + artifact + " with the jar of this platform (the release's lib-ext, or scripts/setup/setup), "
                 + "or set the js plugin setting engine to constrained for a trusted single-user setup (no isolation)";
     }
 }

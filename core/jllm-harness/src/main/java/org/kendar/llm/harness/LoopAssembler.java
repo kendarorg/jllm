@@ -18,6 +18,8 @@ import org.kendar.llm.harness.instructions.ScopedInstructions;
 import org.kendar.llm.harness.llm.LimitedModelClient;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.ProviderCatalog;
+import org.kendar.llm.harness.llm.ProviderNames;
+import org.kendar.llm.harness.llm.ProviderSettings;
 import org.kendar.llm.harness.permission.*;
 import org.kendar.llm.harness.run.AgentRuns;
 import org.kendar.llm.harness.plugin.ServiceRegistry;
@@ -85,6 +87,7 @@ final class LoopAssembler {
         ChatSessionService sessions = s.sessions();
         HarnessToolRegistry registry = s.tools().registry();
         ApprovalService approvals = new ApprovalService(config.approvalTimeoutSeconds(), s.stateStore());
+        approvals.onDecided(d -> auditApproval(s, d));
         ModelClient fast = s.models().fast();
         ModelClient summary = fast != null ? fast : model;
         ContextStrategy context = ContextAssembler.create(s.contextFactory(),
@@ -157,6 +160,25 @@ final class LoopAssembler {
         return ToolInputValidator.chain(chain);
     }
 
+    /**
+     * Raises an answered approval dialog as {@code AUDIT} ({@code approval.granted} or {@code approval.denied}): actor
+     * the chat's user, target the dialog type, detail the title (tool name, host; never the preview or arguments) and
+     * how it was decided.
+     */
+    private static void auditApproval(Spec s, ApprovalService.Decided d) {
+        var principal = s.identity() == null ? null : s.identity().principalOf(d.approval().chatId());
+        var event = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+        String action = d.decision().approved() ? "approval.granted" : "approval.denied";
+        event.put("action", action);
+        event.put("actor", principal == null ? null : principal.id());
+        event.put("target", d.approval().type());
+        String detail = d.approval().title() + " (" + d.how() + (d.decision().remember() ? ", for the chat" : "")
+                + (d.decision().rememberDir() ? ", for the folder" : "") + ")";
+        event.put("detail", detail.length() > 500 ? detail.substring(0, 499) + "…" : detail);
+        event.put("chatId", d.approval().chatId());
+        s.hooks().run(org.kendar.llm.harness.hooks.HookContext.audit(event, action + " " + d.approval().type()));
+    }
+
     /** Verify-on-stop from the settings: after the hooks added in code and by plugins. */
     private static void stopHooks(Spec s, AgentLoop loop) {
         if (s.settings().stopHooks().isEmpty()) return;
@@ -181,7 +203,11 @@ final class LoopAssembler {
                 }
             }
             ModelClient own = a.provider() != null ? providers.client(a.provider()) : null;
-            if (own != null && maxParallel > 0) own = new LimitedModelClient(own, maxParallel);
+            ProviderSettings ownSettings = a.provider() == null ? null : providers.find(a.provider());
+            boolean ownFake = ProviderNames.FAKE.equals(a.provider())
+                    || (ownSettings != null && ProviderNames.FAKE.equals(ownSettings.type()));
+            int ownParallel = ownFake ? 1 : maxParallel;
+            if (own != null && ownParallel > 0) own = new LimitedModelClient(own, ownParallel);
             defs.add(new AgentDefinition(a.name(), a.description() == null ? "" : a.description(), a.tools(),
                     prompt, Boolean.TRUE.equals(a.inheritContext()), own, Boolean.TRUE.equals(a.readOnly()),
                     a.temperature(), a.thinking()));

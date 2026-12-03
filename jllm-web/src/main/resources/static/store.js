@@ -21,6 +21,7 @@ export const store = reactive({
   agents: [],           // sub-agents running now: {id, agent}; a message can be steered to one of them
   target: '',           // id of the sub-agent a message sent during a run is steered to; '' = the main agent
   usage: null,
+  budget: null,         // the signed-in user's spend against their budget (GET /api/me/usage)
   commands: [],
   approvals: [],        // queue; approvals[0] is shown
   toast: { text: '', type: '' },
@@ -331,7 +332,7 @@ function handleEvent(ev) {
       // to the main agent it is a user message of the chat; a sub-agent's log is not shown here
       if (d.agentId) addMsg('notice', 'Sent to ' + d.agentId + ': ' + d.text); else addMsg('user', d.text);
       break;
-    case 'usage': refreshUsage(); break;
+    case 'usage': refreshUsage(); refreshBudget(); break;
     case 'compaction': addMsg('notice', 'Context compacted (tier ' + (d.tier ?? d.kind ?? '?') + ')'); break;
     case 'plan_ready': addMsg('notice', d.message); break;
     case 'warning': addMsg('notice', d.message); break;
@@ -343,7 +344,7 @@ function handleEvent(ev) {
     case 'run_finished':
       streamClose();
       if (d.outcome === 'stuck' || d.outcome === 'unverified') toast('Run ended: ' + d.outcome, 'error');
-      store.approvals = []; store.agents = []; store.target = ''; store.running = false; refreshUsage(); loadSessions(); markSynced();
+      store.approvals = []; store.agents = []; store.target = ''; store.running = false; refreshUsage(); refreshBudget(); loadSessions(); markSynced();
       break;
   }
 }
@@ -379,6 +380,11 @@ export async function refreshUsage() {
   try { store.usage = await api(`/api/chat/${store.chatId}/usage`); } catch (e) { /* transient */ }
 }
 
+/** The user's own spend against the budget of their role; unchanged when it cannot be read. */
+export async function refreshBudget() {
+  try { store.budget = await api('/api/me/usage'); } catch (e) { /* transient or not signed in */ }
+}
+
 async function markSynced() {
   const id = store.chatId; if (!id) return;
   try { const s = await api('/api/chat/' + id); if (store.chatId === id) store.msgCount = s.messages.length; }
@@ -408,6 +414,7 @@ let pollTimer = null;
 export async function init() {
   try { store.commands = await api('/api/chat/commands'); } catch (e) { /* optional */ }
   try { store.contentWarnings = await api('/api/content-warnings'); } catch (e) { /* optional */ }
+  refreshBudget();
   await loadSessions();   // no chat is opened until the user picks one
   const last = remembered();
   const known = last && store.sessions.find(s => s.chatId === last);

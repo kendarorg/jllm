@@ -17,13 +17,13 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * scripts/fetch-sql-driver.sh and .ps1 in release layout (lib-ext/manifests/postgres.manifest next to the script) against
+ * scripts/setup/fetch-sql-driver.sh and .ps1 in release layout (lib-ext/manifests/postgres.manifest next to the script) against
  * a file:// "repository": a matching SHA-256 installs the jar, a mismatch fails and leaves the folder as it was.
  * Skipped where the interpreter is missing (bash with curl and sha256sum or shasum; Windows PowerShell for the .ps1).
  */
 class FetchSqlDriverScriptTest {
 
-    private static final Path SCRIPTS = Path.of("../../scripts").toAbsolutePath().normalize();
+    private static final Path SCRIPTS = Path.of("../../scripts/setup").toAbsolutePath().normalize();
     private static final String JAR_PATH = "org/postgresql/postgresql/9.9.9/postgresql-9.9.9.jar";
 
     private record Run(int exit, String out) {

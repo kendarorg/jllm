@@ -17,19 +17,59 @@ import WorkflowsPanel from './components/WorkflowsPanel.js';
 import SkillsPanel from './components/SkillsPanel.js';
 import FlowsPanel from './components/FlowsPanel.js';
 import TasksPanel from './components/TasksPanel.js';
+import LegalPanel from './components/LegalPanel.js';
 import {initWorkflows, workflows} from './workflows.js';
 
 const TABS = [['chat', 'Chat'], ['files', 'Files'], ['history', 'History']];
 
 export default {
   components: { ForcedPassword, SignIn, SessionList, ChatToolbar, MessageStream, ChatComposer, ApprovalDialog, FilesPanel, HistoryPanel,
-    SettingsPanel, AdminPanel, WorkflowsPanel, SkillsPanel, FlowsPanel, TasksPanel },
+    SettingsPanel, AdminPanel, WorkflowsPanel, SkillsPanel, FlowsPanel, TasksPanel, LegalPanel },
   setup() {
     // undefined: checking; null: signed out (show the picker); otherwise the signed-in user
     const me = ref(undefined);
     // chat | settings | skills | flows | tasks | runs | admin; the chat view stays mounted underneath
     const view = ref('chat');
     const focusRun = ref(null);
+    // the maintenance mode, polled: a banner for everyone while it is entering or on
+    const maint = ref(null);
+    let maintTimer = null;
+    const loadMaint = async () => { try { const m = await api('/api/maintenance'); maint.value = m.mode === 'OFF' ? null : m; } catch (e) { /* keep the last state */ } };
+    // where to report abuse (jllm.web.abuseContact), in the footer
+    const abuse = ref(null);
+    onMounted(async () => { try { abuse.value = (await api('/api/auth/config')).abuseContact || null; } catch (e) { /* no footer */ } });
+    // legal pages (jllm.web.legal.enabled): links in the footer, and a blocking accept screen until the current text is accepted
+    const legal = ref(null);
+    const legalAccept = ref(false);
+    const legalOpen = ref(false);
+    const loadLegal = async () => { try { const l = await api('/api/legal'); legal.value = l.enabled ? l : null; } catch (e) { /* no legal pages */ } };
+    const checkLegal = async () => {
+      await loadLegal();
+      if (!legal.value) { legalAccept.value = false; return false; }
+      try { legalAccept.value = !!(await api('/api/me/legal')).required; } catch (e) { legalAccept.value = false; }
+      return legalAccept.value;
+    };
+    onMounted(loadLegal);
+    const onLegalRequired = () => { if (me.value) checkLegal(); };
+    onMounted(() => window.addEventListener('jllm-legal-required', onLegalRequired));
+    onUnmounted(() => window.removeEventListener('jllm-legal-required', onLegalRequired));
+    async function onLegalAccepted() {
+      legalAccept.value = false;
+      await start();
+    }
+    // a general feedback box (POST /api/feedback)
+    const fb = ref({open: false, text: '', busy: false});
+    async function sendFeedback() {
+      if (!fb.value.text.trim()) return;
+      fb.value.busy = true;
+      try {
+        await post('/api/feedback', {kind: 'general', comment: fb.value.text.trim()});
+        toast('Thank you, your feedback was sent', 'success');
+        fb.value = {open: false, text: '', busy: false};
+      } catch (e) { toast(e.message, 'error'); fb.value.busy = false; }
+    }
+    onMounted(() => { loadMaint(); maintTimer = setInterval(loadMaint, 30000); });
+    onUnmounted(() => clearInterval(maintTimer));
     // a default or one-time password: only the full-screen change form is reachable
     const forced = computed(() => !!(me.value && me.value.defaultPassword));
     const onRequired = () => { if (me.value) me.value = { ...me.value, defaultPassword: true }; };
@@ -38,19 +78,20 @@ export default {
     onMounted(async () => {
       try {
         me.value = await api('/api/me');
-        await start();
+        if (!(await checkLegal())) await start();
       } catch (e) {
         me.value = null;
       }
     });
     async function onSignedIn(user) {
       me.value = user;
-      await start();
+      if (!(await checkLegal())) await start();
     }
     // A user on the default password is refused everything but the password change: send them there, load the
     // chats only once the password is changed.
     async function start() {
       if (me.value && me.value.defaultPassword) return;
+      if (legalAccept.value) return;
       await init();
       initWorkflows();
     }
@@ -77,7 +118,7 @@ export default {
       e.preventDefault();
     }
     return { contentWarningText, dismissContentWarnings, dismissToast, focusRun, onStarted, workflows, store, TABS, onKey, continueOffer, dismissOffer, newChat, shortId, me, onSignedIn, signOut, view, show,
-      onPasswordChanged, forced };
+      onPasswordChanged, forced, maint, abuse, legal, legalAccept, legalOpen, onLegalAccepted, signOutLegal: signOut, fb, sendFeedback };
   },
   template: `
   <header>
@@ -98,8 +139,11 @@ export default {
               @click="show('admin')">Administration</button>
       <button class="btn-sm" @click="signOut">Sign out</button></span>
   </header>
+  <div v-if="maint" class="banner banner-error maintenance-banner" role="alert">Maintenance mode ({{ maint.mode }}): only administrators are served.
+    {{ maint.message || '' }}</div>
   <ForcedPassword v-if="forced" @changed="onPasswordChanged" />
-  <template v-if="!forced">
+  <LegalPanel v-if="me && !forced && legalAccept && legal" :legal="legal" :accept="true" @accepted="onLegalAccepted" @signout="signOutLegal" />
+  <template v-if="!forced && !legalAccept">
   <div v-if="me && store.contentWarnings.length" class="banner banner-error content-warn-banner" role="alert">
     <pre v-for="w in store.contentWarnings" :key="w.file">{{ contentWarningText(w) }}</pre>
     <button class="btn-sm" @click="dismissContentWarnings">Dismiss</button>
@@ -143,6 +187,17 @@ export default {
   </div>
   <ApprovalDialog />
   </template>
+  <LegalPanel v-if="legalOpen && legal && !legalAccept" :legal="legal" @close="legalOpen = false" />
+  <div v-if="fb.open && me && !legalAccept" class="feedback-box" role="dialog" aria-label="Send feedback">
+    <textarea v-model="fb.text" maxlength="2000" rows="4" placeholder="What works, what does not?" aria-label="Feedback"></textarea>
+    <button class="btn-primary btn-sm" :disabled="fb.busy || !fb.text.trim()" @click="sendFeedback">Send</button>
+    <button class="btn-sm" @click="fb.open = false">Cancel</button>
+  </div>
+  <footer v-if="abuse || legal || me" class="app-footer muted small">
+    <a v-if="abuse" :href="abuse" rel="noopener noreferrer">Report abuse</a>
+    <a v-if="legal" href="#" @click.prevent="legalOpen = true"> · Terms, privacy and cookies</a>
+    <a v-if="me && !legalAccept" href="#" @click.prevent="fb.open = !fb.open"> · Feedback</a>
+  </footer>
   <div id="toast" role="alert" :class="store.toast.text ? ['show', store.toast.type] : ''">
     <span>{{ store.toast.text }}</span>
     <button v-if="store.toast.type === 'error'" class="btn-sm" @click="dismissToast">OK</button>

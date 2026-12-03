@@ -18,7 +18,15 @@ export default {
       timer = setTimeout(() => stop(true), 30000);
     };
     onUnmounted(clear);
-    return { store, fmt, mode, u, cost, cancel, copyId, askStop, stop, clear };
+    const b = computed(() => store.budget && store.budget.limitUsd !== null && store.budget.limitUsd !== undefined ? store.budget : null);
+    const money = n => '$' + Number(n || 0).toFixed(Number(n || 0) >= 100 ? 0 : 2);
+    const budgetText = computed(() => b.value
+      ? 'budget ' + money(b.value.spendUsd) + ' / ' + money(b.value.limitUsd) + ' this ' + b.value.period
+        + (b.value.unpricedTurns ? ' (partial, ' + b.value.unpricedTurns + ' turn(s) unpriced)' : '')
+      : '');
+    const budgetClass = computed(() => !b.value ? '' : b.value.blocked ? 'budget-blocked'
+      : b.value.percentUsed >= b.value.budget.warnAtPercent ? 'budget-warn' : '');
+    return { store, fmt, mode, u, cost, b, money, budgetText, budgetClass, cancel, copyId, askStop, stop, clear };
   },
   template: `
   <div class="toolbar">
@@ -44,6 +52,10 @@ export default {
       in <b>{{ fmt(u.inputTokens) }}</b> · out <b>{{ fmt(u.outputTokens) }}</b> ·
       cache read <b>{{ fmt(u.cacheReadTokens) }}</b> · cache write <b>{{ fmt(u.cacheCreationTokens) }}</b> ·
       est. cost <b>\${{ cost }}</b>
+    </span>
+    <span v-if="b" class="meter" :class="budgetClass" role="status"
+          :title="'Your allowance of ' + money(b.limitUsd) + ' per ' + b.period + (b.blocked ? ': used up, new runs are refused until the period ends' : '')">
+      {{ budgetText }}<template v-if="b.blocked"> · <b>used up</b></template>
     </span>
   </div>
 `,

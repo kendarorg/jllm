@@ -59,6 +59,13 @@ public class AdminController {
         return admin.unlockUser(id);
     }
 
+    /** The user's data as a zip, for a data-subject request or before the delete. */
+    @GetMapping("/users/{id}/export")
+    public ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody> exportUser(
+            @PathVariable String id) {
+        return Responses.download(admin.exportUser(id));
+    }
+
     @DeleteMapping("/users/{id}")
     public ResponseEntity<Void> deleteUser(@PathVariable String id,
                                            @RequestAttribute(value = Principal.ATTR, required = false) Principal me) {

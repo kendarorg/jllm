@@ -34,7 +34,11 @@ final class Schema {
             new Step(8, "flow_tools column of users (the tools a user switched off per flow)", Schema::userFlowTools),
             new Step(9, "sandbox_backups table (backup record of a removed sandbox container)", Schema::sandboxBackups),
             new Step(10, "expires_at column of users (optional expiry, the sweep removes the user)", Schema::userExpiry),
-            new Step(11, "sandbox_leases table (shared lease and last use of sandbox containers)", Schema::sandboxLeases));
+            new Step(11, "sandbox_leases table (shared lease and last use of sandbox containers)", Schema::sandboxLeases),
+            new Step(12, "cost_usd and unpriced_turns columns of chats (estimated cost per chat)", Schema::chatCost),
+            new Step(13, "user_spend table (estimated cost per user and period, for the role budgets)",
+                    Schema::userSpend),
+            new Step(14, "audit_events table and its indexes (the audit trail, hash chained)", Schema::auditEvents));
 
     /** The version {@code schema.sql} creates: that of the last step. */
     static final int VERSION = STEPS.get(STEPS.size() - 1).version();
@@ -181,6 +185,44 @@ final class Schema {
                 .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?sandbox_leases .*")).findFirst()
                 .orElseThrow(() -> new IllegalStateException("No sandbox_leases in the schema of " + db.dialect()));
         db.run(tx -> tx.update(create));
+    }
+
+    /** Version 12: {@code chats.cost_usd} and {@code chats.unpriced_turns}, the chat's estimated cost (0 on older chats). */
+    private static void chatCost(Database db) {
+        String real = switch (db.dialect()) {
+            case SQLITE -> "REAL";
+            case MYSQL -> "DOUBLE";
+            case POSTGRES -> "DOUBLE PRECISION";
+        };
+        if (!columnExists(db, "chats", "cost_usd")) {
+            db.run(tx -> tx.update("ALTER TABLE chats ADD COLUMN cost_usd " + real + " NOT NULL DEFAULT 0"));
+        }
+        if (!columnExists(db, "chats", "unpriced_turns")) {
+            db.run(tx -> tx.update("ALTER TABLE chats ADD COLUMN unpriced_turns INTEGER NOT NULL DEFAULT 0"));
+        }
+    }
+
+    /** Version 13: {@code user_spend} ({@link SqlUserSpendRepository}); its statement is the one of {@code schema.sql}. */
+    private static void userSpend(Database db) {
+        if (columnExists(db, "user_spend", "user_id")) return;
+        String create = statements(read(db.dialect())).stream()
+                .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?user_spend .*")).findFirst()
+                .orElseThrow(() -> new IllegalStateException("No user_spend in the schema of " + db.dialect()));
+        db.run(tx -> tx.update(create));
+    }
+
+    /**
+     * Version 14: {@code audit_events} ({@link SqlAuditStore}) and its indexes on {@code at}, {@code actor} and
+     * {@code action}; the statements are those of {@code schema.sql}.
+     */
+    private static void auditEvents(Database db) {
+        if (columnExists(db, "audit_events", "seq")) return;
+        List<String> statements = statements(read(db.dialect())).stream()
+                .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?audit_events .*")
+                        || s.matches("(?s)CREATE INDEX (IF NOT EXISTS )?\\w+ ON audit_events\\b.*"))
+                .toList();
+        if (statements.isEmpty()) throw new IllegalStateException("No audit_events in the schema of " + db.dialect());
+        db.run(tx -> statements.forEach(tx::update));
     }
 
     private static boolean columnExists(Database db, String table, String column) {

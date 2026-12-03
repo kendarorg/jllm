@@ -14,13 +14,15 @@
     <artifactId>jllm-jacoco</artifactId>
     <packaging>pom</packaging>
     <name>jllm-jacoco</name>
-    <description>Aggregated JaCoCo coverage of all jllm modules: HTML/XML in docs/coverage/html (not committed), Markdown index in docs/coverage/README.md (committed).</description>
+    <description>Aggregated JaCoCo coverage of all jllm modules: HTML/XML in docs/coverage/html (not committed), Markdown index in docs/coverage/README.md (committed). Written only with -Pcoverage.</description>
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
         <central-publish.skip>true</central-publish.skip>
         <coverage.dir>${maven.multiModuleProjectDirectory}/docs/coverage</coverage.dir>
         <coverage.html.dir>${coverage.dir}/html</coverage.html.dir>
+        <!-- the report (and the committed README.md) is written only with -Pcoverage -->
+        <maven.antrun.skip>true</maven.antrun.skip>
     </properties>
 
     <build>
@@ -83,4 +85,14 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- Use: mvn -Pcoverage test -->
+        <profile>
+            <id>coverage</id>
+            <properties>
+                <maven.antrun.skip>false</maven.antrun.skip>
+            </properties>
+        </profile>
+    </profiles>
 </project>

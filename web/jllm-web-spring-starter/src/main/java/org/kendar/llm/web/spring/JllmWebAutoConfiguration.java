@@ -2,7 +2,6 @@ package org.kendar.llm.web.spring;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.AgentHarness;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.context.mnemonic.MnemonicStore;
 import org.kendar.llm.harness.identity.ChatAccess;
 import org.kendar.llm.harness.identity.HarnessIdentity;
@@ -19,8 +18,11 @@ import org.kendar.llm.web.commons.ClientAddress;
 import org.kendar.llm.web.commons.ChatsDirGuard;
 import org.kendar.llm.web.commons.FilesApi;
 import org.kendar.llm.web.commons.Gate;
+import org.kendar.llm.web.commons.MaintenanceState;
+import org.kendar.llm.web.commons.limits.RateLimits;
 import org.kendar.llm.web.commons.HarnessFactory;
 import org.kendar.llm.web.commons.JllmProperties;
+import org.kendar.llm.web.commons.LiteLlmProperties;
 import org.kendar.llm.web.commons.OAuthApi;
 import org.kendar.llm.web.commons.WebAuthentication;
 import org.kendar.llm.web.commons.admin.AdminApi;
@@ -64,6 +66,34 @@ public class JllmWebAutoConfiguration {
     }
 
     /** {@code jllm.auth.oidc.role-mapping.*}: the initial values of the role mapping options. */
+    /**
+     * {@code jllm.litellm.*}. The master key is read as written (never placeholder-resolved by Spring): it must be an
+     * {@code ${ENV_VAR}} reference, which {@link LiteLlmProperties#resolveMasterKey} resolves under the allowlist
+     * {@code jllm.litellm.master-key-env-allow}, which a provider allowlist must not overlap.
+     */
+    @Bean
+    public LiteLlmProperties liteLlmProperties(Environment env) {
+        String url = JllmProperties.blankToNull(env.getProperty("jllm.litellm.url"));
+        String key = JllmProperties.blankToNull(rawProperty(env, "jllm.litellm.master-key"));
+        var limits = Binder.get(env).bind("jllm.litellm.default-limits", org.kendar.llm.harness.llm.LiteLlmLimits.class)
+                .orElse(null);
+        var allow = Binder.get(env).bind("jllm.litellm.master-key-env-allow",
+                org.springframework.boot.context.properties.bind.Bindable.listOf(String.class)).orElse(null);
+        Integer timeout = Binder.get(env).bind("jllm.litellm.timeout-seconds", Integer.class).orElse(null);
+        return new LiteLlmProperties(url, key, allow, timeout, limits);
+    }
+
+    private static String rawProperty(Environment env, String name) {
+        if (env instanceof org.springframework.core.env.ConfigurableEnvironment c) {
+            for (var source : c.getPropertySources()) {
+                Object v = source.getProperty(name);
+                if (v != null) return v.toString();
+            }
+            return null;
+        }
+        return env.getProperty(name);
+    }
+
     @Bean
     public RoleMappingProperties roleMappingProperties(Environment env) {
         return Binder.get(env).bind("jllm.auth.oidc.role-mapping", RoleMappingProperties.class)
@@ -71,11 +101,6 @@ public class JllmWebAutoConfiguration {
     }
 
     // ── harness ───────────────────────────────────────────────────────────────
-
-    @Bean
-    public HarnessPricing harnessPricing(JllmProperties p) {
-        return HarnessFactory.pricing(p);
-    }
 
     @Bean
     public ServiceRegistry serviceRegistry() {
@@ -110,7 +135,7 @@ public class JllmWebAutoConfiguration {
      * tracing starters) are installed as plugins passed in code.
      */
     @Bean
-    public AgentHarness agentHarness(JllmProperties p, ObjectProvider<ModelClient> modelClient, HarnessPricing pricing,
+    public AgentHarness agentHarness(JllmProperties p, ObjectProvider<ModelClient> modelClient,
                                      ObjectMapper mapper, HarnessIdentity identity, ChatsDirCheck chatsDirCheck,
                                      ObjectProvider<ConfigProvider> configProvider,
                                      ObjectProvider<SettingsSink> settingsSink,
@@ -123,7 +148,7 @@ public class JllmWebAutoConfiguration {
                                      ObjectProvider<org.kendar.llm.harness.sandbox.SandboxLeaseStore> leases,
                                      ServiceRegistry services) {
         leases.ifAvailable(l -> services.publish(org.kendar.llm.harness.sandbox.SandboxLeaseStore.class, l));
-        return HarnessFactory.harness(p, modelClient.getIfAvailable(), pricing, mapper, identity,
+        return HarnessFactory.harness(p, modelClient.getIfAvailable(), mapper, identity,
                 configProvider.getIfAvailable(),
                 settingsSink.getIfAvailable(),
                 sessionStore.getIfAvailable(), subAgentRunLog.getIfAvailable(),
@@ -164,17 +189,54 @@ public class JllmWebAutoConfiguration {
 
     // ── gate and handlers ─────────────────────────────────────────────────────
 
+    /**
+     * The maintenance mode, mirrored to the settings store (a restart in the middle of a restore comes back in
+     * maintenance); {@code jllm.maintenance.poll-seconds} (default 0 = off): other nodes of a shared SQL store re-read it.
+     */
     @Bean
-    public Gate gate(WebAuthentication authentication, ChatAccess access, AgentHarness harness) {
-        return new Gate(authentication, access, harness.sessions());
+    public MaintenanceState maintenanceState(ObjectProvider<SettingsSink> sink, Environment env) {
+        MaintenanceState state = new MaintenanceState(sink.getIfAvailable());
+        state.poll(env.getProperty("jllm.maintenance.poll-seconds", Integer.class, 0));
+        return state;
+    }
+
+    /** The global "runs disabled" kill switch (admin API), mirrored to the settings store like the maintenance mode. */
+    @Bean
+    public org.kendar.llm.web.commons.RunsSwitch runsSwitch(ObjectProvider<SettingsSink> sink, Environment env) {
+        var state = new org.kendar.llm.web.commons.RunsSwitch(sink.getIfAvailable());
+        state.poll(env.getProperty("jllm.maintenance.poll-seconds", Integer.class, 0));
+        return state;
+    }
+
+    /** The users an administrator disabled, mirrored to the settings store. */
+    @Bean
+    public org.kendar.llm.web.commons.DisabledUsers disabledUsers(ObjectProvider<SettingsSink> sink, Environment env) {
+        var state = new org.kendar.llm.web.commons.DisabledUsers(sink.getIfAvailable());
+        state.poll(env.getProperty("jllm.maintenance.poll-seconds", Integer.class, 0));
+        return state;
+    }
+
+    /** When each user was last seen (memory). */
+    @Bean
+    public org.kendar.llm.web.commons.UserActivity userActivity() {
+        return new org.kendar.llm.web.commons.UserActivity();
+    }
+
+    @Bean
+    public Gate gate(WebAuthentication authentication, ChatAccess access, AgentHarness harness,
+                     ObjectProvider<RateLimits> limits, MaintenanceState maintenance,
+                     org.kendar.llm.web.commons.UserActivity activity,
+                     ObjectProvider<org.kendar.llm.web.commons.legal.LegalApi> legal) {
+        return new Gate(authentication, access, harness.sessions(), limits.getIfAvailable(() -> RateLimits.NONE),
+                maintenance).activity(activity).legal(legal.getIfAvailable());
     }
 
     @Bean
     WebConfig jllmWebConfig(Gate gate, WebAuthentication authentication, ObjectMapper mapper, JllmProperties p,
-                          Environment env) {
+                          Environment env, ObjectProvider<RateLimits> limits, ClientAddress addresses) {
         return new WebConfig(gate, authentication, mapper, p.web() != null && p.web().enforceOnLoopback(),
                 ApiInterceptor.isLoopbackAddress(env.getProperty("server.address")),
-                p.web() == null ? null : p.web().publicUrl());
+                p.web() == null ? null : p.web().publicUrl(), limits.getIfAvailable(() -> RateLimits.NONE), addresses);
     }
 
     /** Who the throttle counts a caller as: the peer, or behind {@code jllm.web.trusted-proxies} the forwarded client. */
@@ -194,26 +256,35 @@ public class JllmWebAutoConfiguration {
     }
 
     @Bean
-    public ChatApi chatApi(AgentHarness harness, ObjectMapper mapper, HarnessPricing pricing, ChatAccess access) {
-        return new ChatApi(harness, mapper, pricing, access);
+    public ChatApi chatApi(AgentHarness harness, ObjectMapper mapper, ChatAccess access,
+                           ObjectProvider<RateLimits> limits, org.kendar.llm.web.commons.RunsSwitch runsSwitch) {
+        // flows and tasks (plugins) read the same switch from the shared services
+        harness.services().publish(org.kendar.llm.harness.workflows.RunStartGate.class, runsSwitch);
+        return new ChatApi(harness, mapper, access, limits.getIfAvailable(() -> RateLimits.NONE))
+                .runsSwitch(runsSwitch);
     }
 
     @Bean
-    public FilesApi filesApi(AgentHarness harness) {
-        return new FilesApi(harness);
+    public FilesApi filesApi(AgentHarness harness, ObjectProvider<RateLimits> limits) {
+        return new FilesApi(harness, limits.getIfAvailable(() -> RateLimits.NONE));
     }
 
     /** Refuses to start when a per-user source cannot work (see {@link OAuthApi#check}). */
     @Bean(initMethod = "check")
     public OAuthApi oAuthApi(AgentHarness harness, JllmProperties p,
                              org.springframework.beans.factory.ObjectProvider<org.kendar.llm.web.commons.users.Permissions> permissions,
-                             org.springframework.beans.factory.ObjectProvider<org.kendar.llm.harness.identity.UserRepository> users) {
+                             org.springframework.beans.factory.ObjectProvider<org.kendar.llm.harness.identity.UserRepository> users,
+                             org.springframework.beans.factory.ObjectProvider<org.kendar.llm.web.commons.admin.LiteLlmKeys> liteLlm) {
         var perms = permissions.getIfAvailable();
         var repo = users.getIfAvailable();
         // without roles every signed-in user may enter their own key
         java.util.function.Predicate<String> may = perms == null || repo == null ? id -> true
                 : id -> repo.find(id).flatMap(u -> perms.role(u.role())).map(r -> r.mayOwnProviderKeys()).orElse(true);
-        return new OAuthApi(harness, p, may);
+        return new OAuthApi(harness, p, may,
+                liteLlm.getIfAvailable(org.kendar.llm.web.commons.admin.LiteLlmKeys::disabled))
+                .principals(repo == null ? org.kendar.llm.harness.auth.HarnessPrincipal::of
+                        : id -> repo.find(id).map(org.kendar.llm.harness.identity.User::principal)
+                        .orElseGet(() -> org.kendar.llm.harness.auth.HarnessPrincipal.of(id)));
     }
 
     @Bean
@@ -265,9 +336,64 @@ public class JllmWebAutoConfiguration {
         }
 
         @Bean
+        @ConditionalOnBean(RateLimits.class)
+        LimitsController limitsController(RateLimits limits) {
+            return new LimitsController(limits);
+        }
+
+        @Bean
         @ConditionalOnBean(AdminApi.class)
         AdminController adminController(AdminApi api) {
             return new AdminController(api);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.admin.AbuseControlApi.class)
+        AbuseControlController abuseControlController(org.kendar.llm.web.commons.admin.AbuseControlApi api) {
+            return new AbuseControlController(api);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.HealthApi.class)
+        HealthController healthController(org.kendar.llm.web.commons.HealthApi api) {
+            return new HealthController(api);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.admin.AuditApi.class)
+        AuditController auditController(org.kendar.llm.web.commons.admin.AuditApi api) {
+            return new AuditController(api);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.admin.UsageApi.class)
+        UsageController usageController(org.kendar.llm.web.commons.admin.UsageApi api,
+                                        org.kendar.llm.web.commons.admin.AdminWarnings warnings) {
+            return new UsageController(api, warnings);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.legal.LegalApi.class)
+        LegalController legalController(org.kendar.llm.web.commons.legal.LegalApi api) {
+            return new LegalController(api);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.admin.FeedbackApi.class)
+        FeedbackController feedbackController(org.kendar.llm.web.commons.admin.FeedbackApi api) {
+            return new FeedbackController(api);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.admin.DemoContent.class)
+        DemoController demoController(org.kendar.llm.web.commons.admin.DemoContent demo, AgentHarness harness) {
+            return new DemoController(demo, harness);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.admin.SpendApi.class)
+        SpendController spendController(org.kendar.llm.web.commons.admin.SpendApi api) {
+            return new SpendController(api);
         }
 
         @Bean
@@ -280,6 +406,12 @@ public class JllmWebAutoConfiguration {
         @ConditionalOnBean(org.kendar.llm.web.commons.admin.ProviderAdminApi.class)
         ProviderAdminController providerAdminController(org.kendar.llm.web.commons.admin.ProviderAdminApi api) {
             return new ProviderAdminController(api);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.admin.LiteLlmKeys.class)
+        LiteLlmAdminController liteLlmAdminController(org.kendar.llm.web.commons.admin.LiteLlmKeys keys) {
+            return new LiteLlmAdminController(keys);
         }
     }
 }

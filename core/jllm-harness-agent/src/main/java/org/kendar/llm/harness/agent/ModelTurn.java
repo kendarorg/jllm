@@ -85,6 +85,15 @@ final class ModelTurn {
         long modelStart = System.nanoTime();
         org.kendar.llm.harness.auth.HarnessPrincipal caller = org.kendar.llm.harness.auth.CallerScope.current();
         String user = caller == null ? null : caller.id();
+        // the user's cost budget, before anything is sent: a used-up budget ends the run with no model call
+        var budget = deps.identity().budget().check(user);
+        if (budget.blocked()) {
+            sink.emit("error", mapper.createObjectNode().put("message", budget.message()).put("budget", true));
+            return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.FAILED), false);
+        }
+        if (budget.message() != null) {
+            sink.emit("warning", mapper.createObjectNode().put("message", budget.message()).put("budget", true));
+        }
         HookResult calling = deps.hooks().run(HookContext.before(HookEvent.PRE_LLM, req.chatId(), req.agent(), null));
         if (calling.denied()) {
             // nothing was appended for this turn, so the message log stays consistent
@@ -93,7 +102,7 @@ final class ModelTurn {
             return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.FAILED), false);
         }
         try {
-            ModelRequest request = new ModelRequest(req.pinned(), run.turnExtra, view.messages(), tools,
+            ModelRequest request = new ModelRequest(req.chatId(), req.pinned(), run.turnExtra, view.messages(), tools,
                     config.maxTokens(), run.wrapUp ? "none" : null, !config.parallelToolUse(), null, null);
             if (run.thinkingOff) request = request.withThinkingLevel(ThinkingLevel.MINIMAL);
             token.onRetry((status, attempt, max, delayMs) -> sink.emit("retry", mapper.createObjectNode()
@@ -153,6 +162,7 @@ final class ModelTurn {
         run.overflowRetried = false;
         run.last = resp.usage();
         metrics.tokens(user, resp.usage());
+        deps.identity().budget().charge(user, resp.usage().costUsd(), resp.usage().unpricedTurns());
         if (req.persist()) deps.sessions().addUsage(req.chatId(), resp.usage());
         sink.emit("usage", mapper.valueToTree(resp.usage()));
         return new Reply(resp, null, false);

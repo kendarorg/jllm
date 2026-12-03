@@ -1,5 +1,7 @@
 package org.kendar.llm.web.commons;
 
+import org.kendar.llm.web.commons.limits.RateLimits;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,7 +32,7 @@ class FilesApiTest {
     @BeforeEach
     void setUp() {
         harness = Fixtures.harness(dir);
-        files = new FilesApi(harness);
+        files = new FilesApi(harness, RateLimits.NONE);
         chat = (String) Fixtures.chatApi(harness).create(Map.of(), ALICE).get("chatId");
     }
 
@@ -81,12 +83,12 @@ class FilesApiTest {
 
     @Test
     void uploadSavesAndRefusesToOverwrite() throws Exception {
-        Map<String, Object> saved = files.upload(chat, "", List.of(upload("up.txt", "x")), false, "workspace");
+        Map<String, Object> saved = files.upload(chat, "", List.of(upload("up.txt", "x")), false, "workspace", null);
         assertEquals(List.of("up.txt"), saved.get("saved"));
         assertTrue(Files.exists(harness.sandbox().workDir(chat).resolve("up.txt")));
         assertEquals(409, assertThrows(ApiException.class,
-                () -> files.upload(chat, "", List.of(upload("up.txt", "y")), false, "workspace")).status());
-        files.upload(chat, "", List.of(upload("up.txt", "y")), true, "workspace");
+                () -> files.upload(chat, "", List.of(upload("up.txt", "y")), false, "workspace", null)).status());
+        files.upload(chat, "", List.of(upload("up.txt", "y")), true, "workspace", null);
         assertEquals("y", files.read(chat, "up.txt", "workspace").get("content"));
     }
 

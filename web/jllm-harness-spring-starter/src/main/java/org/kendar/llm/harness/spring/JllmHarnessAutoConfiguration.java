@@ -5,7 +5,6 @@ import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
 import org.kendar.llm.harness.HarnessConfig;
 import org.kendar.llm.harness.HarnessMetrics;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.auth.CredentialResolver;
 import org.kendar.llm.harness.auth.TokenStore;
 import org.kendar.llm.harness.auth.UserPolicyResolver;
@@ -49,7 +48,7 @@ import java.util.Set;
 public class JllmHarnessAutoConfiguration {
 
     /** Providers that run without an API key. */
-    private static final Set<String> KEYLESS = Set.of("llamacpp", "ollama");
+    private static final Set<String> KEYLESS = Set.of("llamacpp", "ollama", "fake");
 
     /**
      * The model client. A missing key stops the start here, naming the property and the environment variable (never a
@@ -68,17 +67,10 @@ public class JllmHarnessAutoConfiguration {
                 mapper.getIfAvailable(ObjectMapper::new));
     }
 
-    @Bean
-    @ConditionalOnMissingBean(HarnessPricing.class)
-    public HarnessPricing jllmHarnessPricing(HarnessProperties p) {
-        var pr = p.pricing();
-        return new HarnessPricing(pr.input(), pr.output(), pr.cacheRead(), pr.cacheWrite());
-    }
-
     /** Closed with the context: stops the MCP processes and the sandbox containers. */
     @Bean(destroyMethod = "close")
     @ConditionalOnMissingBean(AgentHarness.class)
-    public AgentHarness agentHarness(HarnessProperties p, ModelClient modelClient, HarnessPricing pricing,
+    public AgentHarness agentHarness(HarnessProperties p, ModelClient modelClient,
                                      ObjectProvider<ObjectMapper> mapper,
                                      ObjectProvider<HarnessTool> tools,
                                      ObjectProvider<HarnessPlugin> plugins,
@@ -99,7 +91,6 @@ public class JllmHarnessAutoConfiguration {
                 .modelClient(modelClient)
                 .objectMapper(mapper.getIfAvailable(ObjectMapper::new))
                 .config(config)
-                .pricing(pricing)
                 .unattended(p.unattended())
                 .tools(tools.orderedStream().toList())
                 .approvalPolicy(approval.getIfAvailable(ToolApprovalPolicy::byKind))

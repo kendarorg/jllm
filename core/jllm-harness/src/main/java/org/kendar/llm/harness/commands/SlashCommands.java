@@ -581,9 +581,16 @@ public final class SlashCommands {
 
     private String usage(ChatSessionData s) {
         return "input " + s.inputTokens() + ", output " + s.outputTokens() + ", cache read " + s.cacheReadTokens()
-                + ", cache write " + s.cacheCreationTokens() + String.format(", cost $%.4f", harness.cost(s))
+                + ", cache write " + s.cacheCreationTokens() + cost(s)
                 + (s.qualifierInputTokens() + s.qualifierOutputTokens() == 0 ? ""
                 : "\nnoise qualifier: input " + s.qualifierInputTokens() + ", output " + s.qualifierOutputTokens());
+    }
+
+    /** {@code , cost $1.2300}; with {@code +} and the unpriced turn count when a provider had no pricing. */
+    private String cost(ChatSessionData s) {
+        String c = String.format(java.util.Locale.ROOT, ", cost $%.4f", harness.cost(s));
+        return s.unpricedTurns() == 0 ? c : c + "+ (" + s.unpricedTurns() + " turn" + (s.unpricedTurns() == 1 ? "" : "s")
+                + " unpriced)";
     }
 
     private String status(String chatId, Caller who) {

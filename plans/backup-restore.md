@@ -10,13 +10,26 @@ has no admin store.
 
 ## Status
 
-Nothing implemented (checked: no backup, restore or maintenance code in `web/*`, `jllm-web`, `core/*`).
-Prerequisites that exist: `RoleRepository`, `UserRepository`, `SkillRepository`, `LoginSessionRepository`
-(`core/jllm-harness`, package `identity`), `TokenStore` (`core/jllm-commons`), `SettingsSource` (read-only, `layers()`
-only), file stores in `jllm-web`, SQL stores in `web/jllm-sql`, `Gate` in `web/jllm-web-commons`.
-Also done: `Role.settings` free map (keys `sandbox`, `idp`); versioned SQL migration (`Schema` steps 2-4); writable
-settings sink (`SettingsSink`, file and SQL impls; stored sections such as `web.roleMapping`). Missing: everything in
-this plan from task 3 on, and the maintenance-flag migration step.
+Implemented 2026-12-03 as E1 ([enterprise](enterprise.md) D4): module `web/jllm-web-backup` (archive, sections, restore
+service, scheduler, admin API, Spring wiring), `MaintenanceState` and its `Gate` check in `web/jllm-web-commons`, UI tab
+`BackupPanel.js`, docs [Backup and restore](../docs/enterprise/backup-and-restore.md) with the manual restore exercise.
+Tested on the file and SQLite stores (`BackupRestoreTest`, `MaintenanceWebTest`, `ArchiveTest`, `MaintenanceStateTest`).
+
+Differences from the design below (decided while building, all deliberate):
+- The maintenance flag is mirrored in the settings sink (host section `web.maintenance`, file and SQL), not in a new
+  `Schema` step: nodes of one SQL store poll it with `jllm.maintenance.poll-seconds`.
+- No single SQL transaction and no temp-dir swap (that needs store-specific hooks the file and SQL stores do not have):
+  the sections are applied one by one and a failure applies the pre-restore backup (rollback point) in `replace` mode;
+  the node stays in maintenance. An interruption (process kill) during apply is recovered by hand from the rollback point.
+- Schedule property is `jllm.backup.schedule` (D4), not `cron`; the scheduled backup can include chats, files and secrets
+  (`jllm.backup.include-*`, passphrase from `jllm.backup.passphrase-env`).
+- The server backup is `POST /api/admin/backups`; `POST /api/admin/backup` streams.
+- Not done: the web jar subcommands `backup`, `restore`, `maintenance` and `/settings export|import` of the CLI; a final SSE
+  event to open streams when entering maintenance; the LiteLLM key sync after a restore (keys follow the next sign-in or
+  the admin sync); backing up sub-agent run logs, mnemonic and state stores; PostgreSQL and MySQL are not exercised by an
+  automated restore test.
+- Reused from E6: the walk of a chat workspace (no links, no `.jllm`) mirrors `UserDataSteps`; the per-user `UserLifecycle`
+  export is not reused (it is lossy by design: no password hash, no secrets), the backup reads the repositories directly.
 
 ## Design
 
@@ -30,13 +43,23 @@ Contents
 - Opt-in `includeSecrets` (per-user tokens: LiteLLM keys, OAuth): encrypted with a passphrase given at backup time,
   never with the instance key. Wrong passphrase refuses the whole restore before any write.
 - Opt-in `includeChats` via the chat store interfaces, separate `chats/` section so restore can skip it.
-- Not included: workspaces/files (`plans/TODO.md`), login sessions, LiteLLM master key and `env:` secrets (reference
+- Not included: workspaces/files (`plans/TODO.md`), login sessions, LiteLLM master key and provider keys (`${ENV_VAR}` reference
   name only).
 
 Format: one `.zip`: `manifest.json` (format version, created at, app version, source store file/sql, sections, counts,
 SHA-256 per entry) plus one JSON per section (`settings.json`, `roles.json`, `users.json`, `skills/...`,
-`plugin-storage.json`, optional `secrets.enc`, optional `chats/`). Store-neutral (file <-> SQL) through the repository
-interfaces. Fixed entry names; reject `..` and absolute entries (zip-slip).
+`plugin-storage.json`, optional `secrets.enc`, optional `chats/`, optional `files/`). Written and read through the
+repository interfaces. **Decided:** no porting between store kinds: an archive restores only into the store kind it was
+taken from (file to file, SQL to SQL); a mismatch is refused in the dry run. Fixed entry names; reject `..` and
+absolute entries (zip-slip).
+
+Module
+- **Decided:** the backup code lives in its own module, `web/jllm-web-backup` (archive writer/reader, manifest,
+  sections, restore procedure, scheduler, admin API). It depends on `web/jllm-web-commons` (repository interfaces,
+  `Gate`); the web app and the Spring starter wire it in. Only `MaintenanceState` and its `Gate` check stay in
+  `web/jllm-web-commons`, because every request passes through them. Store-specific parts (SQL transaction, file
+  temp-dir swap) are reached through small interfaces the SQL and file stores implement, so the module has no JDBC or
+  file-store dependency.
 
 Maintenance mode
 - `MaintenanceState` in `web/jllm-web-commons`: `OFF`, `ENTERING` (draining), `ON`. Enforced centrally in `Gate`.
@@ -78,13 +101,5 @@ CLI
 
 ## Remaining tasks
 
-1. Maintenance flag as a new `Schema` step (versioned migration itself done; no manual script).
-2. (done) Writable settings sink next to `SettingsSource`.
-3. `MaintenanceState` + `Gate` enforcement + store mirror + node polling.
-4. Archive writer/reader (manifest, checksums, zip-slip guard), secrets encryption.
-5. Restore service: dry-run, pre-restore backup, replace/merge, invariants, rollback, reload, audit.
-6. Admin APIs, Spring routes in `web/jllm-web-spring-starter`, UI tab, web-jar CLI subcommands.
-7. Tests: file -> archive -> SQL (sqlite) round trip incl. unknown role `settings` keys; maintenance (503, admin
-   open, SSE end, restart survival, no auto-leave on failure); failures (corrupt, bad checksum, bad version, zip-slip,
-   invariant) leave state unchanged with pre-restore backup present; secrets (absent by default, wrong passphrase
-   writes nothing, never logged); chats skipped unless requested. Windows/Linux/macOS, no LLM, no Docker.
+Done: 1 (as a settings section), 2, 3, 4, 5, 6 (without the web jar subcommands), 7 (file and SQLite; SSE end not tested,
+Windows/macOS not run). Open: the subcommands, a PostgreSQL/MySQL restore test, the items under "Not done" above.

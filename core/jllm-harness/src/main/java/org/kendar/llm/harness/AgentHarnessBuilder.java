@@ -66,10 +66,10 @@ public final class AgentHarnessBuilder {
     private Path tokenStoreDir;
     private UserPolicyResolver userPolicies;
     private Function<String, HarnessPrincipal> principalDirectory;
+    private org.kendar.llm.harness.auth.BudgetGuard budgetGuard = org.kendar.llm.harness.auth.BudgetGuard.NONE;
     private SandboxExecutor sandbox;
     private HarnessMetrics metrics = HarnessMetrics.noop();
     private HarnessConfig config = HarnessConfig.defaults();
-    private HarnessPricing pricing = new HarnessPricing(0, 0, 0, 0);
     private String systemPrompt = "";
     private String systemPromptReplace;
     private boolean smallModel;
@@ -84,6 +84,7 @@ public final class AgentHarnessBuilder {
     private ScopeStrategy.Options scopeOptions = ScopeStrategy.Options.defaults();
     private StateStore stateStore = new InMemoryStateStore();
     private String activeProvider;
+    private String noProviderMessage;
     private final List<ToolInputValidator> inputValidators = new ArrayList<>();
     private boolean defaultInputValidator = true;
     private ProviderSettings sessionProvider;
@@ -113,6 +114,15 @@ public final class AgentHarnessBuilder {
      */
     public AgentHarnessBuilder activeProvider(String name) {
         this.activeProvider = name;
+        return this;
+    }
+
+    /**
+     * Lets the harness start when there is no model client, active provider or {@code defaultProvider}: the main model
+     * then fails every call with this message. Without it, {@link #build()} throws.
+     */
+    public AgentHarnessBuilder noProviderMessage(String message) {
+        this.noProviderMessage = message;
         return this;
     }
 
@@ -362,6 +372,12 @@ public final class AgentHarnessBuilder {
         return this;
     }
 
+    /** The cost budget of each user, checked before every model turn and charged after it. Default: none. */
+    public AgentHarnessBuilder budgetGuard(org.kendar.llm.harness.auth.BudgetGuard guard) {
+        this.budgetGuard = guard == null ? org.kendar.llm.harness.auth.BudgetGuard.NONE : guard;
+        return this;
+    }
+
     /** Default: {@link LocalSandboxExecutor}, which has no isolation. */
     public AgentHarnessBuilder sandbox(SandboxExecutor sandbox) {
         this.sandbox = sandbox;
@@ -370,12 +386,6 @@ public final class AgentHarnessBuilder {
 
     public AgentHarnessBuilder metrics(HarnessMetrics metrics) {
         this.metrics = metrics;
-        return this;
-    }
-
-    /** Prices used by the cost estimate; default: unpriced. */
-    public AgentHarnessBuilder pricing(HarnessPricing pricing) {
-        this.pricing = pricing;
         return this;
     }
 
@@ -465,7 +475,7 @@ public final class AgentHarnessBuilder {
                 mapper);
         authSources.oauth().resolver().callerRequired(multiUser);
         ModelAssembler.Models models = ModelAssembler.assemble(settings, cfg, mapper, modelClient, fastClient,
-                activeProvider, sessionProvider, authSources.oauth().resolver(), metrics);
+                activeProvider, sessionProvider, authSources.oauth().resolver(), metrics, noProviderMessage);
         SandboxExecutor box = sandbox != null ? sandbox : LocalSandboxExecutor.of(cfg);
         box.environmentWhitelist(settings.whitelistedEnvVars());
         box.outputLogLimit(settings.sandboxOutputLogMaxBytes());
@@ -476,7 +486,7 @@ public final class AgentHarnessBuilder {
         sessions.optInTools(tools.registry().every().stream().filter(t -> !t.enabledByDefault())
                 .map(org.kendar.llm.harness.tools.HarnessTool::name).toList());
         AuthAssembler.Auth auth = AuthAssembler.assemble(authSources, credentials, userPolicies, principalDirectory,
-                sessions);
+                sessions, budgetGuard);
         ExternalSources sources = new ExternalSources(tools.registry(), settings, auth.http(), mapper,
                 auth.identity(), auth.tokenStore(), auth.oauth()::specHeaders);
         try {
@@ -490,10 +500,10 @@ public final class AgentHarnessBuilder {
             HarnessAuth facade = new HarnessAuth(auth.tokenStore(), auth.oauth(), auth.multiUser(),
                     AuthAssembler.discoveredLogins(), sources, wired.service());
             AgentHarness harness = new AgentHarness(new HarnessParts(wired.service(), sessions, tools.registry(),
-                    sources, tools.skills(), box, subAgentRunLog, wired.context(), cfg, pricing,
+                    sources, tools.skills(), box, subAgentRunLog, wired.context(), cfg,
                     tools.permissionRules(), contentWarnings, plugins.services, models.providers(),
                     models.modelSwitch(), models.fastSwitch(), models.maxParallel(), tools.checkpoints(), tools.quota(), facade,
-                    plugins.hooks, wired.runs(), metrics));
+                    plugins.hooks, wired.runs(), metrics, settings.defaultProvider()));
             plugins.commands.forEach(c -> harness.commands().register(c.name(), c.description(), c.command()));
             return harness;
         } catch (RuntimeException | Error e) { // boundary: close the MCP processes, rethrown unchanged

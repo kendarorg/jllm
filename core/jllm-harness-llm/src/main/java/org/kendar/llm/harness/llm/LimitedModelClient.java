@@ -35,19 +35,19 @@ public final class LimitedModelClient implements ModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return limited(CancelToken.NONE, () -> delegate.simpleComplete(system, user, maxTokens));
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return limited(CancelToken.NONE, () -> delegate.simpleComplete(chatId, system, user, maxTokens));
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                  Consumer<Usage> usageSink) {
-        return limited(CancelToken.NONE, () -> delegate.simpleComplete(system, user, maxTokens, temperature, usageSink));
+        return limited(CancelToken.NONE, () -> delegate.simpleComplete(chatId, system, user, maxTokens, temperature, usageSink));
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Consumer<Usage> usageSink) {
-        return limited(CancelToken.NONE, () -> delegate.simpleComplete(system, user, maxTokens, usageSink));
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Consumer<Usage> usageSink) {
+        return limited(CancelToken.NONE, () -> delegate.simpleComplete(chatId, system, user, maxTokens, usageSink));
     }
 
     private <T> T limited(CancelToken cancel, Supplier<T> call) {

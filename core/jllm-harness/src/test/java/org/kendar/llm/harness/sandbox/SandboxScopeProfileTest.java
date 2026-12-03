@@ -654,6 +654,22 @@ class SandboxScopeProfileTest {
     }
 
     @Test
+    void aFailedContainerCreationRaisesACreateFailedEventAndStillFailsTheCall() throws Exception {
+        Path base = Files.createDirectories(tmp.resolve("web"));
+        List<SandboxEvent> events = new ArrayList<>();
+        RemoteExecSandboxExecutor box = web(base, c -> "alice", null, null).onEvent(events::add);
+        docker.versionFails = true;
+        assertThrows(SandboxUnavailableException.class, () -> box.execute("chat-1", "true", T));
+        SandboxEvent failed = events.stream().filter(e -> e.action().equals("create.failed")).findFirst().orElseThrow();
+        assertEquals("alice", failed.user());
+        assertTrue(failed.detail().contains("Docker sandbox unavailable"), failed.detail());
+        assertEquals(0, events.stream().filter(e -> e.action().equals("start")).count());
+        docker.versionFails = false;
+        assertEquals(0, box.execute("chat-1", "true", T).exitCode());
+        assertEquals(1, events.stream().filter(e -> e.action().equals("start")).count());
+    }
+
+    @Test
     void aDockerHostThatIsDownRaisesTheErrorOfTheToolCallAndCallsWorkOnceItIsBack() throws Exception {
         Path base = Files.createDirectories(tmp.resolve("web"));
         RemoteExecSandboxExecutor box = web(base, c -> "alice", null, null);

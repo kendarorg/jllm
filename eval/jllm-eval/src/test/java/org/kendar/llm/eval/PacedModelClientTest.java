@@ -20,7 +20,7 @@ class PacedModelClientTest {
             }
 
             @Override
-            public String simpleComplete(String system, String user, int maxTokens) {
+            public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 if (calls.incrementAndGet() <= failures) throw new ModelException(message);
                 return "ok";
             }
@@ -33,7 +33,7 @@ class PacedModelClientTest {
     void a429IsRepeatedAfterThePauseAndThenSucceeds() {
         AtomicInteger calls = new AtomicInteger();
         var c = new PacedModelClient(failing(calls, 2, LIMITED), new RequestPacer(6000), 3, 5, 1);
-        assertEquals("ok", c.simpleComplete("s", "u", 10));
+        assertEquals("ok", c.simpleComplete(null, "s", "u", 10));
         assertEquals(3, calls.get());
     }
 
@@ -41,7 +41,7 @@ class PacedModelClientTest {
     void givesUpAfterTheConfiguredRepeats() {
         AtomicInteger calls = new AtomicInteger();
         var c = new PacedModelClient(failing(calls, 99, LIMITED), new RequestPacer(6000), 3, 5, 1);
-        assertThrows(ModelException.class, () -> c.simpleComplete("s", "u", 10));
+        assertThrows(ModelException.class, () -> c.simpleComplete(null, "s", "u", 10));
         assertEquals(4, calls.get(), "the first call plus three repeats");
     }
 
@@ -49,7 +49,7 @@ class PacedModelClientTest {
     void otherErrorsAreNotRepeated() {
         AtomicInteger calls = new AtomicInteger();
         var c = new PacedModelClient(failing(calls, 99, "llamacpp API error 500: boom"), new RequestPacer(6000), 3, 5, 1);
-        assertThrows(ModelException.class, () -> c.simpleComplete("s", "u", 10));
+        assertThrows(ModelException.class, () -> c.simpleComplete(null, "s", "u", 10));
         assertEquals(1, calls.get());
     }
 

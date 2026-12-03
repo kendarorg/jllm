@@ -6,7 +6,7 @@
 
 Run AI agents that act on real systems (your code, MCP servers, REST APIs, files, shell) for many users at once,
 under single sign-on, roles, human approval, Docker sandboxes and audit. Any model: Anthropic, Gemini, OpenAI,
-Qwen, Grok, Ollama, llama.cpp, vLLM.
+Qwen, Grok, Ollama, llama.cpp, vLLM, plus a LiteLLM proxy with per-user keys and limits, and an offline [`fake` provider](docs/guides/fake-provider.md) for testing.
 
 [![CI](https://github.com/kendarorg/jllm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kendarorg/jllm/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/kendarorg/jllm)](https://github.com/kendarorg/jllm/releases)
@@ -51,7 +51,7 @@ Java 21. Set the key of your model provider first: `ANTHROPIC_API_KEY`, `OPENAI_
 Download the zip from [Releases](https://github.com/kendarorg/jllm/releases) and unzip it, or build from source:
 
 ```sh
-scripts/setup.sh      # .ps1 / .cmd on Windows: GraalJS for the JavaScript sandbox, then the first build
+scripts/setup/setup.sh      # .ps1 / .cmd on Windows: GraalJS for the JavaScript sandbox, then the first build
 ```
 
 See [CLI and web](docs/getting-started/cli-and-web.md) and [JS](docs/guides/js.md#enabling).
@@ -60,7 +60,7 @@ See [CLI and web](docs/getting-started/cli-and-web.md) and [JS](docs/guides/js.m
 
 ```sh
 ./run-web.sh          # release zip; run-web.cmd on Windows; http://localhost:8080
-scripts/run-web.sh    # from source; .ps1 / .cmd on Windows
+scripts/run/run-web.sh    # from source; .ps1 / .cmd on Windows
 ```
 
 This runs `webSafe`: loopback only, random passwords (the administrator's is logged once), every role in a Docker
@@ -77,7 +77,7 @@ names another configuration. See [Configurations](docs/guides/configurations.md)
 
 ```sh
 ./run-cli.sh          # release zip; run-cli.cmd on Windows
-scripts/run-cli.sh    # from source; .ps1 / .cmd on Windows
+scripts/run/run-cli.sh    # from source; .ps1 / .cmd on Windows
 ```
 
 This runs `cliSafe`: writes and commands ask first, commands run in Docker with no host fallback, `.env` writes and

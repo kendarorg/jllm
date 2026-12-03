@@ -31,6 +31,14 @@ docs: replace the per-user credentials claim in the JVM landscape page
 refactor(harness)!: remove the compatibility overloads of the tool providers
 ```
 
+## Exceptions
+
+Extend `org.kendar.llm.harness.error.HarnessException`, never `RuntimeException`. If the exception must keep a JDK
+parent (`IOException`, `IllegalArgumentException`, `IllegalStateException`, checked `Exception`) because callers catch
+it by that type, keep the parent and add `implements HarnessFailure`. A test in `jllm-harness`, `jllm-web-commons`,
+`jllm-web` and `jllm-workflow-web` fails on a direct `RuntimeException` subclass or an unmarked direct `Exception`
+subclass. Use `IllegalArgumentException`/`IllegalStateException` for programming errors.
+
 ## Building and testing
 
 See the [README](README.md). Tests that need a model or Docker are separate from the default build; the evaluation
@@ -47,6 +55,14 @@ export JAVA_HOME=<path of a JDK 21+>       # PowerShell: $env:JAVA_HOME = "<path
 # jenv (PowerShell): $env:JAVA_HOME = (jenv getjava).Trim()
 ```
 
+## Scripts layout
+
+- `scripts/setup/`: `setup.*` (GraalJS set, SQL drivers, first build) and `fetch-sql-driver.*`; `.sh`, `.ps1` and `.cmd` variants.
+- `scripts/run/`: `run-cli.*`, `run-web.*`, `run-eval.*` run the apps from a source checkout with the configurations of `samples/runConfigs/`.
+- `scripts/tools/`: `build-sandbox-image.sh`, `OwaspReport.java`.
+- `scripts/release/`: `release.sh` / `release.ps1` build the release zip from `template/`, `samples/runConfigs/` and `graaljs/`; `setup/` holds the `setup` files released next to the zip.
+- Every script finds the repository root two levels above its own folder.
+
 ## Dependency scan (OWASP dependency-check)
 
 The Maven profile `owasp` is not active by default and there is no CI for it: run it locally.
@@ -58,14 +74,14 @@ mvn -Powasp verify -DskipTests
 
 - The key comes from the environment variable `NVD_API_KEY` (free, request one at https://nvd.nist.gov/developers/request-an-api-key).
   Without it the first database download is very slow and can be rate limited.
-- The scan always writes `target/dependency-check-report.json`; `scripts/OwaspReport.java` (JDK 21 source launcher, run
+- The scan always writes `target/dependency-check-report.json`; `scripts/tools/OwaspReport.java` (JDK 21 source launcher, run
   by `exec-maven-plugin`) converts it to [docs/owasp_dc.md](docs/owasp_dc.md), which is committed.
 - The build fails when a vulnerability has CVSS 7.0 or higher. The Markdown file is written before that check, so it is
   up to date even when the build fails.
 - False positives go in [owasp-suppressions.xml](owasp-suppressions.xml): one entry per package and CVE, with the
   review notes and an expiry date. Review it at every release.
 - Run the profile on the build server for every release.
-- Convert a report by hand: `java scripts/OwaspReport.java target/dependency-check-report.json docs/owasp_dc.md`.
+- Convert a report by hand: `java scripts/tools/OwaspReport.java target/dependency-check-report.json docs/owasp_dc.md`.
 
 ## CI
 

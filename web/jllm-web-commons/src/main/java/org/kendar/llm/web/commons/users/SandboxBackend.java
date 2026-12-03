@@ -28,6 +28,12 @@ public interface SandboxBackend {
     /** The tarball of an owner, to be closed by the caller. @throws java.nio.file.NoSuchFileException when there is none */
     InputStream openBackup(String ownerKey) throws IOException;
 
+    /** Owner keys that have a stored backup (web backup). */
+    List<String> backupOwners();
+
+    /** Stores a tarball taken from a web backup as the backup of the owner. @throws IOException when there is no runner */
+    void importBackup(String ownerKey, String userId, InputStream zip) throws IOException;
+
     /** Backs the container of the chat up now; the text says what happened. */
     String backupNow(String chatId);
 
@@ -65,6 +71,19 @@ public interface SandboxBackend {
                 RemoteExecSandboxExecutor r = runner();
                 if (r == null) throw new java.nio.file.NoSuchFileException(ownerKey);
                 return r.openBackup(ownerKey);
+            }
+
+            @Override
+            public List<String> backupOwners() {
+                RemoteExecSandboxExecutor r = runner();
+                return r == null ? List.of() : r.backupOwners();
+            }
+
+            @Override
+            public void importBackup(String ownerKey, String userId, InputStream zip) throws IOException {
+                RemoteExecSandboxExecutor r = runner();
+                if (r == null) throw new IOException("No container runner: the sandbox workspaces cannot be restored");
+                r.importBackup(ownerKey, userId, zip);
             }
 
             @Override

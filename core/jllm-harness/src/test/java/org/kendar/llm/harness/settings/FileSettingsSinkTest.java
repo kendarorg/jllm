@@ -203,4 +203,23 @@ class FileSettingsSinkTest {
         return HarnessSettingsLoader.loadLayered(source, null, k -> null, null, null, w -> { },
                 new org.kendar.llm.harness.safety.ContentWarnings());
     }
+
+
+    @Test
+    void providerPricingRoundTripsThroughTheFileSinkAndAMistypedKeyFails() throws Exception {
+        Path file = tmp.resolve("s.json");
+        new FileSettingsSink(file).put("providers", json(
+                "[{\"name\":\"p\",\"type\":\"openai\",\"pricing\":{\"input_cost_per_token\":0.000003,"
+                        + "\"output_cost_per_token\":0,\"cache_read_input_token_cost\":3e-7}}]"));
+        HarnessSettings s = load(new FileSettingsSink(file).over(List::of));
+        assertEquals(new org.kendar.llm.harness.llm.ModelPricing(0.000003, 0.0, 3e-7, null, null),
+                s.providers().get(0).pricing());
+
+        new FileSettingsSink(file).put("providers", json(
+                "[{\"name\":\"p\",\"type\":\"openai\",\"pricing\":{\"input_cost_per_tokn\":1}}]"));
+        assertThrows(RuntimeException.class, () -> load(new FileSettingsSink(file).over(List::of)));
+        new FileSettingsSink(file).put("providers", json(
+                "[{\"name\":\"p\",\"type\":\"openai\",\"pricing\":{\"input_cost_per_token\":-1}}]"));
+        assertThrows(RuntimeException.class, () -> load(new FileSettingsSink(file).over(List::of)));
+    }
 }

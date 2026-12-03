@@ -63,7 +63,7 @@ public final class HarnessTestSupport {
 
     /** Builds a response from Anthropic-style content blocks. */
     public static ModelResponse resp(String stop, String contentJson) {
-        return new ModelResponse((ArrayNode) json(contentJson), stop, new Usage(10, 5, 0, 0));
+        return new ModelResponse((ArrayNode) json(contentJson), stop, new Usage(10, 5, 0, 0, 0, 0, 0));
     }
 
     public static ModelResponse resp(String stop, String contentJson, Usage usage) {
@@ -73,13 +73,13 @@ public final class HarnessTestSupport {
     public static ModelResponse text(String t) {
         ArrayNode c = MAPPER.createArrayNode();
         c.addObject().put("type", "text").put("text", t);
-        return new ModelResponse(c, "end_turn", new Usage(10, 5, 0, 0));
+        return new ModelResponse(c, "end_turn", new Usage(10, 5, 0, 0, 0, 0, 0));
     }
 
     public static ModelResponse toolUse(String id, String name, String inputJson) {
         ArrayNode c = MAPPER.createArrayNode();
         c.addObject().put("type", "tool_use").put("id", id).put("name", name).set("input", json(inputJson));
-        return new ModelResponse(c, "tool_use", new Usage(10, 5, 0, 0));
+        return new ModelResponse(c, "tool_use", new Usage(10, 5, 0, 0, 0, 0, 0));
     }
 
     public record Recorded(String pinned, String extra, ArrayNode messages, List<String> toolNames, int maxTokens) {
@@ -114,7 +114,7 @@ public final class HarnessTestSupport {
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             simpleUserPrompts.add(user);
             if (simpleHandler != null) return simpleHandler.apply(user);
             String s = simpleReplies.poll();

@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.identity.Role;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.ModelRequest;
@@ -49,11 +48,11 @@ class RoleModesWebTest {
             public ModelResponse complete(ModelRequest request) {
                 var content = MAPPER.createArrayNode();
                 content.addObject().put("type", "text").put("text", "ok");
-                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0));
+                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
             }
 
             @Override
-            public String simpleComplete(String system, String user, int maxTokens) {
+            public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 return "";
             }
         };
@@ -106,14 +105,14 @@ class RoleModesWebTest {
                 String tool = calls.next();
                 content.addObject().put("type", "tool_use").put("id", "t-" + tool).put("name", tool)
                         .set("input", MAPPER.createObjectNode());
-                return new ModelResponse(content, "tool_use", new Usage(1, 1, 0, 0));
+                return new ModelResponse(content, "tool_use", new Usage(1, 1, 0, 0, 0, 0, 0));
             }
             content.addObject().put("type", "text").put("text", "done");
-            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0));
+            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             return "";
         }
     }

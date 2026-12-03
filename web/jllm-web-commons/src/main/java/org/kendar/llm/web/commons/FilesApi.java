@@ -1,6 +1,8 @@
 package org.kendar.llm.web.commons;
 
 import org.kendar.llm.harness.AgentHarness;
+import org.kendar.llm.harness.identity.Principal;
+import org.kendar.llm.web.commons.limits.RateLimits;
 import org.kendar.llm.harness.fs.FsException;
 import org.kendar.llm.harness.fs.RemoteFs;
 import org.kendar.llm.harness.sandbox.FileBackend;
@@ -45,9 +47,12 @@ public class FilesApi {
     private static final String HIDDEN_DIR = ".jllm";
 
     private final AgentHarness harness;
+    private final RateLimits limits;
 
-    public FilesApi(AgentHarness harness) {
+    /** @param limits the per user limits: uploads count against {@code uploadBytesPerDay} */
+    public FilesApi(AgentHarness harness, RateLimits limits) {
         this.harness = harness;
+        this.limits = limits;
     }
 
     private Path root(String chatId) {
@@ -203,8 +208,15 @@ public class FilesApi {
         }
     }
 
+    /** @param user who uploads (their {@code uploadBytesPerDay} applies); null = not limited */
     public Map<String, Object> upload(String chatId, String path, List<UploadedFile> files, boolean overwrite,
-                                      String rootName) throws IOException {
+                                      String rootName, Principal user) throws IOException {
+        if (user != null) {
+            long bytes = 0;
+            for (UploadedFile f : files) bytes += Math.max(0, f.size());
+            var refusal = limits.upload(user.id(), bytes);
+            if (refusal != null) throw refusal.toException();
+        }
         try {
             RemoteFs rfs = remote(chatId, rootName);
             List<String> names = new ArrayList<>();

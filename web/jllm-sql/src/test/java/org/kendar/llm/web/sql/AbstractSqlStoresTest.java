@@ -126,7 +126,7 @@ abstract class AbstractSqlStoresTest {
         var u = s.users();
         saveRoles(s, "dev");
         assertTrue(u.create("amy", "Amy", "dev", null, null).limits().isEmpty());
-        var limits = new org.kendar.llm.harness.auth.UserLimits(120, null, true, 7, 40);
+        var limits = new org.kendar.llm.harness.auth.UserLimits(120, null, true, 7, 40, null);
         assertEquals(limits, u.setLimits("amy", limits).limits());
         assertEquals(limits, u.find("amy").orElseThrow().limits());
         assertEquals(limits, u.all().get(0).limits());
@@ -153,7 +153,7 @@ abstract class AbstractSqlStoresTest {
         s = SqlStores.open(config(), null);
         assertEquals(Schema.VERSION, Schema.version(s.database()));
         assertTrue(s.users().find("bob").orElseThrow().limits().isEmpty(), "existing users have no override");
-        var limits = new org.kendar.llm.harness.auth.UserLimits(null, 600, null, null, null);
+        var limits = new org.kendar.llm.harness.auth.UserLimits(null, 600, null, null, null, null);
         assertEquals(limits, s.users().setLimits("bob", limits).limits());
         s.close();
         s = SqlStores.open(config(), null); // reopening a migrated database changes nothing
@@ -283,6 +283,22 @@ abstract class AbstractSqlStoresTest {
         assertEquals(org.kendar.llm.harness.sandbox.SandboxKind.NONE, got.sandbox().kind());
         r.save(got.withSetting("future-feature", null));
         assertTrue(r.find("feat").orElseThrow().settings().isEmpty());
+    }
+
+    @Test
+    void liteLlmLimitsOfARoleRoundTrip() throws Exception {
+        var r = s.roles();
+        JsonNode limits = MAPPER.readTree("{\"max_budget\":12.5,\"budget_duration\":\"30d\",\"rpm_limit\":60,"
+                + "\"tpm_limit\":100000,\"models\":[\"gpt-4.1\"],\"team_id\":\"t1\"}");
+        org.kendar.llm.harness.llm.LiteLlmLimits.parse(limits); // valid
+        r.save(new Role("limited", List.of("*"), false, "ask", false, Map.of(), Map.of("litellm", limits)));
+        Role got = r.find("limited").orElseThrow();
+        assertEquals(limits, got.settings().get("litellm"));
+        var parsed = org.kendar.llm.harness.llm.LiteLlmLimits.of(got.settings(), org.kendar.llm.harness.llm.LiteLlmLimits.NONE);
+        assertEquals(12.5, parsed.maxBudget());
+        assertEquals(List.of("gpt-4.1"), parsed.models());
+        assertEquals(org.kendar.llm.harness.llm.LiteLlmLimits.NONE,
+                org.kendar.llm.harness.llm.LiteLlmLimits.of(Map.of(), org.kendar.llm.harness.llm.LiteLlmLimits.NONE));
     }
 
     @Test
@@ -677,7 +693,7 @@ abstract class AbstractSqlStoresTest {
     void chats() throws InterruptedException {
         var chats = s.chats();
         var base = ChatSessionData.create("c1", "agent", "T", "bob");
-        chats.save(base.withMessagesJson("{\"a\":1}\n{\"b\":2}").withUsageAdded(1, 2, 3, 4)
+        chats.save(base.withMessagesJson("{\"a\":1}\n{\"b\":2}").withUsageAdded(new org.kendar.llm.harness.llm.Usage(1, 2, 3, 4, 0, 0.5, 2))
                 .withChatTools("{\"t\":1}").withTaintedToolUses("x,y").withToolGroups("*"));
         Thread.sleep(5); // the list is newest first: two saves in one millisecond would tie
         chats.save(ChatSessionData.create("c2", "agent", "Later").withMessagesJson("{\"z\":1}"));
@@ -686,6 +702,8 @@ abstract class AbstractSqlStoresTest {
         assertEquals(2, got.messageCount());
         assertEquals("bob", got.principal());
         assertEquals(4, got.cacheCreationTokens());
+        assertEquals(0.5, got.costUsd(), 1e-12);
+        assertEquals(2, got.unpricedTurns());
         assertEquals("x,y", got.taintedToolUses());
         assertEquals(base.createdAt(), got.createdAt());
         List<ChatSessionData> list = chats.list(ChatVisibility.everything());
@@ -783,6 +801,19 @@ abstract class AbstractSqlStoresTest {
         assertTrue(provider.settingsDocument().path("smallModel").asBoolean(), "a refused document changes nothing");
         assertSame(s.skills(), provider.skills());
         assertNotNull(provider.pluginStorages());
+    }
+
+    @Test
+    void pluginStorageListsEveryDocumentForTheBackup() throws Exception {
+        var storages = s.pluginStorages();
+        storages.forPlugin("p2").put("bob", "runs", "r1", MAPPER.readTree("{\"v\":1}"));
+        storages.forPlugin("p1").put("alice", "flows", "f\u00e9 1", MAPPER.readTree("{\"v\":2}"));
+        storages.forPlugin("p1").put(org.kendar.llm.harness.plugin.PluginStorage.GLOBAL, "flows", "g", MAPPER.readTree("{\"v\":3}"));
+        var all = storages.allDocuments();
+        assertEquals(3, all.size());
+        assertEquals(List.of("p1/_global/flows/g", "p1/alice/flows/f\u00e9 1", "p2/bob/runs/r1"),
+                all.stream().map(e -> e.plugin() + "/" + e.owner() + "/" + e.collection() + "/" + e.id()).toList());
+        assertEquals(2, all.get(1).doc().path("v").asInt());
     }
 
     @Test
@@ -972,5 +1003,81 @@ abstract class AbstractSqlStoresTest {
             return e > 0 && e <= now;
         }).collect(java.util.stream.Collectors.toSet());
         assertEquals(java.util.Set.of("chat/old", "chat/due"), expired);
+    }
+
+
+
+    @Test
+    void providerPricingRoundTripsThroughTheStoredSettings() throws Exception {
+        s.settingsSink().put("providers", MAPPER.readTree(
+                "[{\"name\":\"p\",\"type\":\"openai\",\"pricing\":{\"input_cost_per_token\":0.000003,"
+                        + "\"output_cost_per_token\":0,\"cache_creation_input_token_cost\":4e-6}}]"));
+        s.close();
+        s = SqlStores.open(config(), null);
+        var settings = org.kendar.llm.harness.settings.HarnessSettingsLoader.loadLayered(
+                s.settingsSink().over(s.settings()), null, k -> null, null, null, w -> { },
+                new org.kendar.llm.harness.safety.ContentWarnings());
+        assertEquals(new org.kendar.llm.harness.llm.ModelPricing(0.000003, 0.0, null, 4e-6, null),
+                settings.providers().get(0).pricing());
+    }
+
+    @Test
+    void chatCostColumnsAreAddedToAnOlderDatabase() throws Exception {
+        s.chats().save(ChatSessionData.create("old", "agent", "T"));
+        s.database().run(tx -> {
+            tx.update("ALTER TABLE chats DROP COLUMN cost_usd");
+            tx.update("ALTER TABLE chats DROP COLUMN unpriced_turns");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (?)", 11 /* the version before the chat cost columns */);
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        var got = s.chats().find("old").orElseThrow();
+        assertEquals(0, got.costUsd(), 0);
+        assertEquals(0, got.unpricedTurns());
+    }
+
+    @Test
+    void theSpendTableIsAddedToAnOlderDatabase() throws Exception {
+        s.userSpend().add("ann", "2026-12", 1.5, 1);
+        s.database().run(tx -> {
+            tx.update("DROP TABLE user_spend");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (?)", 12); // the version before user_spend
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        assertEquals(org.kendar.llm.harness.identity.UserSpendRepository.Spend.ZERO, s.userSpend().get("ann", "2026-12"));
+        s.userSpend().add("ann", "2026-12", 2, 0);
+        assertEquals(2, s.userSpend().get("ann", "2026-12").costUsd(), 1e-9);
+    }
+
+    /** The audit store on this database: chain, LIKE prefix with literal '_' and '%', tamper detection. */
+    @Test
+    void auditStore() {
+        var a = s.audit();
+        var t0 = Instant.parse("2026-03-01T10:00:00Z");
+        List<org.kendar.llm.harness.audit.AuditRecord> rs = new java.util.ArrayList<>();
+        String[] actions = {"auth.signin", "auth_x", "auth%y", "tool.call", "auth.signout"};
+        for (int i = 0; i < actions.length; i++) {
+            rs.add(new org.kendar.llm.harness.audit.AuditRecord("a" + i, t0.plusSeconds(i), "bob", actions[i], "t" + i,
+                    "d" + i, "n", null));
+        }
+        a.append(rs.subList(0, 2));
+        a.append(rs.subList(2, 5));
+        assertEquals(0, a.failures());
+        var q = new org.kendar.llm.harness.audit.AuditQuery(null, null, "bob", "auth.", null, 0, 10);
+        assertEquals(List.of("a4", "a0"), a.query(q).stream().map(org.kendar.llm.harness.audit.AuditRecord::id).toList());
+        assertEquals(List.of("a2"), a.query(new org.kendar.llm.harness.audit.AuditQuery(null, null, null, "auth%", null,
+                0, 10)).stream().map(org.kendar.llm.harness.audit.AuditRecord::id).toList());
+        assertEquals(rs.get(3), a.query(new org.kendar.llm.harness.audit.AuditQuery(null, null, null, null, "t3", 0, 10))
+                .get(0));
+        assertTrue(a.verify().ok());
+        assertEquals(5, a.verify().checked());
+        s.database().run(tx -> tx.update("UPDATE audit_events SET actor = 'eve' WHERE id = 'a2'"));
+        assertFalse(a.verify().ok());
+        assertEquals(5, a.purgeBefore(t0.plusSeconds(60)));
     }
 }

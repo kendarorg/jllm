@@ -140,15 +140,16 @@ These are not settings of JLLM; hardened needs them around it.
 - **Run the JVM unprivileged**; the Docker socket stays out of the JVM's reach beyond what the sandbox needs.
 - **Disk encryption** for the database and the chat workspaces: chat history is not encrypted at rest and tool output is
   not redacted (add a `POST_TOOL` hook for secrets).
-- **Audit**: forward tool calls and approvals with a hook ([Governance](governance-and-audit.md)); the log is not an
-  audit trail. Protect the startup log: it holds the admin password.
+- **Audit**: the audit store keeps admin changes, sign-in, approvals, tool calls and runs (`jllm.audit.store`,
+  [Governance](governance-and-audit.md#audit-store)); protect its directory or table and check it with
+  `/api/admin/audit/verify`. Protect the startup log: it holds the admin password.
 - **Quotas**: per-user rate limits and spend caps do not exist. Enforce them at the proxy or at the model gateway.
 - **Backups**: database, workspaces and `JLLM_TOKEN_KEY` (separately); test a restore.
 - **Dependency scan** (`mvn org.owasp:dependency-check-maven:check`) on every release; it is not run in CI.
 
 ## What this does not give you
 
-- Not a public multi-tenant service: no per-user quotas, no built-in audit log, no health or metrics endpoints, one
+- Not a public multi-tenant service: no per-user quotas, no health or metrics endpoints, one
   OIDC identity provider, sticky routing per chat, workspace files outside SQL. See [Known gaps](securing-and-enterprise-setup.md#known-gaps).
 - A failing tool-argument validator does not block the call: the call runs unvalidated and a WARN is logged
   (`Input validator failed for tool ...`). Alert on that line. The permission gate, approvals and sandbox still apply.

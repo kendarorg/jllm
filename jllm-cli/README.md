@@ -24,13 +24,13 @@ Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] 
      [--context-strategy compaction|mnemonic|scope] [--search-api-key BRAVE_KEY] [--small-model]
      [--sandbox local|docker|none] [--docker-image IMAGE] [--sandbox-scope chat|user] [--sandbox-profile standard|hardened]
      [--docker-remote] [--docker-remote-host ADDRESS]
-     [--external-links none|read|readwrite] [--pricing.input-per-million=USD] [--pricing.output-per-million=USD] [--pricing.cache-read-per-million=USD] [--pricing.cache-write-per-million=USD]
+     [--external-links none|read|readwrite]
      [--sandbox-clean] [--sandbox-clean-all]
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--provider` | settings `defaultProvider`, else `anthropic` | a provider name from the settings `providers` list, or a built-in: `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`, `llamacpp`, `ollama` |
+| `--provider` | settings `defaultProvider`, else the only configured provider, else asked on a terminal; otherwise an error (exit 64) | a provider name from the settings `providers` list, or a built-in: `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`, `llamacpp`, `ollama` |
 | `--model` | per provider (`claude-sonnet-5-5`, `gpt-4.1`, `gpt-6.2-sol`, `gemini-2.5-pro`, `grok-4`, `qwen3-coder-plus`, `local`, `llama3.1`) | model name; overrides the named provider for this session only |
 | `--base-url` | per provider | endpoint (OpenAI-compatible URLs include `/v1`; `gemini` uses the native API under `/v1beta`) |
 | `--api-key` | `<PROVIDER>_API_KEY` env var | `ASK_TOKEN` asks for it on startup |
@@ -51,7 +51,6 @@ Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] 
 | `--small-model` | off | bare, or `=false`; adds the small-model rules to the system prompt |
 | `--resume` | `prompt` | `prompt` asks to continue the newest saved chat, `no` starts a new one, anything else is a chat id or prefix; `--prompt` and piped input never ask |
 | `--plugin-dir` | `./plugins` if it exists | directory of plugin jars (see Plugins) |
-| `--pricing.input-per-million`, `output-per-million`, `cache-read-per-million`, `cache-write-per-million` | 0 | USD per million tokens, for the cost estimate; same keys as `jllm.pricing.*` of the web app |
 | `--sandbox` | `local` | `local` (no isolation, for trusted single-user use only), `none` (as `local` without the path jail: the file tools and the shell reach any path; only with `--mode auto`, for a disposable container that is itself the sandbox) or `docker`: `bash` runs in a container with the project directory mounted ([SANDBOX](../docs/guides/sandbox.md)); wins over `sandbox.backend` |
 | `--docker-image` | `python:3.12-slim` | image of the docker sandbox; wins over `sandbox.docker.image` |
 | `--sandbox-scope` | `chat` | with `docker`: `chat` (one container per session, removed when the session ends) or `user` (one container for this user and project path, kept between runs and reused if running); fixed for the session; wins over `sandbox.docker.scope` |
@@ -120,7 +119,7 @@ is null and `outcome` is `failed`):
 | `turns` | model calls of the main agent |
 | `durationMs` | wall time from the CLI start |
 | `usage` | tokens of this run, sub-agents included (a resumed chat's earlier turns are not counted) |
-| `costUsd` | estimate from the `--pricing.*` flags; 0 when unpriced |
+| `costUsd` | estimate from the `pricing` of the providers that answered; 0 when unpriced |
 | `toolCalls` | the main agent's calls in order (script calls included); `isError` true also for a call that got no result |
 | `error` | the last error message, `timeout after N s`, or null |
 
@@ -190,6 +189,7 @@ included.
 | `/default` `/plan` `/edit` `/auto` | set the mode |
 | `/cancel` | cancel the current run |
 | `/steer [@agent] <text>` `/followup <text>` | queue a message for the running agent (see above); `@agent` (e.g. `@explore#2`, or `@explore` when only one runs) steers that running sub-agent instead; a line typed during a run that starts with `@` is read the same way |
+| `/providers` | lists the providers (configured and built-in) with the default, the active one (`*`), fallback order and whether you have a key |
 | `/model` | menu: choose the model for new runs; `/model <provider>` sets it directly |
 | `/undo [n]` | restore files changed by `write_file`/`edit_file` in the last n turns (shell changes only with `files.undoShellChanges`) |
 | `/validation [off\|lenient\|strict]` | show or set the check of tool-call arguments for this chat |
@@ -199,7 +199,8 @@ included.
 | `/apis` | menu: REST APIs; `/apis enable\|disable\|check <name>` |
 | `/skills` | menu: skills; `/skills enable\|disable <name>` |
 | `/back` | one level up in a menu (also Esc or `b`) |
-| `/cost` | tokens (input, output, cache read, cache write) and estimated cost |
+| `/cost` | tokens (input, output, cache read, cache write) and estimated cost; partial when turns were unpriced (`$1.23+ (2 turns unpriced)`) |
+| `/price [provider [input output cacheRead cacheWrite reasoning \| clear]]` | USD per 1M tokens: no argument lists the providers' prices, a provider shows its price, numbers set and save it in `~/.jllm/settings.json` (`-` leaves one unset, `clear` removes them); `custom` changes the session entry only; a provider defined in the project or `--settings` file is changed there. The custom-provider chooser asks for the prices on a terminal (skippable) |
 | `/where` | working and scratch directory |
 | `/sandbox clean|backup` | remove the sandbox container (project files stay) or copy the container workspace back |
 | `/status` | context strategy, estimated context size against the window, usage, chat count, sandbox (runner, profile, scope, container, work dir, whether `run_js` uses the container storage) |

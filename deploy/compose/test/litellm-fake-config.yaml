@@ -1,0 +1,16 @@
+# TEST ONLY: LiteLLM with one openai-compatible upstream, the deterministic fake model (samples/fakeLlm-openai).
+# The prices make spend accrue so budgets can be exercised (the fake itself is free).
+model_list:
+  - model_name: fake-gpt
+    litellm_params:
+      model: openai/fake-gpt
+      api_base: http://fake-llm:9000/v1
+      api_key: not-a-real-key
+      input_cost_per_token: 0.00001
+      output_cost_per_token: 0.00002
+litellm_settings:
+  drop_params: true
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  proxy_batch_write_at: 1

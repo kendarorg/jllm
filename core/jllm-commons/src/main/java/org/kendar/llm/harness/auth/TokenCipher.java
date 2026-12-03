@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.auth;
 
+import org.kendar.llm.harness.error.HarnessFailure;
+
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -29,7 +31,7 @@ public final class TokenCipher {
     private static final int TAG_BITS = 128;
 
     /** The data could not be decrypted: wrong key, unknown key id or tampered data. Never carries the data. */
-    public static final class DecryptException extends Exception {
+    public static final class DecryptException extends Exception implements HarnessFailure {
         public DecryptException(String message) {
             super(message);
         }

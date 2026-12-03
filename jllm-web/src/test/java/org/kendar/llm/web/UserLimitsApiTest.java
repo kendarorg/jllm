@@ -35,14 +35,14 @@ class UserLimitsApiTest {
                 .andExpect(status().isOk()));
         assertEquals(120, r.path("limits").path("subAgentTimeoutSeconds").asInt());
         assertTrue(r.path("limits").path("turnExtensionEnabled").asBoolean());
-        assertEquals(new UserLimits(120, null, true, null, null), f.users.find("rita").orElseThrow().limits());
+        assertEquals(new UserLimits(120, null, true, null, null, null), f.users.find("rita").orElseThrow().limits());
 
         // an absent key is kept, null removes
         Map<String, Object> change = new java.util.HashMap<>();
         change.put("maxExtensions", 9);
         change.put("subAgentTimeoutSeconds", null);
         f.send(admin, "PUT", PATH, change).andExpect(status().isOk());
-        assertEquals(new UserLimits(null, null, true, 9, null), f.users.find("rita").orElseThrow().limits());
+        assertEquals(new UserLimits(null, null, true, 9, null, null), f.users.find("rita").orElseThrow().limits());
 
         // the list shows it, only for the user it is set on
         JsonNode list = json(f.get(admin, "/api/admin/users").andExpect(status().isOk()));
@@ -100,7 +100,7 @@ class UserLimitsApiTest {
         }
         f.send(admin, "PUT", PATH, List.of(1)).andExpect(status().isBadRequest());
         f.send(admin, "PUT", "/api/admin/users/nobody/limits", Map.of("maxExtensions", 5)).andExpect(status().isNotFound());
-        assertEquals(new UserLimits(null, null, null, 5, null), f.users.find("rita").orElseThrow().limits());
+        assertEquals(new UserLimits(null, null, null, 5, null, null), f.users.find("rita").orElseThrow().limits());
 
         f.send(admin, "PUT", PATH, Map.of("subAgentTimeoutSeconds", 86_400, "maxExtensions", 100,
                 "maxTurnsPerExtension", 1000, "subAgentBatchTimeoutSeconds", 1)).andExpect(status().isOk());
@@ -109,7 +109,7 @@ class UserLimitsApiTest {
     @Test
     void theFileStoreRoundTripsAndIgnoresAStoredValueOutOfRange() throws Exception {
         WebauthFixture f = new WebauthFixture(dir);
-        UserLimits l = new UserLimits(30, 90, false, 2, 10);
+        UserLimits l = new UserLimits(30, 90, false, 2, 10, null);
         assertEquals(l, f.users.setLimits("rita", l).limits());
         assertEquals(l, f.users.find("rita").orElseThrow().limits());
         JsonNode file = new com.fasterxml.jackson.databind.ObjectMapper().readTree(dir.resolve("users/rita.json").toFile());
@@ -125,11 +125,11 @@ class UserLimitsApiTest {
     @Test
     void theUsersPolicyCarriesTheOverrideAndResolutionIsOverrideThenGlobal() throws Exception {
         WebauthFixture f = new WebauthFixture(dir);
-        f.users.setLimits("rita", new UserLimits(45, null, null, null, 15));
+        f.users.setLimits("rita", new UserLimits(45, null, null, null, 15, null));
 
         var policy = f.permissions.resolver(f.users, f.skills).resolve(new HarnessPrincipal("rita", Set.of("guest"), Map.of()));
         var other = f.permissions.resolver(f.users, f.skills).resolve(new HarnessPrincipal("gus", Set.of("guest"), Map.of()));
-        assertEquals(new UserLimits(45, null, null, null, 15), policy.limits());
+        assertEquals(new UserLimits(45, null, null, null, 15, null), policy.limits());
         assertTrue(other.limits().isEmpty());
 
         RunLimits global = RunLimits.defaults();

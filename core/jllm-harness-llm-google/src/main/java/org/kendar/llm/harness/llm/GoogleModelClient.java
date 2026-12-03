@@ -91,7 +91,7 @@ public class GoogleModelClient implements ConfigurableModelClient {
         String payload = serialize(buildBody(req));
         return toResponse(readJson(StreamingCall.send(http, () -> request(false, payload, auth), auth, cancel,
                 cfg.maxRetries(), backoffBaseMs, st -> st == 429 || st >= 500, st -> "Gemini API error " + st,
-                "Gemini API call failed: ")));
+                "Gemini API call failed: ", ResponseHooks.NONE)));
     }
 
     @Override
@@ -102,25 +102,25 @@ public class GoogleModelClient implements ConfigurableModelClient {
         String payload = serialize(buildBody(req));
         JsonNode json = StreamingCall.run(http, () -> request(true, payload, auth), auth, cancel, listener,
                 cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500, s -> "Gemini API error " + s,
-                "Gemini API call failed: ", () -> this::assemble);
+                "Gemini API call failed: ", ResponseHooks.NONE, () -> this::assemble);
         return toResponse(json);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return simpleComplete(system, user, maxTokens, null, null);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return simpleComplete(chatId, system, user, maxTokens, null, null);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens,
                                  java.util.function.Consumer<Usage> usageSink) {
-        return simpleComplete(system, user, maxTokens, null, usageSink);
+        return simpleComplete(chatId, system, user, maxTokens, null, usageSink);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                  java.util.function.Consumer<Usage> usageSink) {
-        return SimpleCompletion.run(this, system, user, maxTokens, temperature, usageSink);
+        return SimpleCompletion.run(this, chatId, system, user, maxTokens, temperature, usageSink);
     }
 
     // ---------------------------------------------------------------- streaming
@@ -452,8 +452,9 @@ public class GoogleModelClient implements ConfigurableModelClient {
         if (u == null || !u.isObject()) return Usage.ZERO;
         long prompt = u.path("promptTokenCount").asLong(0);
         long cached = Math.min(prompt, u.path("cachedContentTokenCount").asLong(0));
-        long out = u.path("candidatesTokenCount").asLong(0) + u.path("thoughtsTokenCount").asLong(0);
-        return new Usage(prompt - cached, out, cached, 0);
+        long thoughts = u.path("thoughtsTokenCount").asLong(0);
+        long out = u.path("candidatesTokenCount").asLong(0) + thoughts;
+        return new Usage(prompt - cached, out, cached, 0, thoughts, 0, 0);
     }
 
     private static String errorText(JsonNode error) {

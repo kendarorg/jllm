@@ -1,11 +1,13 @@
 package org.kendar.llm.harness.auth;
 
+import org.kendar.llm.harness.error.HarnessException;
+
 /**
  * The caller has no usable token for an OAuth source (never logged in, logged out, or the refresh token was
  * rejected). Thrown by a {@link CredentialResolver}; the agent loop turns it into a tool error that asks the user to
  * connect the source, plus a {@code login_required} event. The message never contains a token.
  */
-public class LoginRequiredException extends RuntimeException {
+public class LoginRequiredException extends HarnessException {
 
     private final String source;
 

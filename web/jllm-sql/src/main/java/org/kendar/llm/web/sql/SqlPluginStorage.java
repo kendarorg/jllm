@@ -28,6 +28,30 @@ public final class SqlPluginStorage implements PluginStorages {
         return new Area(pluginId);
     }
 
+    @Override
+    public List<Doc> documentsOf(String owner) {
+        record Row(String plugin, String collection, String id, String doc) {
+        }
+        return db.tx(tx -> tx.query("SELECT plugin_id, collection, doc_id, doc FROM plugin_docs WHERE owner = ?",
+                        rs -> new Row(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)), owner)).stream()
+                .sorted(java.util.Comparator.comparing(Row::plugin).thenComparing(Row::collection).thenComparing(Row::id))
+                .map(r -> new Doc(r.plugin(), r.collection(), r.id(), Area.parse(r.doc()))).toList();
+    }
+
+    @Override
+    public List<Entry> allDocuments() {
+        return db.tx(tx -> tx.query("SELECT owner, plugin_id, collection, doc_id, doc FROM plugin_docs",
+                        rs -> new Entry(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                                Area.parse(rs.getString(5))))).stream()
+                .sorted(java.util.Comparator.comparing(Entry::plugin).thenComparing(Entry::owner)
+                        .thenComparing(Entry::collection).thenComparing(Entry::id)).toList();
+    }
+
+    @Override
+    public int deleteOwner(String owner) {
+        return db.tx(tx -> tx.update("DELETE FROM plugin_docs WHERE owner = ?", owner));
+    }
+
     private final class Area implements PluginStorage {
         private final String plugin;
 

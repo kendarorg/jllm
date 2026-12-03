@@ -1,0 +1,17 @@
+{
+  "name": "getting-started-summary",
+  "scope": "global",
+  "start": "summarize",
+  "tasks": {
+    "summarize": {
+      "agent": "general",
+      "system": "You summarize text for a busy reader. Use only the text you are given.",
+      "prompt": "Summarize the following text in at most five bullet points, then give one sentence with the main takeaway.\n\n{{input.text}}",
+      "answer": "text"
+    }
+  },
+  "steps": {
+    "summarize": { "type": "task", "task": "summarize", "next": "done" },
+    "done": { "type": "finish" }
+  }
+}

@@ -3,7 +3,6 @@ package org.kendar.llm.web.commons;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.AgentHarness;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.agent.AgentService;
 import org.kendar.llm.harness.commands.SlashCommands;
 import org.kendar.llm.harness.identity.ChatAccess;
@@ -17,6 +16,7 @@ import org.kendar.llm.harness.session.SubAgentRunData;
 import org.kendar.llm.harness.session.SubAgentRunLog;
 import org.kendar.llm.harness.tools.HarnessTool;
 import org.kendar.llm.harness.tools.HarnessToolRegistry;
+import org.kendar.llm.web.commons.limits.RateLimits;
 
 import java.io.IOException;
 import java.nio.file.FileVisitOption;
@@ -49,19 +49,34 @@ public class ChatApi {
     private final HarnessToolRegistry toolRegistry;
     private final SandboxExecutor sandbox;
     private final ObjectMapper mapper;
-    private final HarnessPricing pricing;
     private final ChatAccess access;
     private final SubAgentRunLog subAgentRuns;
+    private final RateLimits limits;
+    private volatile RunsSwitch runsSwitch = RunsSwitch.none();
 
-    /** @param access which chats the list shows to a user */
-    public ChatApi(AgentHarness harness, ObjectMapper mapper, HarnessPricing pricing, ChatAccess access) {
+    /** The global kill switch: while it is on a non-administrator cannot start a run (503). */
+    public ChatApi runsSwitch(RunsSwitch runsSwitch) {
+        this.runsSwitch = runsSwitch == null ? RunsSwitch.none() : runsSwitch;
+        return this;
+    }
+
+    /** 503 for a non-administrator while runs are disabled. */
+    private void checkRunsEnabled(Principal user) {
+        if (runsSwitch.disabled() && (user == null || !user.admin())) throw new ApiException(503, runsSwitch.refusal());
+    }
+
+    /**
+     * @param access which chats the list shows to a user
+     * @param limits the per user limits: chats owned, runs started and at the same time
+     */
+    public ChatApi(AgentHarness harness, ObjectMapper mapper, ChatAccess access, RateLimits limits) {
+        this.limits = limits;
         this.agentService = harness;
         this.sessions = harness.sessions();
         this.toolRegistry = harness.tools();
         this.sandbox = harness.sandbox();
         this.subAgentRuns = harness.subAgentRuns();
         this.mapper = mapper;
-        this.pricing = pricing;
         this.access = access;
     }
 
@@ -73,6 +88,10 @@ public class ChatApi {
     // ── sessions ──────────────────────────────────────────────────────────────
 
     public Map<String, Object> create(Map<String, String> body, Principal user) {
+        if (user != null) {
+            var refusal = limits.chats(user.id(), () -> sessions.list(user.id()).size());
+            if (refusal != null) throw refusal.toException();
+        }
         ChatSessionData s = sessions.create(body == null ? null : body.get("title"), user == null ? null : user.id());
         agentService.commands().captureChatTools(s.chatId()); // /tools, /mcp, ... toggle within this set
         return summary(sessions.get(s.chatId()));
@@ -177,6 +196,8 @@ public class ChatApi {
             try {
                 r = inMenu ? agentService.commands().menuInput(id, text.strip(), caller)
                         : agentService.commands().execute(id, text.strip(), caller);
+            } catch (org.kendar.llm.harness.workflows.RunsDisabledException e) { // a flow started by a slash command
+                throw new ApiException(503, e.getMessage());
             } catch (RuntimeException e) { // boundary: handler boundary: mapped to 400
                 throw new ApiException(400, String.valueOf(e.getMessage()));
             }
@@ -187,6 +208,11 @@ public class ChatApi {
             m.put("switchTo", r.switchToChatId());
             m.put("refresh", r.refresh());
             return Reply.status(200, m);
+        }
+        checkRunsEnabled(user);
+        if (user != null) { // the hook of the run counts it; this answers 429 before anything starts
+            var refusal = limits.peekRun(user.id());
+            if (refusal != null) throw refusal.toException();
         }
         try {
             agentService.start(id, text);
@@ -201,7 +227,8 @@ public class ChatApi {
      * the body has {@code agentId}; without a run the message starts one. Answers 202 with {@code steered}; 400 when
      * {@code agentId} names no running sub-agent.
      */
-    public Reply<Map<String, Object>> steer(String id, Map<String, String> body) {
+    public Reply<Map<String, Object>> steer(String id, Map<String, String> body, Principal user) {
+        checkRunsEnabled(user); // without a run a steer starts one
         String text = body.get("text");
         if (text == null || text.isBlank()) throw new ApiException(400, "text is required");
         known(id);
@@ -423,8 +450,8 @@ public class ChatApi {
         u.put("cacheCreationTokens", s.cacheCreationTokens());
         u.put("qualifierInputTokens", s.qualifierInputTokens());
         u.put("qualifierOutputTokens", s.qualifierOutputTokens());
-        u.put("estimatedCostUsd", pricing.estimate(s.inputTokens(), s.outputTokens(),
-                s.cacheReadTokens(), s.cacheCreationTokens()));
+        u.put("estimatedCostUsd", s.costUsd());
+        u.put("unpricedTurns", s.unpricedTurns());
         return u;
     }
 

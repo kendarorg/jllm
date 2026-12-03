@@ -184,6 +184,18 @@ public class ApiInterceptor implements HandlerInterceptor {
             if (decision.allowed()) return true;
             response.setStatus(decision.status());
             response.setContentType("application/json");
+            if (decision.limit() != null) { // a limit hit: {error, limit, retryAfter} and Retry-After
+                if (decision.retryAfter() > 0) response.setHeader("Retry-After", String.valueOf(decision.retryAfter()));
+                response.getWriter().write(mapper.writeValueAsString(Map.of("error", decision.message(),
+                        "limit", decision.limit(), "retryAfter", decision.retryAfter())));
+                return false;
+            }
+            if (decision.retryAfter() > 0) { // the maintenance mode: come back later
+                response.setHeader("Retry-After", String.valueOf(decision.retryAfter()));
+                response.getWriter().write(mapper.writeValueAsString(Map.of("error", decision.message(),
+                        "retryAfter", decision.retryAfter())));
+                return false;
+            }
             response.getWriter().write(mapper.writeValueAsString(Map.of("error", decision.message())));
             return false;
         }

@@ -185,7 +185,7 @@ class ModesScratchContextTest {
 
         assertFalse(cm.compactIfNeeded("c", m, null, new Events(), () -> false));
         assertTrue(model.simpleUserPrompts.isEmpty());
-        assertTrue(cm.compactNow(m, null, u -> { }).changed());
+        assertTrue(cm.compactNow(null, m, null, u -> { }).changed());
     }
 
     @Test
@@ -198,10 +198,10 @@ class ModesScratchContextTest {
         // above the size a summary is worth asking for (ContextManager.MIN_SUMMARY_SOURCE_TOKENS)
         ArrayNode m = conversation(3, 2000);
 
-        cm.compactNow(m, null, u -> { });
+        cm.compactNow(null, m, null, u -> { });
         m.addObject().put("role", "user").putArray("content").addObject().put("type", "text").put("text", "q9");
         m.addObject().put("role", "assistant").putArray("content").addObject().put("type", "text").put("text", "a9");
-        cm.compactNow(m, "the database", u -> { });
+        cm.compactNow(null, m, "the database", u -> { });
 
         String first = model.simpleUserPrompts.get(0);
         String second = model.simpleUserPrompts.get(1);
@@ -230,7 +230,7 @@ class ModesScratchContextTest {
         }
         m.addObject().put("role", "user").putArray("content").addObject().put("type", "text").put("text", "last");
 
-        assertTrue(cm.compactNow(m, null, u -> { }).changed());
+        assertTrue(cm.compactNow(null, m, null, u -> { }).changed());
         assertTrue(model.simpleUserPrompts.size() > 1, "shortened and retried");
         assertTrue(m.get(0).toString().contains("OK"));
     }

@@ -1,5 +1,7 @@
 package org.kendar.llm.web.commons;
 
+import org.kendar.llm.web.commons.limits.RateLimits;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,9 +53,9 @@ class ChatApiTest {
     @Test
     void steerNeedsTextAndAKnownRunningSubAgent() {
         String id = create(ALICE);
-        assertEquals(400, assertThrows(ApiException.class, () -> chat.steer(id, Map.of("text", " "))).status());
+        assertEquals(400, assertThrows(ApiException.class, () -> chat.steer(id, Map.of("text", " "), null)).status());
         assertEquals(400, assertThrows(ApiException.class,
-                () -> chat.steer(id, Map.of("text", "go left", "agentId", "explore #1"))).status());
+                () -> chat.steer(id, Map.of("text", "go left", "agentId", "explore #1"), null)).status());
     }
 
     @Test
@@ -83,7 +85,7 @@ class ChatApiTest {
                 return v;
             }
         };
-        ChatApi api = new ChatApi(harness, Fixtures.MAPPER, new org.kendar.llm.harness.HarnessPricing(0, 0, 0, 0), spy);
+        ChatApi api = new ChatApi(harness, Fixtures.MAPPER, spy, RateLimits.NONE);
         String a = (String) api.create(Map.of(), ALICE).get("chatId");
         String b = (String) api.create(Map.of(), BOB).get("chatId");
         harness.sessions().create("ownerless");

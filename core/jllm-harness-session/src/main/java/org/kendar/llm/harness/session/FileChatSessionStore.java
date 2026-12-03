@@ -148,6 +148,8 @@ public class FileChatSessionStore implements ChatSessionStore {
         n.put("messageCount", s.messageCount());
         n.put("qualifierInputTokens", s.qualifierInputTokens());
         n.put("qualifierOutputTokens", s.qualifierOutputTokens());
+        n.put("costUsd", s.costUsd());
+        n.put("unpricedTurns", s.unpricedTurns());
         if (s.principal() != null) n.put("principal", s.principal());
         if (s.chatTools() != null) n.put("chatTools", s.chatTools());
         if (s.taintedToolUses() != null && !s.taintedToolUses().isEmpty()) {
@@ -178,7 +180,8 @@ public class FileChatSessionStore implements ChatSessionStore {
                     n.path("qualifierInputTokens").asLong(), n.path("qualifierOutputTokens").asLong(),
                     n.hasNonNull("principal") ? n.get("principal").asText() : null,
                     n.hasNonNull("chatTools") ? n.get("chatTools").asText() : null,
-                    n.hasNonNull("taintedToolUses") ? n.get("taintedToolUses").asText() : null);
+                    n.hasNonNull("taintedToolUses") ? n.get("taintedToolUses").asText() : null,
+                    n.path("costUsd").asDouble(), n.path("unpricedTurns").asInt());
         } catch (Exception e) { // boundary: a corrupt chat row is skipped and logged
             log.warn("Skipping chat in {}: cannot read {}: {}", dir, ROW, e.getMessage());
             return null;

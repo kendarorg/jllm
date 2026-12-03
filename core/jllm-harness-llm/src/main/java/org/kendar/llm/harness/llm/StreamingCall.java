@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.llm;
 
+import org.kendar.llm.harness.error.HarnessFailure;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,7 +39,7 @@ final class StreamingCall {
     }
 
     /** An error reported inside the stream (or a stream that ended early). */
-    static final class StreamError extends IOException {
+    static final class StreamError extends IOException implements HarnessFailure {
         final boolean retryable;
 
         StreamError(String message, boolean retryable) {
@@ -125,11 +127,12 @@ final class StreamingCall {
      * @param httpError     status: the message prefix of an HTTP error ({@code "<name> API error <status>"})
      * @param callFailed    message prefix of a network failure
      * @param retryableStatus statuses retried with backoff
+     * @param hooks         provider-specific reading of the responses ({@link ResponseHooks#NONE} for none)
      */
     static JsonNode run(HttpClient http, Supplier<HttpRequest> build, org.kendar.llm.harness.auth.AuthProvider auth,
                         CancelToken cancel, StreamListener listener, int maxRetries, long backoffBaseMs,
                         IntPredicate retryableStatus, IntFunction<String> httpError, String callFailed,
-                        Supplier<Assembler> assembler) {
+                        ResponseHooks hooks, Supplier<Assembler> assembler) {
         Tracking tracking = new Tracking(listener);
         HttpRequest request = build.get();
         boolean authRetried = false;
@@ -140,6 +143,7 @@ final class StreamingCall {
                 HttpResponse<InputStream> resp = cancel.sendStreaming(http, request);
                 int status = resp.statusCode();
                 if (status == 200) {
+                    hooks.onSuccess(resp.headers());
                     InputStream body = resp.body();
                     Runnable unhook = cancel.onCancel(() -> close(body));
                     try (BufferedReader r = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
@@ -170,6 +174,8 @@ final class StreamingCall {
                     }
                 }
                 String text = readAll(resp.body());
+                ModelException fatal = hooks.classify(status, text, resp.headers());
+                if (fatal != null) throw fatal;
                 if (status == 401 && auth != null && !authRetried) {
                     authRetried = true;
                     auth.onUnauthorized();
@@ -214,7 +220,7 @@ final class StreamingCall {
      */
     static String send(HttpClient http, Supplier<HttpRequest> build, org.kendar.llm.harness.auth.AuthProvider auth,
                        CancelToken cancel, int maxRetries, long backoffBaseMs, IntPredicate retryableStatus,
-                       IntFunction<String> httpError, String callFailed) {
+                       IntFunction<String> httpError, String callFailed, ResponseHooks hooks) {
         HttpRequest request = build.get();
         boolean authRetried = false;
         int attempt = 0;
@@ -223,7 +229,12 @@ final class StreamingCall {
             try {
                 HttpResponse<String> resp = cancel.send(http, request);
                 int status = resp.statusCode();
-                if (status == 200) return resp.body();
+                if (status == 200) {
+                    hooks.onSuccess(resp.headers());
+                    return resp.body();
+                }
+                ModelException fatal = hooks.classify(status, resp.body(), resp.headers());
+                if (fatal != null) throw fatal;
                 if (status == 401 && auth != null && !authRetried) {
                     authRetried = true;
                     auth.onUnauthorized();

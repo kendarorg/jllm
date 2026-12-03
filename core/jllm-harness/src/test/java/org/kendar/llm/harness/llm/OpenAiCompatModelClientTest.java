@@ -60,7 +60,7 @@ class OpenAiCompatModelClientTest {
 
     private OpenAiCompatModelClient client(String key, int retries, boolean completionTokens) {
         return new OpenAiCompatModelClient(new LlmSettings("test", baseUrl(), key, "m1", 777, retries, 10,
-                key != null, completionTokens, false), mapper, 1);
+                key != null, completionTokens, false, 0), mapper, 1);
     }
 
     private ArrayNode messages(String json) throws Exception {
@@ -91,7 +91,7 @@ class OpenAiCompatModelClientTest {
                  {"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"text","text":"data"}]},
                    {"type":"text","text":"now summarize"}]}]
                 """);
-        client("k", 0, true).complete(new ModelRequest("PINNED", "EXTRA", msgs, List.of(tool()), 0));
+        client("k", 0, true).complete(new ModelRequest(null, "PINNED", "EXTRA", msgs, List.of(tool()), 0));
 
         JsonNode b = mapper.readTree(bodies.peek());
         assertEquals("m1", b.get("model").asText());
@@ -124,7 +124,7 @@ class OpenAiCompatModelClientTest {
     @Test
     void usesMaxTokensForNonOpenAi() throws Exception {
         okBody = "{\"choices\":[{\"message\":{\"content\":\"x\"},\"finish_reason\":\"stop\"}]}";
-        client(null, 0, false).simpleComplete("sys", "hello", 55);
+        client(null, 0, false).simpleComplete(null, "sys", "hello", 55);
         JsonNode b = mapper.readTree(bodies.peek());
         assertEquals(55, b.get("max_tokens").asInt());
         assertEquals("null", auths.peek()); // no key => no Authorization header
@@ -136,16 +136,17 @@ class OpenAiCompatModelClientTest {
                 {"choices":[{"message":{"content":null,"tool_calls":[
                   {"id":"c1","type":"function","function":{"name":"read_file","arguments":"{\\"path\\":\\"x\\"}"}}]},
                   "finish_reason":"tool_calls"}],
-                 "usage":{"prompt_tokens":100,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":40}}}
+                 "usage":{"prompt_tokens":100,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":40},
+                  "completion_tokens_details":{"reasoning_tokens":3}}}
                 """;
-        ModelResponse r = client("k", 0, true).complete(new ModelRequest("p", "", messages("[{\"role\":\"user\",\"content\":\"q\"}]"), List.of(), 0));
+        ModelResponse r = client("k", 0, true).complete(new ModelRequest(null, "p", "", messages("[{\"role\":\"user\",\"content\":\"q\"}]"), List.of(), 0));
         assertEquals("tool_use", r.stopReason());
         assertEquals(1, r.content().size());
         JsonNode tu = r.content().get(0);
         assertEquals("tool_use", tu.get("type").asText());
         assertEquals("c1", tu.get("id").asText());
         assertEquals("x", tu.get("input").get("path").asText());
-        assertEquals(new Usage(60, 7, 40, 0), r.usage());
+        assertEquals(new Usage(60, 7, 40, 0, 3, 0, 0), r.usage());
         assertEquals(100, r.usage().contextTokens());
     }
 
@@ -159,7 +160,7 @@ class OpenAiCompatModelClientTest {
                   {"function":{"name":"read_file","arguments":"{not json"}}]},
                   "finish_reason":"stop"}]}
                 """;
-        ModelResponse r = client("k", 0, true).complete(new ModelRequest("p", "", messages("[{\"role\":\"user\",\"content\":\"q\"}]"), List.of(), 0));
+        ModelResponse r = client("k", 0, true).complete(new ModelRequest(null, "p", "", messages("[{\"role\":\"user\",\"content\":\"q\"}]"), List.of(), 0));
         assertEquals("tool_use", r.stopReason());
         assertEquals(Usage.ZERO, r.usage());
         assertEquals("text", r.content().get(0).get("type").asText());
@@ -175,9 +176,9 @@ class OpenAiCompatModelClientTest {
     @Test
     void finishReasons() throws Exception {
         okBody = "{\"choices\":[{\"message\":{\"content\":\"cut\"},\"finish_reason\":\"length\"}]}";
-        assertEquals("max_tokens", client("k", 0, true).complete(new ModelRequest("p", "", messages("[]"), List.of(), 0)).stopReason());
+        assertEquals("max_tokens", client("k", 0, true).complete(new ModelRequest(null, "p", "", messages("[]"), List.of(), 0)).stopReason());
         okBody = "{\"choices\":[{\"message\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}";
-        ModelResponse r = client("k", 0, true).complete(new ModelRequest("p", "", messages("[]"), List.of(), 0));
+        ModelResponse r = client("k", 0, true).complete(new ModelRequest(null, "p", "", messages("[]"), List.of(), 0));
         assertEquals("end_turn", r.stopReason());
         assertEquals("done", r.content().get(0).get("text").asText());
     }
@@ -213,14 +214,14 @@ class OpenAiCompatModelClientTest {
     void retriesOn429And5xxThenSucceeds() {
         statuses = new int[]{429, 503, 200};
         okBody = "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}";
-        assertEquals("ok", client("k", 3, true).simpleComplete("s", "u", 10));
+        assertEquals("ok", client("k", 3, true).simpleComplete(null, "s", "u", 10));
         assertEquals(3, calls.get());
     }
 
     @Test
     void givesUpAfterMaxRetries() {
         statuses = new int[]{500};
-        ModelException e = assertThrows(ModelException.class, () -> client("k", 2, true).simpleComplete("s", "u", 10));
+        ModelException e = assertThrows(ModelException.class, () -> client("k", 2, true).simpleComplete(null, "s", "u", 10));
         assertTrue(e.getMessage().contains("500"));
         assertEquals(3, calls.get());
     }
@@ -228,14 +229,14 @@ class OpenAiCompatModelClientTest {
     @Test
     void doesNotRetryOn400() {
         statuses = new int[]{400};
-        assertThrows(ModelException.class, () -> client("k", 5, true).simpleComplete("s", "u", 10));
+        assertThrows(ModelException.class, () -> client("k", 5, true).simpleComplete(null, "s", "u", 10));
         assertEquals(1, calls.get());
     }
 
     @Test
     void nonJson200FailsAtOnceWithTheBody() {
         okBody = "<html><body>Sign in to the network</body></html>";
-        ModelException e = assertThrows(ModelException.class, () -> client("k", 3, true).simpleComplete("s", "u", 10));
+        ModelException e = assertThrows(ModelException.class, () -> client("k", 3, true).simpleComplete(null, "s", "u", 10));
         assertTrue(e.getMessage().contains("non-JSON"), e.getMessage());
         assertTrue(e.getMessage().contains("Sign in to the network"), e.getMessage());
         assertEquals(1, calls.get());
@@ -244,43 +245,43 @@ class OpenAiCompatModelClientTest {
     @Test
     void errorInside200IsReported() {
         okBody = "{\"error\":{\"message\":\"Provider returned error\",\"code\":502}}";
-        ModelException e = assertThrows(ModelException.class, () -> client("k", 3, true).simpleComplete("s", "u", 10));
+        ModelException e = assertThrows(ModelException.class, () -> client("k", 3, true).simpleComplete(null, "s", "u", 10));
         assertTrue(e.getMessage().contains("Provider returned error"), e.getMessage());
         assertTrue(e.getMessage().contains("502"), e.getMessage());
         assertEquals(1, calls.get());
         okBody = "{\"error\":\"rate limited\"}";
-        assertTrue(assertThrows(ModelException.class, () -> client("k", 0, true).simpleComplete("s", "u", 10))
+        assertTrue(assertThrows(ModelException.class, () -> client("k", 0, true).simpleComplete(null, "s", "u", 10))
                 .getMessage().contains("rate limited"));
     }
 
     @Test
     void emptyChoicesIsAnError() {
         okBody = "{\"id\":\"x\",\"choices\":[]}";
-        ModelException e = assertThrows(ModelException.class, () -> client("k", 0, true).simpleComplete("s", "u", 10));
+        ModelException e = assertThrows(ModelException.class, () -> client("k", 0, true).simpleComplete(null, "s", "u", 10));
         assertTrue(e.getMessage().contains("no choices"), e.getMessage());
         okBody = "{}";
-        assertThrows(ModelException.class, () -> client("k", 0, true).simpleComplete("s", "u", 10));
+        assertThrows(ModelException.class, () -> client("k", 0, true).simpleComplete(null, "s", "u", 10));
     }
 
     @Test
     void contentFilterIsARefusal() throws Exception {
         okBody = "{\"choices\":[{\"message\":{\"content\":\"\"},\"finish_reason\":\"content_filter\"}]}";
-        ModelResponse r = client("k", 0, true).complete(new ModelRequest("p", "", messages("[]"), List.of(), 0));
+        ModelResponse r = client("k", 0, true).complete(new ModelRequest(null, "p", "", messages("[]"), List.of(), 0));
         assertEquals("refusal", r.stopReason());
     }
 
     @Test
     void missingKeyFailsFastWhenRequired() {
         OpenAiCompatModelClient c = new OpenAiCompatModelClient(
-                new LlmSettings("openai", baseUrl(), "", "m", 10, 0, 5, true, true, false), mapper, 1);
-        assertThrows(ModelException.class, () -> c.simpleComplete("s", "u", 10));
+                new LlmSettings("openai", baseUrl(), "", "m", 10, 0, 5, true, true, false, 0), mapper, 1);
+        assertThrows(ModelException.class, () -> c.simpleComplete(null, "s", "u", 10));
         assertEquals(0, calls.get());
     }
 
     // ------------------------------------------------------------ provider selection
 
     private static LlmSettings settings(String name) {
-        return new LlmSettings(name, "http://localhost/v1", "k", "m", 10, 0, 5, true, false, false);
+        return new LlmSettings(name, "http://localhost/v1", "k", "m", 10, 0, 5, true, false, false, 0);
     }
 
     @Test

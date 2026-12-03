@@ -8,6 +8,8 @@ const AUTH_ERRORS = {
   domain_not_allowed: 'The email domain of that account is not allowed.',
   email_not_verified: 'The email of that account is not verified.',
   expired: 'The sign-in took too long or was already used. Try again.',
+  user_limit: 'This instance has reached its maximum number of users. Try again later.',
+  disabled: 'This account is disabled. Contact the administrator.',
   no_role: 'Your account is in no group that gives access here. Ask an administrator.',
 };
 
@@ -20,6 +22,7 @@ export default {
     const error = ref('');
     const busy = ref(false);
     const config = ref({password: true});
+    const maint = ref(null);
     onMounted(async () => {
       const params = new URLSearchParams(location.search);
       const code = params.get('authError');
@@ -28,6 +31,7 @@ export default {
         history.replaceState(null, '', location.pathname);
       }
       try { config.value = await api('/api/auth/config'); } catch (e) { /* keep the password form */ }
+      try { const m = await api('/api/maintenance'); if (m.mode !== 'OFF') maint.value = m; } catch (e) { /* no banner */ }
     });
     async function submit() {
       if (!id.value || !password.value || busy.value) return;
@@ -42,11 +46,12 @@ export default {
         busy.value = false;
       }
     }
-    return {id, password, error, busy, config, submit};
+    return {id, password, error, busy, config, maint, submit};
   },
   template: `
   <section class="signin card" aria-label="Sign in">
     <h2>Sign in</h2>
+    <p v-if="maint" class="error" role="alert">Maintenance: only administrators can sign in now. {{ maint.message || '' }}</p>
     <form v-if="config.password" @submit.prevent="submit">
       <label for="signin-id">Login</label>
       <input id="signin-id" type="text" v-model="id" autocomplete="username" autofocus required />

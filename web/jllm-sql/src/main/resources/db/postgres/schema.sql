@@ -124,7 +124,9 @@ CREATE TABLE chats (
     qualifier_output_tokens BIGINT NOT NULL,
     principal               TEXT,
     chat_tools              TEXT,
-    tainted_tool_uses       TEXT
+    tainted_tool_uses       TEXT,
+    cost_usd                DOUBLE PRECISION NOT NULL DEFAULT 0,
+    unpriced_turns          INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_chats_updated ON chats(updated_at);
 CREATE INDEX idx_chats_principal ON chats(principal, updated_at);
@@ -176,5 +178,30 @@ CREATE TABLE sandbox_leases (
     last_used   BIGINT NOT NULL,
     lease_until BIGINT NOT NULL
 );
+
+CREATE TABLE user_spend (
+    user_id        TEXT NOT NULL,
+    period_key     TEXT NOT NULL,
+    cost_usd       DOUBLE PRECISION NOT NULL DEFAULT 0,
+    unpriced_turns INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, period_key)
+);
+
+CREATE TABLE audit_events (
+    seq       BIGINT NOT NULL PRIMARY KEY,
+    id        TEXT NOT NULL,
+    at        BIGINT NOT NULL,
+    actor     TEXT,
+    action    TEXT NOT NULL,
+    target    TEXT,
+    detail    TEXT,
+    node      TEXT,
+    chat_id   TEXT,
+    prev_hash TEXT,
+    hash      TEXT NOT NULL
+);
+CREATE INDEX idx_audit_at ON audit_events(at);
+CREATE INDEX idx_audit_actor ON audit_events(actor);
+CREATE INDEX idx_audit_action ON audit_events(action);
 
 CREATE TABLE schema_version (version INTEGER NOT NULL PRIMARY KEY);

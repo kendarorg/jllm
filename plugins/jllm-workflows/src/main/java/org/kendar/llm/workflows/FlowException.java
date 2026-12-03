@@ -1,7 +1,9 @@
 package org.kendar.llm.workflows;
 
+import org.kendar.llm.harness.error.HarnessException;
+
 /** Any failure inside a flow; {@code kind} names the class of error for the handler and the history. */
-public class FlowException extends RuntimeException {
+public class FlowException extends HarnessException {
     public enum Kind { ACTION, SHAPE, CHOOSER, TIMEOUT, PERMISSION, CHILD, LIMIT, INVALID_FLOW, REQUEST }
 
     private final Kind kind;

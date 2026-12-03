@@ -55,13 +55,13 @@ class GoogleModelClientTest {
 
     private GoogleModelClient client(String url, boolean grounding) {
         return new GoogleModelClient(new LlmSettings("gemini", url, "secret-key-123", "gemini-2.5-flash", 100, 0, 10,
-                true, false, grounding), mapper, 1);
+                true, false, grounding, 0), mapper, 1);
     }
 
     private ModelRequest req(List<HarnessTool> tools) {
         ArrayNode msgs = mapper.createArrayNode();
         msgs.addObject().put("role", "user").put("content", "hello");
-        return new ModelRequest("sys", "extra", msgs, tools, 0);
+        return new ModelRequest(null, "sys", "extra", msgs, tools, 0);
     }
 
     private static final String ANSWER = """
@@ -94,7 +94,7 @@ class GoogleModelClientTest {
         assertEquals("sys\n\nextra", sent.path("systemInstruction").path("parts").get(0).path("text").asText());
         assertEquals("user", sent.path("contents").get(0).path("role").asText());
         assertEquals(100, sent.path("generationConfig").path("maxOutputTokens").asInt());
-        assertEquals(new Usage(6, 5, 4, 0), r.usage());
+        assertEquals(new Usage(6, 5, 4, 0, 2, 0, 0), r.usage());
         assertEquals("end_turn", r.stopReason());
     }
 
@@ -199,7 +199,7 @@ class GoogleModelClientTest {
         res.put("role", "user");
         ObjectNode tr = res.putArray("content").addObject();
         tr.put("type", "tool_result").put("tool_use_id", use.path("id").asText()).put("content", "file text");
-        client(url, false).complete(new ModelRequest("s", "", msgs, List.of(), 0));
+        client(url, false).complete(new ModelRequest(null, "s", "", msgs, List.of(), 0));
         JsonNode contents = mapper.readTree(body.get()).get("contents");
         assertEquals(3, contents.size());
         JsonNode call = contents.get(1).path("parts").get(0);
@@ -286,10 +286,10 @@ class GoogleModelClientTest {
     @Test
     void missingKeyAndBadModelFailBeforeAnyCall() {
         GoogleModelClient noKey = new GoogleModelClient(new LlmSettings("gemini", "http://127.0.0.1:1/v1beta", "", "m",
-                10, 0, 1, true, false, false), mapper, 1);
+                10, 0, 1, true, false, false, 0), mapper, 1);
         assertThrows(ModelException.class, () -> noKey.complete(req(List.of())));
         GoogleModelClient bad = new GoogleModelClient(new LlmSettings("gemini", "http://127.0.0.1:1/v1beta", "k",
-                "m/../x?key=1", 10, 0, 1, true, false, false), mapper, 1);
+                "m/../x?key=1", 10, 0, 1, true, false, false, 0), mapper, 1);
         ModelException e = assertThrows(ModelException.class, () -> bad.complete(req(List.of())));
         assertTrue(e.getMessage().contains("Invalid Gemini model"));
     }
@@ -311,7 +311,7 @@ class GoogleModelClientTest {
         assertInstanceOf(GoogleModelClient.class,
                 ModelClientFactory.create("gemini", "k", null, null, 1000, mapper));
         LlmSettings s = new ProviderSettings("gemini", null, null, "k", null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null).toLlmSettings();
+                null, null, null, null, null, null, null, null, null, null, null, null, null).toLlmSettings();
         assertEquals("https://generativelanguage.googleapis.com/v1beta", s.baseUrl());
         assertEquals("gemini-2.5-pro", s.model());
         assertFalse(s.grounding());

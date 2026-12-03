@@ -45,7 +45,8 @@ public final class SqlChatStores {
 
         private static final String COLS = "chat_id, agent_id, title, mode, tool_groups, input_tokens, output_tokens,"
                 + " cache_read_tokens, cache_creation_tokens, created_at, updated_at, message_count,"
-                + " qualifier_input_tokens, qualifier_output_tokens, principal, chat_tools, tainted_tool_uses";
+                + " qualifier_input_tokens, qualifier_output_tokens, principal, chat_tools, tainted_tool_uses,"
+                + " cost_usd, unpriced_turns";
 
         private final Database db;
 
@@ -62,11 +63,11 @@ public final class SqlChatStores {
                 tx.upsert("chats", List.of("chat_id"), List.of("agent_id", "title", "mode", "tool_groups",
                                 "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "created_at",
                                 "updated_at", "message_count", "qualifier_input_tokens", "qualifier_output_tokens",
-                                "principal", "chat_tools", "tainted_tool_uses"),
+                                "principal", "chat_tools", "tainted_tool_uses", "cost_usd", "unpriced_turns"),
                         id, s.agentId(), s.title(), s.mode(), s.toolGroups(), s.inputTokens(), s.outputTokens(),
                         s.cacheReadTokens(), s.cacheCreationTokens(), nanos(s.createdAt()), nanos(s.updatedAt()),
                         s.messageCount(), s.qualifierInputTokens(), s.qualifierOutputTokens(), s.principal(),
-                        s.chatTools(), s.taintedToolUses());
+                        s.chatTools(), s.taintedToolUses(), s.costUsd(), s.unpricedTurns());
                 tx.upsert("chat_log", List.of("chat_id"), List.of("messages"), id, messages);
             });
             return s;
@@ -120,7 +121,7 @@ public final class SqlChatStores {
             return new ChatSessionData(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), "",
                     rs.getString(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9),
                     instant(rs.getLong(10)), instant(rs.getLong(11)), rs.getInt(12), rs.getLong(13), rs.getLong(14),
-                    rs.getString(15), rs.getString(16), rs.getString(17));
+                    rs.getString(15), rs.getString(16), rs.getString(17), rs.getDouble(18), rs.getInt(19));
         }
     }
 

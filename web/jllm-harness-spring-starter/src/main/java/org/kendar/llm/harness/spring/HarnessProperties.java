@@ -9,7 +9,7 @@ import java.nio.file.Path;
  * {@code jllm.harness.*}: the settings of the agent harness bean.
  *
  * @param enabled      {@code false} switches the auto-configuration off (default true)
- * @param provider     anthropic | openai | openaiGpt62 | gemini | grok | qwen | llamacpp | ollama
+ * @param provider     anthropic | openai | openaiGpt62 | gemini | grok | qwen | llamacpp | ollama | fake
  * @param apiKey       API key; blank falls back to the {@code <PROVIDER>_API_KEY} environment variable. Prefer the
  *                     environment variable or a secret store: a value in a properties file is easy to commit. The key
  *                     is never shown by {@link #toString()}
@@ -24,7 +24,6 @@ import java.nio.file.Path;
  *                     {@code HarnessTool} beans
  * @param unattended   no human answers approval prompts: a call that would ask is denied instead of waiting. Default
  *                     false
- * @param pricing      USD per million tokens, for the cost estimate; all 0 = unpriced
  */
 @ConfigurationProperties("jllm.harness")
 public record HarnessProperties(@DefaultValue("true") boolean enabled,
@@ -34,18 +33,11 @@ public record HarnessProperties(@DefaultValue("true") boolean enabled,
                                 @DefaultValue("0") int maxTurns,
                                 String systemPrompt, Path settingsFile,
                                 @DefaultValue("true") boolean standardTools,
-                                @DefaultValue("false") boolean unattended,
-                                @DefaultValue Pricing pricing) {
-
-    /** USD per million tokens. */
-    public record Pricing(@DefaultValue("0") double input, @DefaultValue("0") double output,
-                          @DefaultValue("0") double cacheRead, @DefaultValue("0") double cacheWrite) {
-    }
+                                @DefaultValue("false") boolean unattended) {
 
     public HarnessProperties {
         if (maxTokens <= 0) throw new IllegalArgumentException("jllm.harness.max-tokens must be positive");
         if (maxTurns < 0) throw new IllegalArgumentException("jllm.harness.max-turns must not be negative");
-        if (pricing == null) pricing = new Pricing(0, 0, 0, 0);
     }
 
     /** Never shows the API key. */
@@ -55,6 +47,6 @@ public record HarnessProperties(@DefaultValue("true") boolean enabled,
                 + (apiKey == null || apiKey.isBlank() ? "<none>" : "<redacted>") + ", baseUrl=" + baseUrl
                 + ", model=" + model + ", maxTokens=" + maxTokens + ", maxTurns=" + maxTurns
                 + ", settingsFile=" + settingsFile + ", standardTools=" + standardTools
-                + ", unattended=" + unattended + ", pricing=" + pricing + "]";
+                + ", unattended=" + unattended + "]";
     }
 }

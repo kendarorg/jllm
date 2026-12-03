@@ -79,7 +79,12 @@ public final class ProviderAuth implements AuthSource {
         if (caller != null && credentials.hasCredential(caller, source)) return true;
         if (caller == null) return !credentials.callerRequired() && hasGlobalKey();
         if (!Boolean.TRUE.equals(provider.allowGlobalFallback())) return false;
-        return oauthMode() ? sharedOAuth() : hasGlobalKey();
+        return oauthMode() ? sharedOAuth() && sharedAllowed(caller) : hasGlobalKey();
+    }
+
+    /** The allow-list of the shared OAuth credential (everyone when none). */
+    private boolean sharedAllowed(HarnessPrincipal caller) {
+        return provider.oauth() == null || provider.oauth().sharedAllowed(caller);
     }
 
     private boolean oauthMode() {
@@ -131,6 +136,7 @@ public final class ProviderAuth implements AuthSource {
             }
             if (provider.perUser() && caller != null && Boolean.TRUE.equals(provider.allowGlobalFallback())
                     && sharedOAuth()) {
+                if (!sharedAllowed(caller)) throw org.kendar.llm.harness.auth.SharedCredentialUnavailableException.notAllowed(source);
                 out.putAll(credentials.sharedHeaders(source)); // unavailable: never the global key
                 sharedUsed = true;
                 report("shared");
