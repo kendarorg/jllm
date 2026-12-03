@@ -493,6 +493,33 @@ evidence for the TLS boundary) and the open limits of issue 31 became a hardenin
   remote Docker host, gVisor and Kata. Open: audit store, quotas, least-privilege Docker credentials, Kubernetes, a
   penetration test.
 
+## 27. LiteLLM, spend control, audit and enterprise readiness
+Branch `15-litellm-integration` (squashed into one commit). No backward compatibility was kept.
+- **LiteLLM provider:** new module `jllm-harness-llm-litellm` (provider type `litellm`), an OpenAI-compatible client that
+  sends attribution fields and reads the cost the proxy reports. JLLM provisions one virtual key per user
+  (`LiteLlmAdminClient`, `LiteLlmKeyProvisioner`) with the limits of the user's role (`LiteLlmLimits`: budget, requests
+  and tokens per minute, allowed models); the proxy enforces them. The master key is only an `${ENV_VAR}` reference.
+  Guide: `guides/litellm.md`.
+- **Pricing and budgets:** `ModelPricing` and `PricingModelClient` price calls; `CostBudget`, `BudgetGuard`,
+  `RoleBudgetGuard` and `UserBudgets` stop a user at the limit; spend is kept per user (`UserSpendRepository`, file and
+  SQL). The web has a Spend panel and `SpendApi`. Per-role rate limits are described in `enterprise/role-limits.md`.
+- **Audit log:** `AuditStore`, `AuditRecord` and a hash-chained `AuditChain` with `AuditVerification`; file store
+  (`jllm-audit` plugin) and `SqlAuditStore`; `AuditApi` for administrators.
+- **Backup and restore:** new module `jllm-web-backup`: one zip with a manifest and SHA-256 per entry, sections for
+  configuration and data, encrypted secrets, a scheduler, restore, and a maintenance mode; admin-only, with a Backup
+  panel (`enterprise/backup-and-restore.md`).
+- **Health:** `HealthApi` and `HealthChecks` with a `HealthController` in the Spring starter. An alerting recipe lists
+  the log and endpoint signals and marks the gaps (`enterprise/alerting.md`).
+- **Fake provider:** `jllm-harness-llm-fake` (provider `fake`, model `echo`): offline and deterministic, scripted
+  replies, tool calls and latency. Used for permission-matrix, robustness and safety tests and for the `samples/fakeLlm`
+  Docker demo (with a fake OpenAI server). The chat id is now passed through to the calls that need it.
+- **Errors:** a `HarnessException` / `HarnessFailure` hierarchy replaces ad-hoc exceptions
+  (`LoginRequiredException`, `TokenCipher` and others); `CONTRIBUTING.md` states the rule.
+- **Deployment:** `deploy/compose` (compose file, Caddy reverse proxy, LiteLLM config, Postgres init), release and
+  setup scripts under `scripts/`, and a settings hierarchy reference (`reference/settings-hierarchy.md`).
+- **Docs:** enterprise pages for authn/authz, a pilot admin guide and template, least-privilege Docker API, open test
+  recipes, and legal templates (terms, privacy, cookies, acceptable use).
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share.
@@ -503,6 +530,8 @@ evidence for the TLS boundary) and the open limits of issue 31 became a hardenin
   permissions, then per-user roles narrowed by each user's own settings, then a sandbox kind per role.
 - **Hardening:** a full review pass closing jail escapes, races and unbounded reads before adding features, then a
   second one for shared deployments (address guard, fail-closed gate, token key, SQL storage), then one for remote Docker (TLS refused-by-default, certificate rotation, shared sandbox leases).
+- **Operations:** none, then a LiteLLM proxy with per-user keys, spend budgets, a hash-chained audit log, backup and
+  restore, and health endpoints.
 - **Verification:** scripted fake models, then a live eval suite against real models with a recorded history and
   baselines, whose failures drive the wording of what the model is told.
 - **Unchanged throughout:** the prompt-cache prefix must stay byte-stable.
