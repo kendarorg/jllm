@@ -1,6 +1,7 @@
-import {nextTick, onMounted, ref, watch} from '../vendor/vue.esm-browser.prod.js';
+import {nextTick, onBeforeUnmount, onMounted, ref, watch} from '../vendor/vue.esm-browser.prod.js';
 import {connectSource, store, toast} from '../store.js';
 import {post} from '../api.js';
+import {renderMarkdown} from '../markdown.js';
 
 export default {
   setup() {
@@ -45,14 +46,88 @@ export default {
         toast('Thanks for the feedback', 'success');
       } catch (e) { toast(e.message, 'error'); }
     };
-    return { rated, rate, store, SYMBOL, el, running, failed, brief, pretty, subRuns, subClass, connectSource };
+    // assistant answers are rendered as markdown; `raw` (UI-only, per message, reset on reload) shows the plain text
+    const raw = ref({});
+    const isAssistant = it => it.kind === 'msg' && typeof it.cls === 'string' && it.cls.includes('assistant');
+    const asMarkdown = it => isAssistant(it) && !raw.value[it.key];
+    const cache = new Map();   // key -> {text, html}: only the message that changed is parsed again
+    const md = it => {
+      const c = cache.get(it.key);
+      if (c && c.text === it.text) return c.html;
+      const html = renderMarkdown(it.text);
+      cache.set(it.key, {text: it.text, html});
+      return html;
+    };
+    const toggleRaw = it => { raw.value = { ...raw.value, [it.key]: !raw.value[it.key] }; };
+    const toggleLabel = it => raw.value[it.key] ? 'Show as markdown' : 'Show as plain text';
+    const copy = async (text, ok) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast(ok, 'success');
+      } catch (e) { toast('Copy failed: ' + (e && e.message ? e.message : 'clipboard unavailable'), 'error'); }
+    };
+    // right-click menu on an assistant message (the browser menu stays when text is selected)
+    const menu = ref(null);
+    const menuEl = ref(null);
+    const closeMenu = () => { menu.value = null; };
+    const openMenu = (e, it) => {
+      if (!isAssistant(it)) return;
+      const sel = window.getSelection && window.getSelection();
+      if (sel && sel.toString()) return;
+      e.preventDefault();
+      menu.value = { x: e.clientX, y: e.clientY, it };
+      nextTick(() => {
+        const m = menuEl.value;
+        if (!m) return;
+        const r = m.getBoundingClientRect();
+        menu.value = { ...menu.value, x: Math.max(0, Math.min(e.clientX, window.innerWidth - r.width - 4)),
+          y: Math.max(0, Math.min(e.clientY, window.innerHeight - r.height - 4)) };
+        nextTick(() => { const b = menuEl.value && menuEl.value.querySelector('[role=menuitem]'); if (b) b.focus(); });
+      });
+    };
+    const menuKey = e => {
+      const items = [...menuEl.value.querySelectorAll('[role=menuitem]')];
+      const at = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); items[(at + 1) % items.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(at - 1 + items.length) % items.length].focus(); }
+    };
+    const menuToggle = () => { const it = menu.value.it; closeMenu(); toggleRaw(it); };
+    const menuCopy = () => { const it = menu.value.it; closeMenu(); copy(it.text || '', 'Copied as markdown'); };
+    const onKey = e => { if (e.key === 'Escape' && menu.value) closeMenu(); };
+    const onOutside = e => { if (menu.value && !(menuEl.value && menuEl.value.contains(e.target))) closeMenu(); };
+    onMounted(() => {
+      window.addEventListener('click', onOutside);
+      window.addEventListener('contextmenu', onOutside, true);
+      window.addEventListener('keydown', onKey);
+      window.addEventListener('scroll', closeMenu, true);
+      window.addEventListener('resize', closeMenu);
+    });
+    onBeforeUnmount(() => {
+      window.removeEventListener('click', onOutside);
+      window.removeEventListener('contextmenu', onOutside, true);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', closeMenu, true);
+      window.removeEventListener('resize', closeMenu);
+    });
+    // the Copy button of a rendered code block (event delegation: the html has no handlers)
+    const onStreamClick = e => {
+      const btn = e.target.closest && e.target.closest('.code-copy');
+      if (!btn) return;
+      const code = btn.closest('.codeblock') && btn.closest('.codeblock').querySelector('code');
+      if (code) copy(code.textContent, 'Code copied');
+    };
+    return { raw, isAssistant, asMarkdown, md, toggleRaw, toggleLabel, menu, menuEl, openMenu, menuKey, menuToggle, menuCopy,
+      onStreamClick, rated, rate, store, SYMBOL, el, running, failed, brief, pretty, subRuns, subClass, connectSource };
   },
   template: `
-  <div class="stream" ref="el" role="log" aria-live="polite" aria-label="Messages">
+  <div class="stream" ref="el" role="log" aria-live="polite" aria-label="Messages" @click="onStreamClick">
     <div v-if="!store.chatId" class="empty">Create or select a chat to begin.</div>
     <template v-for="it in store.items" :key="it.key">
-      <div v-if="it.kind === 'msg'" class="msg" :class="it.cls">{{ it.text }}
+      <div v-if="it.kind === 'msg'" class="msg" :class="[it.cls, {md: asMarkdown(it)}]" @contextmenu="openMenu($event, it)">
+        <div v-if="asMarkdown(it)" class="md-body" v-html="md(it)"></div><template v-else>{{ it.text }}</template>
         <button v-if="it.connect" class="btn-sm btn-primary" @click="connectSource(it.connect)">Connect {{ it.connect }}</button>
+        <button v-if="isAssistant(it) && it.text" class="btn-sm md-toggle" :class="{active: raw[it.key]}" type="button"
+                :aria-label="toggleLabel(it)" :aria-pressed="!!raw[it.key]" :title="toggleLabel(it)" @click="toggleRaw(it)">{{ raw[it.key] ? 'Aa' : 'MD' }}</button>
         <span v-if="it.cls === 'assistant'" class="thumbs">
           <button class="btn-sm" :disabled="!!rated[it.key]" :class="{active: rated[it.key] === 'up'}" aria-label="Good answer" title="Good answer" @click="rate(it, 'up')">👍</button>
           <button class="btn-sm" :disabled="!!rated[it.key]" :class="{active: rated[it.key] === 'down'}" aria-label="Poor answer" title="Poor answer" @click="rate(it, 'down')">👎</button>
@@ -78,6 +153,11 @@ export default {
         </div>
       </details>
     </template>
+    <div v-if="menu" ref="menuEl" class="ctx-menu" role="menu" aria-label="Message actions"
+         :style="{left: menu.x + 'px', top: menu.y + 'px'}" @keydown="menuKey">
+      <button type="button" role="menuitem" @click="menuToggle">{{ toggleLabel(menu.it) }}</button>
+      <button type="button" role="menuitem" @click="menuCopy">Copy as markdown</button>
+    </div>
   </div>
 `,
 };

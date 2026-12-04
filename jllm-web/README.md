@@ -16,6 +16,10 @@ Then open <http://localhost:8080>. The UI is plain static files in `src/main/res
 with its in-browser template compiler (vendored in `vendor/`), no Node, npm, Vite or any build step. Edit a file,
 reload the page (with the server running from `target/classes`, or restart it).
 
+Assistant answers are rendered as markdown (`static/markdown.js`: escaped first, no raw HTML, links only for http/https/mailto,
+images never load, no syntax highlighting). Each answer has a MD/Aa button, or a right-click menu, to show it as plain text
+or copy it as markdown; code blocks have a Copy button.
+
 ## Configuration
 
 Standard Spring Boot properties, prefix `jllm.` (`application.properties`, environment). On the command line use the same

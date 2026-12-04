@@ -211,6 +211,42 @@ class AdminControllerTest {
     }
 
     @Test
+    void theRunCommandsRoleSettingIsAValidatedBoolean() throws Exception {
+        WebauthFixture f = new WebauthFixture(dir);
+        Cookie admin = f.signIn("admin");
+        f.send(admin, "POST", "/api/admin/roles", Map.of("name", "plain", "tools", List.of("grep")))
+                .andExpect(status().isCreated());
+        assertFalse(f.permissions.role("plain").orElseThrow().mayRunCommands(), "off without the key");
+
+        f.send(admin, "POST", "/api/admin/roles", Map.of("name", "runner", "tools", List.of("grep"),
+                "settings", Map.of("run-commands", true))).andExpect(status().isCreated());
+        assertTrue(f.permissions.role("runner").orElseThrow().mayRunCommands());
+        assertTrue(json(f.get(admin, "/api/admin/roles/runner/settings")).path("run-commands").asBoolean());
+        JsonNode row = null;
+        for (JsonNode r : json(f.get(admin, "/api/admin/roles"))) if ("runner".equals(r.path("name").asText())) row = r;
+        assertNotNull(row);
+        assertTrue(row.path("settings").path("run-commands").isBoolean());
+        assertTrue(row.path("settings").path("run-commands").asBoolean());
+
+        for (Object bad : List.of("yes", 1, "null", "true")) {
+            String msg = f.send(admin, "PUT", "/api/admin/roles/runner", Map.of("tools", List.of("grep"),
+                    "settings", Map.of("run-commands", bad))).andExpect(status().isBadRequest())
+                    .andReturn().getResponse().getContentAsString();
+            assertTrue(msg.contains("run-commands") && msg.contains("true or false"), msg);
+            f.send(admin, "PUT", "/api/admin/roles/runner/settings/run-commands", bad)
+                    .andExpect(status().isBadRequest());
+        }
+        assertTrue(f.permissions.role("runner").orElseThrow().mayRunCommands(), "a refused change stores nothing");
+
+        f.send(admin, "PUT", "/api/admin/roles/runner", Map.of("tools", List.of("grep"),
+                "settings", Map.of("run-commands", false))).andExpect(status().isOk());
+        assertFalse(f.permissions.role("runner").orElseThrow().mayRunCommands());
+        assertFalse(json(f.get(admin, "/api/admin/roles/runner/settings")).path("run-commands").asBoolean(true));
+        f.send(admin, "PUT", "/api/admin/roles/runner/settings/run-commands", true).andExpect(status().isOk());
+        assertTrue(f.permissions.role("runner").orElseThrow().mayRunCommands());
+    }
+
+    @Test
     void onlyAdminsReachTheRoleSettings() throws Exception {
         WebauthFixture f = new WebauthFixture(dir);
         Cookie rita = f.signIn("rita");

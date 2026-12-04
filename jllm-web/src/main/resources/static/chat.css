@@ -35,6 +35,47 @@ body { height: 100vh; overflow: hidden; }
   .msg.assistant.streaming { border-style: dashed; }
   .msg.assistant.partial { border-style: dashed; opacity: 0.75; }
 
+  /* assistant answers rendered as markdown */
+  .msg.md { white-space: normal; overflow-wrap: anywhere; }
+  .md-body > :first-child { margin-top: 0; }
+  .md-body > :last-child { margin-bottom: 0; }
+  .md-body p { margin: 0.5em 0; }
+  .md-body h3, .md-body h4, .md-body h5, .md-body h6 { margin: 0.9em 0 0.4em; line-height: 1.25; }
+  .md-body h3 { font-size: 1.15rem; }
+  .md-body h4 { font-size: 1.05rem; }
+  .md-body h5, .md-body h6 { font-size: 0.95rem; }
+  .md-body ul, .md-body ol { margin: 0.4em 0; padding-left: 1.5em; }
+  .md-body li { margin: 0.15em 0; }
+  .md-body li.task { list-style: none; margin-left: -1.2em; }
+  .md-body li.task input { margin-right: 0.4em; vertical-align: middle; }
+  .md-body blockquote { margin: 0.5em 0; padding: 0.1em 0.8em; border-left: 3px solid var(--border); color: var(--text-muted); }
+  .md-body hr { border: 0; border-top: 1px solid var(--border); margin: 0.8em 0; }
+  .md-body a { color: var(--accent); text-decoration: underline; }
+  .md-body del { opacity: 0.7; }
+  .md-body code { font-family: 'Cascadia Code', 'Fira Code', monospace; font-size: 0.82em; padding: 0.1em 0.35em;
+                  background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
+  .md-body .codeblock { margin: 0.6em 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
+  .md-body .code-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.15rem 0.5rem;
+                        border-bottom: 1px solid var(--border); font-size: 0.72rem; color: var(--text-muted); }
+  .md-body .code-copy { font-size: 0.72rem; padding: 0.1rem 0.5rem; background: none; border: 1px solid var(--border);
+                        border-radius: 4px; color: var(--text-muted); cursor: pointer; }
+  .md-body .code-copy:hover, .md-body .code-copy:focus-visible { color: var(--text); border-color: var(--accent); }
+  .md-body pre { margin: 0; padding: 0.6rem 0.75rem; overflow-x: auto; white-space: pre; word-break: normal; overflow-wrap: normal; }
+  .md-body pre code { padding: 0; border: 0; background: none; font-size: 0.8rem; }
+  .md-body .table-wrap { max-width: 100%; overflow-x: auto; margin: 0.6em 0; }
+  .md-body table { border-collapse: collapse; font-size: 0.82rem; }
+  .md-body th, .md-body td { border: 1px solid var(--border); padding: 0.3rem 0.6rem; text-align: left; vertical-align: top; }
+  .md-body th { background: var(--bg); font-weight: 600; }
+  .md-body .al-c { text-align: center; }
+  .md-body .al-r { text-align: right; }
+  .md-toggle { margin-left: 8px; opacity: .8; font-size: 0.7rem; }
+  .md-toggle.active { opacity: 1; border-color: var(--accent); }
+  .ctx-menu { position: fixed; z-index: 50; min-width: 11rem; padding: 0.25rem; background: var(--surface); color: var(--text);
+              border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+              display: flex; flex-direction: column; font-size: 0.8rem; white-space: normal; }
+  .ctx-menu button { text-align: left; padding: 0.35rem 0.6rem; background: none; border: 0; border-radius: 4px; color: inherit; cursor: pointer; }
+  .ctx-menu button:hover, .ctx-menu button:focus { background: var(--accent); color: #fff; outline: none; }
+
   .toolgroup { max-width: 860px; border: 1px dashed var(--border); border-radius: var(--radius); font-size: 0.78rem; }
   .toolgroup > summary { padding: 0.4rem 0.75rem; cursor: pointer; color: var(--text-muted); }
   .toolgroup > .group-body { display: flex; flex-direction: column; gap: 0.4rem; padding: 0 0.5rem 0.5rem; }
