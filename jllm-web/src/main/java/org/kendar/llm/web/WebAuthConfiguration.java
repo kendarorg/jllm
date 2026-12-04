@@ -184,7 +184,8 @@ public class WebAuthConfiguration {
                 id -> users.find(id).flatMap(u -> permissions.role(u.role()))
                         .map(r -> org.kendar.llm.web.commons.limits.RoleLimits.of(r.settings()))
                         .orElse(org.kendar.llm.web.commons.limits.RoleLimits.NONE),
-                running, chats, ctx -> harness.getObject().runHooks(ctx), java.time.Clock.systemUTC(), anonymous);
+                running, chats, ctx -> harness.getObject().runHooks(ctx), java.time.Clock.systemUTC(),
+                new org.kendar.llm.web.commons.limits.InMemoryRateLimiter(java.time.Clock.systemUTC()), anonymous);
     }
 
     /** The limits inside a run: start of a run, tool calls, sandbox time. */

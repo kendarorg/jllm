@@ -197,7 +197,8 @@ final class WebauthFixture {
                         .map(r -> org.kendar.llm.web.commons.limits.RoleLimits.of(r.settings()))
                         .orElse(org.kendar.llm.web.commons.limits.RoleLimits.NONE),
                 id -> (int) harness.sessions().list(id).stream().filter(s -> harness.isRunning(s.chatId())).count(),
-                id -> harness.sessions().list(id).size(), harness::runHooks, java.time.Clock.systemUTC(), perMinute);
+                id -> harness.sessions().list(id).size(), harness::runHooks, java.time.Clock.systemUTC(),
+                new org.kendar.llm.web.commons.limits.InMemoryRateLimiter(java.time.Clock.systemUTC()), perMinute);
         gate = new Gate(auth, auth, harness.sessions(), limits, MaintenanceState.none()).activity(activity);
         mvc = mvc(false, true);
     }

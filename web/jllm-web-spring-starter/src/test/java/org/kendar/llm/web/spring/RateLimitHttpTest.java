@@ -51,7 +51,8 @@ class RateLimitHttpTest {
     }
 
     private static RateLimits perMinute(long n) {
-        return new RateLimits(id -> new RoleLimits(n, 0, 0, 0, 0, 0, 0), id -> 0, id -> 0, null, Clock.systemUTC(), 0);
+        return new RateLimits(id -> new RoleLimits(n, 0, 0, 0, 0, 0, 0), id -> 0, id -> 0, null, Clock.systemUTC(),
+                new org.kendar.llm.web.commons.limits.InMemoryRateLimiter(Clock.systemUTC()), 0);
     }
 
     @Test

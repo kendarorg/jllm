@@ -34,7 +34,7 @@ public final class RateLimits {
 
     /** Nothing is ever limited. */
     public static final RateLimits NONE = new RateLimits(id -> RoleLimits.NONE, id -> 0, id -> 0, null,
-            Clock.systemUTC(), 0);
+            Clock.systemUTC(), new InMemoryRateLimiter(Clock.systemUTC()), 0);
 
     /**
      * @param limit      the key of the limit hit
@@ -102,17 +102,19 @@ public final class RateLimits {
      * @param runningOf          runs in flight of a user id
      * @param chatsOf            chats owned by a user id
      * @param hooks              where {@code limit.hit} is raised; null = logged only
+     * @param limiter            the counters; {@link InMemoryRateLimiter} is per node (see the TODO on a shared one)
      * @param anonymousPerMinute per address, for the sign-in endpoints; 0 = none
      */
     public RateLimits(Function<String, RoleLimits> limitsOf, ToIntFunction<String> runningOf,
-                      ToIntFunction<String> chatsOf, Consumer<HookContext> hooks, Clock clock, int anonymousPerMinute) {
+                      ToIntFunction<String> chatsOf, Consumer<HookContext> hooks, Clock clock, RateLimiter limiter,
+                      int anonymousPerMinute) {
         this.limitsOf = limitsOf;
         this.runningOf = runningOf;
         this.chatsOf = chatsOf;
         this.hooks = hooks;
         this.clock = clock;
         this.anonymousPerMinute = Math.max(0, anonymousPerMinute);
-        this.limiter = new RateLimiter(clock);
+        this.limiter = limiter;
     }
 
     private RoleLimits limits(String userId) {

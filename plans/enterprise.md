@@ -180,8 +180,17 @@ public record AuditRecord(String id, Instant at, String actor, String action, St
   Done 2026-12-03: phased `UserLifecycle` steps, `GET /api/admin/users/{id}/export`, `UserDeleteAllDataTest` (file and SQLite).
 - [x] E7 Settings follow-ups that hit an admin in the first days: F1, F2, F4 (phase 5c). F3 only if two nodes.
   Done 2026-12-03: F1, F2, F4. F3 only if the pilot runs two nodes.
-- [ ] E8 Release evidence: H6.1 (full `mvn test`, coverage, CI green, branch protection) on the tagged pilot commit;
+- [~] E8 Release evidence: H6.1 (full `mvn test`, coverage, CI green, branch protection) on the tagged pilot commit;
   OWASP scan with no CVSS >= 7 (criteria 1 and 2).
+  Run here 2026-12-04 on a rsync copy of the working tree (uncommitted, branch `15-litellm-integration`): full reactor
+  `mvn test`, 57 modules, BUILD SUCCESS, 3118 tests, 0 failures, 0 errors, 21 skipped (existing assumptions; the
+  container-based PostgreSQL/MySQL ITs are not in `mvn test`, so they were not run). Two stale test stubs
+  (`AuditPluginTest`, `JllmMicrometerAutoConfigurationTest`: no `services()`) failed on the first run and were fixed.
+  OWASP dependency-check (`mvn -Powasp verify`, plugin 13.0.0, the local NVD data copied from the Windows `.m2`,
+  `autoUpdate=false`, so the data is as of the last download, 2026-12-03): 225 dependencies, 0 vulnerabilities, none with
+  CVSS >= 7; the .NET assembly analyzer was not run (no `dotnet`). Coverage (`-Pcoverage`): lines 88.2%, branches 75.9%
+  (`docs/coverage/README.md`). Open, owner task: CI green on the tagged commit and branch protection (not checkable
+  here); rerun all of the above on the tagged commit.
 - [x] E9 Docs match the code: the `Known gaps` table in `securing-and-enterprise-setup.md` is stale (per-user model
   credentials, dependency scanning, metrics module exist); [secdoc](secdoc.md) tasks 0-2; [saml](saml.md) doc fixes.
   Done 2026-12-03: gaps table re-checked against the code (health, audit, rate limits, user delete, backup, image,

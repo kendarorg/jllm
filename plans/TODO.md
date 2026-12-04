@@ -27,6 +27,14 @@ shaped a step is written in the step as **Decided**, and in the owning plan.
 Done (see the done log); the sandbox is documented in `docs/guides/sandbox.md`. Open leftover, none scheduled: the
 session revoke attaches its step to `UserLifecycle` (phase 3).
 
+### Open evolution: shared counters (Redis)
+Rate-limit counters (`RateLimiter` interface, default `InMemoryRateLimiter`) and the per-node abuse state (limit hit and
+usage tallies in `RateLimits`, `LoginThrottle` lockouts, the kill-switch views of `RunsSwitch` and `DisabledUsers` between
+polls) are per node and in memory. Evolution: a Redis-backed `RateLimiter` (atomic token bucket in a Lua script, TTL per
+bucket, `forgetOwner` by key prefix) selected by a setting, so several nodes share one count; then move the hit and
+usage tallies and the lockouts behind the same shared store, and let the kill switches propagate through it instead of
+the settings poll. Needs: a decision on the Redis client dependency and on fail-open or fail-closed when Redis is down.
+
 ### Phase 2: model access
 Per-user credentials, the provider admin API/UI and the per-user model keys and limits are done.
 

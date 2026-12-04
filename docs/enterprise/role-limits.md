@@ -30,8 +30,8 @@ change of the limits, applies at the next request of each user. The `admin` role
 ```
 
 Per minute, hour and day limits are token buckets: they refill continuously at limit per window, so after a burst the
-user gets one more call every window/limit. Counters are in memory and per node: a restart clears them, and behind
-several nodes each node counts its own. Sandbox time is charged after the command ends, so one command can overshoot.
+user gets one more call every window/limit. Counters sit behind the `RateLimiter` interface; the only implementation, `InMemoryRateLimiter`, is per node: a restart
+clears them, and behind several nodes each node counts its own (a shared Redis implementation is on the TODO). Sandbox time is charged after the command ends, so one command can overshoot.
 
 **Over the limit** the API answers `429` with `Retry-After` (seconds, left out when waiting does not help, as for
 `chats`) and

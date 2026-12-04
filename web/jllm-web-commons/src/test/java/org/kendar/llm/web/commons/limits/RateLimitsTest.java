@@ -56,7 +56,7 @@ class RateLimitsTest {
         return new RateLimits(id -> limitsOf.getOrDefault(id, RoleLimits.NONE), id -> running.getOrDefault(id, 0),
                 id -> chats.getOrDefault(id, 0),
                 ctx -> audit.add(ctx.input().path("action").asText() + " " + ctx.input().path("target").asText()
-                        + " " + ctx.input().path("detail").asText()), clock, anonymous);
+                        + " " + ctx.input().path("detail").asText()), clock, new InMemoryRateLimiter(clock), anonymous);
     }
 
     private static RoleLimits only(String key, long n) {
@@ -239,7 +239,7 @@ class RateLimitsTest {
     void aBrokenStoredEntryLimitsNobody() {
         RateLimits l = new RateLimits(id -> {
             throw new IllegalArgumentException("bad");
-        }, id -> 0, id -> 0, null, clock, 0);
+        }, id -> 0, id -> 0, null, clock, new InMemoryRateLimiter(clock), 0);
         assertNull(l.request("u"));
     }
 
