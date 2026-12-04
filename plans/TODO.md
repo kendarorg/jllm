@@ -59,7 +59,7 @@ from [issue #31](https://github.com/kendarorg/jllm/issues/31) and from an extern
 - [ ] H6.7 Stronger isolation: runtime selection beyond `sandbox.docker.runtime` (gVisor and Kata work through it);
   Sysbox and userns-remap are still open.
 - [ ] H6.8 Kubernetes backend for the sandbox.
-- [ ] H6.10 SIEM export of the audit store (the store itself is done; the JSON-lines export exists).
+- [x] H6.10 SIEM export of the audit store (`jllm-audit-siem` library: Splunk HEC, Elastic bulk, HTTP JSON, syslog; not wired into jllm-web).
 - [ ] H6.12 Supply chain: signed images and artifacts, provenance, failing license policy (image scan, SBOM, license
   report and OWASP scan exist in CI).
 - [~] H6.14 Independent penetration test, threat model, multi-instance failure test, disaster recovery exercise,

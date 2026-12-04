@@ -92,8 +92,50 @@ Both stores chain the records: each record carries the SHA-256 of the record bef
 computed over a canonical JSON line of the record. Changing, removing or inserting a record in the middle breaks the
 chain, and `GET /api/admin/audit/verify` names the first record where it breaks. The chain has no secret key: someone
 who can write the files or the table can rewrite everything after a point, and removing the newest records is not
-detected. Forward the trail to a system outside their reach (a SIEM, write-once storage) when that matters; there is
-no built-in forwarder yet, an `AUDIT` hook or a copy of the files does it.
+detected. Forward the trail to a system outside their reach (a SIEM, write-once storage) when that matters; see
+[SIEM forwarding](#siem-forwarding).
+
+### SIEM forwarding
+
+The `jllm-audit-siem` module (`plugins/jllm-audit-siem`) is wired into `jllm-web` through the `jllm.audit.siem.*`
+settings below; with `type` unset (`none`) no sink exists and nothing is forwarded. Outside `jllm-web` you wrap the
+`AuditStore` yourself. `ForwardingAuditStore` writes the real store first, then ships the same records from a
+background thread, so a SIEM outage never fails `append`.
+
+```java
+AuditStore store = new ForwardingAuditStore(realStore,
+        new SplunkHecSink(URI.create("https://splunk:8088/services/collector/event"), token, "audit", null),
+        ForwardingAuditStore.Options.defaults());
+```
+
+| Sink | Wire format |
+|---|---|
+| `SplunkHecSink` | HEC envelopes, `Authorization: Splunk <token>`, indexed field `audit_id` |
+| `ElasticBulkSink` | `_bulk` ndjson, `index` op, `_id` = record id, `Authorization: ApiKey` |
+| `HttpJsonSink` | ndjson POST to any URL, optional headers |
+| `SyslogSink` | RFC 5424 over UDP, TCP or TLS (TCP/TLS octet-counting framing) |
+
+Delivery is at-least-once: a failed batch is retried with backoff up to `maxAttempts`, then given up. The forwarder
+skips a record id (UUID v7) it already queued (last 50000); for the rest the SIEM de-duplicates: Elastic uses the id as
+the document id, Splunk searches on `audit_id`. Records already in the store when forwarding starts are not sent.
+Counters: `forwarded()`, `forwardFailures()` (given up), `dropped()` (queue full, unless `blockOnFull`),
+`duplicates()` (skipped repeats); `failures()` is the underlying store's.
+
+Settings: `SiemSinks.wrap(store, settings)` builds the forwarder from a map of `jllm.audit.siem.*` keys (the store
+itself when `type` is `none`); a wrong value throws, naming the key.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `jllm.audit.siem.type` | `none` | `none`, `splunk`, `elastic`, `syslog`, `http` |
+| `jllm.audit.siem.url` | | splunk: HEC event endpoint; elastic: cluster; http: endpoint |
+| `jllm.audit.siem.token` | | splunk: HEC token (required); elastic: API key; http: `Authorization` value |
+| `jllm.audit.siem.index` | `jllm-audit` (elastic) | Splunk or Elastic index |
+| `jllm.audit.siem.sourcetype` | `jllm:audit` | Splunk |
+| `jllm.audit.siem.host`, `port` | port 514 (6514 with tls) | syslog |
+| `jllm.audit.siem.transport` | `tcp` | syslog: `udp`, `tcp`, `tls` |
+| `jllm.audit.siem.app` | `jllm` | syslog app name |
+| `jllm.audit.siem.queue`, `batch`, `attempts`, `backoffMs` | 10000, 100, 5, 500 | forwarder options |
+| `jllm.audit.siem.onFull` | `drop` | `drop` or `block` |
 
 ### Retention
 

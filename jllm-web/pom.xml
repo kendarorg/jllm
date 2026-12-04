@@ -55,6 +55,12 @@
             <artifactId>jllm-audit</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <dependency>
+            <!-- SIEM forwarding of the audit trail (jllm.audit.siem.type, none by default) -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-audit-siem</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <!-- test only: the release ships the SQL jars in lib-ext/sql; the existing tests stay on files (src/test/resources) -->
         <dependency>
             <groupId>org.kendar.llm</groupId>
