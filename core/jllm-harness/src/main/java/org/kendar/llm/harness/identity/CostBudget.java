@@ -21,12 +21,15 @@ import java.util.Set;
  * @param period        the budget period
  * @param warnAtPercent 1..100: the notice appears when the spend reaches this share of the limit
  * @param action        what happens when the limit is reached
+ * @param unpricedTurnUsd finite, at least 0: the cost charged for each turn of a model without pricing (whose real
+ *                      cost is unknown); 0 = such turns are free for the budget
  */
-public record CostBudget(double limitUsd, Period period, int warnAtPercent, Action action) {
+public record CostBudget(double limitUsd, Period period, int warnAtPercent, Action action, double unpricedTurnUsd) {
 
     /** Default share of the limit at which the warning appears. */
     public static final int DEFAULT_WARN_AT_PERCENT = 80;
-    private static final Set<String> KEYS = Set.of("limitUsd", "period", "warnAtPercent", "action");
+    private static final Set<String> KEYS = Set.of("limitUsd", "period", "warnAtPercent", "action",
+            "unpricedTurnUsd");
 
     public enum Period {
         DAY, WEEK, MONTH, TOTAL;
@@ -77,7 +80,15 @@ public record CostBudget(double limitUsd, Period period, int warnAtPercent, Acti
         }
     }
 
+    /** A budget whose unpriced turns are free. */
+    public CostBudget(double limitUsd, Period period, int warnAtPercent, Action action) {
+        this(limitUsd, period, warnAtPercent, action, 0);
+    }
+
     public CostBudget {
+        if (!Double.isFinite(unpricedTurnUsd) || unpricedTurnUsd < 0) {
+            throw new IllegalArgumentException("'unpricedTurnUsd' must be a number of at least 0");
+        }
         if (!Double.isFinite(limitUsd) || limitUsd <= 0) {
             throw new IllegalArgumentException("'limitUsd' must be a number greater than 0");
         }
@@ -90,7 +101,7 @@ public record CostBudget(double limitUsd, Period period, int warnAtPercent, Acti
 
     /**
      * Strict read of the setting value: {@code limitUsd} is required; {@code period} defaults to month,
-     * {@code warnAtPercent} to {@value #DEFAULT_WARN_AT_PERCENT}, {@code action} to block.
+     * {@code warnAtPercent} to {@value #DEFAULT_WARN_AT_PERCENT}, {@code action} to block, {@code unpricedTurnUsd} to 0.
      *
      * @throws IllegalArgumentException on an unknown key or a value out of range
      */
@@ -125,7 +136,15 @@ public record CostBudget(double limitUsd, Period period, int warnAtPercent, Acti
                 default -> throw new IllegalArgumentException("'" + name + "': 'action' must be block or warn");
             };
         }
-        return new CostBudget(limit.asDouble(), period, warn, action);
+        double unpriced = 0;
+        JsonNode u = n.get("unpricedTurnUsd");
+        if (u != null && !u.isNull()) {
+            if (!u.isNumber()) {
+                throw new IllegalArgumentException("'" + name + "': 'unpricedTurnUsd' must be a number of at least 0");
+            }
+            unpriced = u.asDouble();
+        }
+        return new CostBudget(limit.asDouble(), period, warn, action, unpriced);
     }
 
     /** The stored form: every key, explicit. */
@@ -135,11 +154,12 @@ public record CostBudget(double limitUsd, Period period, int warnAtPercent, Acti
         o.put("period", period.json());
         o.put("warnAtPercent", warnAtPercent);
         o.put("action", action.json());
+        o.put("unpricedTurnUsd", unpricedTurnUsd);
         return o;
     }
 
     /** The same budget with another limit (the per-user override). */
     public CostBudget withLimit(double limit) {
-        return new CostBudget(limit, period, warnAtPercent, action);
+        return new CostBudget(limit, period, warnAtPercent, action, unpricedTurnUsd);
     }
 }

@@ -146,11 +146,11 @@
                 <artifactId>httpcore5-h2</artifactId>
                 <version>${httpcore5.version}</version>
             </dependency>
-            <!-- CVE-2026-102554: transitive guava (android flavour) ahead of the Spring Boot BOM -->
+            <!-- Guava: -jre flavour for server JVMs (JDK 21), pinned ahead of the Spring Boot BOM and the -android versions declared by swagger-core/json-schema-validator. 33.8.0 fixes CVE-2026-102554 (CompactHashMap/CompactHashSet/MapMaker deserialization DoS) and the HashBiMap/LinkedHashMultimap hash-flooding advisory (GHSA-v5x9-67m3-7m56) -->
             <dependency>
                 <groupId>com.google.guava</groupId>
                 <artifactId>guava</artifactId>
-                <version>33.7.2-android</version>
+                <version>33.8.0-jre</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.logging.log4j</groupId>

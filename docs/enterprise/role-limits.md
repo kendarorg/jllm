@@ -78,9 +78,15 @@ that user's key.
 
 ## `cost-budget`: estimated cost
 
-`limitUsd`, `period`, `warnAtPercent`, `action`: checked by JLLM before each turn against the provider `pricing`
+`limitUsd`, `period`, `warnAtPercent`, `action`, `unpricedTurnUsd` (>= 0, default 0): checked by JLLM before each turn against the provider `pricing`
 estimate; one turn can overshoot ([Observability](observability.md#cost-control)). Independent of `litellm`; the proxy's
 budget stays authoritative for its keys.
+
+`unpricedTurnUsd` is the cost charged for each turn of a model without `pricing`, on top of the priced cost (0 = such
+turns are free for the budget). With `action: block` the budget fails closed: when the spend ledger or the budget cannot
+be read, the turn is refused with "Budget cannot be verified right now" (logged as WARN once per user and period);
+`warn` budgets go on. Spend the ledger fails to write is kept in memory, counted by the next checks and written with
+the next successful call; it is lost if the server restarts first (WARN in the log).
 
 ## Other role settings
 

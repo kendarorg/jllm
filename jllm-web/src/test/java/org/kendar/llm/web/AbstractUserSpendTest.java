@@ -169,6 +169,112 @@ abstract class AbstractUserSpendTest {
 
     // ---- the budget
 
+    /** A ledger that can be made to fail on reads and/or writes. */
+    private static final class Flaky implements UserSpendRepository {
+        final UserSpendRepository in;
+        volatile boolean failGet, failAdd;
+
+        Flaky(UserSpendRepository in) {
+            this.in = in;
+        }
+
+        public void add(String u, String k, double c, int n) {
+            if (failAdd) throw new IllegalStateException("ledger down");
+            in.add(u, k, c, n);
+        }
+
+        public Spend get(String u, String k) {
+            if (failGet) throw new IllegalStateException("ledger down");
+            return in.get(u, k);
+        }
+
+        public Map<String, Spend> list(String k) {
+            return in.list(k);
+        }
+
+        public void reset(String u, String k) {
+            in.reset(u, k);
+        }
+
+        public void deleteUser(String u) {
+            in.deleteUser(u);
+        }
+    }
+
+    private Flaky flaky() {
+        Flaky fl = new Flaky(spend);
+        guard = new RoleBudgetGuard(new UserBudgets(f.users, f.permissions), fl, clock);
+        return fl;
+    }
+
+    @Test
+    void aBlockBudgetFailsClosedWhenTheLedgerFailsAndAWarnBudgetFailsOpen() throws Exception {
+        Flaky fl = flaky();
+        budget(budget(1, "month", 80, "block"));
+        fl.failGet = true;
+        var v = guard.check("rita");
+        assertTrue(v.blocked());
+        assertEquals("Budget cannot be verified right now", v.message());
+        assertTrue(guard.check("rita").blocked(), "every check, not only the first");
+        fl.failGet = false;
+        assertFalse(guard.check("rita").blocked(), "back to normal when the ledger is back");
+
+        budget(budget(1, "month", 80, "warn"));
+        fl.failGet = true;
+        assertEquals(BudgetGuard.Verdict.OK, guard.check("rita"));
+        assertEquals(BudgetGuard.Verdict.OK, guard.check("gus"), "no budget");
+    }
+
+    @Test
+    void aFailedChargeIsKeptCountedAndFlushed() throws Exception {
+        Flaky fl = flaky();
+        budget(budget(1, "month", 80, "block"));
+        fl.failAdd = true;
+        guard.charge("rita", 1.5, 1);
+        assertEquals(0, spend.get("rita", "2026-12").costUsd(), "not in the ledger");
+        assertTrue(guard.check("rita").blocked(), "pending spend counts");
+        fl.failAdd = false;
+        guard.charge("rita", 0.1, 0); // flushes the pending first
+        assertEquals(1.6, spend.get("rita", "2026-12").costUsd(), 1e-9);
+        assertEquals(1.6, spend.get("rita", "total").costUsd(), 1e-9);
+        assertEquals(1, spend.get("rita", "2026-12").unpricedTurns());
+        fl.failGet = true;
+        fl.failAdd = false;
+        assertTrue(guard.check("rita").blocked());
+        fl.failGet = false;
+        assertEquals(1.6, spend.get("rita", "2026-12").costUsd(), 1e-9, "flushed once, not twice");
+
+        fl.failAdd = true;
+        guard.charge("sam", 0.5, 0);
+        fl.failAdd = false;
+        assertFalse(guard.check("sam").blocked()); // the check flushes
+        assertEquals(0.5, spend.get("sam", "2026-12").costUsd(), 1e-9);
+    }
+
+    @Test
+    void anUnpricedTurnIsChargedTheConfiguredAmount() throws Exception {
+        budget(Map.of("limitUsd", 1, "action", "block", "unpricedTurnUsd", 0.4));
+        guard.charge("rita", 0, 2);
+        assertEquals(0.8, spend.get("rita", "2026-12").costUsd(), 1e-9);
+        assertEquals(2, spend.get("rita", "2026-12").unpricedTurns());
+        assertFalse(guard.check("rita").blocked());
+        guard.charge("rita", 0, 1);
+        assertTrue(guard.check("rita").blocked(), "pushed over the limit with costUsd 0");
+        guard.charge("gus", 0, 3); // no budget: nothing extra
+        assertEquals(0, spend.get("gus", "2026-12").costUsd());
+    }
+
+    @Test
+    void theUnpricedAmountIsValidatedByTheAdminApi() throws Exception {
+        budget(Map.of("limitUsd", 5, "unpricedTurnUsd", 0.25));
+        assertEquals(0.25, f.permissions.role("reader").orElseThrow().costBudget().unpricedTurnUsd(), 1e-9);
+        for (Object bad : List.<Object>of(Map.of("limitUsd", 5, "unpricedTurnUsd", -1),
+                Map.of("limitUsd", 5, "unpricedTurnUsd", "x"))) {
+            call(admin, "PUT", BUDGET, bad).andExpect(status().isBadRequest());
+        }
+        assertEquals(0.25, f.permissions.role("reader").orElseThrow().costBudget().unpricedTurnUsd(), 1e-9);
+    }
+
     @Test
     void everyMemberOfARoleHasTheirOwnAllowance() throws Exception {
         budget(budget(1, "month", 80, "block"));

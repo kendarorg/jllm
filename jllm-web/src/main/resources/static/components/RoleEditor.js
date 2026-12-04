@@ -28,7 +28,7 @@ export default {
         memory: '', cpus: '', pidsLimit: '', idleMinutes: '', action: '', retentionDays: '', maxWorkspaceMb: '', maxImageMb: ''},
       idpGroups: '', idpPriority: 100,
       modes: [...MODES], unattended: false, scopedInstructions: false, ownProviderKeys: true, runCommands: false,
-      budget: {limit: '', period: 'month', warn: 80, action: 'block'},
+      budget: {limit: '', period: 'month', warn: 80, action: 'block', unpriced: 0},
       llm: {maxBudget: '', budgetDuration: '', rpm: '', tpm: '', models: '', teamId: ''},
       rawSettings: '', rawEdited: false});
     watch(() => props.role, r => {
@@ -56,8 +56,9 @@ export default {
       form.ownProviderKeys = (r.settings || {})['own-provider-keys'] !== false;
       form.runCommands = (r.settings || {})['run-commands'] === true;
       const cb = (r.settings || {})['cost-budget'];
-      form.budget = cb ? {limit: cb.limitUsd, period: cb.period || 'month', warn: cb.warnAtPercent ?? 80, action: cb.action || 'block'}
-        : {limit: '', period: 'month', warn: 80, action: 'block'};
+      form.budget = cb ? {limit: cb.limitUsd, period: cb.period || 'month', warn: cb.warnAtPercent ?? 80, action: cb.action || 'block',
+          unpriced: cb.unpricedTurnUsd ?? 0}
+        : {limit: '', period: 'month', warn: 80, action: 'block', unpriced: 0};
       const ll = (r.settings || {}).litellm || {};
       const t = v => v === undefined || v === null ? '' : v;
       form.llm = {maxBudget: t(ll.max_budget), budgetDuration: t(ll.budget_duration), rpm: t(ll.rpm_limit), tpm: t(ll.tpm_limit),
@@ -97,7 +98,8 @@ export default {
       // an empty limit = no budget (the server validates the rest: limit > 0, whole warn share 1..100)
       if (form.budget.limit === '' || form.budget.limit === null) delete settings['cost-budget'];
       else settings['cost-budget'] = {limitUsd: Number(form.budget.limit), period: form.budget.period,
-        warnAtPercent: Number(form.budget.warn), action: form.budget.action};
+        warnAtPercent: Number(form.budget.warn), action: form.budget.action,
+        unpricedTurnUsd: form.budget.unpriced === '' || form.budget.unpriced === null ? 0 : Number(form.budget.unpriced)};
       // Model limits enforced by the LiteLLM proxy; all empty = the configured defaults apply
       const l = form.llm, n = v => v === '' || v === null || v === undefined ? null : Number(v);
       const limits = {};
@@ -350,6 +352,10 @@ export default {
           <select id="role-budget-action" v-model="form.budget.action" @change="touch">
             <option value="block">block the runs</option><option value="warn">only warn</option>
           </select>
+        </div>
+        <div class="field-sm">
+          <label for="role-budget-unpriced">Cost charged per turn of a model without pricing (USD)</label>
+          <input id="role-budget-unpriced" type="number" min="0" step="any" v-model="form.budget.unpriced" placeholder="0" @input="touch" />
         </div>
         <button type="button" class="btn-sm" :disabled="form.budget.limit === ''" @click="form.budget.limit = ''; touch()">No budget</button>
       </div>

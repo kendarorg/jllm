@@ -93,8 +93,9 @@ and `jllm.llm.tokens` with `type=reasoning`; the `jllm-otel` plugin sets `jllm.u
 receives the same `Usage`, with `costUsd` and `reasoningTokens`.
 
 Role budgets (web): role setting `cost-budget`
-`{"limitUsd": 50, "period": "day|week|month|total", "warnAtPercent": 80, "action": "block|warn"}` (defaults: month,
-80, block). Every user of the role has their own allowance per period (UTC); an admin can override one user with
+`{"limitUsd": 50, "period": "day|week|month|total", "warnAtPercent": 80, "action": "block|warn", "unpricedTurnUsd": 0}` (defaults: month,
+80, block, 0). `unpricedTurnUsd` is charged for each turn of a model without pricing (0 = free); a `block` budget fails closed
+("Budget cannot be verified right now") when the spend ledger cannot be read. Every user of the role has their own allowance per period (UTC); an admin can override one user with
 `budgetUsd` in the user's limits. A user's spend is the sum over all providers; their own provider keys are not
 charged. It is checked before each model turn: with `block` the run stops with an error and no model call, with `warn`
 a notice appears. The spend is added after the turn, so one turn can overshoot. A run with no user (CLI) has no

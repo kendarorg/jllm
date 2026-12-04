@@ -42,7 +42,7 @@ Pick the path that matches your role.
 | [Identity and access](enterprise/identity-and-access.md) | sign-in, roles, whose credentials a call uses |
 | [Pilot admin guide](enterprise/pilot-admin-guide.md) | one page from install to the first user, with links |
 | [Alerting](enterprise/alerting.md) | which metric, log line or audit event to alert on, and the gaps |
-| [Release notes](../RELEASE-NOTES.md) | breaking changes per release, template |
+| [Release notes](../RELEASE-NOTES.md) | breaking changes per release (placeholder until releases are used; see git history) |
 | [Docker API credentials](enterprise/docker-api-least-privilege.md) | least privilege for the Docker hosts that run sandboxes |
 | [Open test recipes](enterprise/open-test-recipes.md) | trial role: OIDC-only entry, tool set, sandbox for strangers |
 | [Per-role limits](enterprise/role-limits.md) | rate limits per user, model limits (LiteLLM) and cost budget per role |

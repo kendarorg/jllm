@@ -57,7 +57,12 @@ public final class PluginLoader {
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot list plugin directory " + pluginDir, e);
         }
+        Set<String> ignore = JarIgnore.read(pluginDir);
         for (Path jar : jars) {
+            if (JarIgnore.ignored(ignore, jar)) { // before any class loader: none of its code runs
+                warnings.add("plugin jar " + jar.getFileName() + " ignored by .jarignore");
+                continue;
+            }
             try {
                 // one loader per jar: two versions of a plugin are both seen (and fail as a duplicate id)
                 URLClassLoader loader = new URLClassLoader(new URL[]{jar.toUri().toURL()},

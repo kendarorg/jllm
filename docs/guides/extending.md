@@ -305,7 +305,10 @@ Every plugin has an id, returned by `id()` (pattern `[a-z][a-z0-9-]{1,31}`, uniq
 whichever `install` it needs. Plugins passed with `builder.plugin(...)` are installed at `build()` and need no settings
 entry (an entry with `"enabled": false` skips them). Plugins found by discovery, on the classpath or in
 `builder.pluginDir(dir)` (jars, loaded by a child class loader with their own libraries inside), load only when listed
-and enabled:
+and enabled.
+A plugin directory may hold a `.jarignore` file: one jar name without version per line (`jllm-foo` for
+`jllm-foo-2.3.1.jar`; the full file name also works), `#` comments and blank lines allowed, case-sensitive. A listed jar
+is skipped before it is opened, so none of its code runs:
 
 ```json
 "plugins": {

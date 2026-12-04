@@ -50,7 +50,12 @@ public final class WebPluginHost {
         for (WebPlugin p : ServiceLoader.load(WebPlugin.class)) out.add(p);
         if (dir == null || !Files.isDirectory(dir)) return out;
         try (Stream<Path> s = Files.list(dir)) {
+            var ignore = JarIgnore.read(dir);
             for (Path jar : s.filter(f -> f.getFileName().toString().endsWith(".jar")).sorted().toList()) {
+                if (JarIgnore.ignored(ignore, jar)) { // before any class loader: none of its code runs
+                    log.info("plugin jar {} ignored by .jarignore", jar.getFileName());
+                    continue;
+                }
                 URLClassLoader loader = new URLClassLoader(new URL[]{jar.toUri().toURL()},
                         WebPluginHost.class.getClassLoader()); // kept open for the life of the process
                 for (var provider : ServiceLoader.load(WebPlugin.class, loader).stream().toList()) {

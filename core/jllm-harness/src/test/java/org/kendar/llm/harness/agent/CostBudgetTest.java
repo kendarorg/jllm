@@ -35,6 +35,23 @@ class CostBudgetTest {
     }
 
     @Test
+    void unpricedTurnUsdRoundTripsAndIsValidated() throws Exception {
+        CostBudget b = parse("{\"limitUsd\": 5, \"unpricedTurnUsd\": 0.02}");
+        assertEquals(0.02, b.unpricedTurnUsd(), 1e-12);
+        assertEquals(b, CostBudget.parse(b.toJson()));
+        assertEquals(0.02, b.withLimit(9).unpricedTurnUsd(), 1e-12);
+        assertEquals(0, parse("{\"limitUsd\": 5}").unpricedTurnUsd());
+        for (String bad : List.of("{\"limitUsd\": 5, \"unpricedTurnUsd\": -0.1}",
+                "{\"limitUsd\": 5, \"unpricedTurnUsd\": \"1\"}")) {
+            assertThrows(IllegalArgumentException.class, () -> parse(bad), bad);
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> new CostBudget(5, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK, Double.NaN));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CostBudget(5, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK, Double.POSITIVE_INFINITY));
+    }
+
+    @Test
     void invalidValuesAreRefused() {
         for (String bad : List.of("{}", "{\"limitUsd\": 0}", "{\"limitUsd\": -1}", "{\"limitUsd\": \"5\"}",
                 "{\"limitUsd\": 5, \"period\": \"year\"}", "{\"limitUsd\": 5, \"period\": 3}",

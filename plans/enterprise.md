@@ -32,8 +32,8 @@ Docker hosts.
   Run here 2026-12-04 on an uncommitted copy of the working tree: full `mvn test` green (3118 tests, 21 skipped; the
   container-based PostgreSQL/MySQL ITs are not in `mvn test`), OWASP 0 vulnerabilities (NVD data of 2026-12-03, .NET
   analyzer not run), coverage lines 88.2%, branches 75.9% (`docs/coverage/README.md`). Open, owner task: CI green on the
-  tagged commit and branch protection; rerun all of the above on the tagged commit (also redo the `RELEASE-NOTES.md`
-  line-by-line diff review there).
+  tagged commit and branch protection; rerun all of the above on the tagged commit (also redo the line-by-line diff review of the git history/tag diff there;
+  `RELEASE-NOTES.md` is a placeholder, no release notes yet, history is in git).
 
 ### A2. Should (pilot can start, done during it)
 

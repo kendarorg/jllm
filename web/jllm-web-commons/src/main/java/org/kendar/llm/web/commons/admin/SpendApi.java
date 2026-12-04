@@ -85,6 +85,7 @@ public class SpendApi {
         m.put("period", b.period().json());
         m.put("warnAtPercent", b.warnAtPercent());
         m.put("action", b.action().json());
+        m.put("unpricedTurnUsd", b.unpricedTurnUsd());
         m.put("personal", personal);
         return m;
     }

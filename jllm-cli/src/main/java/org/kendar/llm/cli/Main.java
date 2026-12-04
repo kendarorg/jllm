@@ -2,7 +2,6 @@ package org.kendar.llm.cli;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.checkerframework.checker.nullness.qual.NonNull;
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
 import org.kendar.llm.harness.HarnessConfig;
@@ -442,7 +441,7 @@ public final class Main {
         bar.start();
     }
 
-    private static @NonNull Thread getThread(AgentHarness harness, Chat chat, BlockingQueue<String> in) {
+    private static Thread getThread(AgentHarness harness, Chat chat, BlockingQueue<String> in) {
         Thread reader = new Thread(() -> {
             while (true) {
                 String l = term.readLine(Term.PROMPT, () -> {

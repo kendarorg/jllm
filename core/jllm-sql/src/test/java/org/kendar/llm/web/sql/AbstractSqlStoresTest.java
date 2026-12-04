@@ -1078,6 +1078,7 @@ abstract class AbstractSqlStoresTest {
         assertEquals(5, a.verify().checked());
         s.database().run(tx -> tx.update("UPDATE audit_events SET actor = 'eve' WHERE id = 'a2'"));
         assertFalse(a.verify().ok());
-        assertEquals(5, a.purgeBefore(t0.plusSeconds(60)));
+        // everything is older than the cutoff: the newest row stays as the anchor of the chain
+        assertEquals(4, a.purgeBefore(t0.plusSeconds(60)));
     }
 }

@@ -137,9 +137,9 @@ schema upgrades itself at start (versioned `Schema` steps; a database newer than
 
 ### Release notes
 
-[RELEASE-NOTES.md](../../RELEASE-NOTES.md) lists every breaking change per release (there are no compatibility shims),
-with an action line for each, and has the template for the next release. Read every section between your version and the
-target before step 1. A change that is not there is a bug in the notes: report it.
+[RELEASE-NOTES.md](../../RELEASE-NOTES.md) will list every breaking change per release once releases are used by others
+(there are no compatibility shims); until then see `git log` and the tags. Read the history between your version and the
+target before step 1.
 
 ### Rollback checklist
 

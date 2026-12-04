@@ -51,6 +51,8 @@ node_modules/
 !/NOTICE*
 !/CHANGELOG.md
 !/CONTRIBUTING.md
+!/RELEASE-NOTES.md
+!/SECURITY.md
 .flattened-pom.xml
 
 ### Python ###
