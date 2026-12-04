@@ -40,7 +40,9 @@ jobs:
           subject-path: sbom/bom.json
       # License check: report only (no failing policy yet); the third-party list is uploaded as an artifact.
       - name: License report
-        run: mvn -B -ntp org.codehaus.mojo:license-maven-plugin:2.4.0:aggregate-add-third-party -Dlicense.outputDirectory=target/licenses
+        run: |
+          scripts/setup/setup.sh --accept-license --no-build
+          mvn -B -ntp -DskipTests install org.codehaus.mojo:license-maven-plugin:2.4.0:aggregate-add-third-party -Dlicense.outputDirectory=target/licenses
       - uses: actions/upload-artifact@v4
         with:
           name: licenses

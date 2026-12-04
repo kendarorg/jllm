@@ -519,6 +519,12 @@ Branch `15-litellm-integration` (squashed into one commit). No backward compatib
   setup scripts under `scripts/`, and a settings hierarchy reference (`reference/settings-hierarchy.md`).
 - **Docs:** enterprise pages for authn/authz, a pilot admin guide and template, least-privilege Docker API, open test
   recipes, and legal templates (terms, privacy, cookies, acceptable use).
+- **Rate-limit counters behind an interface:** the token buckets of `RateLimits` sit behind the `RateLimiter` interface;
+  `InMemoryRateLimiter` (per node, cleared by a restart) is the only implementation and is passed to `RateLimits` at
+  construction. A shared Redis implementation is an open evolution on the TODO (together with the other per-node abuse
+  state and the kill-switch propagation).
+- **Plans:** the `backup-restore`, `litellm` and `saml` plans are finished and removed, and the plans now list only open
+  work (backup and pilot leftovers, hardening 6 leftovers, the enterprise and secdoc tracks, the eval runners).
 
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
