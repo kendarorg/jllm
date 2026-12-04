@@ -82,4 +82,5 @@ jobs:
           image-ref: jllm-web:scan
           severity: HIGH,CRITICAL
           exit-code: '1'
+          trivyignores: .trivyignore
           ignore-unfixed: true

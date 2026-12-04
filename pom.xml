@@ -59,7 +59,7 @@
         <graalvm.version>25.5.5.0.3</graalvm.version>
         <!-- JDBC drivers (MySQL: GPLv2 + FOSS exception; PostgreSQL: BSD): pinned here, never bundled; fetched by scripts/setup/setup (fetch-sql-driver) into .downloaded-libs/ and verified against web/jllm-sql/.../db/drivers/<db>.manifest. SQLite is bundled. -->
         <mysql.version>9.2.0</mysql.version>
-        <postgresql.version>42.7.5</postgresql.version>
+        <postgresql.version>42.7.12</postgresql.version>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <maven.compiler.release>21</maven.compiler.release>
@@ -144,6 +144,12 @@
                 <groupId>org.apache.httpcomponents.core5</groupId>
                 <artifactId>httpcore5-h2</artifactId>
                 <version>${httpcore5.version}</version>
+            </dependency>
+            <!-- CVE-2026-102554: transitive guava (android flavour) ahead of the Spring Boot BOM -->
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.7.2-android</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.logging.log4j</groupId>

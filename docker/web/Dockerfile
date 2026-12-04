@@ -16,6 +16,8 @@ RUN set -eu; \
     cp /tmp/postgres.manifest /out/postgres.manifest
 
 FROM ${BASE}
+# pull Ubuntu security fixes newer than the pinned base (apt, openssl, brotli)
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 # fixed uid/gid so volume ownership is predictable (chown the volume to 10001 or use the named volume of the compose file)
 RUN groupadd --gid 10001 jllm && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin jllm \
     && mkdir -p /opt/jllm/lib-ext/sql /data \

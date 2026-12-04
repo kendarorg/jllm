@@ -1,0 +1,4 @@
+# spring-webmvc 6.2.x: the fix exists only in Spring Framework 7.0.9 (major upgrade). jllm-web uses no view layer
+# (no XsltView/ViewResolver/template engine, no SseEmitter), so neither path is reachable. Remove on Spring Boot 4.
+CVE-2026-47884
+CVE-2026-47890

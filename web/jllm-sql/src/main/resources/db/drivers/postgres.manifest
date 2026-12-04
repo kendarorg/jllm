@@ -1,6 +1,6 @@
 # jllm PostgreSQL JDBC driver, never bundled. version must equal postgresql.version of the root pom (a test checks it).
 # Then "<sha256>  <path in Maven Central>".
-version=42.7.5
+version=42.7.12
 license=BSD-2-Clause
 terms=https://jdbc.postgresql.org/about/license.html
-69020b3bd20984543e817393f2e6c01a890ef2e37a77dd11d6d8508181d079ab  org/postgresql/postgresql/42.7.5/postgresql-42.7.5.jar
+31fbf6f06b2217fb51d5100cee51b22625cc81640da0679b47914e54c1e6377c  org/postgresql/postgresql/42.7.12/postgresql-42.7.12.jar
