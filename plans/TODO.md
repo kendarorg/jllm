@@ -6,8 +6,7 @@ This file directs the execution of everything open. Its sources are the plans in
 issues are not a source and are ignored here. Items marked *(review)* come from an earlier security review and must be
 re-checked against the code before work starts.
 
-Plans: [litellm](litellm.md), [backup-restore](backup-restore.md), [secdoc](secdoc.md), [saml](saml.md), [evalfolder](evalfolder.md),
-[harborswe](harborswe.md), [enterprise](enterprise.md). A plan's tasks are not repeated here, only their place in the order. Every decision that
+Plans: [secdoc](secdoc.md), [evalfolder](evalfolder.md), [harborswe](harborswe.md), [enterprise](enterprise.md). A plan's tasks are not repeated here, only their place in the order. Every decision that
 shaped a step is written in the step as **Decided**, and in the owning plan.
 
 ## Rules
@@ -23,10 +22,6 @@ shaped a step is written in the step as **Decided**, and in the owning plan.
 
 ## Order of execution
 
-### Phase 1: sandbox and pilot blockers
-Done (see the done log); the sandbox is documented in `docs/guides/sandbox.md`. Open leftover, none scheduled: the
-session revoke attaches its step to `UserLifecycle` (phase 3).
-
 ### Open evolution: shared counters (Redis)
 Rate-limit counters (`RateLimiter` interface, default `InMemoryRateLimiter`) and the per-node abuse state (limit hit and
 usage tallies in `RateLimits`, `LoginThrottle` lockouts, the kill-switch views of `RunsSwitch` and `DisabledUsers` between
@@ -36,35 +31,20 @@ usage tallies and the lockouts behind the same shared store, and let the kill sw
 the settings poll. Needs: a decision on the Redis client dependency and on fail-open or fail-closed when Redis is down.
 
 ### Phase 2: model access
-Per-user credentials, the provider admin API/UI and the per-user model keys and limits are done.
+Open step only; the rest is in the done log.
 
-**Decided for this phase**
-- No audit store. Credential source per call goes through hooks/events and the request metadata.
-
-**Steps**
 - [ ] P2.2 Provider subscription logins (the `OAuthLogin` ServiceLoader and generic logins exist; vendor-specific ones missing);
   check each vendor's terms for third-party clients first.
 - Not planned, kept in mind: provider-side limits on per-user keys; an in-JLLM daily token cap (needs per-provider prices);
   other gateways (Envoy AI Gateway, Kong, Portkey).
 
-### Phase 3: settings backup
-Plan: [backup-restore](backup-restore.md). After phases 1 and 2 so the archive covers the final role settings, backup
-records, role-mapping options and providers.
-
-**Decided for this phase**
-- No audit store: the restore entry (who, when, archive checksum, result) goes through hooks/events.
-- Single node: maintenance-mode polling across nodes is not needed for the pilot.
-- Revoking sessions of removed users is a step of the `UserLifecycle` service.
-
-**Steps**
-- [ ] P3.1 Backup/restore of all web settings with maintenance mode (plan tasks).
-
-### Phase 5: operations
-No dependencies on each other.
-- [ ] P5.2 Backup/restore of chat workspaces and files (not in the settings backup); design in [enterprise](enterprise.md) D4.
-- [x] P5.4 Rate limiting: replaced by E11 (per-role `limits` applied per user, default 0; [enterprise](enterprise.md) D3).
-- [x] P5.5 TLS termination recipe for the front end: `docs/enterprise/deployment.md` (TLS termination), Caddy in `deploy/compose` ([enterprise](enterprise.md) E3).
-- [x] P5.7 Per-user tool-call counts / sandbox time: replaced by E11 ([enterprise](enterprise.md) D3).
+### Phase 5: backup and pilot leftovers
+- [ ] B1 Restore test on PostgreSQL and MySQL (tested on file and SQLite only).
+- [ ] B2 LiteLLM key sync after a restore.
+- [ ] B3 Web jar subcommands `backup`, `restore`, `maintenance`; CLI `/settings export|import`.
+- [ ] B4 Backup of sub-agent run logs, mnemonic and state stores.
+- [ ] B5 Pilot proxy with a real model (owner): `/key/delete` reply for an unknown alias, `keys[].key_alias` in
+  `/user/info`, streaming usage and tool calls through the proxy; Keycloak menu names in the broker walkthrough.
 
 ### Phase 5b: hardening 6 follow-ups
 Left over from the hardening-6 work,
@@ -79,12 +59,9 @@ from [issue #31](https://github.com/kendarorg/jllm/issues/31) and from an extern
 - [ ] H6.7 Stronger isolation: runtime selection beyond `sandbox.docker.runtime` (gVisor and Kata work through it);
   Sysbox and userns-remap are still open.
 - [ ] H6.8 Kubernetes backend for the sandbox.
-- [ ] H6.10 Durable audit store ([enterprise](enterprise.md) D2: interface, file and SQL stores) (immutable records, actor, tool calls, approvals, admin changes, retention) and SIEM
-  export; today only hooks and events.
-- [ ] H6.11 Per-user quotas, token budgets and model spend limits (with P5.4).
+- [ ] H6.10 SIEM export of the audit store (the store itself is done; the JSON-lines export exists).
 - [ ] H6.12 Supply chain: signed images and artifacts, provenance, failing license policy (image scan, SBOM, license
   report and OWASP scan exist in CI).
-- [ ] H6.13 Backup of settings, users, roles and workspaces with a tested restore (with P5.2), encryption and retention.
 - [~] H6.14 Independent penetration test, threat model, multi-instance failure test, disaster recovery exercise,
   incident response procedure, written security acceptance criteria. Partial: threat model, acceptance criteria and IR
   outline written (`docs/enterprise/threat-model-and-acceptance.md`); pen test, DR exercise and multi-instance failure
@@ -96,12 +73,9 @@ from [issue #31](https://github.com/kendarorg/jllm/issues/31) and from an extern
 - [ ] F5 `HarnessFailure`: switch the boundaries (REST error mapping, tool dispatch, agent loop, `StepRunner`) to
   `instanceof HarnessFailure`. Minor gap: the exception hierarchy enforcement tests do not cover `jllm-pdf`,
   `jllm-trace`, `jllm-otel`, `jllm-micrometer`, `jllm-js`, `jllm-docs`, the Spring starters and `jllm-cli`.
-- LiteLLM: real-proxy verification and smoke test, see [litellm](litellm.md).
 
 ### In parallel, any time
-- [ ] [secdoc](secdoc.md): documentation of how authentication and authorization fit together. Tasks 0-2 now (current
-  behaviour, SAML via broker); task 3 after phases 1 and 3.
-- [ ] [saml](saml.md): remaining doc fixes (stale "no SAML" lines, Keycloak broker note); folds into secdoc.
+- [ ] [secdoc](secdoc.md): documentation of how authentication and authorization fit together. Open: tasks 0, 3, 4, 5.
 - Eval track, independent of the above, never during a model eval:
   - [ ] [evalfolder](evalfolder.md) + [harborswe](harborswe.md): layout and common helpers done; open: the `eval/jllm-swe`
     and `eval/jllm-harbor` runners. **Decided:** the hard cost cap lives in the runner only (`eval/common/budget.py`),
@@ -131,6 +105,24 @@ external security audit; SCIM not planned. See `docs/enterprise/roadmap-and-limi
 
 Completed steps, newest first, with the date. Completed plans are deleted from this folder.
 
+- 2026-12-04: status cleanup of the plans. Enterprise plan items done: E1 backup/restore incl. workspaces and files (P5.2, H6.13),
+  E2 health/readiness, E3 web image and compose stack with TLS proxy (P5.5), E4 audit store (file and SQL, hash chain; H6.10 store part),
+  E5 upgrade procedure and release notes, E6 user delete with all data and per-user export (session revoke included), E7 settings
+  follow-ups F1, F2, F4, E9 docs match code, E10 LiteLLM smoke, E11 per-role rate limits per user (replaces P5.4, P5.7; H6.11
+  limits, token budgets via LiteLLM), E12 shared OAuth restriction, E13 usage per user, E19 pilot admin guide, E21 kill switch and spend
+  control, E22 `trial` limits preset, E25 retention and expiry sweeps, E27 disable user and abuse tools, E30 feedback, E31 demo
+  content; secdoc tasks 1-2 (authn-and-authz sections 1-5, 10, SAML broker). Phases 1 and 3 closed (session revoke is part of `UserLifecycle`).
+
+- 2026-12-04: plans `backup-restore`, `litellm` and `saml` completed and removed. Backup/restore of web settings (P3.1, E1): module
+  `web/jllm-web-backup` (zip archive with manifest and checksums, sections, dry-run validation, restore with rollback point,
+  scheduler, admin API, UI `BackupPanel.js`), `MaintenanceState` and its `Gate` check in `web/jllm-web-commons`; docs
+  `docs/enterprise/backup-and-restore.md`; tested on the file and SQLite stores. Not done: web jar subcommands `backup`,
+  `restore`, `maintenance`, CLI `/settings export|import`, PostgreSQL and MySQL restore test, LiteLLM key sync after restore,
+  backup of sub-agent run logs, mnemonic and state stores. LiteLLM: smoke run against a real proxy (`main-v1.80.0-stable`) with a
+  fake upstream model (`scripts/test/litellm_smoke.py`, `docs/enterprise/litellm-smoke.md`): keys, limits, spend sync, RPM 429,
+  budget block, key delete. SAML: decision, no native SAML, IdP broker (Keycloak or similar) with OIDC to jllm; docs in
+  `docs/enterprise/authn-and-authz.md`. Unverified (owner, pilot proxy with a real model): `/key/delete` reply for an unknown
+  alias, `keys[].key_alias` in `/user/info`, streaming usage and tool calls through the proxy; Keycloak menu names.
 - 2026-12-03: provider selection (explicit provider, stored `defaultProvider`, no silent default in CLI and web; unknown default fails startup); web provider admin writes through `SettingsSink` (`StoredProviders`); LiteLLM follow-ups (separate master key allowlist, async key creation with 5 s timeout, budget error in 200 bodies); `HarnessException`/`HarnessFailure` root with enforcement tests; fake-provider integration tests (permission matrix, safety, robustness); `docs/reference/settings-hierarchy.md`; `MainTest` and `RoleEditor.js` fixes. Left: phase 5c.
 - 2026-12-03: phase 5c F1, F2, F4: web `execution`/`loop` limits stored in the `SettingsSink` (`StoredLimits`, whole
   sections, first write copies the effective section, cleared keys stored as null; `limits()`, `settings()` and the

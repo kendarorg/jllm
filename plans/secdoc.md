@@ -12,19 +12,13 @@ lines (hard limit around 1k).
 
 ## Status
 
-Update 2026-12-03: tasks 1 and 2 written in `docs/enterprise/authn-and-authz.md` (sections 1-5, 10, SAML via broker; read from the code, no
-precedence tests yet, so task 0 is open); listed in `docs/index.md`, linked from `identity-and-access.md` and
-`security-model.md`. Sections 6-9 and 11, the scenario tests and the key-scan test are open.
+Written in `docs/enterprise/authn-and-authz.md`: sections 1-5, 10 and the SAML-through-broker part (read from the code, no
+precedence tests yet); listed in `docs/index.md`, linked from `identity-and-access.md` and `security-model.md`. Sections 6-9
+and 11, the scenario tests and the key-scan test are open.
 
-Not started: `docs/enterprise/authn-and-authz.md` does not exist and `docs/index.md` does not list it.
-Scattered sources today: `docs/enterprise/{identity-and-access,securing-and-enterprise-setup,security-model,
-governance-and-audit,roadmap-and-limits}.md`, `docs/guides/{tools,sandbox}.md`, `jllm-web/README.md`.
-Implemented and documentable now: password and OIDC sign-in, sessions, roles (incl. free `settings`: `sandbox`,
-`idp`), tool approval, global model key, IdP
-group to role mapping (off by default; `docs/enterprise/idp-role-mapping.md`, `ROLE_CHANGED` hook as audit trail,
-`role-mapping.max-age` bounds stale roles).
-SAML is not implemented natively: documented as "IdP broker (Keycloak or similar) in front, jllm OIDC sign-in"
-(`plans/saml.md`). LiteLLM keys and limits are implemented (`docs/guides/litellm.md`, `docs/enterprise/role-limits.md`). Not implemented (its section stays pending): backup/restore (`plans/backup-restore.md`).
+Implemented and documentable: password and OIDC sign-in, sessions, roles (incl. free `settings`), tool approval, global
+model key, IdP group to role mapping (`docs/enterprise/idp-role-mapping.md`), LiteLLM keys and limits
+(`docs/guides/litellm.md`, `docs/enterprise/role-limits.md`), backup/restore (`docs/enterprise/backup-and-restore.md`).
 
 Code starting points for the inventory:
 - `web/jllm-web-commons/.../web/commons`: `auth/{AuthApi,OidcApi,OidcClient,OidcProperties,LoginThrottle,CookieAuthentication,PasswordHasher}`,
@@ -64,7 +58,7 @@ Page outline:
 5. Whose credential is used where: matrix model call / MCP / REST / Java tool / flow / sandbox process, with source
    and who is billed.
 6. Model cost and rate limits (LiteLLM is implemented; link `docs/guides/litellm.md` and `docs/enterprise/role-limits.md`, do not repeat them): `role.settings.litellm` (`LiteLlmLimits`, not `UserLimits`), key lifecycle (sign-in, role change, role save, user delete), budget error vs RPM/TPM 429, runs with no user or a deleted owner get the connect error (never the global key unless `allowGlobalFallback`), gap for tool activity.
-7. Administration (after backup-restore): admin-only role/provider/settings APIs via `Gate`; maintenance mode;
+7. Administration: admin-only role/provider/settings APIs via `Gate`; maintenance mode;
    backup/restore contents and who may run them.
 8. Worked scenarios, each ending with a table (authn result, role, effective tools, approvals, model limits, cost
    owner): SAML guest via Keycloak broker (role from mapped group) asks for `bash`; user removed from an IdP group mid-session; Keycloak OIDC `poweru` in `auto` mode with deny on `rm`; admin with
@@ -92,8 +86,7 @@ Edits to existing docs: shorten `identity-and-access.md` to interfaces and sampl
 `securing-and-enterprise-setup.md` section 2 and link its "Known gaps" here; link from `security-model.md` ("Tool
 control", "Web application") and update its threat mapping; point the identity row of `roadmap-and-limits.md` here and
 drop duplicated gap lists; link from `jllm-web/README.md` sign-in sections; add to `docs/index.md`; reword "No SAML or
-SCIM" to the broker approach and the sign-in-only role limit. Each of `saml.md`, `backup-restore.md`
-carries a docs task pointing here.
+SCIM" to the broker approach and the sign-in-only role limit.
 
 Risks: doc drift (executable scenarios, key-scan test); documenting a bug (found in task 0); overlong page (keep a map
 with links, detail stays in the guides).
@@ -101,9 +94,6 @@ with links, detail stays in the guides).
 ## Remaining tasks
 
 0. Inventory of decision points and precedence tests.
-1. Write sections 1, 3, 4, 5, 10 (current behaviour); useful on its own, does not wait for LiteLLM.
-2. Section 2 SAML-via-broker part and Keycloak walkthrough (current behaviour, no wait); closes the open item in `plans/saml.md`
-   together with task 5.
-3. Section 6 (LiteLLM done: summarise and link) and section 7 (role settings, provider management, backup/restore).
+3. Section 6 (LiteLLM: summarise and link) and section 7 (role settings, provider management, backup/restore).
 4. Scenarios, troubleshooting, checklist, executable-example tests, key-scan test, admin review.
 5. Trim the other pages, update `docs/index.md` and `security-model.md`.
