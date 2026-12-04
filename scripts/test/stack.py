@@ -22,6 +22,7 @@ PROJECT = "jllm-smoke"
 HTTPS_PORT = int(os.environ.get("SMOKE_HTTPS_PORT", "18443"))
 HTTP_PORT = int(os.environ.get("SMOKE_HTTP_PORT", "18080"))
 LITELLM_PORT = 14000   # published on loopback by the test override
+SITE_HOST = os.environ.get("SMOKE_HOST", "localhost")   # Caddy site name (the zap script uses a dotted name: Java sends no SNI for "localhost")
 BASE = f"https://localhost:{HTTPS_PORT}"
 IMAGE = os.environ.get("JLLM_IMAGE", "jllm-web:smoke")
 
@@ -38,7 +39,7 @@ class Stack:
         self.master = "sk-smoke-" + secrets.token_hex(12)
         self.env_file = os.path.join(self.work, "env")
         env = {
-            "JLLM_HOST": "localhost", "JLLM_PUBLIC_URL": BASE, "JLLM_TLS": "internal",
+            "JLLM_HOST": SITE_HOST, "JLLM_PUBLIC_URL": f"https://{SITE_HOST}:{HTTPS_PORT}", "JLLM_TLS": "internal",
             "JLLM_HTTP_PORT": str(HTTP_PORT), "JLLM_HTTPS_PORT": str(HTTPS_PORT), "JLLM_IMAGE": IMAGE,
             "JLLM_TOKEN_KEY": __import__("base64").b64encode(secrets.token_bytes(32)).decode(),
             "POSTGRES_PASSWORD": secrets.token_hex(12), "LITELLM_MASTER_KEY": self.master,

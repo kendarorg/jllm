@@ -29,7 +29,7 @@ public class OidcController {
 
     @GetMapping(OidcApi.LOGIN)
     public ResponseEntity<Void> login(HttpServletRequest request) {
-        return Responses.entity(oidc.login(Requests.clientAddress(request, addresses), request.isSecure()));
+        return Responses.entity(oidc.login(Requests.clientAddress(request, addresses), Requests.secure(request, addresses)));
     }
 
     @GetMapping(OidcApi.CALLBACK)
@@ -39,6 +39,6 @@ public class OidcController {
                                          HttpServletRequest request) {
         return Responses.entity(oidc.callback(code, state, error, Requests.cookies(request),
                 Requests.clientAddress(request, addresses),
-                request.isSecure()));
+                Requests.secure(request, addresses)));
     }
 }

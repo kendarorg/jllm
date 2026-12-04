@@ -42,6 +42,13 @@ class SecurityHeadersFilter extends OncePerRequestFilter {
         if (!response.containsHeader("Referrer-Policy")) {
             response.setHeader("Referrer-Policy", "no-referrer");
         }
+        if (!response.containsHeader("Permissions-Policy")) {
+            response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+        }
+        String uri = request.getRequestURI();
+        if (uri != null && uri.startsWith("/api/") && !response.containsHeader("Cache-Control")) {
+            response.setHeader("Cache-Control", "no-store");
+        }
         chain.doFilter(request, response);
     }
 }

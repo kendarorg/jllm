@@ -12,18 +12,23 @@ tracked elsewhere keep their ID and are only referenced here.
 - **Open test**: a public instance, users not known in advance, untrusted input, our model keys and our Docker hosts,
   no sensitive data allowed.
 
-## Status (2026-12-03)
+## Status (2026-12-04)
 
-Available: OIDC sign-in, IdP group to role mapping, roles with allow/ask/deny and approval, Docker sandbox (hardened
+Available in code: OIDC sign-in, IdP group to role mapping, roles with allow/ask/deny and approval, Docker sandbox (hardened
 profile, remote hosts, TLS, leases, backups of idle containers), per-user provider credentials, LiteLLM per-user keys
-and limits, SQL stores (SQLite, MySQL, PostgreSQL), `AUDIT` and `ROLE_CHANGED` hook events (`AdminAudit` logs to
-`jllm.audit` and raises the hook), OpenTelemetry/Micrometer plugins, health and readiness endpoints (E2), optional user expiry, CI with SBOM, Trivy, license
-report and OWASP scan, threat model and acceptance criteria (`docs/enterprise/threat-model-and-acceptance.md`).
+and limits (smoke-tested against a real proxy with a fake upstream), SQL stores (SQLite, MySQL, PostgreSQL), health and
+readiness endpoints (E2), audit store (file and SQL, hash chain, retention, admin query/export; E4), per-role rate limits
+applied per user (E11) and an anonymous per-address limit, backup and restore with maintenance mode (E1), a `jllm-web`
+container image and compose stack (E3), deleting a user deletes all their data plus a per-user export (E6), run kill switch
+(`PUT /api/admin/runs`), disable/enable user, usage per user, feedback, demo content, legal pages mechanism, retention
+sweeps, optional user expiry, OpenTelemetry/Micrometer plugins, security headers (CSP, Permissions-Policy, `no-store` on
+`/api/**`), session cookie `Secure` behind a TLS proxy, CI with SBOM, Trivy, license report and OWASP scan, threat model
+and acceptance criteria (`docs/enterprise/threat-model-and-acceptance.md`).
 
-Checked missing in code: container image or compose file for
-`jllm-web` (only the sandbox image exists); request rate limits (only the sign-in
-`LoginThrottle`); backup/restore of web settings and workspaces; `UserLifecycle` steps for chats, skills, uploaded
-files, plugin storage, tokens and settings (registered today: `sandbox`, `spend`, `litellm-key`, `flow-runs`).
+Still missing: CI green and branch protection on the tagged commit (owner), the pilot's real model and proxy,
+authenticated ZAP scan and external pen test, PostgreSQL/MySQL restore and multi-node tests, real-IdP login check,
+alerting gaps (per-status model error metric, metrics module in the web jar), legal text and review, operator work on the
+Docker hosts.
 
 **Decided**
 - No invite codes, no waitlist, no captcha, in the pilot or the open test.
@@ -184,9 +189,11 @@ public record AuditRecord(String id, Instant at, String actor, String action, St
   the sign-in lockout numbers were wrong in two pages (3 failures lock a login 30 min, 100 attempts lock an address 10 min)
   and are fixed. secdoc task 0 (precedence tests) and the executable scenarios, key-scan test and review are not done: the
   page says so under Known gaps.
-- [ ] E10 LiteLLM real-proxy smoke test ([litellm](litellm.md)) if the pilot uses LiteLLM for spend limits.
-  **Decided:** not done by the agents (needs a running LiteLLM proxy and a real model). Owner task at pilot setup,
-  on the pilot's own proxy; until then listed under A3 as unverified.
+- [x] E10 LiteLLM real-proxy smoke test ([litellm](litellm.md)) if the pilot uses LiteLLM for spend limits.
+  Done 2026-12-04 against a real LiteLLM proxy (`main-v1.80.0-stable`) with a **fake upstream model** (deterministic,
+  `samples/fakeLlm-openai`): verifies the integration, not a real provider ([docs](../docs/enterprise/litellm-smoke.md),
+  `scripts/test/litellm_smoke.py`, 21 checks). Still owner tasks on the pilot's proxy: a real model, streaming usage from the
+  vendor, tool calls through the proxy.
 
 ### A2. Should (pilot can start, done during it)
 
@@ -212,7 +219,7 @@ public record AuditRecord(String id, Instant at, String actor, String action, St
 
 Single node (no multi-instance failure test), no external pen test (an internal review plus the threat model instead),
 no DR exercise beyond E1, no SCIM, role evaluated at sign-in only, prompt injection not solved, text-only model input, LiteLLM integration
-not verified against a real proxy (E10).
+verified only against a fake upstream (E10), not a real provider.
 These go in the pilot agreement, with the acceptance criteria table of `threat-model-and-acceptance.md` filled.
 
 ### A4. Non-code
@@ -238,13 +245,13 @@ E17-E19 fill it, A3 is its section 6.
   Recipe done: [docs](../docs/enterprise/open-test-recipes.md). Verified in code: OIDC only mode, auto-provision into a
   role, unverified email refused (`email_not_verified`). Done 2026-12-03: `jllm.auth.oidc.max-users` and `expires-after-days`
   (`OidcTest`). Still open: no admin API to set `externalId` (an admin in `oidc` mode needs a store edit or role mapping).
-- [~] E21 Spend control: LiteLLM mandatory, per-user daily budget and RPM/TPM on the `trial` role, a global budget with
+- [x] E21 Spend control: LiteLLM mandatory, per-user daily budget and RPM/TPM on the `trial` role, a global budget with
   a kill switch that stops all runs (maintenance mode from E1, or a lighter `runs disabled` flag).
   Kill switch done 2026-12-03: `PUT /api/admin/runs`, Safety tab, audit, 503 for non-admin run starts (`SafetyWebTest`); the LiteLLM
   budgets and `trial` limits are configuration, not verified here.
   Update 2026-12-03: gap closed, the switch also stops flow and task runs (start, answer, request, proceed, the `/flow-*`
   slash commands): `RunStartGate` service published by the web host, asked by `WorkflowApiImpl` (`RunStartGateTest`,
-  `RunsSwitchTest`). Still `[~]`: the LiteLLM budgets are not verified against a real proxy (E10).
+  `RunsSwitchTest`). Update 2026-12-04: budget and RPM enforcement and the kill switch verified on the real-proxy smoke (fake upstream, E10).
 - [x] E22 Limits on the `trial` role (D3, E11 mandatory here): requests, runs, concurrency, tool calls, sandbox
   minutes, upload bytes, chats; anonymous per-address limit set.
   Done 2026-12-03: documented preset with a value for every D3 key ([docs](../docs/enterprise/open-test-recipes.md#the-trial-role-preset)),
@@ -280,6 +287,8 @@ E17-E19 fill it, A3 is its section 6.
   `UserLifecycleTest`, `OrphanSweepHostsTest`.
 - [ ] E28 External test before opening: at least an automated scan (OWASP ZAP) of the web app and an external pen
   test of auth, chat API, uploads and the sandbox (H6.14); findings fixed or accepted.
+  Automated half done 2026-12-04 (kept `[ ]`: the external pen test is open): ZAP baseline, 0 FAIL, 6 WARN, `Permissions-Policy`
+  added ([docs](../docs/enterprise/litellm-smoke.md), `scripts/test/zap_baseline.py`). Authenticated scan not done.
 
 ### B2. Should
 
@@ -293,12 +302,14 @@ E17-E19 fill it, A3 is its section 6.
   `jllm.demo.install` ([docs](../docs/enterprise/open-test-recipes.md#demo-content)). Tests: `OpenTestFeaturesWebTest`,
   `DemoFlowTest` (the flow validates and runs with a fake model). The chat is created on request, not automatically.
 - [ ] E32 Load test: concurrent users per node, sandbox creation rate, SSE connections behind the proxy.
+  Minimal script done 2026-12-04 (`scripts/test/load_test.py`, fake upstream, no sandbox): 8 users x 2 runs and 30 SSE
+  connections through Caddy, no errors. Kept `[ ]`: no per-node capacity figure, no sandbox creation rate, one run at a time by default.
 
 ## Order
 
-1. E9, E8, E7 (docs and release hygiene).
-2. E2, E4, E11 in parallel (independent designs D1-D3); E3 after E2.
-3. E6 (D5), then E1 (D4: the backup covers the final data set and the restore test uses the image and compose).
-4. E5, E10; A4 items alongside. Pilot can start here.
-5. Rest of A2 during the pilot.
-6. Open test: E20-E24, then E25-E27, then E28 last on the final build.
+1. E9, E7 done; E8 partly (evidence run here 2026-12-04, CI and branch protection are the owner's).
+2. E2, E4, E11 done (D1-D3); E3 done.
+3. E6 (D5) and E1 (D4) done.
+4. E5, E10 done; A4: E19 done, E17-E18 are non-code owner tasks. Pilot can start once E8 is finished on the tagged commit.
+5. Rest of A2 during the pilot: E12, E13 done; E14 open; E15, E16 recipes done.
+6. Open test: E20-E27 done or recipe-only (`[~]` items above), E28 automated half done (external pen test and authenticated scan open, to run last on the final build); E29, E32 open.

@@ -155,6 +155,7 @@ def main():
         check("next run is blocked by the budget and the message says so",
               "budget" in blob, blob)
         check("budget error is not retried (answers within 20 s)", time.time() - t0 < 20, round(time.time() - t0, 1))
+        time.sleep(32)   # the spend read of the web is cached about 30 s (a lookup during the budget error may be stale)
         s, b = b1.call("GET", "/api/oauth")
         bud = budget_of(b)
         check("user sees the budget as used up (remaining 0)", bool(bud) and bud["remaining"] == 0, bud)

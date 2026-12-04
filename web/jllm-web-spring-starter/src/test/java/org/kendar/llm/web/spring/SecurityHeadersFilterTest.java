@@ -29,6 +29,7 @@ class SecurityHeadersFilterTest {
                 assertTrue(csp.contains("form-action 'self'"));
                 assertEquals("nosniff", r.getHeader("X-Content-Type-Options"));
                 assertEquals("no-referrer", r.getHeader("Referrer-Policy"));
+                assertTrue(r.getHeader("Permissions-Policy").contains("camera=()"));
             }
         }
     }
@@ -48,5 +49,11 @@ class SecurityHeadersFilterTest {
     @Test
     void existingHeaderKept() throws Exception {
         assertEquals("x", run(null, "/", "x").getHeader("Content-Security-Policy"));
+    }
+
+    @Test
+    void apiResponsesAreNotCached() throws Exception {
+        assertEquals("no-store", run(null, "/api/me", null).getHeader("Cache-Control"));
+        assertNull(run(null, "/index.html", null).getHeader("Cache-Control"));
     }
 }

@@ -81,6 +81,8 @@ class AuditPluginTest {
 
     /** Collects the hooks a plugin registers. */
     static final class Hooks implements PluginRegistrar {
+        private final org.kendar.llm.harness.plugin.ServiceRegistry services = new org.kendar.llm.harness.plugin.ServiceRegistry();
+
         final Map<HookEvent, List<Hook>> hooks = new EnumMap<>(HookEvent.class);
 
         @Override
@@ -127,7 +129,7 @@ class AuditPluginTest {
 
         @Override
         public org.kendar.llm.harness.plugin.ServiceRegistry services() {
-            throw new UnsupportedOperationException();
+            return services;
         }
 
         @Override

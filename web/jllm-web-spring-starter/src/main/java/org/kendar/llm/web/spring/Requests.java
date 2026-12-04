@@ -36,6 +36,11 @@ final class Requests {
         return addresses.of(request.getRemoteAddr(), joined);
     }
 
+    /** Whether the session cookie gets {@code Secure}: HTTPS, https public URL, or X-Forwarded-Proto from a trusted proxy. */
+    static boolean secure(HttpServletRequest request, org.kendar.llm.web.commons.ClientAddress addresses) {
+        return addresses.isSecure(request.isSecure(), request.getRemoteAddr(), request.getHeader("X-Forwarded-Proto"));
+    }
+
     /** The user the {@code /api/**} gate stored, if it did. */
     static Principal principal(HttpServletRequest request) {
         return request.getAttribute(Principal.ATTR) instanceof Principal p ? p : null;

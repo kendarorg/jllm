@@ -27,9 +27,11 @@ class JllmMicrometerAutoConfigurationTest {
 
     private static Map<HookEvent, Hook> install(HarnessPlugin plugin) {
         Map<HookEvent, Hook> hooks = new EnumMap<>(HookEvent.class);
+        org.kendar.llm.harness.plugin.ServiceRegistry services = new org.kendar.llm.harness.plugin.ServiceRegistry();
         plugin.install((PluginRegistrar) Proxy.newProxyInstance(
                 JllmMicrometerAutoConfigurationTest.class.getClassLoader(),
                 new Class<?>[]{PluginRegistrar.class}, (proxy, m, a) -> {
+                    if (m.getName().equals("services")) return services;
                     if (m.getName().equals("hook")) hooks.put((HookEvent) a[0], (Hook) a[1]);
                     return proxy;
                 }));

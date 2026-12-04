@@ -31,11 +31,11 @@ public class AuthController {
     @PostMapping("/api/login")
     public ResponseEntity<Map<String, Object>> login(@RequestBody(required = false) Map<String, Object> body,
                                                      HttpServletRequest request) {
-        return Responses.entity(auth.login(body, Requests.clientAddress(request, addresses), request.isSecure()));
+        return Responses.entity(auth.login(body, Requests.clientAddress(request, addresses), Requests.secure(request, addresses)));
     }
 
     @PostMapping("/api/logout")
     public ResponseEntity<Void> logout(HttpServletRequest request) {
-        return Responses.entity(auth.logout(Requests.cookies(request), request.isSecure()));
+        return Responses.entity(auth.logout(Requests.cookies(request), Requests.secure(request, addresses)));
     }
 }

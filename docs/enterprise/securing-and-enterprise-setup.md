@@ -23,9 +23,11 @@ The release template ships `server.address=127.0.0.1`: local only. The app does 
 | `jllm.web.content-security-policy` | blank = built-in policy (`default-src 'self'`, no framing, `object-src 'none'`); any text replaces it; `off` removes it (do not, when exposed). `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` are always sent |
 | `JLLM_UPLOAD_MAX_FILE_SIZE`, `JLLM_UPLOAD_MAX_REQUEST_SIZE` | upload limits (env, default 100MB / 200MB) |
 
-Session cookie `jllm_session`: HttpOnly, SameSite=Strict, Secure on HTTPS. The proxy must pass the original scheme
-(`X-Forwarded-Proto`) and Spring must honour it (`server.forward-headers-strategy=framework` is Spring Boot's own
-property; verify the cookie carries `Secure` behind your proxy).
+Session cookie `jllm_session`: HttpOnly, SameSite=Strict, Secure when the request is HTTPS, when
+`jllm.web.public-url` starts with `https://` (the usual proxy setup, no further config), or when a peer listed in
+`jllm.web.trusted-proxies` sends `X-Forwarded-Proto: https` (an untrusted peer's header is ignored). Spring's
+`server.forward-headers-strategy=framework` also makes the container report HTTPS. Verify the cookie carries `Secure`
+behind your proxy. `/api/**` responses carry `Cache-Control: no-store`.
 
 Proxy requirements: TLS, no response buffering and no read timeout on `/api/chat/*/events`, do not strip the security
 headers, add `X-Forwarded-For`.

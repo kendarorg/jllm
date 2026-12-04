@@ -4,14 +4,16 @@ behind the Caddy proxy. Not a penetration test: no login, no active attack. Repo
 
   scripts/test/zap_baseline.py [--out DIR] [--keep] [--skip-build] [--image ghcr.io/zaproxy/zaproxy:stable]
 
-ZAP runs in the network namespace of the proxy container, so it reaches the site as https://localhost (Caddy's internal CA
-is not trusted by ZAP: it is told to ignore certificate errors, tests only). Exit code: 0 no FAIL-level alert, 1 otherwise.
+The site is served as jllm.test (the proxy is at 172.29.0.10 on the edge network; ZAP gets an --add-host entry). Caddy's
+internal CA is not trusted by ZAP: it is told to ignore certificate errors, tests only. Exit code: 0 no FAIL-level alert, 1 otherwise.
 """
 import argparse
 import os
 import subprocess
+import time
 import sys
 
+os.environ.setdefault("SMOKE_HOST", "jllm.test")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import stack as S  # noqa: E402
 from litellm_smoke import ensure_build  # noqa: E402
@@ -32,11 +34,10 @@ def main():
     try:
         stk.up()
         stk.wait_litellm()
-        admin = S.Api()
-        admin.login("admin", stk.admin_password())   # also proves the site is up before the scan
-        cid = stk.compose("ps", "-q", "proxy", capture=True).stdout.strip()
-        cmd = ["docker", "run", "--rm", "--network", f"container:{cid}", "-v", f"{os.path.abspath(a.out)}:/zap/wrk:rw",
-               a.image, "zap-baseline.py", "-t", "https://localhost", "-r", "zap.html", "-J", "zap.json", "-w", "zap.md",
+        stk.admin_password()   # the web has started (its first log lines)
+        time.sleep(5)
+        cmd = ["docker", "run", "--rm", "--network", f"{S.PROJECT}_edge", "--add-host", "jllm.test:172.29.0.10", "-v", f"{os.path.abspath(a.out)}:/zap/wrk:rw",
+               a.image, "zap-baseline.py", "-t", "https://jllm.test", "-r", "zap.html", "-J", "zap.json", "-w", "zap.md",
                "-I", "-z", "-config connection.ssl.skipCertificateCheck=true"]
         rc = subprocess.run(cmd).returncode
         print(f"zap exit {rc} (0 clean, 1 failures, 2 warnings only); reports in {a.out}")

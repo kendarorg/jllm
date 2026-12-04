@@ -57,4 +57,18 @@ class ClientAddressTest {
         assertThrows(IllegalArgumentException.class, () -> new ClientAddress(List.of("10.0.0.0/40")));
         assertThrows(IllegalArgumentException.class, () -> new ClientAddress(List.of("10.0.0.0/x")));
     }
+
+    @Test
+    void cookieSecureFlag() {
+        assertFalse(ClientAddress.direct().isSecure(false, "10.0.0.1", "https"), "untrusted peer: header ignored");
+        assertTrue(ClientAddress.direct().isSecure(true, "10.0.0.1", null), "container says https");
+        ClientAddress trusted = new ClientAddress(List.of("10.0.0.1"));
+        assertTrue(trusted.isSecure(false, "10.0.0.1", "https"));
+        assertTrue(trusted.isSecure(false, "10.0.0.1", "HTTPS, http"));
+        assertFalse(trusted.isSecure(false, "10.0.0.1", "http"));
+        assertFalse(trusted.isSecure(false, "10.0.0.1", null));
+        assertFalse(trusted.isSecure(false, "203.0.113.5", "https"), "peer not a trusted proxy");
+        assertTrue(new ClientAddress(null, "https://jllm.example.com").isSecure(false, "203.0.113.5", null));
+        assertFalse(new ClientAddress(null, "http://localhost:8080").isSecure(false, "127.0.0.1", null));
+    }
 }

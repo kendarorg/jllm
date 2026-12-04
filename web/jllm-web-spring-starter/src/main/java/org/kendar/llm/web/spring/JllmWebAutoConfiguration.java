@@ -242,7 +242,7 @@ public class JllmWebAutoConfiguration {
     /** Who the throttle counts a caller as: the peer, or behind {@code jllm.web.trusted-proxies} the forwarded client. */
     @Bean
     ClientAddress jllmClientAddress(JllmProperties p) {
-        return new ClientAddress(p.trustedProxies());
+        return new ClientAddress(p.trustedProxies(), p.web() == null ? null : p.web().publicUrl());
     }
 
     @Bean
