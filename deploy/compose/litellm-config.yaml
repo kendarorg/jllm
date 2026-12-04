@@ -1,0 +1,10 @@
+# LiteLLM proxy configuration (profile litellm). Keys come from the environment of the container, never from this file.
+# Add the models the roles may use; JLLM makes one virtual key per user with the limits of the role.
+model_list:
+  - model_name: claude-sonnet
+    litellm_params:
+      model: anthropic/claude-sonnet-4-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL

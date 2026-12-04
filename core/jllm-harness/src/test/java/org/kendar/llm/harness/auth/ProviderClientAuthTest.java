@@ -52,6 +52,7 @@ class ProviderClientAuthTest {
 
     private HttpServer server;
     private final List<String> auths = Collections.synchronizedList(new ArrayList<>());
+    private final List<String> authAndBody = Collections.synchronizedList(new ArrayList<>());
     private final AtomicInteger calls = new AtomicInteger();
     private volatile int[] statuses = {200};
     private TokenStore store;
@@ -62,8 +63,10 @@ class ProviderClientAuthTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", ex -> {
             int n = calls.getAndIncrement();
-            ex.getRequestBody().readAllBytes();
-            auths.add(String.valueOf(ex.getRequestHeaders().getFirst("Authorization")));
+            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String auth = String.valueOf(ex.getRequestHeaders().getFirst("Authorization"));
+            auths.add(auth);
+            authAndBody.add(auth + "|" + body);
             int st = statuses[Math.min(n, statuses.length - 1)];
             byte[] out = (st == 200 ? OK : "{\"error\":\"no\"}").getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("content-type", "application/json");
@@ -85,7 +88,7 @@ class ProviderClientAuthTest {
 
     private ProviderSettings provider(String name, String userAuth, String globalKey, Boolean fallback, Boolean fast) {
         return new ProviderSettings(name, "openai", url(), globalKey, "m", null, 0, 10, null, null, null, null, null,
-                null, null, null, userAuth, null, fallback, null, fast, null);
+                null, null, null, userAuth, null, fallback, null, fast, null, null, null, null);
     }
 
     private OAuthSources sources(ProviderSettings... providers) {
@@ -114,16 +117,45 @@ class ProviderClientAuthTest {
         ModelClient c = catalog(provider("p", "token", "global", null, null)).client("p");
         key("alice", "p", "key-alice");
         key("bob", "p", "key-bob");
-        assertEquals("hi", as("alice", () -> c.simpleComplete("s", "u", 16)));
-        as("bob", () -> c.simpleComplete("s", "u", 16));
+        assertEquals("hi", as("alice", () -> c.simpleComplete(null, "s", "u", 16)));
+        as("bob", () -> c.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("Bearer key-alice", "Bearer key-bob"), auths);
+    }
+
+    @Test
+    void twoUsersCallingAtTheSameTimeOnOneSharedClientNeverSeeEachOthersKey() throws Exception {
+        ModelClient c = catalog(provider("p", "token", "global", null, null)).client("p");
+        key("alice", "p", "key-alice");
+        key("bob", "p", "key-bob");
+        int rounds = 40;
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var futures = new ArrayList<java.util.concurrent.Future<?>>();
+            for (String who : List.of("alice", "bob")) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    for (int i = 0; i < rounds; i++) as(who, () -> c.simpleComplete(null, "s", "from-" + who, 16));
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (var f : futures) f.get(60, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(2 * rounds, authAndBody.size());
+        for (String call : authAndBody) {
+            String who = call.contains("from-alice") ? "alice" : "bob";
+            assertTrue(call.startsWith("Bearer key-" + who + "|"), call.substring(0, Math.min(40, call.length())));
+        }
     }
 
     @Test
     void aCallWithNoScopeUsesTheGlobalKeyOnly() {
         ModelClient c = catalog(provider("p", "token", "global", null, null)).client("p");
         key("alice", "p", "key-alice");
-        as(null, () -> c.simpleComplete("s", "u", 16));
+        as(null, () -> c.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("Bearer global"), auths, "never another user's credential");
     }
 
@@ -131,12 +163,12 @@ class ProviderClientAuthTest {
     void aUserWithoutACredentialNeedsToConnectUnlessTheFallbackIsOn() {
         ModelClient strict = catalog(provider("p", "token", "global", null, null)).client("p");
         LoginRequiredException e = assertThrows(LoginRequiredException.class,
-                () -> as("carol", () -> strict.simpleComplete("s", "u", 16)));
+                () -> as("carol", () -> strict.simpleComplete(null, "s", "u", 16)));
         assertEquals("provider:p", e.source());
         assertEquals(0, calls.get(), "nothing was sent");
 
         ModelClient lenient = catalog(provider("p", "token", "global", true, null)).client("p");
-        as("carol", () -> lenient.simpleComplete("s", "u", 16));
+        as("carol", () -> lenient.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("Bearer global"), auths);
     }
 
@@ -144,7 +176,7 @@ class ProviderClientAuthTest {
     void aProviderWithoutUserAuthIsUnchanged() {
         ModelClient c = catalog(provider("p", null, "global", null, null)).client("p");
         key("alice", "p", "key-alice");
-        as("alice", () -> c.simpleComplete("s", "u", 16));
+        as("alice", () -> c.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("Bearer global"), auths);
     }
 
@@ -153,7 +185,7 @@ class ProviderClientAuthTest {
         statuses = new int[]{401};
         ModelClient c = catalog(provider("p", "token", "global", true, null)).client("p");
         key("alice", "p", "key-alice");
-        ModelException e = assertThrows(ModelException.class, () -> as("alice", () -> c.simpleComplete("s", "u", 16)));
+        ModelException e = assertThrows(ModelException.class, () -> as("alice", () -> c.simpleComplete(null, "s", "u", 16)));
         assertTrue(e.getMessage().contains("401"), e.getMessage());
         assertEquals(List.of("Bearer key-alice", "Bearer key-alice"), auths);
         assertFalse(auths.contains("Bearer global"));
@@ -165,7 +197,7 @@ class ProviderClientAuthTest {
             OAuthSettings oauth = new OAuthSettings("device_code", srv.base(), null, null, srv.base() + "/device",
                     "cid", null, null, null, null, null, null, null);
             ProviderSettings p = new ProviderSettings("work", "openai", url(), null, "m", null, 0, 10, null, null,
-                    null, null, null, null, null, null, "oauth", oauth, null, null, null, null);
+                    null, null, null, null, null, null, "oauth", oauth, null, null, null, null, null, null, null);
             OAuthSources s = sources(p);
             OAuthToken t = s.logins().get("provider:work").login(new UserInteraction() {
                 @Override
@@ -183,7 +215,7 @@ class ProviderClientAuthTest {
             });
             store.put("alice", "provider:work", new OAuthToken(t.access(), t.refresh(), 1, t.extra())); // expired
             ModelClient c = new ProviderCatalog(List.of(p), MAPPER, 4096, s.resolver()).client("work");
-            as("alice", () -> c.simpleComplete("s", "u", 16));
+            as("alice", () -> c.simpleComplete(null, "s", "u", 16));
             assertEquals(List.of("Bearer access-2"), auths);
         }
     }
@@ -197,8 +229,8 @@ class ProviderClientAuthTest {
             return () -> Map.of("Authorization", "Bearer for-" + (caller == null ? "none" : caller.id()));
         };
         OpenAiCompatModelClient c = new OpenAiCompatModelClient(new LlmSettings("openai", url(), "", "m", 100, 2, 10,
-                false, false, false), MAPPER, 1).authSource(source);
-        as("alice", () -> c.simpleComplete("s", "u", 16));
+                false, false, false, 0), MAPPER, 1).authSource(source);
+        as("alice", () -> c.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("alice"), bound, "one bind for the call, the retry included");
         assertEquals(List.of("Bearer for-alice", "Bearer for-alice"), auths);
     }
@@ -206,28 +238,28 @@ class ProviderClientAuthTest {
     @Test
     void theFallbackChainSkipsAProviderTheUserCannotAuthenticate() {
         ProviderSettings first = new ProviderSettings("first", "openai", url(), "g1", "m", null, 0, 10, null, null,
-                null, null, null, 1, null, null, "token", null, null, null, null, null);
+                null, null, null, 1, null, null, "token", null, null, null, null, null, null, null, null);
         ProviderSettings second = new ProviderSettings("second", "openai", url(), "g2", "m", null, 0, 10, null, null,
-                null, null, null, 2, null, null, null, null, null, null, null, null);
+                null, null, null, 2, null, null, null, null, null, null, null, null, null, null, null);
         ModelClient c = catalog(first, second).client("first");
         assertInstanceOf(FallbackModelClient.class, c);
-        as("dora", () -> c.simpleComplete("s", "u", 16));
+        as("dora", () -> c.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("Bearer g2"), auths, "the second provider answered for a user with no key for the first");
         auths.clear();
         key("erin", "first", "key-erin");
-        as("erin", () -> c.simpleComplete("s", "u", 16));
+        as("erin", () -> c.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("Bearer key-erin"), auths);
     }
 
     @Test
     void whenNoProviderOfTheChainCanAuthenticateTheFirstPromptIsShown() {
         ProviderSettings first = new ProviderSettings("first", "openai", url(), null, "m", null, 0, 10, null, null,
-                null, null, null, 1, null, null, "token", null, null, null, null, null);
+                null, null, null, 1, null, null, "token", null, null, null, null, null, null, null, null);
         ProviderSettings second = new ProviderSettings("second", "openai", url(), null, "m", null, 0, 10, null, null,
-                null, null, null, 2, null, null, "token", null, null, null, null, null);
+                null, null, null, 2, null, null, "token", null, null, null, null, null, null, null, null);
         ModelClient c = catalog(first, second).client("first");
         LoginRequiredException e = assertThrows(LoginRequiredException.class,
-                () -> as("dora", () -> c.simpleComplete("s", "u", 16)));
+                () -> as("dora", () -> c.simpleComplete(null, "s", "u", 16)));
         assertEquals("provider:first", e.source());
         assertEquals(0, calls.get());
     }
@@ -333,7 +365,7 @@ class ProviderClientAuthTest {
         assertEquals(ProviderCatalog.CUSTOM, h.currentProvider());
         key("alice", "main", "key-alice");
         ModelClient c = h.providers().client(ProviderCatalog.CUSTOM);
-        as("alice", () -> c.simpleComplete("s", "u", 16));
+        as("alice", () -> c.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("Bearer global"), auths, "an overridden URL never gets a user's key");
     }
 
@@ -366,9 +398,9 @@ class ProviderClientAuthTest {
         c.onCredentialUse((user, provider, kind) -> seen.add(provider + ":" + kind));
         ModelClient client = c.client("p");
         key("alice", "p", "key-alice");
-        as("alice", () -> client.simpleComplete("s", "u", 16));
-        as("bob", () -> client.simpleComplete("s", "u", 16));
-        as(null, () -> client.simpleComplete("s", "u", 16));
+        as("alice", () -> client.simpleComplete(null, "s", "u", 16));
+        as("bob", () -> client.simpleComplete(null, "s", "u", 16));
+        as(null, () -> client.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("p:user", "p:shared", "p:shared"), seen);
     }
 
@@ -397,18 +429,18 @@ class ProviderClientAuthTest {
         ModelClient active = h.providers().client("p");
         key("alice", "p", "key-alice");
         AgentRuns os = h.services().lookup(AgentRuns.class).orElseThrow();
-        assertEquals("hi", as("alice", () -> active.simpleComplete("s", "u", 16)));
+        assertEquals("hi", as("alice", () -> active.simpleComplete(null, "s", "u", 16)));
         assertEquals(List.of("Bearer global"), auths, "before: the global key");
 
-        h.reloadProviders(List.of(provider("p", "token", "global", null, null)));
-        as("alice", () -> h.providers().client("p").simpleComplete("s", "u", 16));
+        h.reloadProviders(List.of(provider("p", "token", "global", null, null)), null);
+        as("alice", () -> h.providers().client("p").simpleComplete(null, "s", "u", 16));
         assertEquals("Bearer key-alice", auths.get(1), "after: the user's own key");
         assertThrows(LoginRequiredException.class,
-                () -> as("carol", () -> h.providers().client("p").simpleComplete("s", "u", 16)));
+                () -> as("carol", () -> h.providers().client("p").simpleComplete(null, "s", "u", 16)));
         assertEquals("connected", h.providerState(h.sessions().create("t", "alice").chatId(), "p"));
         assertTrue(h.auth().logins().containsKey("provider:p"));
 
-        h.reloadProviders(List.of(provider("p", null, "global", null, null)));
+        h.reloadProviders(List.of(provider("p", null, "global", null, null)), null);
         assertFalse(h.auth().logins().containsKey("provider:p"), "the login of a provider without userAuth is gone");
     }
 
@@ -422,7 +454,7 @@ class ProviderClientAuthTest {
         assertEquals(List.of("Bearer global"), auths);
 
         // the helper now needs each user's own key
-        h.reloadProviders(List.of(main, provider("helper", "token", null, null, true)));
+        h.reloadProviders(List.of(main, provider("helper", "token", null, null, true)), null);
         assertThrows(LoginRequiredException.class, () -> os.classify("alice", "s", "u"));
         key("alice", "helper", "key-alice");
         os.classify("alice", "s", "u");
@@ -430,17 +462,83 @@ class ProviderClientAuthTest {
 
         // an invalid list changes nothing
         assertThrows(IllegalArgumentException.class, () -> h.reloadProviders(List.of(
-                provider("a", null, "g", null, true), provider("b", null, "g", null, true))));
+                provider("a", null, "g", null, true), provider("b", null, "g", null, true)), null));
         os.classify("alice", "s", "u");
 
         // a helper model that appears needs a restart, and says so
         AgentHarness plain = harness(HarnessSettings.builder().providers(List.of(main)).build(), "main");
-        var r = plain.reloadProviders(List.of(main, helper));
+        var r = plain.reloadProviders(List.of(main, helper), null);
         assertTrue(r.notices().stream().anyMatch(n -> n.contains("helper model") && n.contains("restart")),
                 r.notices().toString());
 
         // the active provider removed: it keeps running and says so
-        var gone = h.reloadProviders(List.of(helper));
+        var gone = h.reloadProviders(List.of(helper), null);
         assertTrue(gone.notices().stream().anyMatch(n -> n.contains("'main'")), gone.notices().toString());
+    }
+
+    @Test
+    void theActiveModelFollowsAChangedDefaultProvider() throws Exception {
+        ProviderSettings a = provider("a", null, "key-a", null, null);
+        ProviderSettings b = provider("b", null, "key-b", null, null);
+        AgentHarness h = harness(HarnessSettings.builder().providers(List.of(a, b)).defaultProvider("a").build(), null);
+        AgentRuns os = h.services().lookup(AgentRuns.class).orElseThrow();
+        assertEquals("a", h.currentProvider());
+        os.classify("alice", "s", "u");
+
+        var r = h.reloadProviders(List.of(a, b), "b");
+        assertTrue(r.notices().isEmpty(), r.notices().toString());
+        assertEquals("b", h.currentProvider());
+        os.classify("alice", "s", "u");
+        assertEquals(List.of("Bearer key-a", "Bearer key-b"), auths);
+
+        // still the default: it keeps following
+        h.reloadProviders(List.of(a, b), "a");
+        assertEquals("a", h.currentProvider());
+    }
+
+    @Test
+    void aModelChosenApartFromTheDefaultStays() throws Exception {
+        ProviderSettings a = provider("a", null, "key-a", null, null);
+        ProviderSettings b = provider("b", null, "key-b", null, null);
+        ProviderSettings c = provider("c", null, "key-c", null, null);
+        AgentHarness h = harness(HarnessSettings.builder().providers(List.of(a, b, c)).defaultProvider("a").build(), "c");
+        assertEquals("c", h.currentProvider());
+        h.reloadProviders(List.of(a, b, c), "b");
+        assertEquals("c", h.currentProvider());
+        h.services().lookup(AgentRuns.class).orElseThrow().classify("alice", "s", "u");
+        assertEquals(List.of("Bearer key-c"), auths);
+    }
+
+    @Test
+    void anUnknownDefaultProviderIsRefusedAndChangesNothing() {
+        ProviderSettings a = provider("a", null, "key-a", null, null);
+        ProviderSettings b = provider("b", null, "key-b", null, null);
+        AgentHarness h = harness(HarnessSettings.builder().providers(List.of(a)).defaultProvider("a").build(), null);
+        assertThrows(IllegalArgumentException.class, () -> h.reloadProviders(List.of(a, b), "nope"));
+        assertNull(h.providers().find("b"), "the providers are not replaced");
+        assertEquals("a", h.currentProvider());
+        // the default is still "a": the active model follows the next change
+        h.reloadProviders(List.of(a, b), "b");
+        assertEquals("b", h.currentProvider());
+    }
+
+    @Test
+    void aHarnessStartedWithoutProvidersGetsAModelWhenADefaultIsSet() throws Exception {
+        AgentHarness h = new AgentHarnessBuilder().settings(HarnessSettings.builder().build())
+                .noProviderMessage("no provider yet").config(config(tmp))
+                .withoutStandardTools().tokenStore(store).build();
+        AgentRuns os = h.services().lookup(AgentRuns.class).orElseThrow();
+        Exception before = assertThrows(Exception.class, () -> os.classify("alice", "s", "u"));
+        assertTrue(String.valueOf(before.getMessage()).contains("no provider yet"), before.toString());
+
+        ProviderSettings p = provider("p", null, "key-p", null, null);
+        h.reloadProviders(List.of(p), null);
+        assertThrows(Exception.class, () -> os.classify("alice", "s", "u"), "added but not the default: still none");
+
+        var r = h.reloadProviders(List.of(p), "p");
+        assertTrue(r.notices().isEmpty(), r.notices().toString());
+        assertEquals("p", h.currentProvider());
+        assertEquals("hi", os.classify("alice", "s", "u"));
+        assertEquals(List.of("Bearer key-p"), auths);
     }
 }

@@ -127,6 +127,11 @@ public final class Permissions {
         return roleNames != null && roleNames.stream().anyMatch(n -> role(n).map(Role::unattended).orElse(false));
     }
 
+    /** Whether one of the roles has the {@code run-commands} setting on. */
+    public boolean mayRunCommands(Set<String> roleNames) {
+        return roleNames != null && roleNames.stream().anyMatch(n -> role(n).map(Role::mayRunCommands).orElse(false));
+    }
+
     /** Whether any role has the shared-local sandbox. */
     public boolean usesSharedLocal() {
         return roles().stream().anyMatch(r -> r.sandbox().kind() == org.kendar.llm.harness.sandbox.SandboxKind.SHARED_LOCAL);

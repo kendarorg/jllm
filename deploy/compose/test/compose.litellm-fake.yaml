@@ -1,0 +1,34 @@
+# TEST ONLY override. Use together with the default file and the litellm profile (paths are relative to ../compose.yaml):
+#   docker compose -p jllm-smoke --env-file <env> -f compose.yaml -f test/compose.litellm-fake.yaml --profile litellm up -d
+# Adds the fake OpenAI-compatible upstream and points LiteLLM at it. The default stack never includes this file.
+services:
+  fake-llm:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    image: eclipse-temurin:21.0.9_10-jre-noble@sha256:d3eb69add1874bc785382d6282db53a67841f602a1139dee6c4a1221d8c56568
+    user: "10001:10001"
+    command: ["java", "-jar", "/app/fake-openai.jar", "9000"]
+    environment:
+      FAKE_MODELS: fake-gpt
+    volumes:
+      - ../../samples/fakeLlm-openai/target/fake-openai.jar:/app/fake-openai.jar:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000 && printf \"GET /health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q ok <&3'"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: { internal: {} }
+
+  litellm:
+    ports: ["127.0.0.1:14000:4000"]    # test only: the smoke script reads spend and keys directly
+    depends_on:
+      fake-llm: { condition: service_healthy }
+    volumes:
+      - ./test/litellm-fake-config.yaml:/app/config.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness')\""]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 30s

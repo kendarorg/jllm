@@ -51,7 +51,7 @@ class CallerScopeHopsTest {
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             users.add(id());
             return reply;
         }
@@ -61,8 +61,8 @@ class CallerScopeHopsTest {
     void toolClassifierHopKeepsTheScope() {
         var m = new Recording("{\"verdict\":\"safe\",\"confidence\":0.99}");
         var c = new ToolClassifier(m, new ObjectMapper());
-        CallerScope.run(HarnessPrincipal.of("ann"), () -> c.classify("bash", null, base, "x"));
-        c.classify("bash", null, base, "x");
+        CallerScope.run(HarnessPrincipal.of("ann"), () -> c.classify(null, "bash", null, base, "x"));
+        c.classify(null, "bash", null, base, "x");
         assertEquals(List.of("ann", "none"), m.users);
     }
 
@@ -70,8 +70,8 @@ class CallerScopeHopsTest {
     void noiseQualifierHopKeepsTheScope() {
         var m = new Recording("drop");
         var q = new NoiseQualifier(m, 5);
-        CallerScope.run(HarnessPrincipal.of("ann"), () -> q.decide("zork --flag", null));
-        q.decide("zork --flag", null);
+        CallerScope.run(HarnessPrincipal.of("ann"), () -> q.decide(null, "zork --flag", null));
+        q.decide(null, "zork --flag", null);
         assertEquals(List.of("ann", "none"), m.users);
     }
 
@@ -79,7 +79,7 @@ class CallerScopeHopsTest {
     void stuckJudgeHopKeepsTheScope() {
         var m = new Recording("{\"progress\":false,\"reason\":\"x\"}");
         var j = new StuckJudge(m, new ObjectMapper());
-        CallerScope.run(HarnessPrincipal.of("ann"), () -> j.judge("loop", new ObjectMapper().createArrayNode()));
+        CallerScope.run(HarnessPrincipal.of("ann"), () -> j.judge(null, "loop", new ObjectMapper().createArrayNode()));
         assertEquals(List.of("ann"), m.users);
     }
 

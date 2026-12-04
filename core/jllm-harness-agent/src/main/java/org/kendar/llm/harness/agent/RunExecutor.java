@@ -78,7 +78,7 @@ public final class RunExecutor implements AgentRuns {
 
     @Override
     public String classify(String principal, String system, String user) {
-        return CallerScope.call(scopeOf(principal), () -> fast.simpleComplete(system, user, 16, 0.0, null));
+        return CallerScope.call(scopeOf(principal), () -> fast.simpleComplete(null, system, user, 16, 0.0, null));
     }
 
     @Override
@@ -101,7 +101,7 @@ public final class RunExecutor implements AgentRuns {
         var worker = Executors.newVirtualThreadPerTaskExecutor();
         try {
             Future<String> f = worker.submit(CallerScope.wrapCallable(() -> CallerScope.call(scopeOf(request.user()),
-                    () -> client.simpleComplete(system, request.prompt(), MAX_TOKENS, def.temperature(),
+                    () -> client.simpleComplete(null, system, request.prompt(), MAX_TOKENS, def.temperature(),
                             u -> used.accumulateAndGet(u, Usage::plus)))));
             try {
                 return new RunResult(f.get(request.timeout().toNanos(), TimeUnit.NANOSECONDS), RunStatus.OK, used.get(),

@@ -64,7 +64,7 @@ public final class SegmentSwitcher {
      * Asks the agent's own model for handoff notes: the request it would send now (so the prompt cache is hit)
      * followed by the handoff instruction. @return the notes, or a placeholder when none came back
      */
-    String notes(RequestPrefix prefix, ArrayNode view, int maxTokens, Consumer<Usage> usageSink) {
+    String notes(String chatId, RequestPrefix prefix, ArrayNode view, int maxTokens, Consumer<Usage> usageSink) {
         ArrayNode req = mapper.createArrayNode();
         int n = view.size();
         boolean mergeIntoLast = n > 0 && "user".equals(Messages.role(view.get(n - 1)));
@@ -83,7 +83,7 @@ public final class SegmentSwitcher {
             last.putArray("content");
         }
         ((ArrayNode) last.get("content")).addObject().put("type", "text").put("text", HANDOFF);
-        ModelResponse resp = prefix.client().complete(new ModelRequest(prefix.pinned(), prefix.extra(), req,
+        ModelResponse resp = prefix.client().complete(new ModelRequest(chatId, prefix.pinned(), prefix.extra(), req,
                 prefix.tools(), maxTokens, null, prefix.disableParallelToolUse(), null, null));
         if (resp.usage() != null) usageSink.accept(resp.usage());
         StringBuilder text = new StringBuilder();

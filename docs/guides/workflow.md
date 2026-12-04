@@ -34,6 +34,7 @@ Without it there are no flows, no flow commands and no flow screens.
 |---|---|---|
 | `dir` | `~/.jllm-workflows` | where flows and runs are kept when the host offers no plugin storage |
 | `adminRole` | `admin` | the role that may manage global flows |
+| `commandRoles` | `[]` | roles, besides the admin role, that may run shell commands from flows (`run-command`, checklist `checks` and `commit`). Used when the host does not publish its own list; the web application does: tick "Shell commands in flows" in the role editor |
 | `chatUser` | `local` | the user that chat slash commands act as (chat has no sign-in) |
 | `chatRoles` | none | the roles of that user |
 
@@ -422,7 +423,8 @@ How it works:
   command exists, unless the flow says so. It runs after the checks passed and before the tick; if it fails the step
   fails and the item is not redone on a resume of the same step.
 
-The commands run as the user of the jllm process, with no sandbox (see `run-command`).
+The commands run as the user of the jllm process, with no sandbox (see `run-command`). Like `run-command`, they are for
+administrators and granted roles only: saving such a flow is refused for anyone else, and a run whose owner lost the right fails.
 
 The task loop is opt-in: a flow is a loop only where it has a `checklist` step, and flows without one behave as before.
 The same fields are written in the flow file, edited in the web designer (add a Checklist step: task, item source,
@@ -518,7 +520,7 @@ An exit-code gate:
           "map": { "0": "passed", "*": "failed" }, "fallback": "failed" }
 ```
 
-**`run-command` action.** Runs a command through the platform shell (cmd on Windows, zsh on macOS, bash elsewhere; `shell`
+**`run-command` action.** Administrators only by default: a flow with a `run-command` step (or checklist checks or commit) is refused at save, personal or global, for a user without the right, and a run fails with a permission error if its owner lacks it (also for a flow copied from a global one). An admin grants it to a role in the web role editor (setting `run-commands`), or via the plugin setting `commandRoles`. Runs a command through the platform shell (cmd on Windows, zsh on macOS, bash elsewhere; `shell`
 overrides) and returns `{command, exitCode, timedOut, durationMs, tail}` as the step result.
 
 ```json
@@ -538,7 +540,7 @@ overrides) and returns `{command, exitCode, timedOut, durationMs, tail}` as the 
 
 The command runs as the user of the jllm process, with no sandbox: only use it in flows whose authors you trust.
 
-The sample flow `runConfigs/unsafe/flows/develop-app.json` uses both: the review task answers `{approved, issues}` and a gate
+The sample flow `samples/runConfigs/unsafe/flows/develop-app.json` uses both: the review task answers `{approved, issues}` and a gate
 reads `approved`; after the test task, `runtests` runs `input.testCommand` in `input.projectDir`, a gate reads
 `exitCode`, and `fixtests` gets the real output tail. The flow reaches `done` only after a real exit code 0.
 

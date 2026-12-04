@@ -19,8 +19,8 @@ class TokenEstimatorTest {
         m.addObject().put("role", "user").put("content", "x".repeat(700));
         long est = TokenEstimate.tokens(m.toString().length());
         assertEquals(est, TokenEstimator.estimateTokens(m, null));
-        assertEquals(est, TokenEstimator.estimateTokens(m, new Usage(1, 0, 0, 0)));
-        assertEquals(1_000_000, TokenEstimator.estimateTokens(m, new Usage(1_000_000, 0, 0, 0)));
+        assertEquals(est, TokenEstimator.estimateTokens(m, new Usage(1, 0, 0, 0, 0, 0, 0)));
+        assertEquals(1_000_000, TokenEstimator.estimateTokens(m, new Usage(1_000_000, 0, 0, 0, 0, 0, 0)));
     }
 
     @Test

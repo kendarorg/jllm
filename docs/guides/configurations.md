@@ -1,6 +1,6 @@
 # Configurations
 
-Three ready-made configurations ship in the repository (`runConfigs/`) and in the release zip (`configs/`).
+Three ready-made configurations ship in the repository (`samples/runConfigs/`) and in the release zip (`configs/`).
 
 | Name | For | Runners |
 |---|---|---|
@@ -9,8 +9,8 @@ Three ready-made configurations ship in the repository (`runConfigs/`) and in th
 | `cliSafe` | terminal, testing | IntelliJ `CLI Safe Apple\|Cubi\|Haiku`; `run-cli` (default) |
 
 `run-web` and `run-cli` take the configuration name as an optional first argument, both in the release zip
-(`run-web.sh|.cmd`, from `configs/`) and in a source checkout (`scripts/run-web.sh|.ps1|.cmd`, from `runConfigs/`).
-Without it the safe one runs; `unsafe` must be named explicitly. From source the web app runs in `runConfigs/<name>/tmp`
+(`run-web.sh|.cmd`, from `configs/`) and in a source checkout (`scripts/run/run-web.sh|.ps1|.cmd`, from `samples/runConfigs/`).
+Without it the safe one runs; `unsafe` must be named explicitly. From source the web app runs in `samples/runConfigs/<name>/tmp`
 with its chats in `tmp/chats`; the CLI works on the current directory.
 
 Even `webSafe` and `cliSafe` are a baseline for one trusted user, not a ceiling. For shared or exposed deployments go

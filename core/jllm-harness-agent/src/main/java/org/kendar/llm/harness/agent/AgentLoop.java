@@ -296,7 +296,7 @@ public class AgentLoop {
                     deps.model(), !deps.config().parallelToolUse());
         }
         CompactResult r = deps.context().compactNow(new ContextTurn(chatId, session.agentId(), messages, null, null,
-                prefix, null, null, u -> { deps.metrics().tokens(currentUser(), u); sessions.addUsage(chatId, u); }, true), focus);
+                prefix, null, null, u -> { deps.metrics().tokens(currentUser(), u); chargeBudget(u); sessions.addUsage(chatId, u); }, true), focus);
         if (r.changed()) sessions.saveMessages(chatId, messages);
         return r;
     }
@@ -365,7 +365,11 @@ public class AgentLoop {
                 deps.sessions().saveMessages(chatId, messages);
             }
             if (req.persist()) taint.prune(chatId, messages, false);
-            Consumer<Usage> spent = u -> { deps.metrics().tokens(currentUser(), u); deps.sessions().addUsage(chatId, u); };
+            Consumer<Usage> spent = u -> {
+                deps.metrics().tokens(currentUser(), u);
+                chargeBudget(u);
+                deps.sessions().addUsage(chatId, u);
+            };
             RequestPrefix prefix = new RequestPrefix(req.pinned(), turnExtra, tools, req.client(),
                     !deps.config().parallelToolUse());
             ContextView view = deps.context().prepare(new ContextTurn(chatId, contextKey, messages, req.inherited(),
@@ -387,6 +391,11 @@ public class AgentLoop {
         sink.emit("warning", deps.mapper().createObjectNode()
                 .put("message", "Stopped after " + budget.describe() + "."));
         return new LoopResult(run.finalText, Outcome.MAX_TURNS);
+    }
+
+    /** Adds the cost of a call made outside a model turn (summaries, compaction) to the current user's spend. */
+    private void chargeBudget(Usage u) {
+        deps.identity().budget().charge(currentUser(), u.costUsd(), u.unpricedTurns());
     }
 
     /** The id of the user the current thread's scope runs for, or null. */

@@ -61,7 +61,6 @@ public final class AgentHarness {
     private final SubAgentRunLog subAgentRuns;
     private final ContextStrategy context;
     private final HarnessConfig config;
-    private final HarnessPricing pricing;
     private final ProviderCatalog providers;
     private final ModelSwitch modelSwitch;
     private final ModelSwitch fastSwitch;
@@ -74,6 +73,8 @@ public final class AgentHarness {
     private final HarnessMetrics metrics;
     private final RunExecutor runs;
     private final SlashCommands commands = new SlashCommands(this);
+    /** The default provider of the settings last applied; the active model follows it while it is the default. */
+    private volatile String defaultProvider;
 
     AgentHarness(HarnessParts parts) {
         this.service = parts.service();
@@ -87,9 +88,9 @@ public final class AgentHarness {
         this.subAgentRuns = parts.subAgentRuns();
         this.context = parts.context();
         this.config = parts.config();
-        this.pricing = parts.pricing();
         this.providers = parts.providers();
         this.modelSwitch = parts.modelSwitch();
+        this.defaultProvider = parts.defaultProvider();
         this.fastSwitch = parts.fastSwitch();
         this.maxParallel = parts.maxParallel();
         this.checkpoints = parts.checkpoints();
@@ -279,6 +280,11 @@ public final class AgentHarness {
         return providers;
     }
 
+    /** The default provider of the settings last applied, or null when none is set. */
+    public String defaultProvider() {
+        return defaultProvider;
+    }
+
     /** Name of the provider the main model currently comes from, or null when it was injected directly. */
     public String currentProvider() {
         return modelSwitch.name();
@@ -339,17 +345,30 @@ public final class AgentHarness {
      * Runs in progress keep the client they started with; the next run uses the new one. Nothing changes when the
      * list is invalid.
      * <p>
+     * The active model follows the default provider while it is the default (or while there is no model at all, a
+     * server started without providers): a new or changed {@code defaultProvider} becomes the active model. An active model chosen
+     * apart from the default stays.
+     * <p>
      * Not applied live, and reported in the result: an active provider that is no longer defined (it keeps running
      * with its old client) and a helper model that appears or disappears. The model of an agent
      * ({@code agents[].provider}) is fixed when the harness is built and also needs a restart.
      *
-     * @throws IllegalArgumentException for a duplicate provider or two marked {@code fast}
+     * @param defaultProvider the default provider of the new settings, or null for none
+     * @throws IllegalArgumentException for a duplicate provider, two marked {@code fast}, or a default provider that
+     *                                  is neither in {@code list} nor a built-in
      */
-    public synchronized ReloadResult reloadProviders(List<ProviderSettings> list) {
+    public synchronized ReloadResult reloadProviders(List<ProviderSettings> list, String defaultProvider) {
+        if (defaultProvider != null && !ProviderCatalog.isBuiltIn(defaultProvider)
+                && list.stream().noneMatch(p -> defaultProvider.equals(p.name()))) {
+            throw new IllegalArgumentException("Unknown default provider " + defaultProvider);
+        }
         List<String> notices = new java.util.ArrayList<>();
         providers.replace(list); // validates first: throws before anything else changes
         auth.oauth().reloadProviders(list);
-        String active = modelSwitch.name();
+        String before = modelSwitch.name();
+        boolean followsDefault = modelSwitch.isNone() || (before != null && before.equals(this.defaultProvider));
+        this.defaultProvider = defaultProvider;
+        String active = followsDefault && defaultProvider != null ? defaultProvider : before;
         ProviderSettings now = active == null || ProviderCatalog.CUSTOM.equals(active) ? null : providers.find(active);
         if (active != null && !ProviderCatalog.CUSTOM.equals(active)) {
             if (list.stream().noneMatch(p -> active.equals(p.name())) && now == null) {
@@ -402,9 +421,12 @@ public final class AgentHarness {
         return config.contextBudgetTokens();
     }
 
-    /** Estimated cost in USD of the tokens used so far by a chat (0 when no prices are configured). */
+    /**
+     * Estimated cost in USD of a chat so far: the sum of its turns, each priced with the provider that answered.
+     * A lower bound when {@link ChatSessionData#unpricedTurns()} is above 0.
+     */
     public double cost(ChatSessionData s) {
-        return pricing.estimate(s.inputTokens(), s.outputTokens(), s.cacheReadTokens(), s.cacheCreationTokens());
+        return s.costUsd();
     }
 
     /**

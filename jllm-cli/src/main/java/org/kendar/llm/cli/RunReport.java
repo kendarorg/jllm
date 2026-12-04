@@ -138,10 +138,9 @@ final class RunReport {
     }
 
     /**
-     * @param used tokens of this run
-     * @param cost estimated USD of {@code used}
+     * @param used tokens and estimated cost of this run
      */
-    ObjectNode toJson(Usage used, double cost, long nowMillis) {
+    ObjectNode toJson(Usage used, long nowMillis) {
         ObjectNode r = mapper.createObjectNode();
         r.put("chatId", chatId);
         r.put("outcome", outcome());
@@ -152,7 +151,7 @@ final class RunReport {
         u.put("output", used.outputTokens());
         u.put("cacheRead", used.cacheReadTokens());
         u.put("cacheCreation", used.cacheCreationTokens());
-        r.put("costUsd", cost);
+        r.put("costUsd", used.costUsd());
         ArrayNode calls = r.putArray("toolCalls");
         toolCalls.values().forEach(calls::add);
         r.put("dangerouslySkipPermissions", skipPermissions);
@@ -163,10 +162,10 @@ final class RunReport {
         return r;
     }
 
-    void write(Path file, Usage used, double cost) throws IOException {
+    void write(Path file, Usage used) throws IOException {
         Path abs = file.toAbsolutePath();
         if (abs.getParent() != null) Files.createDirectories(abs.getParent());
         Files.writeString(abs, mapper.writerWithDefaultPrettyPrinter()
-                .writeValueAsString(toJson(used, cost, System.currentTimeMillis())), StandardCharsets.UTF_8);
+                .writeValueAsString(toJson(used, System.currentTimeMillis())), StandardCharsets.UTF_8);
     }
 }

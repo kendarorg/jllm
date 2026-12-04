@@ -38,7 +38,7 @@ class SharedProviderCredentialTest {
 
     private static ProviderSettings provider(OAuthSettings oauth, String globalKey, Boolean fallback) {
         return new ProviderSettings("work", "openai", null, globalKey, null, null, null, null, null, null, null, null,
-                null, null, null, null, "oauth", oauth, fallback, null, null, null);
+                null, null, null, null, "oauth", oauth, fallback, null, null, null, null, null, null);
     }
 
     private OAuthSources sources(TokenStore store, ProviderSettings p) {
@@ -64,7 +64,7 @@ class SharedProviderCredentialTest {
     @Test
     void aMultiUserHostRefusesACallWithNoCallerInsteadOfUsingTheGlobalKey() throws Exception {
         ProviderSettings token = new ProviderSettings("work", "openai", null, "gk", null, null, null, null, null, null,
-                null, null, null, null, null, null, "token", null, false, null, null, null);
+                null, null, null, null, null, null, "token", null, false, null, null, null, null, null, null);
         TokenStore store = store();
         OAuthSources s = sources(store, token);
         ProviderAuth a = new ProviderAuth(token, s.resolver());
@@ -90,7 +90,7 @@ class SharedProviderCredentialTest {
             assertEquals(List.of("shared"), kinds);
             assertEquals("refresh-1", store.get(null, SRC).orElseThrow().refresh());
             assertEquals("connected", s.sharedState(SRC));
-            assertTrue(s.usesSharedCredential(SRC));
+            assertTrue(s.usesSharedCredential(SRC, user("u1")));
         }
     }
 
@@ -104,7 +104,33 @@ class SharedProviderCredentialTest {
             ProviderAuth a = auth(p, s, new ArrayList<>());
             assertFalse(a.canAuthenticate(user("bob")));
             assertThrows(LoginRequiredException.class, () -> bearer(a, "bob"));
-            assertFalse(s.usesSharedCredential(SRC));
+            assertFalse(s.usesSharedCredential(SRC, user("u1")));
+        }
+    }
+
+    @Test
+    void sharedCredentialCanBeRestrictedToUsersOrRoles() throws Exception {
+        try (FakeOAuthServer srv = new FakeOAuthServer()) {
+            TokenStore store = store();
+            OAuthSettings o = new OAuthSettings("device_code", srv.base(), null, null, srv.base() + "/device", "cid",
+                    null, null, null, null, null, null, null, List.of("carol", "role:staff"));
+            ProviderSettings p = provider(o, "gk", true);
+            OAuthSources s = sources(store, p);
+            store.put(null, SRC, token("shared", null, FAR));
+            store.put("dave", SRC, token("dave-tok", null, FAR));
+            ProviderAuth a = auth(p, s, new ArrayList<>());
+            HarnessPrincipal staff = new HarnessPrincipal("erin", Set.of("staff"), Map.of());
+            assertEquals("Bearer shared", bearer(a, "carol"));
+            assertEquals("Bearer shared", a.bind(staff).headers().get("Authorization"));
+            assertTrue(s.usesSharedCredential(SRC, staff));
+            // not listed: refused with a clear message, never the global key
+            assertFalse(a.canAuthenticate(user("bob")));
+            assertFalse(s.usesSharedCredential(SRC, user("bob")));
+            SharedCredentialUnavailableException e =
+                    assertThrows(SharedCredentialUnavailableException.class, () -> bearer(a, "bob"));
+            assertTrue(e.getMessage().contains("not available to you"), e.getMessage());
+            // own login is never affected
+            assertEquals("Bearer dave-tok", bearer(a, "dave"));
         }
     }
 
@@ -184,7 +210,7 @@ class SharedProviderCredentialTest {
             assertFalse(s.serviceAccount(SRC));
             assertTrue(s.sharedServiceAccount(SRC));
             assertEquals("service-ok", s.sharedState(SRC));
-            assertTrue(s.usesSharedCredential(SRC));
+            assertTrue(s.usesSharedCredential(SRC, user("u1")));
             store.put("alice", SRC, token("alice-tok", null, FAR));
             List<String> kinds = new ArrayList<>();
             ProviderAuth a = auth(p, s, kinds);
@@ -232,7 +258,7 @@ class SharedProviderCredentialTest {
             ProviderAuth a = auth(p, s, new ArrayList<>());
             assertFalse(a.canAuthenticate(user("bob")));
             assertThrows(LoginRequiredException.class, () -> bearer(a, "bob"));
-            assertFalse(s.usesSharedCredential(SRC));
+            assertFalse(s.usesSharedCredential(SRC, user("u1")));
         }
     }
 
@@ -243,7 +269,7 @@ class SharedProviderCredentialTest {
             ProviderSettings p = provider(oauth(srv, "device_code"), "gk", true);
             OAuthSources s = sources(store, p);
             assertEquals("none", s.sharedState(SRC));
-            assertFalse(s.usesSharedCredential(SRC)); // no shared OAuth login: the global key is never the fallback
+            assertFalse(s.usesSharedCredential(SRC, user("u1"))); // no shared OAuth login: the global key is never the fallback
             ProviderAuth a = auth(p, s, new ArrayList<>());
             assertFalse(a.canAuthenticate(user("bob")));
             assertThrows(LoginRequiredException.class, () -> bearer(a, "bob"));

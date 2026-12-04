@@ -8,8 +8,13 @@ import ProvidersPanel from './ProvidersPanel.js';
 import LimitsPanel from './LimitsPanel.js';
 import DockerHostsPanel from './DockerHostsPanel.js';
 import ImagesPanel from './ImagesPanel.js';
+import SpendPanel from './SpendPanel.js';
+import BackupPanel from './BackupPanel.js';
+import SafetyPanel from './SafetyPanel.js';
+import UsagePanel from './UsagePanel.js';
+import FeedbackPanel from './FeedbackPanel.js';
 
-const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers'], ['limits', 'Limits'], ['hosts', 'Docker hosts'], ['images', 'Images']];
+const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers'], ['limits', 'Limits'], ['spend', 'Spend'], ['hosts', 'Docker hosts'], ['images', 'Images'], ['backup', 'Backup and maintenance'], ['safety', 'Safety'], ['usage', 'Usage'], ['feedback', 'Feedback']];
 const enc = encodeURIComponent;
 
 /**
@@ -17,7 +22,7 @@ const enc = encodeURIComponent;
  * (skills live in the Skills screen).
  */
 export default {
-  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel, LimitsPanel, DockerHostsPanel, ImagesPanel},
+  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel, LimitsPanel, DockerHostsPanel, ImagesPanel, SpendPanel, BackupPanel, SafetyPanel, UsagePanel, FeedbackPanel},
   props: {me: {type: Object, required: true}},
   setup(props) {
     const tab = ref('users');
@@ -93,7 +98,8 @@ export default {
     const limFor = ref(null);      // user id whose limits row is open
     const limGlobal = ref(null);   // the effective global limits: {subAgentTimeoutSeconds, ..., turnExtension: {...}}, and the maximums
     const limForm = reactive({subAgentTimeoutSeconds: '', subAgentBatchTimeoutSeconds: '', turnExtensionEnabled: 'default',
-      maxExtensions: '', maxTurnsPerExtension: ''});
+      maxExtensions: '', maxTurnsPerExtension: '', budgetUsd: ''});
+    const spendOf = ref(null);   // spend of the user whose limits row is open: {period, spendUsd, unpricedTurns, limitUsd, budgetPeriod}
     const limText = v => v === null || v === undefined ? '' : String(v);
     const limNum = v => v === '' || v === null ? null : Number(v);
     const openLimits = guard(async u => {
@@ -113,22 +119,45 @@ export default {
       Object.assign(limForm, {subAgentTimeoutSeconds: limText(o.subAgentTimeoutSeconds),
         subAgentBatchTimeoutSeconds: limText(o.subAgentBatchTimeoutSeconds),
         turnExtensionEnabled: o.turnExtensionEnabled === true ? 'on' : o.turnExtensionEnabled === false ? 'off' : 'default',
-        maxExtensions: limText(o.maxExtensions), maxTurnsPerExtension: limText(o.maxTurnsPerExtension)});
+        maxExtensions: limText(o.maxExtensions), maxTurnsPerExtension: limText(o.maxTurnsPerExtension),
+        budgetUsd: limText(o.budgetUsd)});
+      await loadSpendOf(u);
       limFor.value = u.id;
+    });
+    // the user's spend in the period of their budget (this month when the role has none), read only
+    const loadSpendOf = async u => {
+      spendOf.value = null;
+      try {
+        let t = await api('/api/admin/spend?period=month');
+        let row = t.users.find(r => r.id === u.id);
+        if (row && row.budgetPeriod && row.budgetPeriod !== 'month') {
+          t = await api('/api/admin/spend?period=' + enc(row.budgetPeriod));
+          row = t.users.find(r => r.id === u.id);
+        }
+        if (row) spendOf.value = {period: t.period, spendUsd: row.spendUsd, unpricedTurns: row.unpricedTurns,
+          limitUsd: row.limitUsd, budgetPeriod: row.budgetPeriod};
+      } catch (e) { /* the spend is informational */ }
+    };
+    const resetSpend = guard(async u => {
+      if (!spendOf.value || !confirm('Reset the spend of ' + u.id + ' for ' + spendOf.value.period + '? This cannot be undone.')) return;
+      await post('/api/admin/users/' + enc(u.id) + '/spend/reset', {period: spendOf.value.period});
+      toast('Spend of ' + u.id + ' reset', 'success');
+      await loadSpendOf(u);
     });
     const saveLimits = guard(async u => {
       await put('/api/admin/users/' + enc(u.id) + '/limits', {
         subAgentTimeoutSeconds: limNum(limForm.subAgentTimeoutSeconds),
         subAgentBatchTimeoutSeconds: limNum(limForm.subAgentBatchTimeoutSeconds),
         turnExtensionEnabled: limForm.turnExtensionEnabled === 'on' ? true : limForm.turnExtensionEnabled === 'off' ? false : null,
-        maxExtensions: limNum(limForm.maxExtensions), maxTurnsPerExtension: limNum(limForm.maxTurnsPerExtension)});
+        maxExtensions: limNum(limForm.maxExtensions), maxTurnsPerExtension: limNum(limForm.maxTurnsPerExtension),
+        budgetUsd: limNum(limForm.budgetUsd)});
       toast('Limits of ' + u.id + ' saved; they apply from the next run', 'success');
       limFor.value = null;
       await loadUsers();
     });
     const hasLimits = u => !!u.limits && Object.keys(u.limits).length > 0;
     const removeUser = guard(async u => {
-      if (!confirm('Delete user ' + u.id + '? Their own skills are deleted too; their chats stay.')) return;
+      if (!confirm('Delete user ' + u.id + '? Everything they own goes with them: chats and history, files, skills, tokens, sandbox data. Audit records stay. Export their data first if needed.')) return;
       await del('/api/admin/users/' + enc(u.id));
       await loadUsers();
     });
@@ -182,7 +211,7 @@ export default {
     onMounted(() => select('users'));
 
     return {sandboxImages, hostNames, setDockerHost, TABS, tab, select, onKey, users, roles, catalog, nu, createUser, setRole, rename, setEmail, setExpiry,
-      pwFor, pwValue, setPassword, limFor, limGlobal, limForm, openLimits, saveLimits, hasLimits, temp, unlock, removeUser, lastAdmin, current, newRole, selectedRole, pick, createRole, saveRole,
+      pwFor, pwValue, setPassword, limFor, limGlobal, limForm, openLimits, saveLimits, spendOf, resetSpend, hasLimits, temp, unlock, removeUser, lastAdmin, current, newRole, selectedRole, pick, createRole, saveRole,
       deleteRole, mappingEnabled, loadMapping};
   },
   template: `
@@ -231,6 +260,8 @@ export default {
                     <option v-for="n in hostNames" :key="n" :value="n">docker host: {{ n }}</option>
                   </select>
                   <button v-if="u.source !== 'oidc'" class="btn-sm" @click="pwFor = pwFor === u.id ? null : u.id; pwValue = ''">Password</button>
+                  <a class="btn-sm" :href="'/api/admin/users/' + enc(u.id) + '/export'" download
+                     title="Download a zip of this user's data (chats, files, skills, plugin storage, ...)">Export data</a>
                   <button class="btn-danger" @click="removeUser(u)" :disabled="u.id === me.id || lastAdmin(u)"
                           :title="u.id === me.id ? 'You cannot delete your own account' : ''">Delete</button>
                 </td>
@@ -252,7 +283,13 @@ export default {
                            :placeholder="'extensions per run: ' + limGlobal.maxExtensions" :aria-label="'Extensions per run of ' + u.id" />
                     <input type="number" min="1" :max="limGlobal.maximums.maxTurnsPerExtension" step="1" v-model="limForm.maxTurnsPerExtension"
                            :placeholder="'turns per extension: ' + limGlobal.maxTurnsPerExtension" :aria-label="'Turns per extension of ' + u.id" />
+                    <input type="number" min="0.000001" step="any" v-model="limForm.budgetUsd"
+                           placeholder="cost budget USD: the role's" :aria-label="'Cost budget of ' + u.id"
+                           title="This user's allowance per period, in place of the role's limit (the period and action stay the role's)" />
                     <button type="submit">Save limits</button>
+                    <span v-if="spendOf" class="muted small" role="status">Spend this {{ spendOf.budgetPeriod || 'month' }} ({{ spendOf.period }}):
+                      <b>\${{ spendOf.spendUsd.toFixed(4) }}</b><template v-if="spendOf.limitUsd !== null"> of \${{ spendOf.limitUsd }}</template><template v-if="spendOf.unpricedTurns"> (partial, {{ spendOf.unpricedTurns }} turn(s) unpriced)</template>
+                      <button type="button" class="btn-sm" :disabled="!spendOf.spendUsd" @click="resetSpend(u)">Reset spend</button></span>
                   </form>
                 </td>
               </tr>
@@ -331,6 +368,21 @@ export default {
       </div>
       <div v-if="tab === 'limits'" role="tabpanel">
         <LimitsPanel />
+      </div>
+      <div v-if="tab === 'backup'" role="tabpanel">
+        <BackupPanel />
+      </div>
+      <div v-if="tab === 'safety'" role="tabpanel">
+        <SafetyPanel />
+      </div>
+      <div v-if="tab === 'usage'" role="tabpanel">
+        <UsagePanel />
+      </div>
+      <div v-if="tab === 'feedback'" role="tabpanel">
+        <FeedbackPanel />
+      </div>
+      <div v-if="tab === 'spend'" role="tabpanel">
+        <SpendPanel />
       </div>
     </div>
   </section>

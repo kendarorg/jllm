@@ -34,7 +34,7 @@ class ShippedDefaultsTest {
     @Test
     void noShippedConfigurationAllowsClearTextTokens() throws IOException {
         List<String> offenders = new ArrayList<>();
-        for (String dir : List.of("release/template", "runConfigs", ".run", "jllm-web/src/main")) {
+        for (String dir : List.of("scripts/release/template", "samples/runConfigs", ".run", "jllm-web/src/main")) {
             Path start = ROOT.resolve(dir);
             if (!Files.isDirectory(start)) continue;
             Files.walkFileTree(start, new SimpleFileVisitor<>() {
@@ -61,7 +61,7 @@ class ShippedDefaultsTest {
 
     @Test
     void theWebSafeRunConfigurationNeedsATokenKeyAndSaysSo() throws IOException {
-        Path props = ROOT.resolve("runConfigs/webSafe/application.properties");
+        Path props = ROOT.resolve("samples/runConfigs/webSafe/application.properties");
         if (!Files.isRegularFile(props)) return;
         String all = Files.readString(props);
         assertTrue(all.contains("use-real-password=true"));

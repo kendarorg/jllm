@@ -39,7 +39,10 @@ public final class BuiltinActions implements ActionProvider {
     @Override
     public void register(Registry registry) {
         registry.chooser(GATE, (Registry.ExplainingChooser) BuiltinActions::gate);
-        registry.action(RUN_COMMAND, BuiltinActions::runCommand);
+        registry.action(RUN_COMMAND, call -> {
+            registry.requireCommands(call.context().user());
+            return runCommand(call);
+        });
     }
 
     static Registry.Choice gate(Registry.ActionCall call) {

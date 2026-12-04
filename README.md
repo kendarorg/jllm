@@ -2,40 +2,54 @@
 
 # JLLM
 
-**The self-hosted, governed agent platform for Java teams and the organizations they serve.**
+**The enterprise agent runtime and platform for Java.**
 
 Run AI agents that act on real systems (your code, MCP servers, REST APIs, files, shell) for many users at once,
-under single sign-on, roles, human approval, Docker sandboxes and audit. Any model: Anthropic, Gemini, OpenAI,
-Qwen, Grok, Ollama, llama.cpp, vLLM.
+under single sign-on, roles, human approval, Docker sandboxes, spend limits and audit. Any model: Anthropic, Gemini, OpenAI,
+Qwen, Grok, Ollama, llama.cpp, vLLM, plus a LiteLLM proxy with per-user keys and limits, and an offline [`fake` provider](docs/guides/fake-provider.md) for testing.
 
 [![CI](https://github.com/kendarorg/jllm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kendarorg/jllm/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/kendarorg/jllm)](https://github.com/kendarorg/jllm/releases)
 [![Maven Central](https://img.shields.io/maven-central/v/org.kendar.llm/jllm-harness)](https://central.sonatype.com/namespace/org.kendar.llm)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Quickstart](#quickstart) | [Docs](docs/index.md) | [Securing a deployment](docs/enterprise/securing-and-enterprise-setup.md) | [Flows](docs/guides/workflow.md) | [Embed in Java](docs/getting-started/embed-in-java.md) | [Why JLLM](docs/why-jllm.md)
+[Quickstart](#quickstart) | [Features](#features-by-capability) | [Comparison](#how-it-compares) | [Status](#status-implemented-experimental-planned) | [Docs](docs/index.md) | [Securing a deployment](docs/enterprise/securing-and-enterprise-setup.md) | [Flows](docs/guides/workflow.md) | [Embed in Java](docs/getting-started/embed-in-java.md) | [Why JLLM](docs/why-jllm.md)
 
 <a href="docs/images/flows_web.png"><img src="docs/images/flows_web.png" alt="JLLM web platform: flow editor with plan, implement, review, gate, test and rework steps" width="720"></a>
 
 </div>
 
-JLLM is an agent runtime with three faces on one governed core. **`jllm-web`** is a multi-user server an organization
-runs for its people: they sign in with the company identity provider, their role decides which tools the agent may
-use and which calls need their approval, and each user's commands run in their own container. **`jllm-workflows`**
-turns business processes into step graphs where the engine decides the path and the model works inside each step.
-**`jllm-harness`** is the same runtime as a Java 21 library, to put an agent inside your own product. A terminal agent,
-**`jllm-cli`**, completes the set.
+JLLM is an agent runtime and platform. An *agent runtime* is the loop (model call, tool calls, results, repeat) plus
+control over what the agent may touch. A *platform* is what an organization needs around it: shared server, sign-in,
+roles, approvals, isolation, cost limits and audit. It ships as a Java 21 library (`jllm-harness`), a multi-user server
+(`jllm-web`), a workflow engine (`jllm-workflows`) and a terminal agent (`jllm-cli`), all on one governed core.
 
-| | |
+## The problems it solves
+
+| Problem | What JLLM does |
 |---|---|
-| **Shared, not per desktop** | one server for the whole organization; chats, users, roles and settings in SQL (SQLite, MySQL, PostgreSQL) |
-| **Single sign-on and roles** | OIDC sign-in, identity provider groups mapped to roles, per-role allow / ask / deny for every tool pattern ([identity](docs/enterprise/identity-and-access.md)) |
-| **Human approval** | the agent asks before writes, commands or contacting a new host; the user answers in the chat ([security model](docs/enterprise/security-model.md)) |
-| **Isolation** | a Docker sandbox per chat or per user, hardened profile, remote Docker hosts; path jail for files; a JavaScript sandbox with no host access ([sandbox](docs/guides/sandbox.md)) |
-| **Deterministic flows** | visual flow editor; runs wait for human answers, survive restarts and resume without repeating steps ([flows](docs/guides/workflow.md)) |
-| **Your systems as tools** | Java code, MCP servers, REST APIs from an OpenAPI URL with per-user OAuth ([MCP and REST](docs/guides/mcp.md), [tools](docs/guides/tools.md)) |
-| **Audit and observability** | hooks on every call and admin change, OpenTelemetry spans, Micrometer metrics, JSONL run traces ([governance](docs/enterprise/governance-and-audit.md), [observability](docs/enterprise/observability.md)) |
-| **Bring your own model** | Anthropic, Gemini, any OpenAI-compatible endpoint, local models; fallback chains ([provider auth](docs/guides/provider-auth.md)) |
+| Agent frameworks give you a loop, not controls: every team rebuilds permissions and approvals | one gate on every tool call: schema check, hooks, role allow / ask / deny, human approval, sandbox |
+| Coding agents run on one developer's desktop, with that person's credentials | one shared server; each user signs in with the company IdP and gets their own role, tokens and container |
+| An agent with a shell is an incident waiting to happen | Docker sandbox per chat or user, path jail, network allowlist and approval before a new host |
+| Model spend is invisible until the invoice | per-user keys, budgets and rate limits through a LiteLLM proxy; estimated cost budgets without it |
+| Free-form agents are unpredictable and cannot be audited | flows where the engine decides the path and the model works inside a step; runs resume after restarts |
+| "What did the agent do, and who allowed it?" | audit hooks on every call and admin change, OpenTelemetry, Micrometer, JSONL traces |
+| The JVM stack is an afterthought in agent tooling | plain Java 21, no framework in the core, optional Spring Boot starters |
+
+## Features by capability
+
+Status of each feature is in [Status](#status-implemented-experimental-planned).
+
+| Capability | What you get | Docs |
+|---|---|---|
+| **Agent execution** | agent loop with streaming, sessions, steer / follow-up, sub-agents, skills, context compaction, stuck detection, verify-on-stop, plan-first mode; tools from Java code, MCP servers (HTTP, stdio) and REST APIs from an OpenAPI URL | [tools](docs/guides/tools.md), [MCP](docs/guides/mcp.md), [skills](docs/guides/skills.md) |
+| **Workflows** | visual flow editor, JSON step graphs, human-answer steps, runs that survive restarts and resume without repeating steps | [flows](docs/guides/workflow.md) |
+| **Security** | allow / ask / deny per tool pattern, human approval for writes, commands and new hosts, hooks that deny or rewrite, output sanitizing, encrypted token store | [security model](docs/enterprise/security-model.md), [hardened config](docs/enterprise/hardened-config.md) |
+| **Identity** | OIDC sign-in, IdP groups mapped to roles, per-user OAuth for REST and MCP tools, per-user model keys or logins | [identity](docs/enterprise/identity-and-access.md), [provider auth](docs/guides/provider-auth.md) |
+| **Sandboxing** | Docker sandbox per chat or user, hardened profile, remote Docker hosts, image allowlist per role, path jail, JavaScript sandbox without host access | [sandbox](docs/guides/sandbox.md), [JS](docs/guides/js.md) |
+| **Cost governance** | per-user LiteLLM keys with budget, requests and tokens per minute and model lists; estimated `cost-budget`; per-role run limits | [LiteLLM](docs/guides/litellm.md), [role limits](docs/enterprise/role-limits.md) |
+| **Audit and operations** | audit events, OpenTelemetry spans, Micrometer metrics, alerting, backup and restore, user data export and removal, multi-node deployment on SQL stores | [governance](docs/enterprise/governance-and-audit.md), [observability](docs/enterprise/observability.md), [backup](docs/enterprise/backup-and-restore.md), [deployment](docs/enterprise/deployment.md) |
+| **Models** | Anthropic, Gemini, OpenAI-compatible (OpenAI, Grok, Qwen, vLLM, llama.cpp, Ollama), LiteLLM proxy, fallback chains, offline `fake` provider | [fake provider](docs/guides/fake-provider.md) |
 
 > [!NOTE]
 > JLLM is **not** a language model or an inference engine, and is unrelated to other projects named *jllm*
@@ -45,22 +59,29 @@ turns business processes into step graphs where the engine decides the path and 
 
 ## Quickstart
 
-Java 21. Set the key of your model provider first: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GROK_API_KEY` or
-`QWEN_API_KEY` (local models need none).
+Java 21 and Docker. The first run needs no API key: the offline `fake` provider echoes and calls tools, so you can see
+the approval gate work before connecting a real model.
 
-Download the zip from [Releases](https://github.com/kendarorg/jllm/releases) and unzip it, or build from source:
+### 1. Run an agent in one minute
 
 ```sh
-scripts/setup.sh      # .ps1 / .cmd on Windows: GraalJS for the JavaScript sandbox, then the first build
+git clone https://github.com/kendarorg/jllm && cd jllm
+scripts/setup/setup.sh                      # first build (.ps1 / .cmd on Windows)
+scripts/run/run-cli.sh --provider fake      # terminal agent, safe configuration
 ```
 
-See [CLI and web](docs/getting-started/cli-and-web.md) and [JS](docs/guides/js.md#enabling).
+At the prompt, type `!list` to see the tools and `!use read_file` to make a real tool call that goes through the
+allow / ask / deny gate. Then use a real model: set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GROK_API_KEY` or
+`QWEN_API_KEY` (local models need none) and start without `--provider fake`. Release zips with `run-cli.sh` and
+`run-web.sh` are on [Releases](https://github.com/kendarorg/jllm/releases).
 
-### Option 1: The web platform
+The setup script also fetches GraalJS for the JavaScript sandbox. See [CLI and web](docs/getting-started/cli-and-web.md) and [JS](docs/guides/js.md#enabling).
+
+### 2. The web platform
 
 ```sh
 ./run-web.sh          # release zip; run-web.cmd on Windows; http://localhost:8080
-scripts/run-web.sh    # from source; .ps1 / .cmd on Windows
+scripts/run/run-web.sh    # from source; .ps1 / .cmd on Windows
 ```
 
 This runs `webSafe`: loopback only, random passwords (the administrator's is logged once), every role in a Docker
@@ -73,11 +94,11 @@ names another configuration. See [Configurations](docs/guides/configurations.md)
 > [Hardened configuration](docs/enterprise/hardened-config.md), [Deployment](docs/enterprise/deployment.md) and the
 > [threat model](docs/enterprise/threat-model-and-acceptance.md).
 
-### Option 2: The terminal agent
+### 3. The terminal agent
 
 ```sh
 ./run-cli.sh          # release zip; run-cli.cmd on Windows
-scripts/run-cli.sh    # from source; .ps1 / .cmd on Windows
+scripts/run/run-cli.sh    # from source; .ps1 / .cmd on Windows
 ```
 
 This runs `cliSafe`: writes and commands ask first, commands run in Docker with no host fallback, `.env` writes and
@@ -87,7 +108,7 @@ This runs `cliSafe`: writes and commands ask first, commands run in Docker with 
 > the [sandbox](docs/guides/sandbox.md) and the [cliSafe settings](docs/guides/configurations.md#clisafe); never pass
 > `--trust-project` for a folder you have not read.
 
-### Option 3: Embed the agent in your Java application
+### 4. Embed the agent in your Java application
 
 ```xml
 <dependency>
@@ -172,6 +193,63 @@ replace. Module list and internals: [overview](docs/reference/overview.md), [ext
 <td align="center" width="33%"><a href="docs/images/roles_web.png"><img src="docs/images/roles_web.png" alt="Role editor: allow, ask or deny per tool pattern" width="240"></a><br>Roles: allow, ask, deny</td>
 </tr>
 </table>
+
+## How it compares
+
+Qualitative, from each project's own public documentation; check theirs for current features. "Built in" means shipped
+and enforced by the project itself, not achievable with extra code.
+
+| | JLLM | OpenHands | LangGraph | CrewAI | LangChain4j | Spring AI |
+|---|---|---|---|---|---|---|
+| Language | Java 21 | Python | Python, JS | Python | Java | Java |
+| Main shape | runtime + multi-user platform | coding-agent platform | graph orchestration library | multi-agent library | LLM library | LLM library for Spring |
+| Multi-user server with SSO and roles | built in | enterprise edition | no (library; LangSmith is separate) | enterprise edition | no | no (use Spring Security) |
+| Per-tool allow / ask / deny and approval | built in | confirmation mode | interrupts you wire up | you build it | you build it | you build it |
+| Sandboxed execution | Docker per chat or user, path jail | Docker runtime | not included | not included | not included | not included |
+| Durable, resumable workflows | flows, SQL-backed | event-stream sessions | checkpointers | flows | not included | not included |
+| Per-user cost limits | via LiteLLM, plus estimated budget | no | no | no | no | no |
+| Audit and telemetry | built in hooks, OTel, Micrometer | logs | via LangSmith or OTel | via integrations | listeners | Micrometer observations |
+| RAG and vector stores | none (use as a tool) | limited | via LangChain | via tools | strong | strong |
+| Provider breadth | main providers + any OpenAI-compatible + LiteLLM | broad via LiteLLM | broad | broad via LiteLLM | broad | broad |
+
+Choose JLLM when the agent must run inside a Java organization under identity, approval and isolation rules. Choose
+LangChain4j or Spring AI for retrieval and provider breadth (they combine with JLLM: expose them as tools). Choose
+LangGraph or CrewAI when your team works in Python. Choose OpenHands for a ready-made software-engineering agent. More
+detail: [JVM landscape](docs/comparisons/jvm-landscape.md), [harness comparison](docs/comparisons/harnesses-compare.md),
+[why JLLM](docs/why-jllm.md).
+
+## Status: implemented, experimental, planned
+
+| Status | Meaning |
+|---|---|
+| **Implemented** | shipped, tested, documented |
+| **Experimental** | works, but has narrow test coverage or tuning still open; expect changes |
+| **Planned** | not built; nothing is scheduled ([roadmap](docs/enterprise/roadmap-and-limits.md)) |
+
+| Feature | Status | Note |
+|---|---|---|
+| Agent loop, sessions, streaming, sub-agents, skills | Implemented | |
+| Tools: Java, MCP, REST/OpenAPI with per-user OAuth | Implemented | stdio MCP servers are CLI only |
+| Role permissions, human approval, hooks | Implemented | |
+| OIDC sign-in and IdP group to role mapping | Implemented | one IdP; no native SAML, no SCIM |
+| Docker sandbox per chat or user, path jail | Implemented | rootless Docker is a deployment requirement |
+| Flows with persistence and resume | Implemented | the `who` label of a question is not enforced |
+| Audit, OpenTelemetry, Micrometer, alerting | Implemented | |
+| Backup, restore, user data export and removal | Implemented | tested on file and SQLite; PostgreSQL and MySQL restore only by manual exercise |
+| SQL stores (SQLite, MySQL, PostgreSQL), multi-node | Implemented | a run in flight lives on its node: use sticky routing |
+| LiteLLM per-user keys and limits | Implemented | [guide](docs/guides/litellm.md) |
+| `run_js` JavaScript sandbox | Implemented | limits are guesses pending eval data; GraalJS is fetched, not shipped |
+| `shared-local` sandbox | Implemented | confined only on Linux with `bwrap` |
+| Remote Docker hosts | Implemented | TLS with pinned certificate and IP filtering; no mutual TLS |
+| Spring Boot starters | Implemented | no Quarkus starter |
+| Messaging gateway (Telegram, Slack, ...) | Planned | |
+| Vendor subscription logins for model providers | Planned | |
+| Browser automation tool | Planned | |
+| Image input to models | Planned | |
+| Custom prompt templates (`/review ...`) | Planned | |
+| Second OIDC provider, native SAML, SCIM | Planned | |
+| Mutual TLS for remote Docker hosts | Planned | |
+| External security audit and certification | Planned | none today |
 
 ## Quality
 

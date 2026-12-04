@@ -8,7 +8,8 @@ import org.kendar.llm.eval.report.ResultLoader.Check;
 import org.kendar.llm.eval.report.ResultLoader.Req;
 import org.kendar.llm.eval.report.ResultLoader.Run;
 import org.kendar.llm.eval.report.ResultLoader.Trial;
-import org.kendar.llm.harness.HarnessPricing;
+import org.kendar.llm.harness.llm.ModelPricing;
+import org.kendar.llm.harness.llm.Usage;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -41,7 +42,7 @@ final class RunStats {
         long in, out, cacheRead, cacheWrite, reqMillisSum, reqCount;
         final List<Long> millis = new ArrayList<>();
         final Map<Integer, double[]> turn = new TreeMap<>();
-        HarnessPricing pricing;
+        ModelPricing pricing;
         double cost;
 
         Agg(List<Integer> ks) {
@@ -86,7 +87,7 @@ final class RunStats {
                 out += to;
                 cacheRead += tr;
                 cacheWrite += tw;
-                if (pricing != null) cost += pricing.estimate(ti, to, tr, tw);
+                if (pricing != null) cost += pricing.estimate(new Usage(ti, to, tr, tw, 0, 0, 0));
                 for (Check k : t.checks()) {
                     String n = k.name().toLowerCase(Locale.ROOT);
                     if (n.contains("retention") || n.contains("recall") || n.startsWith("retained")) {
@@ -173,8 +174,8 @@ final class RunStats {
     }
 
     /** @param pricing null or unpriced pricing leaves money out */
-    static ObjectNode summarize(Run run, HarnessPricing pricing, boolean priced) {
-        HarnessPricing p = priced ? pricing : null;
+    static ObjectNode summarize(Run run, ModelPricing pricing, boolean priced) {
+        ModelPricing p = priced ? pricing : null;
         ObjectNode root = ResultLoader.MAPPER.createObjectNode();
         ObjectNode r = root.putObject("run");
         r.put("model", run.model());

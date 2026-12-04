@@ -27,6 +27,7 @@ for development only.
 - [Threat model and acceptance](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/threat-model-and-acceptance.md): Docker sandbox threats, acceptance checklist
 - [Deployment](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/deployment.md): shapes, state and scaling
 - [Identity and access](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/identity-and-access.md): sign-in, roles, whose credentials a call uses
+- [Per-role limits](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/role-limits.md): model limits and cost budget per role
 - [Governance and audit](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/governance-and-audit.md): approvals, hooks, events
 
 ## Guides
@@ -37,12 +38,15 @@ for development only.
 - [JavaScript sandbox](https://github.com/kendarorg/jllm/blob/main/docs/guides/js.md): run_js on GraalJS
 - [Flows](https://github.com/kendarorg/jllm/blob/main/docs/guides/workflow.md): deterministic business processes
 - [Provider authentication](https://github.com/kendarorg/jllm/blob/main/docs/guides/provider-auth.md): global keys, per-user keys and OAuth
+- [LiteLLM](https://github.com/kendarorg/jllm/blob/main/docs/guides/litellm.md): one proxy key per user, budgets and rate limits by role
+- [Fake provider](https://github.com/kendarorg/jllm/blob/main/docs/guides/fake-provider.md): offline model for demos and tests
 - [Extending](https://github.com/kendarorg/jllm/blob/main/docs/guides/extending.md): tools, hooks, plugins, policies, providers, stores
 
 ## Reference
 
 - [Documentation index](https://github.com/kendarorg/jllm/blob/main/docs/index.md)
 - [USAGE](https://github.com/kendarorg/jllm/blob/main/docs/reference/usage.md): settings file and event contract
+- [Settings hierarchy](https://github.com/kendarorg/jllm/blob/main/docs/reference/settings-hierarchy.md): layers, sinks, provider selection
 - [jllm-cli](https://github.com/kendarorg/jllm/blob/main/jllm-cli/README.md): flags, slash commands, local models
 - [jllm-web](https://github.com/kendarorg/jllm/blob/main/jllm-web/README.md): properties, REST and SSE API
 - [jllm-harness](https://github.com/kendarorg/jllm/blob/main/core/jllm-harness/README.md): library API

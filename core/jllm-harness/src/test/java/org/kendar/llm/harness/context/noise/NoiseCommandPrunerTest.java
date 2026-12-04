@@ -122,11 +122,11 @@ class NoiseCommandPrunerTest {
         AtomicReference<String> prompt = new AtomicReference<>();
         ModelClient cheap = new ModelClient() {
             @Override public ModelResponse complete(ModelRequest r) { throw new IllegalStateException(); }
-            @Override public String simpleComplete(String s, String u, int m) { throw new IllegalStateException(); }
-            @Override public String simpleComplete(String s, String u, int m, Double t, Consumer<Usage> sink) {
+            @Override public String simpleComplete(String chatId, String s, String u, int m) { throw new IllegalStateException(); }
+            @Override public String simpleComplete(String chatId, String s, String u, int m, Double t, Consumer<Usage> sink) {
                 temperature.set(t);
                 prompt.set(u);
-                sink.accept(new Usage(7, 1, 0, 0));
+                sink.accept(new Usage(7, 1, 0, 0, 0, 0, 0));
                 return "drop";
             }
         };

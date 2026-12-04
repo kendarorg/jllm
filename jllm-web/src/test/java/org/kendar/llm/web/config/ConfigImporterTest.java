@@ -18,6 +18,10 @@ class ConfigImporterTest {
     @TempDir
     Path dir;
 
+    private org.kendar.llm.harness.settings.FileSettingsSink sink() {
+        return new org.kendar.llm.harness.settings.FileSettingsSink(dir.resolve("stored-settings.json"));
+    }
+
     static void write(Path f, String text) throws Exception {
         Files.createDirectories(f.getParent());
         Files.writeString(f, text);
@@ -44,7 +48,7 @@ class ConfigImporterTest {
         Path src = fileConfiguration(dir.resolve("src"));
         var provider = new RemoteFileConfigProvider(dir.resolve("config"), MAPPER, new FileSkillRepository(dir.resolve("webauth")));
 
-        var r = ConfigImporter.importDir(src, provider, MAPPER);
+        var r = ConfigImporter.importDir(src, provider, sink(), MAPPER);
 
         assertEquals(2, r.agents());
         assertEquals(1, r.skills());
@@ -66,7 +70,7 @@ class ConfigImporterTest {
         assertFalse(settings.has("agents") || settings.has("skills") || settings.has("instructionFiles"),
                 "nothing in the stored settings names a file: " + settings);
         // importing again replaces, it does not duplicate
-        ConfigImporter.importDir(src, provider, MAPPER);
+        ConfigImporter.importDir(src, provider, sink(), MAPPER);
         assertEquals(2, provider.agents().all().size());
     }
 
@@ -76,7 +80,7 @@ class ConfigImporterTest {
         write(src.resolve(".jllm/settings.json"), "{\"smallModel\":true}");
         write(src.resolve(".jllm/SYSTEM.md"), "Sys.");
         var provider = new RemoteFileConfigProvider(dir.resolve("config"), MAPPER, new FileSkillRepository(dir.resolve("webauth")));
-        var r = ConfigImporter.importDir(src, provider, MAPPER);
+        var r = ConfigImporter.importDir(src, provider, sink(), MAPPER);
         assertTrue(r.settings() && r.systemReplace());
         assertEquals("Sys.", provider.instructions().systemPromptReplace().orElseThrow());
     }
@@ -89,7 +93,7 @@ class ConfigImporterTest {
         write(src.resolve("skills/x/SKILL.md"), "Do the x thing.");
         write(src.resolve("skills/y/SKILL.md"), "---\ndescription: Why y\n---\nBody y.");
         var provider = new RemoteFileConfigProvider(dir.resolve("config"), MAPPER, new FileSkillRepository(dir.resolve("webauth")));
-        assertEquals(2, ConfigImporter.importDir(src, provider, MAPPER).skills());
+        assertEquals(2, ConfigImporter.importDir(src, provider, sink(), MAPPER).skills());
         var x = provider.skills().findGlobal("x").orElseThrow();
         assertEquals("Do the x thing.", x.content());
         assertEquals("Does x", x.description());
@@ -110,7 +114,7 @@ class ConfigImporterTest {
                 "{\"instructionFiles\":[\"../secret.md\"]}")) {
             Path src = Files.createDirectories(dir.resolve("imp" + Math.abs(settings.hashCode())));
             write(src.resolve("settings.json"), settings);
-            var e = assertThrows(IllegalArgumentException.class, () -> ConfigImporter.importDir(src, provider, MAPPER), settings);
+            var e = assertThrows(IllegalArgumentException.class, () -> ConfigImporter.importDir(src, provider, sink(), MAPPER), settings);
             assertTrue(e.getMessage().contains("outside the import folder"), e.getMessage());
         }
         assertTrue(provider.skills().findGlobal("s").isEmpty());
@@ -130,13 +134,29 @@ class ConfigImporterTest {
             org.junit.jupiter.api.Assumptions.abort("no symbolic links here: " + e);
         }
         var provider = new RemoteFileConfigProvider(dir.resolve("config"), MAPPER, new FileSkillRepository(dir.resolve("webauth")));
-        assertThrows(IllegalArgumentException.class, () -> ConfigImporter.importDir(src, provider, MAPPER));
+        assertThrows(IllegalArgumentException.class, () -> ConfigImporter.importDir(src, provider, sink(), MAPPER));
         assertTrue(provider.skills().findGlobal("s").isEmpty());
     }
 
     @Test
     void aMissingFolderIsRefused() {
         var provider = new RemoteFileConfigProvider(dir.resolve("config"), MAPPER, new FileSkillRepository(dir.resolve("webauth")));
-        assertThrows(IllegalArgumentException.class, () -> ConfigImporter.importDir(dir.resolve("nope"), provider, MAPPER));
+        assertThrows(IllegalArgumentException.class, () -> ConfigImporter.importDir(dir.resolve("nope"), provider, sink(), MAPPER));
+    }
+
+    @Test
+    void providersGoToTheSinkAndTheRestToTheSettingsDocument() throws Exception {
+        write(dir.resolve("src/settings.json"), "{\"smallModel\":true,\"defaultProvider\":\"p\","
+                + "\"providers\":[{\"name\":\"p\",\"type\":\"fake\"}]}");
+        var provider = new RemoteFileConfigProvider(dir.resolve("config"), MAPPER, new FileSkillRepository(dir.resolve("webauth")));
+        var sink = sink();
+
+        ConfigImporter.importDir(dir.resolve("src"), provider, sink, MAPPER);
+
+        assertEquals("p", sink.get("providers").orElseThrow().get(0).path("name").asText());
+        assertEquals("p", sink.get("defaultProvider").orElseThrow().asText());
+        assertTrue(provider.settingsDocument().path("smallModel").asBoolean());
+        assertFalse(provider.settingsDocument().has("providers"));
+        assertFalse(provider.settingsDocument().has("defaultProvider"));
     }
 }

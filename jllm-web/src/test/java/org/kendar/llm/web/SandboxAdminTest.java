@@ -174,7 +174,7 @@ class SandboxAdminTest {
 
         var api = new org.kendar.llm.web.commons.admin.AdminApi(f.users, f.permissions, f.skills, f.sessions, f.harness,
                 f.catalog, f.roleMapping, f.throttle, new DockerHostSettings(f.settingsSink),
-                new org.kendar.llm.web.commons.admin.ImageSettings(f.settingsSink), f.lifecycle, f.sandbox);
+                new org.kendar.llm.web.commons.admin.ImageSettings(f.settingsSink), f.lifecycle, f.sandbox, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled());
         List<String> dropped = new java.util.ArrayList<>();
         f.lifecycle.register("sandbox", dropped::add);
         var now = java.time.Instant.parse("2026-12-01T00:00:00Z");

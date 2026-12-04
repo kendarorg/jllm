@@ -10,22 +10,28 @@ package org.kendar.llm.harness.auth;
  * @param turnExtensionEnabled        whether the user's runs may ask for more turns
  * @param maxExtensions               1..{@value #MAX_EXTENSIONS}
  * @param maxTurnsPerExtension        1..{@value #MAX_TURNS_PER_EXTENSION}
+ * @param budgetUsd                   this user's cost budget per period in USD, replacing the {@code limitUsd} of the
+ *                                    role's {@code cost-budget} setting (null = the role's); a positive finite number
  */
 public record UserLimits(Integer subAgentTimeoutSeconds, Integer subAgentBatchTimeoutSeconds,
-                         Boolean turnExtensionEnabled, Integer maxExtensions, Integer maxTurnsPerExtension) {
+                         Boolean turnExtensionEnabled, Integer maxExtensions, Integer maxTurnsPerExtension,
+                         Double budgetUsd) {
     /** Upper bound of the timeouts: one day. */
     public static final int MAX_TIMEOUT_SECONDS = 86_400;
     public static final int MAX_EXTENSIONS = 100;
     public static final int MAX_TURNS_PER_EXTENSION = 1_000;
 
     /** No override: every global value applies. */
-    public static final UserLimits NONE = new UserLimits(null, null, null, null, null);
+    public static final UserLimits NONE = new UserLimits(null, null, null, null, null, null);
 
     public UserLimits {
         check("subAgentTimeoutSeconds", subAgentTimeoutSeconds, MAX_TIMEOUT_SECONDS);
         check("subAgentBatchTimeoutSeconds", subAgentBatchTimeoutSeconds, MAX_TIMEOUT_SECONDS);
         check("maxExtensions", maxExtensions, MAX_EXTENSIONS);
         check("maxTurnsPerExtension", maxTurnsPerExtension, MAX_TURNS_PER_EXTENSION);
+        if (budgetUsd != null && (!Double.isFinite(budgetUsd) || budgetUsd <= 0)) {
+            throw new IllegalArgumentException("budgetUsd must be a number greater than 0");
+        }
     }
 
     private static void check(String name, Integer v, int max) {
@@ -46,11 +52,12 @@ public record UserLimits(Integer subAgentTimeoutSeconds, Integer subAgentBatchTi
             if (!KEYS.contains(k)) throw new IllegalArgumentException("Unknown limit '" + k + "'");
         }
         return new UserLimits(integer(n, "subAgentTimeoutSeconds"), integer(n, "subAgentBatchTimeoutSeconds"),
-                bool(n, "turnExtensionEnabled"), integer(n, "maxExtensions"), integer(n, "maxTurnsPerExtension"));
+                bool(n, "turnExtensionEnabled"), integer(n, "maxExtensions"), integer(n, "maxTurnsPerExtension"),
+                number(n, "budgetUsd"));
     }
 
     private static final java.util.Set<String> KEYS = java.util.Set.of("subAgentTimeoutSeconds",
-            "subAgentBatchTimeoutSeconds", "turnExtensionEnabled", "maxExtensions", "maxTurnsPerExtension");
+            "subAgentBatchTimeoutSeconds", "turnExtensionEnabled", "maxExtensions", "maxTurnsPerExtension", "budgetUsd");
 
     private static Integer integer(com.fasterxml.jackson.databind.JsonNode n, String key) {
         var v = n.get(key);
@@ -59,6 +66,13 @@ public record UserLimits(Integer subAgentTimeoutSeconds, Integer subAgentBatchTi
             throw new IllegalArgumentException(key + " must be a whole number");
         }
         return v.asInt();
+    }
+
+    private static Double number(com.fasterxml.jackson.databind.JsonNode n, String key) {
+        var v = n.get(key);
+        if (v == null || v.isNull()) return null;
+        if (!v.isNumber()) throw new IllegalArgumentException(key + " must be a number");
+        return v.asDouble();
     }
 
     private static Boolean bool(com.fasterxml.jackson.databind.JsonNode n, String key) {
@@ -76,12 +90,13 @@ public record UserLimits(Integer subAgentTimeoutSeconds, Integer subAgentBatchTi
         if (turnExtensionEnabled != null) o.put("turnExtensionEnabled", turnExtensionEnabled);
         if (maxExtensions != null) o.put("maxExtensions", maxExtensions);
         if (maxTurnsPerExtension != null) o.put("maxTurnsPerExtension", maxTurnsPerExtension);
+        if (budgetUsd != null) o.put("budgetUsd", budgetUsd);
         return o;
     }
 
     public boolean isEmpty() {
         return subAgentTimeoutSeconds == null && subAgentBatchTimeoutSeconds == null && turnExtensionEnabled == null
-                && maxExtensions == null && maxTurnsPerExtension == null;
+                && maxExtensions == null && maxTurnsPerExtension == null && budgetUsd == null;
     }
 
     /** The effective limits: this override where set, else {@code global}. */

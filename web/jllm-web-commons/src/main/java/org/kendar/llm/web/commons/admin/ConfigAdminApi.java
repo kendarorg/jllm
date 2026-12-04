@@ -3,13 +3,14 @@ package org.kendar.llm.web.commons.admin;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.HarnessConfig;
 import org.kendar.llm.harness.auth.UserLimits;
 import org.kendar.llm.harness.settings.AgentSettings;
 import org.kendar.llm.harness.settings.ExecutionSettings;
+import org.kendar.llm.harness.settings.EnvReferences;
 import org.kendar.llm.harness.settings.InstructionRepository;
+import org.kendar.llm.harness.settings.SettingsSink;
 import org.kendar.llm.harness.settings.VirtualConfigProvider;
 import org.kendar.llm.web.commons.Api;
 import org.kendar.llm.web.commons.ApiException;
@@ -21,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Administration of the virtual configuration: the settings document, the instructions (system prompt, global, role
@@ -38,37 +40,105 @@ public class ConfigAdminApi {
 
     private final VirtualConfigProvider provider;
 
-    public ConfigAdminApi(VirtualConfigProvider provider) {
+    private final StoredProviders providers;
+
+    private final StoredLimits limits;
+
+    private final SettingsSink sink;
+
+    public ConfigAdminApi(VirtualConfigProvider provider, SettingsSink sink) {
         this.provider = provider;
+        this.providers = new StoredProviders(provider, sink);
+        this.limits = new StoredLimits(provider, sink);
+        this.sink = sink;
     }
+
+    /** The sections of the settings document an administrator edits through the settings sink. */
+    private static final List<String> STORED = List.of(StoredProviders.PROVIDERS, StoredProviders.DEFAULT_PROVIDER,
+            StoredLimits.EXECUTION, StoredLimits.LOOP);
 
     // ---- settings document
 
+    /**
+     * The global settings document with the {@code providers}, {@code defaultProvider}, {@code execution} and
+     * {@code loop} in effect (the sections stored in the sink over the document).
+     */
     public JsonNode settings() {
-        return provider.settingsDocument();
+        return limits.overlay(providers.overlay(provider.settingsDocument()));
     }
 
+    /**
+     * Replaces the settings as a whole: {@code providers}, {@code defaultProvider}, {@code execution} and {@code loop}
+     * go to the settings sink (as {@link ProviderAdminApi} and the limits editor store them), the rest to the global
+     * settings document. All or nothing: everything is checked first, and when a write fails the document and the
+     * sections are put back as they were.
+     */
     public JsonNode putSettings(JsonNode body) {
         if (body == null || !body.isObject()) throw new ApiException(400, "The settings must be a JSON object");
+        ObjectNode doc = (ObjectNode) body;
         try {
-            provider.putSettings(body);
+            EnvReferences.check(body, provider.envAllow());
+            StoredProviders.check(doc);
+            StoredLimits.check(doc);
         } catch (IllegalArgumentException e) {
             throw new ApiException(400, e.getMessage());
         }
-        return provider.settingsDocument();
+        ObjectNode rest = doc.deepCopy();
+        STORED.forEach(rest::remove);
+        atomically(true, () -> {
+            provider.putSettings(rest);
+            providers.putFrom(doc);
+            limits.putFrom(doc);
+        });
+        return settings();
     }
 
-    // ---- limits (a few settings of the document with their own editor)
+    /**
+     * Runs {@code writes} all or nothing: on a failure the global document (when {@code document}) and the stored
+     * sections are put back as they were, and the failure is rethrown (an {@link IllegalArgumentException} as 400).
+     */
+    private void atomically(boolean document, Runnable writes) {
+        JsonNode oldDoc = document ? provider.settingsDocument().deepCopy() : null;
+        Map<String, Optional<JsonNode>> oldSections = new LinkedHashMap<>();
+        for (String s : STORED) oldSections.put(s, sink.get(s));
+        try {
+            writes.run();
+        } catch (RuntimeException e) { // boundary: the earlier writes are undone, then the failure goes on
+            restore(oldDoc, oldSections, e);
+            if (e instanceof IllegalArgumentException) throw new ApiException(400, e.getMessage());
+            throw e;
+        }
+    }
+
+    private void restore(JsonNode oldDoc, Map<String, Optional<JsonNode>> oldSections, RuntimeException cause) {
+        try {
+            if (oldDoc != null) provider.putSettings(oldDoc);
+        } catch (RuntimeException r) { // boundary: the first failure is the one reported
+            cause.addSuppressed(r);
+            log.error("The settings document could not be restored after a failed write", r);
+        }
+        oldSections.forEach((name, value) -> {
+            try {
+                Optional<JsonNode> now = sink.get(name);
+                if (value.isPresent() && !value.equals(now)) sink.put(name, value.get());
+                else if (value.isEmpty() && now.isPresent()) sink.remove(name);
+            } catch (RuntimeException r) { // boundary: the first failure is the one reported
+                cause.addSuppressed(r);
+                log.error("The stored section '{}' could not be restored after a failed write", name, r);
+            }
+        });
+    }
+
+    // ---- limits (a few settings with their own editor)
 
     /**
-     * {@code GET /api/admin/config/limits}: what the settings document stores for
-     * {@code execution.subAgentTimeoutSeconds}, {@code execution.subAgentBatchTimeoutSeconds} and
-     * {@code loop.turnExtension} ({@code null} = not set, the default applies), plus the defaults and the maximums.
+     * {@code GET /api/admin/config/limits}: what is in effect for {@code execution.subAgentTimeoutSeconds},
+     * {@code execution.subAgentBatchTimeoutSeconds} and {@code loop.turnExtension} (the stored sections over the
+     * settings document; {@code null} = not set, the default applies), plus the defaults and the maximums.
      */
     public Map<String, Object> limits() {
-        JsonNode doc = provider.settingsDocument();
-        JsonNode ex = doc.path("execution");
-        JsonNode te = doc.path("loop").path("turnExtension");
+        JsonNode ex = limits.section(StoredLimits.EXECUTION);
+        JsonNode te = limits.section(StoredLimits.LOOP).path("turnExtension");
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("subAgentTimeoutSeconds", intOrNull(ex.get("subAgentTimeoutSeconds")));
         out.put("subAgentBatchTimeoutSeconds", intOrNull(ex.get("subAgentBatchTimeoutSeconds")));
@@ -90,9 +160,10 @@ public class ConfigAdminApi {
     }
 
     /**
-     * {@code PUT /api/admin/config/limits}: sets the limits; an absent key is kept, {@code null} removes the stored
-     * value (the default applies again). Timeouts are 1..86400 seconds, {@code maxExtensions} 1..100,
-     * {@code maxTurnsPerExtension} 1..1000, {@code enabled} a boolean. The harness reads them at each run, so a change
+     * {@code PUT /api/admin/config/limits}: sets the limits; an absent key is kept, {@code null} removes the value (the
+     * default applies again). Timeouts are 1..86400 seconds, {@code maxExtensions} 1..100,
+     * {@code maxTurnsPerExtension} 1..1000, {@code enabled} a boolean. They are stored in the {@code execution} and
+     * {@code loop} sections of the settings sink. The harness reads them at each run, so a change
      * applies to the next run without a restart. Users may override them ({@link UserLimits}). Every change is logged.
      */
     public Map<String, Object> putLimits(JsonNode body) {
@@ -102,18 +173,16 @@ public class ConfigAdminApi {
                 throw new ApiException(400, "Unknown limit '" + k + "'");
             }
         }
-        JsonNode cur = provider.settingsDocument();
-        ObjectNode doc = cur != null && cur.isObject() ? (ObjectNode) cur.deepCopy()
-                : JsonNodeFactory.instance.objectNode();
+        ObjectNode ex = null;
         if (body.has("subAgentTimeoutSeconds") || body.has("subAgentBatchTimeoutSeconds")) {
-            ObjectNode ex = child(doc, "execution");
+            ex = limits.section(StoredLimits.EXECUTION);
             apply(body, "subAgentTimeoutSeconds", ex, "execution.subAgentTimeoutSeconds", MAX_TIMEOUT_SECONDS);
             apply(body, "subAgentBatchTimeoutSeconds", ex, "execution.subAgentBatchTimeoutSeconds", MAX_TIMEOUT_SECONDS);
-            if (ex.isEmpty()) doc.remove("execution");
         }
+        ObjectNode loop = null;
         if (body.has("turnExtension")) {
             JsonNode t = body.get("turnExtension");
-            ObjectNode loop = child(doc, "loop");
+            loop = limits.section(StoredLimits.LOOP);
             if (t.isNull()) {
                 loop.remove("turnExtension");
             } else if (!t.isObject()) {
@@ -135,13 +204,13 @@ public class ConfigAdminApi {
                 apply(t, "maxTurnsPerExtension", te, "loop.turnExtension.maxTurnsPerExtension", MAX_TURNS_PER_EXTENSION);
                 if (te.isEmpty()) loop.remove("turnExtension");
             }
-            if (loop.isEmpty()) doc.remove("loop");
         }
-        try {
-            provider.putSettings(doc);
-        } catch (IllegalArgumentException e) {
-            throw new ApiException(400, e.getMessage());
-        }
+        ObjectNode newEx = ex;
+        ObjectNode newLoop = loop;
+        atomically(false, () -> {
+            if (newEx != null) limits.put(StoredLimits.EXECUTION, newEx);
+            if (newLoop != null) limits.put(StoredLimits.LOOP, newLoop);
+        });
         log.info("Admin changed the harness limits: {} (they apply from the next run)", body);
         return limits();
     }

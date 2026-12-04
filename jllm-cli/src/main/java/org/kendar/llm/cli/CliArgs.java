@@ -6,7 +6,7 @@ import java.util.Map;
 /** Command line parsing: {@code --key value}, {@code --key=value} and the bare boolean flags. */
 final class CliArgs {
 
-    static final String USAGE = "Usage: Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] [--model M] [--base-url U] "
+    static final String USAGE = "Usage: Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama|fake] [--model M] [--base-url U] "
             + "[--api-key K] [--mode plan|edit|auto] [--workdir DIR] [--prompt TEXT] [--timeout SECONDS] [--json-result FILE] "
             + "[--system-prompt TEXT] [--max-turns N] [--context-tokens TOKENS] [--search-api-key BRAVE_KEY] "
             + "[--settings FILE] [--context-strategy compaction|mnemonic|scope] [--max-tokens TOKENS] [--small-model] "
@@ -14,7 +14,7 @@ final class CliArgs {
             + "[--sandbox local|docker|none] [--docker-image IMAGE] [--sandbox-scope chat|user] [--sandbox-profile standard|hardened] "
             + "[--docker-remote] [--trust-project] [--dangerously-skip-permissions] [--docker-remote-host ADDRESS] [--sandbox-clean] [--sandbox-clean-all] "
             + "[--external-links none|read|readwrite] "
-            + "[--pricing.input-per-million=USD] [--pricing.output-per-million=USD] [--pricing.cache-read-per-million=USD] [--pricing.cache-write-per-million=USD] [--plugin-dir DIR] [--plugins.ID.enabled=true|false] [--plugins.ID.settings.KEY=VALUE]"
+            + "[--plugin-dir DIR] [--plugins.ID.enabled=true|false] [--plugins.ID.settings.KEY=VALUE]"
             + "\n--trust-project: trust the working folder without asking (unattended runs; loosening project settings still need approval)."
             + "\n--dangerously-skip-permissions: every permission question is answered yes, also with --prompt and for writes to "
             + ".jllm, .git and instruction files; explicit deny rules still deny. Does not trust the folder or change the sandbox."

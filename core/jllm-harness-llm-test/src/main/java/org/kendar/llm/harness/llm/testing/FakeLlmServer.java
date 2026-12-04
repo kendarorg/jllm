@@ -24,6 +24,8 @@ public final class FakeLlmServer implements AutoCloseable {
     private volatile int[] statuses = {200};
     private volatile String okBody = "{}";
     private volatile String contentType = "application/json";
+    private volatile String errorBody = "{\"error\":\"boom\"}";
+    private final java.util.Map<String, String> responseHeaders = new java.util.concurrent.ConcurrentHashMap<>();
 
     public FakeLlmServer(String path) {
         try {
@@ -39,8 +41,9 @@ public final class FakeLlmServer implements AutoCloseable {
             if (key == null) key = ex.getRequestHeaders().getFirst("x-goog-api-key");
             apiKeys.add(String.valueOf(key));
             int st = statuses[Math.min(n, statuses.length - 1)];
-            byte[] out = (st == 200 ? okBody : "{\"error\":\"boom\"}").getBytes(StandardCharsets.UTF_8);
+            byte[] out = (st == 200 ? okBody : errorBody).getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("content-type", st == 200 ? contentType : "application/json");
+            responseHeaders.forEach((k, v) -> ex.getResponseHeaders().add(k, v));
             ex.sendResponseHeaders(st, out.length);
             ex.getResponseBody().write(out);
             ex.close();
@@ -56,6 +59,18 @@ public final class FakeLlmServer implements AutoCloseable {
 
     public FakeLlmServer okBody(String body) {
         this.okBody = body;
+        return this;
+    }
+
+    /** Body of the non-200 answers (default {@code {"error":"boom"}}). */
+    public FakeLlmServer errorBody(String body) {
+        this.errorBody = body;
+        return this;
+    }
+
+    /** A header added to every answer. */
+    public FakeLlmServer responseHeader(String name, String value) {
+        responseHeaders.put(name, value);
         return this;
     }
 

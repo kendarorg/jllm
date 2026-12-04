@@ -9,7 +9,7 @@ Source root: `src/main/java/org/kendar/llm/harness` in `core/jllm-harness` and `
 
 | Package | Contents |
 |---|---|
-| (root) | `AgentHarness` (facade), `AgentHarnessBuilder`, `HarnessConfig`, `Prompts`, `HarnessMetrics`, `HarnessPricing` |
+| (root) | `AgentHarness` (facade), `AgentHarnessBuilder`, `HarnessConfig`, `Prompts`, `HarnessMetrics` |
 | `agent` | `AgentService` (runs, events, cancel), `AgentLoop` (ReAct loop), `ToolSelector`, `SubAgentTool`, `RequestToolGroupTool`, `AgentCatalog` |
 | `llm` | `ModelClient`, `AnthropicModelClient`, `OpenAiCompatModelClient`, `LimitedModelClient`, `CancelToken`, request/response records |
 | `tools` | `HarnessTool`, `SimpleTool`, `HarnessToolRegistry`, Files/Shell/Web tools, `ToolContext` |

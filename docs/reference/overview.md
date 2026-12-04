@@ -26,8 +26,8 @@ They're not separate products or mandatory dependencies. They're working example
 | [jllm-harness](../../core/jllm-harness) | the library: framework-free (no Spring, JPA or Micrometer), Jackson, JDK `HttpClient`, jsoup, json-schema-validator, swagger-parser, `slf4j-api` (full list: `mvn dependency:tree -pl core/jllm-harness`) | [README](../../core/jllm-harness/README.md) |
 | [jllm-cli](../../jllm-cli) | terminal front end, one shaded runnable jar | [README](../../jllm-cli/README.md) |
 | [jllm-web-commons](../../web/jllm-web-commons) | framework-free handlers of the web API (chat, files, sign-in, users) and the `Gate` | [README](../../web/jllm-web-commons/README.md) |
-| [jllm-sql](../../web/jllm-sql), [jllm-sql-spring-starter](../../web/jllm-sql-spring-starter) | SQL stores (SQLite, MySQL, PostgreSQL by JDBC url; plain JDBC, no JPA) and the auto-configuration that selects them | [README](../../web/jllm-sql-spring-starter/README.md) |
-| [jllm-web-spring-starter](../../web/jllm-web-spring-starter) | Spring Boot controllers, interceptors and auto-configuration over them | [README](../../web/jllm-web-spring-starter/README.md) |
+| [jllm-sql](../../core/jllm-sql), [jllm-sql-spring-starter](../../frameworks/jllm-sql-spring-starter) | SQL stores (SQLite, MySQL, PostgreSQL by JDBC url; plain JDBC, no JPA) and the auto-configuration that selects them | [README](../../frameworks/jllm-sql-spring-starter/README.md) |
+| [jllm-web-spring-starter](../../frameworks/jllm-web-spring-starter) | Spring Boot controllers, interceptors and auto-configuration over them | [README](../../frameworks/jllm-web-spring-starter/README.md) |
 | [jllm-web](../../jllm-web) | Spring Boot application: startup, sign-in and permissions, no-build Vue 3 chat UI, flow editor and runs screens | [README](../../jllm-web/README.md) |
 | [jllm-workflows](../../plugins/jllm-workflows) / [jllm-workflow-web](../../plugins/jllm-workflow-web) | optional plugins: the flow engine with chat commands and command line, and its web endpoints | [WORKFLOW](../guides/workflow.md) |
 
@@ -37,7 +37,7 @@ What is still missing (more in [FUTURE](../enterprise/roadmap-and-limits.md)):
 
 * Provider (model) OAuth logins: the `OAuthLogin` SPI exists, no provider login is shipped
 * Flows: question routing by `who` is a label only, not enforced ([WORKFLOW](../guides/workflow.md#12-runs-history-and-resume))
-* Authentication & authorization on the web UI: `jllm-web` is a reference front end meant for localhost or a trusted
+* Authentication & authorization on the web UI: `jllm-web` is meant for localhost or a trusted
   network. Sign-in is password or one OpenID Connect identity provider ([setup](../../jllm-web/README.md#sign-in-with-openid-connect)); no
   other identity providers; IdP group to role mapping is optional ([IdP role mapping](../enterprise/idp-role-mapping.md)). Do not expose it publicly without a reverse proxy or TLS.
 
@@ -167,7 +167,7 @@ Run them from any front end with `/flows`, `/flow-start`, `/flow-resume`, `/flow
 command line with `WorkflowCli` (`list`, `start`, `resume`, `history`, `cancel`; no chat needed); or from the `jllm-web`
 Flows screen (graph designer with server-side validation, personal and global flows) and Runs screen (history, cancel,
 open questions, a badge with the waiting count). Enable both plugins under `plugins` in the settings file. A sample
-flow, `develop-app` (plan, implement, review loop, test loop), is in [runConfigs/unsafe/flows](../../runConfigs/unsafe/flows) and seeded as a
+flow, `develop-app` (plan, implement, review loop, test loop), is in [samples/runConfigs/unsafe/flows](../../samples/runConfigs/unsafe/flows) and seeded as a
 global flow by `jllm.flows-seed-dir` ([jllm-web](../../jllm-web/README.md#sample-global-flows)).
 
 Not yet: the `who` label of a question (operator, customer) is shown but not enforced; the run's owner answers every
@@ -202,8 +202,8 @@ Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`, `GROK_API_KEY`, `QWEN_API_KEY`) fi
 |---|---|
 | [jllm-harness](../../core/jllm-harness/README.md) | embedding, settings file, hooks, plugins, modes, context strategies, fast model |
 | [jllm-cli](../../jllm-cli/README.md) | flags, directories, interactive session, slash commands, local models |
-| [jllm-harness-spring-starter](../getting-started/spring-boot.md#path-b-the-harness-beans-no-web-layer) | Spring Boot starter: `AgentHarness` and model client from `jllm.harness.*`, no web layer (`web/jllm-harness-spring-starter`) |
-| [jllm-trace / jllm-otel / jllm-micrometer](../guides/extending.md#tracing) | optional tracing plugins: per-run JSONL trace file with `/trace`, OpenTelemetry spans, Micrometer metrics (Spring starters: `web/jllm-otel-spring-starter`, `web/jllm-micrometer-spring-starter`) |
+| [jllm-harness-spring-starter](../getting-started/spring-boot.md#path-b-the-harness-beans-no-web-layer) | Spring Boot starter: `AgentHarness` and model client from `jllm.harness.*`, no web layer (`frameworks/jllm-harness-spring-starter`) |
+| [jllm-trace / jllm-otel / jllm-micrometer](../guides/extending.md#tracing) | optional tracing plugins: per-run JSONL trace file with `/trace`, OpenTelemetry spans, Micrometer metrics (Spring starters: `frameworks/jllm-otel-spring-starter`, `frameworks/jllm-micrometer-spring-starter`) |
 | [jllm-pdf](../guides/tools.md#document-readers) / [jllm-docs](../guides/tools.md#document-readers) | optional `read_file` readers for pdf and docx (plugins: jar in the plugin directory, enabled under `plugins` in the settings) |
 | [jllm-js](../guides/js.md) | optional `run_js` tool: JavaScript (GraalJS, regex supported, synchronous `tools.*` calls without `await`) in a sandbox whose only view of the world is the harness tools; `bash` stays available to the roles that list it (plugin: jar in the plugin directory, enabled under `plugins`) |
 | [jllm-web](../../jllm-web/README.md) | `jllm.*` properties, REST and SSE API, frontend structure |

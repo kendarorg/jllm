@@ -3,7 +3,7 @@ package org.kendar.llm.web.commons;
 /**
  * {@code jllm.*} settings; bound from the application's configuration by the web framework.
  *
- * @param provider      anthropic | openai | openaiGpt62 | gemini | grok | qwen | llamacpp | ollama
+ * @param provider      anthropic | openai | openaiGpt62 | gemini | grok | qwen | llamacpp | ollama | fake
  * @param apiKey        API key; empty falls back to the {@code <PROVIDER>_API_KEY} environment variable
  * @param baseUrl       endpoint override; empty = provider default
  * @param model         model override; empty = provider default
@@ -16,7 +16,6 @@ package org.kendar.llm.web.commons;
  * @param smallModel    append the small-model rules to the system prompt
  * @param systemPrompt  text appended to the built-in system prompt
  * @param searchApiKey  Brave key for web_search
- * @param pricing       USD per million tokens, for the cost estimate
  * @param sandbox       local | docker; wins over the settings file
  * @param dockerScope   chat | user: one container per chat (removed with the chat) or one per user; the admin decides
  * @param dockerProfile standard | hardened container profile (hardened: no network by default, limits)
@@ -31,7 +30,7 @@ package org.kendar.llm.web.commons;
  */
 public record JllmProperties(String provider, String apiKey, String baseUrl, String model, Integer maxTokens,
                              Integer contextTokens, Integer maxTurns, String chatsDir,
-                             String contextStrategy, Boolean smallModel, String systemPrompt, String searchApiKey, Pricing pricing,
+                             String contextStrategy, Boolean smallModel, String systemPrompt, String searchApiKey,
                              String sandbox, String dockerScope, String dockerProfile,
                              Boolean dockerRemote, String dockerRemoteHost, String pluginDir,
                              java.util.Map<String, Plugin> plugins, Web web) {
@@ -55,10 +54,12 @@ public record JllmProperties(String provider, String apiKey, String baseUrl, Str
      *                        ignored, and behind a proxy every caller counts as the proxy's address
      * @param sessionMaxAgeDays {@code jllm.web.session-max-age-days}: absolute lifetime of a sign-in session, whatever
      *                        its use; the 7-day sliding expiry applies within it. Default 30
+     * @param abuseContact    {@code jllm.web.abuseContact}: where to report abuse (a {@code mailto:} or {@code https:}
+     *                        link, or an email address); shown in the page footer and on the sign-in page. Default none
      */
     public record Web(String publicUrl, Boolean useRealPassword, Boolean enforcePasswordChangeOnLoopback,
                       String contentSecurityPolicy, Boolean allowMissingBwrap, java.util.List<String> trustedProxies,
-                      Integer sessionMaxAgeDays) {
+                      Integer sessionMaxAgeDays, String abuseContact) {
         /** Default of {@link #sessionMaxAgeDays}. */
         public static final int DEFAULT_SESSION_MAX_AGE_DAYS = 30;
 
@@ -89,13 +90,9 @@ public record JllmProperties(String provider, String apiKey, String baseUrl, Str
     public record Plugin(Boolean enabled, java.util.Map<String, Object> settings) {
     }
 
-    public record Pricing(Double inputPerMillion, Double outputPerMillion, Double cacheReadPerMillion,
-                          Double cacheWritePerMillion) {
-    }
-
     /** Nothing set: every key at its default. */
     public static JllmProperties defaults() {
-        return new JllmProperties(null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+        return new JllmProperties(null, null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null);
     }
 
@@ -122,8 +119,9 @@ public record JllmProperties(String provider, String apiKey, String baseUrl, Str
         return java.nio.file.Path.of(blankToNull(chatsDir) == null ? DEFAULT_CHATS_DIR : chatsDir).toAbsolutePath().normalize();
     }
 
-    public String providerOrDefault() {
-        return provider == null || provider.isBlank() ? "anthropic" : provider.trim().toLowerCase();
+    /** {@code jllm.provider} normalized, or null when it is not set: the stored {@code defaultProvider} then applies. */
+    public String providerOrNull() {
+        return provider == null || provider.isBlank() ? null : provider.trim().toLowerCase();
     }
 
     public int maxTokensOrDefault() {

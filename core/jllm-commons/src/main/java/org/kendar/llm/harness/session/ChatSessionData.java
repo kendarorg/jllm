@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.session;
 
+import org.kendar.llm.harness.llm.Usage;
+
 import java.time.Instant;
 
 /**
@@ -20,7 +22,7 @@ public record ChatSessionData(String chatId, String agentId, String title, Strin
                               String toolGroups, long inputTokens, long outputTokens, long cacheReadTokens,
                               long cacheCreationTokens, Instant createdAt, Instant updatedAt, int messageCount,
                               long qualifierInputTokens, long qualifierOutputTokens, String principal,
-                              String chatTools, String taintedToolUses) {
+                              String chatTools, String taintedToolUses, double costUsd, int unpricedTurns) {
 
     public static ChatSessionData create(String chatId, String agentId, String title) {
         return create(chatId, agentId, title, null);
@@ -29,65 +31,72 @@ public record ChatSessionData(String chatId, String agentId, String title, Strin
     public static ChatSessionData create(String chatId, String agentId, String title, String principal) {
         Instant now = Instant.now();
         return new ChatSessionData(chatId, agentId, title, "DEFAULT", "", null, 0, 0, 0, 0, now, now, 0, 0, 0, principal,
-                null, null);
+                null, null, 0, 0);
     }
 
     public ChatSessionData withTaintedToolUses(String v) {
         return new ChatSessionData(chatId, agentId, title, mode, messagesJson, toolGroups, inputTokens, outputTokens,
                 cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens,
-                qualifierOutputTokens, principal, chatTools, v);
+                qualifierOutputTokens, principal, chatTools, v, costUsd, unpricedTurns);
     }
 
     public ChatSessionData withTitle(String v) {
         return new ChatSessionData(chatId, agentId, v, mode, messagesJson, toolGroups, inputTokens, outputTokens,
-                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses);
+                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses, costUsd, unpricedTurns);
     }
 
     public ChatSessionData withMode(String v) {
         return new ChatSessionData(chatId, agentId, title, v, messagesJson, toolGroups, inputTokens, outputTokens,
-                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses);
+                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses, costUsd, unpricedTurns);
     }
 
     public ChatSessionData withMessagesJson(String v) {
         return new ChatSessionData(chatId, agentId, title, mode, v, toolGroups, inputTokens, outputTokens,
                 cacheReadTokens, cacheCreationTokens, createdAt, Instant.now(), countLines(v), qualifierInputTokens,
-                qualifierOutputTokens, principal, chatTools, taintedToolUses);
+                qualifierOutputTokens, principal, chatTools, taintedToolUses, costUsd, unpricedTurns);
     }
 
     public ChatSessionData withToolGroups(String v) {
         return new ChatSessionData(chatId, agentId, title, mode, messagesJson, v, inputTokens, outputTokens,
-                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses);
+                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses, costUsd, unpricedTurns);
     }
 
-    public ChatSessionData withUsageAdded(long in, long out, long cacheRead, long cacheCreation) {
-        return new ChatSessionData(chatId, agentId, title, mode, messagesJson, toolGroups, inputTokens + in,
-                outputTokens + out, cacheReadTokens + cacheRead, cacheCreationTokens + cacheCreation, createdAt,
-                updatedAt, messageCount, qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses);
+    public ChatSessionData withUsageAdded(Usage u) {
+        return new ChatSessionData(chatId, agentId, title, mode, messagesJson, toolGroups, inputTokens + u.inputTokens(),
+                outputTokens + u.outputTokens(), cacheReadTokens + u.cacheReadTokens(),
+                cacheCreationTokens + u.cacheCreationTokens(), createdAt, updatedAt, messageCount,
+                qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses,
+                costUsd + u.costUsd(), unpricedTurns + u.unpricedTurns());
+    }
+
+    /** The chat's totals as a {@link Usage}. */
+    public Usage usage() {
+        return new Usage(inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, 0, costUsd, unpricedTurns);
     }
 
     /** Tokens spent by the noise-command qualifier; kept apart from the chat's own usage. */
     public ChatSessionData withQualifierUsageAdded(long in, long out) {
         return new ChatSessionData(chatId, agentId, title, mode, messagesJson, toolGroups, inputTokens, outputTokens,
                 cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens + in,
-                qualifierOutputTokens + out, principal, chatTools, taintedToolUses);
+                qualifierOutputTokens + out, principal, chatTools, taintedToolUses, costUsd, unpricedTurns);
     }
 
     public ChatSessionData withChatTools(String v) {
         return new ChatSessionData(chatId, agentId, title, mode, messagesJson, toolGroups, inputTokens, outputTokens,
                 cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens,
-                qualifierOutputTokens, principal, v, taintedToolUses);
+                qualifierOutputTokens, principal, v, taintedToolUses, costUsd, unpricedTurns);
     }
 
     /** Same row without the log (for listing). */
     public ChatSessionData withoutMessages() {
         return new ChatSessionData(chatId, agentId, title, mode, "", toolGroups, inputTokens, outputTokens,
-                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses);
+                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, messageCount, qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses, costUsd, unpricedTurns);
     }
 
     /** Same row with the log attached (as loaded from disk); the update time is kept. */
     public ChatSessionData withLoadedMessages(String v) {
         return new ChatSessionData(chatId, agentId, title, mode, v, toolGroups, inputTokens, outputTokens,
-                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, countLines(v), qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses);
+                cacheReadTokens, cacheCreationTokens, createdAt, updatedAt, countLines(v), qualifierInputTokens, qualifierOutputTokens, principal, chatTools, taintedToolUses, costUsd, unpricedTurns);
     }
 
     /** True for a reference line ({@code {"ignore":true,...}}): kept in the log file, never part of the context. */

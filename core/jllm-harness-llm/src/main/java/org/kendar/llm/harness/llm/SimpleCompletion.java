@@ -26,28 +26,29 @@ final class SimpleCompletion {
     }
 
     /**
+     * @param chatId      the chat the call is for, null when none
      * @param temperature null = not sent
      * @param usageSink   gets the usage of every request made (may be null)
      * @return the concatenated text of the reply
      */
-    static String run(ModelClient client, String system, String user, int maxTokens, Double temperature,
+    static String run(ModelClient client, String chatId, String system, String user, int maxTokens, Double temperature,
                       Consumer<Usage> usageSink) {
-        ModelResponse r = call(client, system, user, maxTokens, temperature, usageSink);
+        ModelResponse r = call(client, chatId, system, user, maxTokens, temperature, usageSink);
         String text = text(r);
         // a model that reasons even when asked not to can use the whole limit before writing anything
         if (text.isBlank() && "max_tokens".equals(r.stopReason()) && maxTokens > 0) {
             int more = maxTokens * RETRY_FACTOR;
             log.warn("A helper call used all its {} tokens before writing any text: retrying with {}", maxTokens, more);
-            text = text(call(client, system, user, more, temperature, usageSink));
+            text = text(call(client, chatId, system, user, more, temperature, usageSink));
         }
         return text;
     }
 
-    private static ModelResponse call(ModelClient client, String system, String user, int maxTokens,
+    private static ModelResponse call(ModelClient client, String chatId, String system, String user, int maxTokens,
                                       Double temperature, Consumer<Usage> usageSink) {
         ArrayNode messages = MAPPER.createArrayNode();
         messages.addObject().put("role", "user").put("content", user);
-        ModelRequest request = new ModelRequest(system, "", messages, List.of(), maxTokens,
+        ModelRequest request = new ModelRequest(chatId, system, "", messages, List.of(), maxTokens,
                 null, false, null, ThinkingLevel.MINIMAL);
         if (temperature != null) request = request.withTemperature(temperature);
         ModelResponse r = client.complete(request);

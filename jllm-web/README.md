@@ -9,7 +9,7 @@ Vue 3 chat UI. The Spring layer is a thin adapter; all agent logic lives in the 
 
 ```sh
 mvn -pl jllm-web -am package
-java -jar jllm-web/target/jllm-web-2.2.0-jllm.jar --provider anthropic --jllm.webauth-dir=runConfigs/unsafe/webauth
+java -jar jllm-web/target/jllm-web-2.3.0-jllm.jar --provider anthropic --jllm.webauth-dir=samples/runConfigs/unsafe/webauth
 ```
 
 Then open <http://localhost:8080>. The UI is plain static files in `src/main/resources/static`: Vue 3 as an ES module
@@ -26,7 +26,7 @@ The file tools never follow a symlink or junction that leaves a chat's work dir:
 
 | Property | Default | Meaning |
 |---|---|---|
-| `jllm.provider` | `anthropic` | `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`, `llamacpp`, `ollama` |
+| `jllm.provider` | none: the default provider chosen in admin | `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`, `llamacpp`, `ollama`. Wins over the admin default. With neither the app starts and chats fail with "no provider configured: set jllm.provider or choose a default provider in admin" |
 | `jllm.api-key` | `<PROVIDER>_API_KEY` env var | API key |
 | `jllm.model` | per model provider | model name |
 | `jllm.base-url` | per model provider | endpoint override |
@@ -44,12 +44,11 @@ The file tools never follow a symlink or junction that leaves a chat's work dir:
 | `jllm.docker-remote-host` | from `DOCKER_HOST` | address where the remote host's published ports are reached |
 | `jllm.system-prompt` | none | text appended to the built-in system prompt, after the stored system prompt and the global instructions (see [Virtual configuration](#virtual-configuration)). No `SYSTEM.md` or `APPEND_SYSTEM.md` file is read |
 | `jllm.search-api-key` | `BRAVE_API_KEY` env var | Brave key for `web_search` |
-| `jllm.pricing.input-per-million`, `output-per-million`, `cache-read-per-million`, `cache-write-per-million` | 0 | USD per million tokens, for the cost estimate |
 | `jllm.web.public-url` | none | the externally visible base URL (`https://jllm.example.com`); OAuth logins redirect to `<public-url>/oauth/callback`. Required when a per-user OAuth source uses the authorization code flow |
 | `jllm.web.allow-missing-bwrap` | `false` | On Linux, `shared-local` (backend or any role) needs a working `bwrap`; without it the server refuses to start, and on Windows and macOS (no confinement exists) it always refuses. `true` (unsafe, never on a shared host): log an error and start anyway, unconfined on Windows and macOS; roles of kind `shared-local` then get no sandbox and their tool calls error |
 | `jllm.web.use-real-password` | `false` | `true`: at startup every user still on the default password gets a random 24-character one. The admin password is logged once at WARN; other users are only logged as generated, an admin resets them. Never regenerated afterwards. Users linked to an identity provider are skipped |
 | `jllm.web.allow-unencrypted-tokens` | `false`; **not set in the shipped properties**, which are local-only (`server.address=127.0.0.1`) | Without `JLLM_TOKEN_KEY` the users' OAuth tokens are stored in clear (file and SQL stores): a loud WARN while the server is local-only, a refusal to start when `jllm.web.use-real-password=true` or `server.address` is not loopback. `true` accepts clear text anyway; do not ship it. Encrypted tokens are bound to user id and source (AES-GCM associated data) |
-| `jllm.web.trusted-proxies` | none | reverse proxies whose `X-Forwarded-For` the sign-in throttle believes |
+| `jllm.web.trusted-proxies` | none | reverse proxies whose `X-Forwarded-For` (sign-in throttle) and `X-Forwarded-Proto` (cookie `Secure`) are believed; the cookie is also `Secure` whenever `jllm.web.public-url` is https |
 | `jllm.web.session-max-age-days` | `30` | absolute session lifetime |
 | `jllm.web.enforce-password-change-on-loopback` | `false` | A user on the default password can only change it, sign in or out: every other `/api` call answers `403 password_change_required`. Requests from the loopback address are exempt unless this is `true`, a forwarding header (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) is present, or `server.address` is not a loopback address (unset, `0.0.0.0` and `::` count as non-loopback). A reverse proxy, tunnel or sidecar on the same host that sends no forwarding header makes remote requests look local: set this to `true` there |
 | `jllm.web.content-security-policy` | built-in | `Content-Security-Policy` value for every response. Blank: `default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` (`unsafe-eval`: Vue compiles its templates in the browser; `unsafe-inline` styles: `style=""` attributes). `off`: no CSP header. Any other text replaces the policy. `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer` are always sent, unless a handler already set them |
@@ -70,7 +69,7 @@ the file one (`jllm.store=file`, JSON files under `jllm.config-dir`, `RemoteFile
 | settings (MCP servers, plugins, `web.*`, ...) | the settings document | administrators, `PUT /api/admin/config/settings` |
 | system prompt (`replace`, `append`), global, role and user instructions | `instructions` | administrators, `/api/admin/config/instructions/{system\|global\|role\|user}/{name}?owner=` |
 | sub-agents, inline prompt | `agents` | administrators, `/api/admin/config/agents/{name}` |
-| sub-agent timeouts, turn extension | `execution.subAgentTimeoutSeconds`, `execution.subAgentBatchTimeoutSeconds`, `loop.turnExtension` of the settings document | administrators, Admin, Limits tab, `GET/PUT /api/admin/config/limits`: `{subAgentTimeoutSeconds?, subAgentBatchTimeoutSeconds?, turnExtension?: {enabled?, maxExtensions?, maxTurnsPerExtension?}}`; absent keys kept, `null` removes (default applies); timeouts 1 to 86400, `maxExtensions` 1 to 100, `maxTurnsPerExtension` 1 to 1000, else 400; each change is logged; read at each run, so a change applies to the next run with no restart. Per user: `PUT /api/admin/users/{id}/limits` with `{subAgentTimeoutSeconds?, subAgentBatchTimeoutSeconds?, turnExtensionEnabled?, maxExtensions?, maxTurnsPerExtension?}` (same ranges, 400 outside them; absent keys kept, `null` clears one so the global value applies), admin only (403 for anyone else; no user endpoint writes it); the user list rows carry `limits` (only the keys set); Users tab, Limits button, the global value as placeholder. Effective value of a run: the user's value, else the global one, else the default |
+| sub-agent timeouts, turn extension | `execution.subAgentTimeoutSeconds`, `execution.subAgentBatchTimeoutSeconds`, `loop.turnExtension` of the settings document | administrators, Admin, Limits tab, `GET/PUT /api/admin/config/limits`: `{subAgentTimeoutSeconds?, subAgentBatchTimeoutSeconds?, turnExtension?: {enabled?, maxExtensions?, maxTurnsPerExtension?}}`; absent keys kept, `null` removes (default applies); timeouts 1 to 86400, `maxExtensions` 1 to 100, `maxTurnsPerExtension` 1 to 1000, else 400; each change is logged; read at each run, so a change applies to the next run with no restart. Per user: `PUT /api/admin/users/{id}/limits` with `{subAgentTimeoutSeconds?, subAgentBatchTimeoutSeconds?, turnExtensionEnabled?, maxExtensions?, maxTurnsPerExtension?, budgetUsd?}` (`budgetUsd`: positive USD, replaces the role's budget limit for this user) (same ranges, 400 outside them; absent keys kept, `null` clears one so the global value applies), admin only (403 for anyone else; no user endpoint writes it); the user list rows carry `limits` (only the keys set); Users tab, Limits button, the global value as placeholder. Effective value of a run: the user's value, else the global one, else the default |
 | skills | `skills` | administrators (global), users (own) |
 
 A setting that names a file is refused when loaded and in the admin API: `promptFile` of an agent, the `path` of a skill,
@@ -101,16 +100,17 @@ directory with a minimal environment: `PATH`, `LANG`, `HOME` = chat dir; confine
 
 This module implements the multi-user mechanism of
 [jllm-web-commons](../web/jllm-web-commons/README.md); the common module and the
-[starter](../web/jllm-web-spring-starter/README.md) stay generic and know none of what follows.
+[starter](../frameworks/jllm-web-spring-starter/README.md) stay generic and know none of what follows.
 
 With `jllm.store=file` (or no SQL starter) everything lives under one folder (property `jllm.webauth-dir`, default `webauth`, relative to the start folder).
-The sample is `runConfigs/unsafe/webauth/`, which the IDE run configurations in `.run/` pass explicitly; they start in
-`runConfigs/unsafe/tmp/` (ignored by git). Files are read on each
+The sample is `samples/runConfigs/unsafe/webauth/`, which the IDE run configurations in `.run/` pass explicitly; they start in
+`samples/runConfigs/unsafe/tmp/` (ignored by git). Files are read on each
 use, so changes (by hand or from the UI) apply without a restart.
 
 | Path | Content |
 |---|---|
-| `webauth/users/<id>.json` | `{name, role, email?, externalId?, password?, credentials, disabledTools?, disabledSkills?, limits?}` (`limits`: flat object of the per-user run limit overrides, set by an administrator only) |
+| `webauth/users/<id>.json` | `{name, role, email?, externalId?, password?, credentials, disabledTools?, disabledSkills?, limits?}` (`limits`: flat object of the per-user run limit overrides, set by an administrator only; `budgetUsd` overrides the role's `cost-budget`) |
+| `webauth/spend/<id>.json` | spend of the user per period key (`2026-12`, `2026-W49`, `2026-12-03`, `total`, UTC): cost in USD and unpriced turns |
 | `webauth/permissions/<role>.json` | `{tools, readOnly?, approval?, unattended?, toolPermissions?, <settings>...}`: every other top-level key is a role setting (free JSON per feature, e.g. `sandbox`; unknown keys kept) |
 | `webauth/global-skills/<name>.md` | skills written by the admin, offered to every user |
 | `webauth/user-skills/<id>/<name>.md` | a user's own skills |
@@ -153,6 +153,9 @@ jllm.auth.oidc.scopes=openid profile email
 jllm.auth.oidc.allowed-domains=example.com             # empty = any verified email
 jllm.auth.oidc.auto-provision=false
 jllm.auth.oidc.default-role=user                       # required (and must exist) with auto-provision
+jllm.auth.oidc.max-users=0                             # cap on total users; auto-provision refused above it (0 = no cap)
+jllm.auth.oidc.expires-after-days=0                    # expiry of an auto-provisioned user (0 = never)
+jllm.web.abuseContact=abuse@example.com                # "Report abuse" link in the footer (https:, mailto: or an email)
 ```
 
 - Register `<public-url>/auth/oidc/callback` as the redirect URI (exact match). Keycloak: a confidential client with
@@ -322,9 +325,12 @@ Chat endpoints are under `/api/chat`; the other tables below list their own path
 | `GET/POST /api/admin/users`, `PUT/DELETE /api/admin/users/{id}` | `{id, name, role, password?}` | admin only (403 otherwise); rows have `roleManagedByIdp` |
 | `POST /api/admin/users/{id}/password` | `{password?}` | set, or reset to the default when absent |
 | `GET/POST /api/admin/roles`, `PUT/DELETE /api/admin/roles/{name}` | `{name, tools, readOnly, approval, unattended?, toolPermissions?, settings?: {<feature>: JSON}, sandbox?: {kind: none\|shared-local\|docker-isolated\|docker-open, scope?, network?, localFallback?}}` | `admin` 403; delete 409 while held; absent `settings` keeps them, `sandbox` replaces that key; 400 invalid (`sandbox` and `idp` are checked) |
-| `GET /api/admin/roles/{name}/settings`, `PUT/DELETE /api/admin/roles/{name}/settings/{feature}` | any JSON (PUT) | the settings map; 404 unknown role or feature, 400 invalid key or value |
+| `GET /api/admin/roles/{name}/settings`, `PUT/DELETE /api/admin/roles/{name}/settings/{feature}` | any JSON (PUT) | the settings map; 404 unknown role or feature, 400 invalid key or value. `cost-budget`: `{limitUsd (> 0), period?: day\|week\|month\|total, warnAtPercent?: 1-100, action?: block\|warn}` (defaults month, 80, block); every member has their own allowance; checked before each model turn (one turn can overshoot), own provider keys not charged, estimate only (see [Observability](../docs/enterprise/observability.md#cost-control)); Roles tab, Cost budget section |
 | `GET/PUT/DELETE /api/admin/auth/role-mapping` | `{enabled?, claim?, onNoMatch?, allowAdmin?, maxAge?}` (PUT; absent keys kept) | the role mapping options in force plus `stored`, `editable`, `defaultRole`, `properties`; DELETE drops the stored ones; 400 invalid |
 | `POST /api/admin/auth/role-mapping/preview` | `{groups: [..] or "a, b"}` | the role those groups give and why (`role`, `matches`, `outcome`); works while the mapping is off |
+| `GET /api/me/usage` | | own spend of the period, limit, remaining, period end (`spendUsd`, `unpricedTurns`, `limitUsd`, `remainingUsd`, `percentUsed`, `blocked`, `periodEnd`); limit fields are null without a role `cost-budget` |
+| `GET /api/admin/spend?period=` | `period`: `day`, `week`, `month`, `total` or a period key | per user: role, spend, limit, percent used, unpriced turns; admin only |
+| `POST /api/admin/users/{id}/spend/reset` | | resets the user's spend of the current period; admin only, logged |
 | `GET /api/admin/catalog` | | `{tools, mcp, api}`: everything a role can be granted |
 | `GET/POST /api/admin/skills`, `GET/PUT/DELETE /api/admin/skills/{name}` | `{name, description, content}` | global skills; settings-file skills read-only |
 
@@ -376,7 +382,7 @@ JavaScript objects with a `template` string, so nothing is compiled or transpile
 | `components/ChatComposer.js` | input, slash-command and `@file` completion |
 | `components/SignIn.js` | login and password |
 | `components/SettingsPanel.js` | the user's password, tools and skills |
-| `components/AdminPanel.js` | users (with the *managed by IdP* marker), roles, role mapping, instructions and agents, providers, limits |
+| `components/AdminPanel.js` | users (with the *managed by IdP* marker), roles, role mapping, instructions and agents, providers, limits, spend (`SpendPanel.js`: spend per user and period, reset) |
 | `components/RoleMappingPanel.js` | the role mapping options and the preview |
 | `components/LimitsPanel.js` | sub-agent timeouts and turn extension (Admin, Limits tab); per-user overrides are in the Users tab of `AdminPanel.js` |
 | `components/RoleEditor.js`, `components/ToolPicker.js` | the grouped tool / MCP / REST tree, shared by the role editor (grant) and the user settings (switch off) |
@@ -388,7 +394,7 @@ JavaScript objects with a `template` string, so nothing is compiled or transpile
 
 The handlers (chat, files, OAuth, sign-in, own settings, admin), the `Gate` and the `jllm.*` properties live in
 [jllm-web-commons](../web/jllm-web-commons/README.md), free of Spring; the controllers, interceptors and auto-configuration
-in [jllm-web-spring-starter](../web/jllm-web-spring-starter/README.md). This module keeps the startup, the static UI and
+in [jllm-web-spring-starter](../frameworks/jllm-web-spring-starter/README.md). This module keeps the startup, the static UI and
 the reference stores: the file repositories, the sign-in sessions and the beans that choose them, plugged in through
 `WebAuthentication`, `ChatAccess` and `HarnessIdentity`. It depends on the starter alone.
 
@@ -418,14 +424,14 @@ Tests: `SampleUsersTest`, `LoginTest`, `MeControllerTest`, `AdminControllerTest`
 
 ## SQL store
 
-Implemented by [jllm-sql-spring-starter](../web/jllm-sql-spring-starter/README.md): SQLite (default), MySQL and PostgreSQL
+Implemented by [jllm-sql-spring-starter](../frameworks/jllm-sql-spring-starter/README.md): SQLite (default), MySQL and PostgreSQL
 (both experimental), chosen by the JDBC url, plain JDBC. In this module's tests the starter is a test dependency and
 `src/test/resources/application.properties` sets `jllm.store=file`; `SqlBootTest` and `FileStoresAutoConfigurationTest`
 cover the SQL store and the switch.
 
 ## Sample global flows
 
-`jllm.flows-seed-dir` names a folder of flow files (`--jllm.flows-seed-dir=$PROJECT_DIR$/runConfigs/unsafe/flows` in the sample
+`jllm.flows-seed-dir` names a folder of flow files (`--jllm.flows-seed-dir=$PROJECT_DIR$/samples/runConfigs/unsafe/flows` in the sample
 run configurations; it holds `develop-app`: plan, implement, review loop, test loop). At startup `SampleFlows` adds each
 `*.json` to the global flows of the `jllm-workflows` plugin when no flow of that name exists; nothing is overwritten.
 Not set: nothing happens. The flows plugin ships no flows.

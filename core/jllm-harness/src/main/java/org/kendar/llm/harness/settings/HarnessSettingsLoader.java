@@ -186,6 +186,11 @@ public final class HarnessSettingsLoader {
                                                  com.fasterxml.jackson.core.JsonParser p,
                                                  com.fasterxml.jackson.databind.JsonDeserializer<?> deserializer,
                                                  Object beanOrClass, String propertyName) throws IOException {
+                // a mistyped price key must fail, never be skipped: a missing price reads as free or unpriced
+                if (beanOrClass == org.kendar.llm.harness.llm.ModelPricing.class
+                        || beanOrClass instanceof org.kendar.llm.harness.llm.ModelPricing) {
+                    throw com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException.from(p, beanOrClass, propertyName, null);
+                }
                 String at;
                 try {
                     at = p.getParsingContext().pathAsPointer().toString();

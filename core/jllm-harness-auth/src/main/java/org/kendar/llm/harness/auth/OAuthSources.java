@@ -152,10 +152,12 @@ public final class OAuthSources {
      * True when a user with no credential of their own is served by the provider's shared credential: the shared
      * OAuth login or service token, else the global key.
      */
-    public boolean usesSharedCredential(String source) {
+    public boolean usesSharedCredential(String source, HarnessPrincipal user) {
         ProviderSettings p = providerSettings.get(source);
         if (p == null || !Boolean.TRUE.equals(p.allowGlobalFallback())) return false;
-        if (ProviderSettings.USER_AUTH_OAUTH.equals(p.userAuth())) return resolver.hasShared(source);
+        if (ProviderSettings.USER_AUTH_OAUTH.equals(p.userAuth())) {
+            return resolver.hasShared(source) && (p.oauth() == null || p.oauth().sharedAllowed(user));
+        }
         String key = p.toLlmSettings().apiKey();
         return key != null && !key.isBlank();
     }

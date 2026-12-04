@@ -240,7 +240,15 @@ final class ContainerRegistry {
                 c = null;
             }
             if (c == null) {
-                c = start(p);
+                try {
+                    c = start(p);
+                } catch (IOException | RuntimeException e) { // boundary: reported for the alerts, then it goes on to the caller
+                    String why = String.valueOf(e.getMessage() == null ? e.toString() : e.getMessage());
+                    if (why.length() > 300) why = why.substring(0, 300) + "...";
+                    log.warn("Sandbox container creation failed for {} (user {}): {}", p.key(), p.userId(), why);
+                    emit("create.failed", p.key(), p.userId(), why);
+                    throw e;
+                }
                 containers.put(p.key(), c);
                 emit("start", c.name, p.userId(), "scope " + (p.userScope() ? "user" : "chat") + ", profile "
                         + (p.docker().hardened() ? "hardened" : "standard"));
@@ -859,23 +867,22 @@ final class ContainerRegistry {
     }
 
     /**
-     * A user was dropped: removes their containers, volumes, backups, tarballs and image records, whatever the scope.
-     * Returns what was removed.
+     * A user was disabled: kills the commands running in their containers and stops the containers (on the main host,
+     * the hosts given and the ones already used); workspaces, volumes and backups stay, the next start of the user
+     * (after enabling) finds them. Returns the names stopped.
      */
-    List<String> dropUser(String userId) {
-        List<String> removed = new ArrayList<>();
-        String safe = Placement.safe(userId);
-        try {
-            DockerEndpoint ep = main();
-            ep.require();
-            String out = ep.docker("ps", "-a", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}}");
-            for (String name : out.split("\\R")) {
-                if (name.isBlank()) continue;
-                ep.removeContainer(name.strip());
-                removed.add(name.strip());
-            }
-        } catch (IOException | RuntimeException e) { // boundary: dropping goes on with the files
-            log.debug("Docker part of dropping {} skipped: {}", userId, e.getMessage());
+    List<String> stopUser(String userId, Collection<DockerHostSpec> hosts) {
+        List<String> stopped = new ArrayList<>();
+        Map<String, DockerEndpoint> targets = new java.util.LinkedHashMap<>();
+        DockerEndpoint mainEp = main();
+        targets.put(mainEp.key(), mainEp);
+        for (DockerHostSpec h : hosts == null ? List.<DockerHostSpec>of() : hosts) {
+            DockerEndpoint ep = endpoint(h.host());
+            targets.putIfAbsent(ep.key(), ep);
+        }
+        for (DockerEndpoint ep : new ArrayList<>(endpoints.values())) targets.putIfAbsent(ep.key(), ep);
+        for (Container c : all()) {
+            if (userId.equals(c.placement.userId())) stopCommands(c);
         }
         containers.values().removeIf(c -> {
             boolean mine = userId.equals(c.placement.userId());
@@ -885,7 +892,67 @@ final class ContainerRegistry {
             }
             return mine;
         });
-        for (DockerEndpoint ep : new ArrayList<>(endpoints.values())) ep.removeVolume("jllm-" + safe);
+        for (DockerEndpoint ep : targets.values()) {
+            try {
+                ep.reachable();
+                String out = ep.docker("ps", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}}");
+                for (String name : out.split("\\R")) {
+                    if (name.isBlank()) continue;
+                    ep.run("stop", "-t", "2", name.strip());
+                    stopped.add(name.strip());
+                }
+            } catch (IOException | RuntimeException e) { // boundary: the other hosts go on
+                log.debug("Docker part of stopping {} on {} skipped: {}", userId, ep.key(), e.getMessage());
+                stopped.add("host " + ep.key() + " unreachable, skipped");
+            }
+        }
+        emit("stop", userId, userId, stopped.isEmpty() ? "no running container" : "user disabled, stopped: " + String.join("; ", stopped));
+        return stopped;
+    }
+
+    /**
+     * A user was dropped: removes their containers, volumes, backups, tarballs and image records, whatever the scope.
+     * Returns what was removed.
+     */
+    List<String> dropUser(String userId) {
+        return dropUser(userId, List.of());
+    }
+
+    /** As {@link #dropUser(String)}, also on every host of the allowlist given (the main host and the ones already used are always covered). */
+    List<String> dropUser(String userId, Collection<DockerHostSpec> hosts) {
+        List<String> removed = new ArrayList<>();
+        String safe = Placement.safe(userId);
+        Map<String, DockerEndpoint> targets = new java.util.LinkedHashMap<>();
+        DockerEndpoint mainEp = main();
+        targets.put(mainEp.key(), mainEp);
+        for (DockerHostSpec h : hosts == null ? List.<DockerHostSpec>of() : hosts) {
+            DockerEndpoint ep = endpoint(h.host());
+            targets.putIfAbsent(ep.key(), ep);
+        }
+        for (DockerEndpoint ep : new ArrayList<>(endpoints.values())) targets.putIfAbsent(ep.key(), ep);
+        for (DockerEndpoint ep : targets.values()) {
+            try {
+                ep.reachable();
+                String out = ep.docker("ps", "-a", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}}");
+                for (String name : out.split("\\R")) {
+                    if (name.isBlank()) continue;
+                    ep.removeContainer(name.strip());
+                    removed.add(name.strip());
+                }
+            } catch (IOException | RuntimeException e) { // boundary: dropping goes on with the other hosts and the files
+                log.debug("Docker part of dropping {} on {} skipped: {}", userId, ep.key(), e.getMessage());
+                removed.add("host " + ep.key() + " unreachable, skipped");
+            }
+        }
+        containers.values().removeIf(c -> {
+            boolean mine = userId.equals(c.placement.userId());
+            if (mine) {
+                c.close();
+                forgetLease(c.placement.key());
+            }
+            return mine;
+        });
+        for (DockerEndpoint ep : targets.values()) ep.removeVolume("jllm-" + safe);
         for (String key : new ArrayList<>(backups.store().keys())) {
             Optional<BackupRecord> r = backups.store().get(key);
             boolean mine = key.equals("user/" + userId) || (r.isPresent() && userId.equals(r.get().userId()));

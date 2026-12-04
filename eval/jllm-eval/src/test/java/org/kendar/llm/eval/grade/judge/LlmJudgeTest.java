@@ -37,7 +37,7 @@ class LlmJudgeTest {
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             prompts.add(user);
             return replies.get(Math.min(prompts.size() - 1, replies.size() - 1));
         }

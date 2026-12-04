@@ -50,7 +50,7 @@ class OpenAiResponsesModelClientTest {
     private OpenAiResponsesModelClient client() {
         return new OpenAiResponsesModelClient(new LlmSettings(ProviderNames.OPENAI_RESPONSES,
                 "http://127.0.0.1:" + server.getAddress().getPort() + "/v1", "k", "gpt-6.2-sol", 777, 0, 10,
-                true, true, false), mapper, 1);
+                true, true, false, 0), mapper, 1);
     }
 
     private HarnessTool tool() {
@@ -74,7 +74,7 @@ class OpenAiResponsesModelClientTest {
     void systemPromptGoesToDeveloperInputNeverInstructions() throws Exception {
         okBody = "{\"status\":\"completed\",\"output\":[]}";
         ArrayNode msgs = (ArrayNode) mapper.readTree("[{\"role\":\"user\",\"content\":\"hi\"}]");
-        client().complete(new ModelRequest("PINNED", "POLICY", msgs, List.of(tool()), 0, "auto", true, 0.5,
+        client().complete(new ModelRequest(null, "PINNED", "POLICY", msgs, List.of(tool()), 0, "auto", true, 0.5,
                 ThinkingLevel.MINIMAL));
         JsonNode body = mapper.readTree(bodies.poll());
         assertFalse(body.has("instructions"));
@@ -107,7 +107,7 @@ class OpenAiResponsesModelClientTest {
                 + "{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"read_file\",\"input\":{\"path\":\"a\"}}]},"
                 + "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"call_1\",\"content\":\"A\","
                 + "\"is_error\":true}]}]");
-        client().complete(new ModelRequest(null, null, msgs, List.of(tool()), 0));
+        client().complete(new ModelRequest(null, null, null, msgs, List.of(tool()), 0));
         JsonNode input = mapper.readTree(bodies.poll()).path("input");
         assertEquals(5, input.size());
         assertEquals("user", input.path(0).path("role").asText());
@@ -126,8 +126,8 @@ class OpenAiResponsesModelClientTest {
         okBody = "{\"status\":\"completed\",\"output\":[" + REASONING + ","
                 + "{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]},"
                 + "{\"type\":\"function_call\",\"call_id\":\"call_9\",\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"b\\\"}\"}],"
-                + "\"usage\":{\"input_tokens\":1000,\"input_tokens_details\":{\"cached_tokens\":900},\"output_tokens\":20}}";
-        ModelResponse r = client().complete(new ModelRequest(null, null, mapper.createArrayNode(), List.of(), 0));
+                + "\"usage\":{\"input_tokens\":1000,\"input_tokens_details\":{\"cached_tokens\":900},\"output_tokens\":20,\"output_tokens_details\":{\"reasoning_tokens\":5}}}";
+        ModelResponse r = client().complete(new ModelRequest(null, null, null, mapper.createArrayNode(), List.of(), 0));
         assertEquals("tool_use", r.stopReason());
         assertEquals("thinking", r.content().path(0).path("type").asText());
         assertEquals("look at the file", r.content().path(0).path("thinking").asText());
@@ -136,7 +136,7 @@ class OpenAiResponsesModelClientTest {
         assertEquals("ok", r.content().path(1).path("text").asText());
         assertEquals("call_9", r.content().path(2).path("id").asText());
         assertEquals("b", r.content().path(2).path("input").path("path").asText());
-        assertEquals(new Usage(100, 20, 900, 0), r.usage());
+        assertEquals(new Usage(100, 20, 900, 0, 5, 0, 0), r.usage());
     }
 
     @Test
@@ -144,7 +144,7 @@ class OpenAiResponsesModelClientTest {
         okBody = "{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":["
                 + "{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"cut\"}]}]}";
         assertEquals("max_tokens",
-                client().complete(new ModelRequest(null, null, mapper.createArrayNode(), List.of(), 0)).stopReason());
+                client().complete(new ModelRequest(null, null, null, mapper.createArrayNode(), List.of(), 0)).stopReason());
     }
 
     @Test
@@ -158,7 +158,7 @@ class OpenAiResponsesModelClientTest {
                 + "\"delta\":\"lo\"}\n\n"
                 + "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" + done + "}\n\n";
         List<String> deltas = new ArrayList<>();
-        ModelResponse r = client().stream(new ModelRequest(null, null, mapper.createArrayNode(), List.of(), 0),
+        ModelResponse r = client().stream(new ModelRequest(null, null, null, mapper.createArrayNode(), List.of(), 0),
                 CancelToken.NONE, new StreamListener() {
                     @Override
                     public void onText(int block, String delta) {
@@ -175,7 +175,7 @@ class OpenAiResponsesModelClientTest {
         assertInstanceOf(OpenAiResponsesModelClient.class,
                 ModelClientFactory.create("openaiGpt62", "k", null, null, 1000, mapper));
         LlmSettings s = new ProviderSettings("gpt", "openaiGpt62", null, "k", null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null).toLlmSettings();
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null).toLlmSettings();
         assertEquals(ProviderNames.OPENAI_RESPONSES, s.name());
         assertEquals("https://api.openai.com/v1", s.baseUrl());
         assertEquals("gpt-6.2-sol", s.model());

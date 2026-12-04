@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
 import org.kendar.llm.harness.HarnessConfig;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.context.mnemonic.FileMnemonicStore;
 import org.kendar.llm.harness.context.mnemonic.MnemonicStore;
 import org.kendar.llm.harness.llm.ModelClient;
@@ -44,34 +43,37 @@ public final class HarnessFactory {
     private HarnessFactory() {
     }
 
+    /** What a chat reports when neither {@code jllm.provider} nor a stored default provider is set. */
+    static final String NO_PROVIDER = "no provider configured: set jllm.provider or choose a default provider in admin";
+
 
     /**
      * The session entry of {@code jllm.apiKey}, {@code jllm.baseUrl} and {@code jllm.model}: the provider {@code
-     * jllm.provider} with those fields replaced, without the user logins of the original. Null when none is set.
+     * jllm.provider} (else the stored {@code defaultProvider}) with those fields replaced, without the user logins of
+     * the original. Null when none is set.
      *
-     * @throws IllegalArgumentException for an unknown provider
+     * @throws IllegalArgumentException for an unknown provider, or for overrides without any provider to apply to
      */
     static org.kendar.llm.harness.llm.ProviderSettings sessionProvider(JllmProperties p, HarnessSettings settings,
                                                                        ObjectMapper mapper) {
         var catalog = new org.kendar.llm.harness.llm.ProviderCatalog(settings.providers(), mapper,
                 p.maxTokensOrDefault(), org.kendar.llm.harness.auth.OAuthCredentialResolver.none());
-        var base = catalog.find(p.providerOrDefault());
-        if (base == null) {
-            throw new IllegalArgumentException("Unknown provider '" + p.providerOrDefault() + "' (known: "
-                    + String.join(", ", catalog.names()) + ")");
-        }
-        if (JllmProperties.blankToNull(p.apiKey()) == null && JllmProperties.blankToNull(p.baseUrl()) == null
-                && JllmProperties.blankToNull(p.model()) == null) {
+        boolean overrides = JllmProperties.blankToNull(p.apiKey()) != null || JllmProperties.blankToNull(p.baseUrl()) != null
+                || JllmProperties.blankToNull(p.model()) != null;
+        String name = p.providerOrNull() != null ? p.providerOrNull()
+                : settings.defaultProvider() == null ? null : settings.defaultProvider().trim().toLowerCase();
+        if (name == null) {
+            if (overrides) throw new IllegalArgumentException("jllm.api-key, jllm.base-url and jllm.model need a provider: "
+                    + "set jllm.provider or choose a default provider in admin");
             return null;
         }
+        var base = catalog.find(name);
+        if (base == null) {
+            throw new IllegalArgumentException("Unknown provider '" + name + "' (known: "
+                    + String.join(", ", catalog.names()) + ")");
+        }
+        if (!overrides) return null;
         return base.overridden(p.apiKey(), p.baseUrl(), p.model(), p.maxTokensOrDefault());
-    }
-
-    public static HarnessPricing pricing(JllmProperties p) {
-        var pr = p.pricing();
-        if (pr == null) return new HarnessPricing(0, 0, 0, 0);
-        return new HarnessPricing(nz(pr.inputPerMillion()), nz(pr.outputPerMillion()),
-                nz(pr.cacheReadPerMillion()), nz(pr.cacheWritePerMillion()));
     }
 
     /**
@@ -90,7 +92,7 @@ public final class HarnessFactory {
      * @param plugins        plugins supplied by the application (the tracing starters): installed like plugins passed in
      *                       code, so no entry under {@code plugins} is needed unless it says {@code enabled: false}
      */
-    public static AgentHarness harness(JllmProperties p, ModelClient modelClient, HarnessPricing pricing,
+    public static AgentHarness harness(JllmProperties p, ModelClient modelClient,
                                        ObjectMapper mapper, HarnessIdentity identity,
                                        ConfigProvider provider,
                                        SettingsSink settingsSink,
@@ -171,10 +173,15 @@ public final class HarnessFactory {
         services.publish(org.kendar.llm.harness.plugin.PluginStorages.class, virtual.pluginStorages());
         // flows may be marked unattended only by administrators and by roles that have the flag
         services.publish(org.kendar.llm.harness.workflows.UnattendedRoles.class, identity::mayRunUnattended);
+        // shell commands from flows: administrators and roles with run-commands (editable in the role editor)
+        services.publish(org.kendar.llm.harness.workflows.CommandRoles.class, identity::mayRunCommands);
         // the tools a user switched off per flow are kept in the user profile, in whichever store the users are
         if (identity.flowToolSwitches() != null) {
             services.publish(org.kendar.llm.harness.workflows.FlowToolSwitchService.class, identity.flowToolSwitches());
         }
+        // the run limits an administrator stored (execution, loop) over the document, read at each run
+        var storedLimits = settingsSink == null ? null
+                : new org.kendar.llm.web.commons.admin.StoredLimits(virtual, settingsSink);
         AgentHarnessBuilder builder = new AgentHarnessBuilder().services(services)
                 .scopedInstructionFiles(HarnessSettings.DEFAULT_INSTRUCTION_FILES);
         plugins.forEach(builder::plugin);
@@ -189,8 +196,9 @@ public final class HarnessFactory {
             builder.modelClient(modelClient);
         } else {
             var session = sessionProvider(p, settings, mapper);
+            // explicit jllm.provider, else the stored defaultProvider (the harness reads it from the settings)
             builder.activeProvider(session != null ? org.kendar.llm.harness.llm.ProviderCatalog.CUSTOM
-                    : p.providerOrDefault()).sessionProvider(session);
+                    : p.providerOrNull()).sessionProvider(session).noProviderMessage(NO_PROVIDER);
         }
         AgentHarness harness = builder
                 .config(config)
@@ -210,12 +218,13 @@ public final class HarnessFactory {
                 .mnemonicStore(mnemonicStore != null ? mnemonicStore : new FileMnemonicStore(sandbox::historyRoot))
                 .stateStore(stateStore != null ? stateStore : new FileStateStore(sandbox::historyRoot))
                 .settings(settings)
-                .globalLimits(() -> org.kendar.llm.harness.settings.GlobalLimits.of(virtual.settingsDocument()))
-                .pricing(pricing)
+                .globalLimits(() -> org.kendar.llm.harness.settings.GlobalLimits.of(storedLimits == null
+                        ? virtual.settingsDocument() : storedLimits.overlay(virtual.settingsDocument())))
                 .objectMapper(mapper)
                 .credentialResolver(identity.credentials())
                 .userPolicyResolver(identity.policies())
                 .principalDirectory(identity.principals())
+                .budgetGuard(identity.budget())
                 .tokenStoreDir(identity.tokenDir())
                 .tokenStore(identity.tokenStore())
                 .contentWarnings(contentWarnings)
@@ -305,7 +314,12 @@ public final class HarnessFactory {
             }
         });
         // a deleted or expired user: their containers, volumes, tarballs and backup records, on every docker host
-        lifecycle.register("sandbox", docker::dropUser);
+        lifecycle.register("sandbox", u -> docker.dropUser(u, identity.allDockerHosts()));
+        // a disabled user (and, first, a deleted one): their containers are stopped at once, data stays
+        lifecycle.register("sandbox-stop", org.kendar.llm.harness.identity.UserLifecycle.Phase.REVOKE,
+                u -> docker.stopUser(u, identity.allDockerHosts()));
+        // what the export says of it: the backup records (the tarballs stay where they are)
+        lifecycle.registerExport("sandbox", (id, sink) -> sink.json("backups.json", docker.backupRecordsOf(id)));
         // the role decides (admin-only); the web never falls back because of a setting
         // outside Linux the fallback would run unconfined as the server user: only under the testing flag
         boolean confinable = allowUnconfined || System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("linux");
@@ -391,10 +405,6 @@ public final class HarnessFactory {
         if (js == null || !js.path("enabled").asBoolean(false) || js.path("settings").has("policy")) return settings;
         var policy = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("policy", "untrusted");
         return settings.withPlugin("js", null, policy);
-    }
-
-    private static double nz(Double d) {
-        return d == null ? 0 : d;
     }
 
     /**

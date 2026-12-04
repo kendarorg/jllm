@@ -1,5 +1,7 @@
 package org.kendar.llm.web;
 
+import org.kendar.llm.web.commons.limits.RateLimits;
+
 import org.kendar.llm.harness.settings.OAuthSettings;
 import org.kendar.llm.web.users.FileSkillRepository;
 import org.kendar.llm.web.users.FileUserRepository;
@@ -14,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.auth.FileTokenStore;
 import org.kendar.llm.harness.auth.OAuthToken;
 import org.kendar.llm.harness.auth.TokenCipher;
@@ -41,6 +42,7 @@ import org.kendar.llm.harness.identity.SkillRepository;
 import org.kendar.llm.harness.identity.UserRepository;
 import org.kendar.llm.web.commons.ChatApi;
 import org.kendar.llm.web.commons.Gate;
+import org.kendar.llm.web.commons.MaintenanceState;
 import org.kendar.llm.web.spring.AdminController;
 import org.kendar.llm.web.spring.AdminInterceptor;
 import org.kendar.llm.web.spring.ApiExceptionAdvice;
@@ -124,15 +126,16 @@ class OAuthWebTest {
                 skills);
         LoginSessionRepository sessions = new InMemoryLoginSessionRepository();
         CookieAuthentication auth = new CookieAuthentication(users, sessions);
-        OAuthApi oauthApi = new OAuthApi(harness, props(PUBLIC), id -> true);
+        OAuthApi oauthApi = new OAuthApi(harness, props(PUBLIC), id -> true, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled());
         oauthApi.check();
         OAuthController oauth = new OAuthController(oauthApi, auth);
         ToolCatalogView catalog = new ToolCatalogView(harness);
-        Gate gate = new Gate(auth, auth, harness.sessions());
+        Gate gate = new Gate(auth, auth, harness.sessions(), RateLimits.NONE, MaintenanceState.none());
         mvc = MockMvcBuilders.standaloneSetup(
                         new AuthController(new AuthApi(users, auth, sessions, new LoginThrottle(),
                                 new org.kendar.llm.web.commons.auth.OidcProperties(null, null),
-                                java.time.Duration.ofDays(30), java.time.Clock.systemUTC()),
+                                java.time.Duration.ofDays(30), java.time.Clock.systemUTC(), org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled(),
+                                harness::runHooks),
                                 org.kendar.llm.web.commons.ClientAddress.direct()),
                         new AdminController(new AdminApi(users, permissions, skills, sessions, harness, catalog,
                                 new org.kendar.llm.web.commons.auth.RoleMappingSettings(
@@ -140,8 +143,8 @@ class OAuthWebTest {
                                 new org.kendar.llm.web.commons.admin.DockerHostSettings(null),
                                 new org.kendar.llm.web.commons.admin.ImageSettings(null),
                                 new org.kendar.llm.harness.identity.UserLifecycle(),
-                                org.kendar.llm.web.commons.users.SandboxBackend.of(harness))),
-                        new ChatController(new ChatApi(harness, MAPPER, new HarnessPricing(0, 0, 0, 0), auth), auth),
+                                org.kendar.llm.web.commons.users.SandboxBackend.of(harness), org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled())),
+                        new ChatController(new ChatApi(harness, MAPPER, auth, RateLimits.NONE), auth),
                         oauth)
                 .setControllerAdvice(new ApiExceptionAdvice())
                 .addInterceptors(new ApiInterceptor(gate, auth, MAPPER, false, true, null),
@@ -169,7 +172,7 @@ class OAuthWebTest {
                     }
 
                     @Override
-                    public String simpleComplete(String system, String user, int maxTokens) {
+                    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                         return "";
                     }
                 }).sessionStore(new InMemoryChatSessionStore()).objectMapper(MAPPER).withoutStandardTools()
@@ -180,8 +183,8 @@ class OAuthWebTest {
     }
 
     private static JllmProperties props(String publicUrl) {
-        return new JllmProperties(null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, new JllmProperties.Web(publicUrl, null, null, null, null, null, null));
+        return new JllmProperties(null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, new JllmProperties.Web(publicUrl, null, null, null, null, null, null, null));
     }
 
     private Cookie signIn(String id) throws Exception {
@@ -307,9 +310,9 @@ class OAuthWebTest {
         AgentHarness plain = build(settings, new FileTokenStore(root.resolve("plain")), permissions, skills);
         CookieAuthentication auth = new CookieAuthentication(users, new InMemoryLoginSessionRepository());
         IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> new OAuthApi(plain, props(PUBLIC), id -> true).check());
+                () -> new OAuthApi(plain, props(PUBLIC), id -> true, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled()).check());
         assertTrue(e.getMessage().contains("JLLM_TOKEN_KEY"), e.getMessage());
-        e = assertThrows(IllegalStateException.class, () -> new OAuthApi(harness, props(null), id -> true).check());
+        e = assertThrows(IllegalStateException.class, () -> new OAuthApi(harness, props(null), id -> true, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled()).check());
         assertTrue(e.getMessage().contains("public-url"), e.getMessage());
     }
 }

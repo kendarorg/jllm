@@ -125,6 +125,13 @@ public final class PluginStores {
         }
 
         @Override
+        public void delete(String runId) {
+            Optional<JsonNode> ix = st.get(PluginStorage.GLOBAL, IDX, runId);
+            ix.ifPresent(i -> st.delete(i.path("user").asText(), C, runId));
+            st.delete(PluginStorage.GLOBAL, IDX, runId);
+        }
+
+        @Override
         public List<RunRecord> listAll() {
             return st.owners(C).stream().flatMap(u -> list(u).stream()).toList();
         }

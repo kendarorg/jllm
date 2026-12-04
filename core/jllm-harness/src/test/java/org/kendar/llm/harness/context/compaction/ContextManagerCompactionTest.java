@@ -65,7 +65,7 @@ class ContextManagerCompactionTest {
         ArrayNode m = conversation(10, 10);
         String before = m.toString();
 
-        boolean changed = manager.compactIfNeeded("c", m, new Usage(10, 1, 0, 0), new Events(), () -> false);
+        boolean changed = manager.compactIfNeeded("c", m, new Usage(10, 1, 0, 0, 0, 0, 0), new Events(), () -> false);
 
         assertFalse(changed);
         assertEquals(before, m.toString());
@@ -120,7 +120,7 @@ class ContextManagerCompactionTest {
         user(m, "Thanks, reply OK");
         String before = m.toString();
 
-        CompactResult r = manager.compactNow(m, null, null);
+        CompactResult r = manager.compactNow(null, m, null, null);
 
         assertFalse(r.changed());
         assertEquals(before, m.toString());
@@ -134,7 +134,7 @@ class ContextManagerCompactionTest {
         model.simpleReplies.add("MANUAL-SUMMARY");
         String lastTurn = m.get(m.size() - 1).toString();
 
-        CompactResult r = manager.compactNow(m, "open ticket keys", null);
+        CompactResult r = manager.compactNow(null, m, "open ticket keys", null);
 
         assertTrue(r.changed());
         assertEquals(1, model.simpleUserPrompts.size());

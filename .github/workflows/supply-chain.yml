@@ -40,7 +40,9 @@ jobs:
           subject-path: sbom/bom.json
       # License check: report only (no failing policy yet); the third-party list is uploaded as an artifact.
       - name: License report
-        run: mvn -B -ntp org.codehaus.mojo:license-maven-plugin:2.4.0:aggregate-add-third-party -Dlicense.outputDirectory=target/licenses
+        run: |
+          scripts/setup/setup.sh --accept-license --no-build
+          mvn -B -ntp -DskipTests install org.codehaus.mojo:license-maven-plugin:2.4.0:aggregate-add-third-party -Dlicense.outputDirectory=target/licenses
       - uses: actions/upload-artifact@v4
         with:
           name: licenses
@@ -59,4 +61,26 @@ jobs:
           image-ref: jllm-sandbox:scan
           severity: HIGH,CRITICAL
           exit-code: '1'
+          ignore-unfixed: true
+
+  web-image-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Set up GraalJS (build prerequisite)
+        run: scripts/setup/setup.sh --accept-license --no-build
+      - name: Build web image
+        run: scripts/tools/build-web-image.sh jllm-web:scan
+      - name: Trivy scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: jllm-web:scan
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          trivyignores: .trivyignore
           ignore-unfixed: true

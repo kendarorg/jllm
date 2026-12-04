@@ -13,7 +13,7 @@ flowchart LR
     B --- CS["contextStrategy(ContextStrategyFactory)"]
     B --- ST["sessionStore / subAgentRunLog / mnemonicStore / stateStore"]
     B --- SB["sandbox(SandboxExecutor)"]
-    B --- ME["metrics(HarnessMetrics) / pricing(HarnessPricing)"]
+    B --- ME["metrics(HarnessMetrics)"]
     B --- SE["settings(file or HarnessSettings)<br/>MCP, REST, skills, agents, instructions"]
 ```
 
@@ -44,14 +44,14 @@ repository; JDK 21).
 |---|---|---|
 | `jllm-commons` | `HarnessTool`, `ToolContext`, `ToolKind`, `HarnessPlugin`, hooks, shared records | writing a plugin (scope `provided`: the host supplies it) |
 | `jllm-harness` | `AgentHarness`, `AgentLoop`, model clients, sessions, settings, context, sandbox | embedding the harness (brings `jllm-commons`, `jllm-fs`, `jllm-webbrowse` and the `jllm-harness-*`, `jllm-mcp*`, `jllm-restapi` modules, all shaded into its jar) |
-| `jllm-harness-llm-anthropic`, `-llm-openai`, `-llm-openai-responses`, `-llm-google` | the model clients (`ModelClientProvider`); `-llm-google` is the native Gemini client and also holds the `Google` tools, [README](../../core/jllm-harness-llm-google/README.md) | brought by `jllm-harness` |
+| `jllm-harness-llm-anthropic`, `-llm-openai`, `-llm-openai-responses`, `-llm-google`, `-llm-fake`, `-llm-litellm` | the model clients (`ModelClientProvider`); `-llm-fake` is the offline [fake provider](fake-provider.md), `-llm-litellm` the [LiteLLM](litellm.md) client and key provisioning; `-llm-google` is the native Gemini client and also holds the `Google` tools, [README](../../core/jllm-harness-llm-google/README.md) | brought by `jllm-harness` |
 | `jllm-fs` | file tools (read, write, edit, grep, remote files) | only with the tools and no harness |
 | `jllm-webbrowse` | web search and fetch tools | only with the tools and no harness |
 | `jllm-mcp`, `jllm-mcp-http`, `jllm-mcp-stdio`, `jllm-restapi` | MCP and REST API tool providers | only with the tools and no harness |
 | `jllm-test-support` | `HarnessTestSupport`: `ScriptedModel`, `text`, `json`, `tool`, `config` ([12](#12-testing)) | tests (scope `test`) |
 | `jllm-web-commons` | the web API handlers (chat, files, sign-in, users) and the `Gate`, no Spring; its storage interfaces are in jllm-harness ([13](#13-web-storage)) | mounting the API on another web framework |
 | `jllm-web-spring-starter` | Spring Boot controllers, interceptors and auto-configuration over `jllm-web-commons` | building a web front end with its own sign-in and storage |
-| `jllm-web` | the reference web application (file stores, cookie sign-in, admin) | running it, or as an example |
+| `jllm-web` | the web application (file stores, cookie sign-in, admin) | running it, or as a starting point for your own |
 
 A plugin jar (loaded from the plugin directory by the CLI and the web app):
 
@@ -228,15 +228,15 @@ dependency. Three plugins built on these hooks ship in `plugins/`; all are optio
 | Plugin (id) | What it does |
 |---|---|
 | `jllm-trace` (`trace`) | One JSONL file per run (one user turn of the main agent) in `<dir>/<chatId>/<start>_<runId>.jsonl`: `run_start`, `agent_start`, `llm` (duration, tokens, error), `tool` (tool, duration, error), `agent_end`, with the agent depth. `dir` is `plugins.trace.settings.dir`, else `~/.jllm/trace`. `/trace` prints the last run of the chat, `/trace list` the runs, `/trace <runId>` one of them; `TraceReader` (`runs`, `last`, `find`, `read`, `format`) reads the files from code. No dependency beyond the harness. |
-| `jllm-otel` (`otel`) | OpenTelemetry API spans: `invoke_agent <agent>` (a sub-agent is a child of the agent that started it), and under the running agent `chat` (model call) and `execute_tool <tool>`, back-dated by `durationMs`. Attributes `gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.tool.name`, `gen_ai.usage.input_tokens` / `output_tokens`, `jllm.usage.cache_*_tokens`, `jllm.chat.id`, `error.type`; status ERROR on failure. `new OtelPlugin(openTelemetry)`; the no-argument plugin (the one the plugin directory loads) uses `GlobalOpenTelemetry`, so the OpenTelemetry Java agent or a globally registered SDK picks it up; without an SDK the spans are no-ops. Only the API is a dependency. |
-| `jllm-micrometer` (`micrometer`) | Timers `jllm.llm.duration` (`agent`, `outcome`) and `jllm.tool.duration` (`tool`, `outcome`); counters `jllm.llm.tokens` (`agent`, `type`: input, output, cache_read, cache_creation), `jllm.llm.errors`, `jllm.tool.errors`, `jllm.agent.runs` (`agent`, `outcome`), `jllm.agent.errors`. `new MicrometerPlugin(meterRegistry)`; the no-argument plugin records into `Metrics.globalRegistry`. |
+| `jllm-otel` (`otel`) | OpenTelemetry API spans: `invoke_agent <agent>` (a sub-agent is a child of the agent that started it), and under the running agent `chat` (model call) and `execute_tool <tool>`, back-dated by `durationMs`. Attributes `gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.tool.name`, `gen_ai.usage.input_tokens` / `output_tokens`, `jllm.usage.cache_*_tokens`, `jllm.usage.reasoning_tokens`, `jllm.usage.cost_usd`, `jllm.usage.unpriced`, `jllm.chat.id`, `error.type`; status ERROR on failure. `new OtelPlugin(openTelemetry)`; the no-argument plugin (the one the plugin directory loads) uses `GlobalOpenTelemetry`, so the OpenTelemetry Java agent or a globally registered SDK picks it up; without an SDK the spans are no-ops. Only the API is a dependency. |
+| `jllm-micrometer` (`micrometer`) | Timers `jllm.llm.duration` (`agent`, `outcome`) and `jllm.tool.duration` (`tool`, `outcome`); counters `jllm.llm.tokens` (`agent`, `type`: input, output, cache_read, cache_creation, reasoning), `jllm.llm.cost` (`agent`, USD estimate), `jllm.llm.unpriced` (`agent`), `jllm.llm.errors`, `jllm.tool.errors`, `jllm.agent.runs` (`agent`, `outcome`), `jllm.agent.errors`. `new MicrometerPlugin(meterRegistry)`; the no-argument plugin records into `Metrics.globalRegistry`. |
 
 A tool call carries no agent name, so a tool span or trace line is attributed to the innermost agent open in the chat:
 exact for one running agent, approximate while several sub-agents of one chat run in parallel.
 
 In a Spring Boot application add the starter instead of the plugin jar (the application's `OpenTelemetry` / `MeterRegistry`
-bean is used): [jllm-otel-spring-starter](../../web/jllm-otel-spring-starter/README.md),
-[jllm-micrometer-spring-starter](../../web/jllm-micrometer-spring-starter/README.md). A starter is a `HarnessPlugin` bean,
+bean is used): [jllm-otel-spring-starter](../../frameworks/jllm-otel-spring-starter/README.md),
+[jllm-micrometer-spring-starter](../../frameworks/jllm-micrometer-spring-starter/README.md). A starter is a `HarnessPlugin` bean,
 which `jllm-web-spring-starter` installs; use the starter or the plugin jar for an id, not both.
 
 Writing your own adapter is the same few lines (the plugins above are the worked examples):
@@ -346,10 +346,11 @@ are applied after the policy.
 public interface ModelClient {
     ModelResponse complete(ModelRequest request);
     default ModelResponse complete(ModelRequest request, CancelToken cancel) { return complete(request); }
-    String simpleComplete(String system, String user, int maxTokens);
-    default String simpleComplete(String system, String user, int maxTokens, Consumer<Usage> usageSink) { … }
+    /** chatId may be null (no chat); the fake provider keys its per-chat state on it */
+    String simpleComplete(String chatId, String system, String user, int maxTokens);
+    default String simpleComplete(String chatId, String system, String user, int maxTokens, Consumer<Usage> usageSink) { … }
     /** explicit sampling temperature for yes/no decisions; a client that cannot send one (Anthropic) ignores it */
-    default String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    default String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                   Consumer<Usage> usageSink) { … }
 }
 ```
@@ -371,7 +372,7 @@ A new provider must:
 - honor `CancelToken` (`cancel.send(http, request)`, `cancel.sleep(ms)`) and throw `ModelCancelledException`.
 
 Named providers, `/model` switching and temperature are described in [USAGE](../reference/usage.md#providers-and-temperature). A
-`ModelRequest.temperature()` of `null` means "do not send"; wrap a client in `TemperatureModelClient` to give it a
+`ModelRequest.chatId()` is the chat the call is for (null when none); `ModelRequest.temperature()` of `null` means "do not send"; wrap a client in `TemperatureModelClient` to give it a
 default.
 
 **Fallback.** `ProviderSettings.order` chains configured providers: `ProviderCatalog.client(...)` returns a
@@ -638,8 +639,9 @@ builder.metrics(new HarnessMetrics() {
     public void context(String kind) { … }                       // mnemonic: mask, segment
     public void approval(String kind, boolean approved) { … }    // tool, context
 });
-builder.pricing(new HarnessPricing(3.0, 15.0, 0.30, 3.75));      // USD per million: input, output, cache read, cache write
 ```
+
+Prices are not set on the builder: each provider carries an optional `ModelPricing` (`providers[].pricing` of the settings, LiteLLM keys, USD per token) and a turn is priced with the provider that answered ([Observability](../enterprise/observability.md#cost-control)).
 
 ## 11. Prompts
 
@@ -681,7 +683,7 @@ ScriptedModel model = new ScriptedModel().enqueue(text("one row"));
 
 A web application built on `jllm-web-spring-starter` keeps its users, roles, skills, sign-in sessions, settings and tokens
 behind interfaces. `jllm-web` ships file and in-memory implementations (`FileStoresAutoConfiguration`, used when no other bean of the
-type exists); `jllm-sql-spring-starter` ships SQL ones ([README](../../web/jllm-sql-spring-starter/README.md): SQLite,
+type exists); `jllm-sql-spring-starter` ships SQL ones ([README](../../frameworks/jllm-sql-spring-starter/README.md): SQLite,
 MySQL, PostgreSQL by JDBC url, plain JDBC). `jllm.store` is `file` or `sql` (anything else stops the start). The
 controllers and the harness depend only on the interfaces.
 
@@ -813,5 +815,13 @@ optional beans read by `JllmWebAutoConfiguration`; without them `HarnessFactory`
 (`<base>/<chatId>/.jllm/history`). Chat retention (`chatRetentionLimit`) picks the chats to delete from `ChatSessionService.list()` (all chats).
 The web chat list asks the store only for what the user may see (`ChatAccess.visibility(user)` -> `ChatVisibility`: everything, owned, one owner, nothing); `canSee` stays the final check.
 
-The SQL implementation is a worked example: [jllm-sql-spring-starter](../../web/jllm-sql-spring-starter/README.md) (tables, error
+The SQL implementation is a worked example: [jllm-sql-spring-starter](../../frameworks/jllm-sql-spring-starter/README.md) (tables, error
 mapping, token table with optional encryption, per-dialect schema script).
+
+## 14. Exceptions
+
+Extend `org.kendar.llm.harness.error.HarnessException`, never `RuntimeException`. If the exception must keep a JDK
+parent (`IOException`, `IllegalArgumentException`, `IllegalStateException`, checked `Exception`) because callers catch
+it by that type, keep the parent and add `implements HarnessFailure`. A test in `jllm-harness`, `jllm-web-commons`,
+`jllm-web` and `jllm-workflow-web` fails on a direct `RuntimeException` subclass or an unmarked direct `Exception`
+subclass. Use `IllegalArgumentException`/`IllegalStateException` for programming errors.

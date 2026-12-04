@@ -23,7 +23,7 @@ class LimitedModelClientTest {
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             max.accumulateAndGet(active.incrementAndGet(), Math::max);
             try {
                 Thread.sleep(50);
@@ -40,7 +40,7 @@ class LimitedModelClientTest {
         ModelClient client = new LimitedModelClient(probe, limit);
         List<Thread> threads = new ArrayList<>();
         for (int i = 0; i < calls; i++) {
-            threads.add(Thread.ofVirtual().start(() -> client.simpleComplete("s", "u", 1)));
+            threads.add(Thread.ofVirtual().start(() -> client.simpleComplete(null, "s", "u", 1)));
         }
         for (Thread t : threads) t.join();
         return probe.max.get();
@@ -60,7 +60,7 @@ class LimitedModelClientTest {
     void cancelledTokenEndsTheWaitForASlot() throws Exception {
         Probe probe = new Probe();
         LimitedModelClient client = new LimitedModelClient(probe, 1);
-        Thread holder = Thread.ofVirtual().start(() -> client.simpleComplete("s", "u", 1));
+        Thread holder = Thread.ofVirtual().start(() -> client.simpleComplete(null, "s", "u", 1));
         Thread.sleep(10);
         CancelToken token = new CancelToken();
         Thread.ofVirtual().start(() -> {
@@ -91,7 +91,7 @@ class LimitedModelClientTest {
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             return user;
         }
     }

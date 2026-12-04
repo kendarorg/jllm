@@ -53,10 +53,22 @@ public final class WorkflowsPlugin implements HarnessPlugin {
         // the web host keeps what users switched off per flow in the user profile; otherwise in files beside the flows
         registry.switches(services.lookup(org.kendar.llm.harness.workflows.FlowToolSwitchService.class)
                 .orElseGet(() -> new FileFlowToolSwitches(dir.resolve("tool-switches"))));
+        // who may run shell commands: the host's editable roles when it publishes them, else the plugin setting
+        Set<String> commandRoleSetting = new HashSet<>();
+        settings.path("commandRoles").forEach(n -> commandRoleSetting.add(n.asText()));
+        java.util.function.Predicate<Set<String>> commandRoles = services
+                .lookup(org.kendar.llm.harness.workflows.CommandRoles.class)
+                .<java.util.function.Predicate<Set<String>>>map(c -> c::allowed)
+                .orElse(rs -> rs.stream().anyMatch(commandRoleSetting::contains));
         WorkflowApiImpl api = WorkflowApiImpl.create(registry, runs, flows, tasks, admin,
                 services.lookup(org.kendar.llm.harness.workflows.UnattendedRoles.class)
-                        .<java.util.function.Predicate<Set<String>>>map(u -> u::allowed).orElse(null));
+                        .<java.util.function.Predicate<Set<String>>>map(u -> u::allowed).orElse(null),
+                commandRoles,
+                () -> services.lookup(org.kendar.llm.harness.workflows.RunStartGate.class).orElse(null));
         services.publish(WorkflowApi.class, api);
+        // a deleted or expired user: their runs are cancelled and removed, so a run never outlives its owner
+        services.lookup(org.kendar.llm.harness.identity.UserLifecycle.class)
+                .ifPresent(l -> l.register("flow-runs", api.workflows()::dropUser));
 
         FlowCommands c = new FlowCommands(api, user, roles);
         registrar.command("/flows", "List the flows you can start", c::list);

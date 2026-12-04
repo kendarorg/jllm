@@ -7,6 +7,29 @@ public final class ModelSwitch implements ModelClient {
     private volatile String name;
     private volatile Integer contextTokens;
 
+    /** The main client of a harness started without any provider: every call fails with the host's message. */
+    private record None(String message) implements ModelClient {
+        @Override
+        public ModelResponse complete(ModelRequest request) {
+            throw new IllegalStateException(message);
+        }
+
+        @Override
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+            throw new IllegalStateException(message);
+        }
+    }
+
+    /** A placeholder client for a harness started without any provider: every call fails with {@code message}. */
+    public static ModelClient none(String message) {
+        return new None(message);
+    }
+
+    /** Whether the current client is the {@link #none} placeholder (no provider was ever set). */
+    public boolean isNone() {
+        return current instanceof None;
+    }
+
     public ModelSwitch(ModelClient initial, String name, Integer contextTokens) {
         this.current = initial;
         this.name = name;
@@ -45,19 +68,19 @@ public final class ModelSwitch implements ModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return current.simpleComplete(system, user, maxTokens);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return current.simpleComplete(chatId, system, user, maxTokens);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                  java.util.function.Consumer<Usage> usageSink) {
-        return current.simpleComplete(system, user, maxTokens, temperature, usageSink);
+        return current.simpleComplete(chatId, system, user, maxTokens, temperature, usageSink);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens,
                                  java.util.function.Consumer<Usage> usageSink) {
-        return current.simpleComplete(system, user, maxTokens, usageSink);
+        return current.simpleComplete(chatId, system, user, maxTokens, usageSink);
     }
 }

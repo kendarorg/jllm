@@ -35,7 +35,7 @@ class CaseApiTest {
     private static ModelResponse toolUse(String id, String name) {
         ArrayNode c = M.createArrayNode();
         c.addObject().put("type", "tool_use").put("id", id).put("name", name).set("input", M.createObjectNode());
-        return new ModelResponse(c, "tool_use", new Usage(10, 5, 0, 0));
+        return new ModelResponse(c, "tool_use", new Usage(10, 5, 0, 0, 0, 0, 0));
     }
 
     private static Check answerIs(String expected) {

@@ -119,6 +119,30 @@ public final class Registry {
         return settings.get();
     }
 
+    private volatile java.util.function.Predicate<String> commandUsers = u -> false;
+
+    /**
+     * Who may run shell commands on the server (the {@code run-command} action, checklist checks and commit): the
+     * predicate gets the user. Nobody by default; {@link Workflows} installs administrators plus the configured roles.
+     */
+    public Registry commandUsers(java.util.function.Predicate<String> p) {
+        this.commandUsers = p == null ? u -> false : p;
+        return this;
+    }
+
+    /** Whether the user may run shell commands. */
+    public boolean mayRunCommands(String user) {
+        return user != null && commandUsers.test(user);
+    }
+
+    /** @throws FlowException (PERMISSION) when the user may not run shell commands */
+    public void requireCommands(String user) {
+        if (!mayRunCommands(user)) throw new FlowException(FlowException.Kind.PERMISSION, COMMANDS_DENIED);
+    }
+
+    public static final String COMMANDS_DENIED = "Running shell commands (run-command, checklist checks and commit) is "
+            + "allowed only to administrators and to roles an administrator granted it";
+
     /** Limits an action to the given roles; an action never restricted is allowed for everyone. */
     public Registry restrict(String action, String... roles) {
         actionRoles.put(action, java.util.Set.of(roles));

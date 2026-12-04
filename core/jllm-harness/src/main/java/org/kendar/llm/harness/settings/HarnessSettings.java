@@ -69,6 +69,7 @@ public record HarnessSettings(List<McpServerSettings> mcpServers, List<RestApiSe
         instructionFiles = instructionFiles == null ? DEFAULT_INSTRUCTION_FILES : List.copyOf(instructionFiles);
         agents = agents == null ? List.of() : List.copyOf(agents);
         providers = providers == null ? List.of() : List.copyOf(providers);
+        defaultProvider = defaultProvider == null || defaultProvider.isBlank() ? null : defaultProvider; // blank: none (a stored layer clears an initial one)
         trustedProjects = trustedProjects == null ? List.of() : List.copyOf(trustedProjects);
         whitelistedEnvVars = EnvWhitelist.orDefault(whitelistedEnvVars);
         toolsWhitelistedEnvVars = EnvWhitelist.orDefault(toolsWhitelistedEnvVars);

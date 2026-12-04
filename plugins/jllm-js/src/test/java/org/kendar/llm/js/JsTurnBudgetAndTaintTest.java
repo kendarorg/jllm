@@ -33,7 +33,7 @@ class JsTurnBudgetAndTaintTest {
         var content = MAPPER.createArrayNode();
         var use = content.addObject().put("type", "tool_use").put("id", id).put("name", "run_js");
         use.putObject("input").put("code", js);
-        return new ModelResponse(content, "tool_use", new Usage(10, 5, 0, 0));
+        return new ModelResponse(content, "tool_use", new Usage(10, 5, 0, 0, 0, 0, 0));
     }
 
     /** Untrusted output taints the chat. */

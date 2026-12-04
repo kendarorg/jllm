@@ -28,10 +28,10 @@ import java.util.concurrent.TimeUnit;
 public class JllmWebApplication {
     static final String ASK_TOKEN = "ASK_TOKEN";
     static final int TOKEN_WAIT_SECONDS = 30;
-    private static final Set<String> KEYLESS_PROVIDERS = Set.of("llamacpp", "ollama");
+    private static final Set<String> KEYLESS_PROVIDERS = Set.of("llamacpp", "ollama", "fake");
 
     /** The flags the CLI takes too, spelled the same (CLI-only: --mode, --prompt, --sandbox-clean, --sandbox-clean-all). */
-    static final String USAGE = "Usage: jllm-web [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] [--model M] "
+    static final String USAGE = "Usage: jllm-web [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama|fake] [--model M] "
             + "[--base-url U] [--api-key K] [--chats-dir DIR] [--system-prompt TEXT] [--max-turns N] "
             + "[--context-tokens TOKENS] [--search-api-key BRAVE_KEY] [--import-config DIR] "
             + "[--context-strategy compaction|mnemonic|scope] [--max-tokens TOKENS] [--small-model] "
@@ -96,7 +96,7 @@ public class JllmWebApplication {
         String provider = arg(args, "jllm.provider");
         if (provider == null) provider = System.getProperty("jllm.provider");
         if (provider == null) provider = System.getenv("JLLM_PROVIDER");
-        if (provider == null) provider = "anthropic";
+        if (provider == null || provider.isBlank()) return; // none: the stored default provider (admin) applies
         provider = provider.toLowerCase(Locale.ROOT);
         if (KEYLESS_PROVIDERS.contains(provider)) return;
 
@@ -136,7 +136,7 @@ public class JllmWebApplication {
     static String[] normalize(String[] args) {
         Set<String> known = new java.util.HashSet<>();
         for (var c : JllmProperties.class.getRecordComponents()) {
-            if (!c.getName().equals("pricing")) known.add(c.getName().replaceAll("([A-Z])", "-$1").toLowerCase(Locale.ROOT));
+            known.add(c.getName().replaceAll("([A-Z])", "-$1").toLowerCase(Locale.ROOT));
         }
         java.util.List<String> out = new java.util.ArrayList<>();
         for (int i = 0; i < args.length; i++) {

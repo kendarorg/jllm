@@ -1,11 +1,12 @@
 package org.kendar.llm.web.commons;
 
+import org.kendar.llm.web.commons.limits.RateLimits;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
 import org.kendar.llm.harness.HarnessConfig;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.identity.ChatAccess;
 import org.kendar.llm.harness.identity.Principal;
 import org.kendar.llm.harness.llm.ModelClient;
@@ -40,11 +41,11 @@ final class Fixtures {
             public ModelResponse complete(ModelRequest request) {
                 ArrayNode content = MAPPER.createArrayNode();
                 content.addObject().put("type", "text").put("text", "ok");
-                return new ModelResponse(content, "end_turn", new Usage(10, 5, 0, 0));
+                return new ModelResponse(content, "end_turn", new Usage(10, 5, 0, 0, 0, 0, 0));
             }
 
             @Override
-            public String simpleComplete(String system, String user, int maxTokens) {
+            public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 return "";
             }
         };
@@ -54,7 +55,7 @@ final class Fixtures {
     }
 
     static ChatApi chatApi(AgentHarness harness) {
-        return new ChatApi(harness, MAPPER, new HarnessPricing(0, 0, 0, 0), OWNER_OR_ADMIN);
+        return new ChatApi(harness, MAPPER, OWNER_OR_ADMIN, RateLimits.NONE);
     }
 
     /** Records what is written; can be told the client is gone. */

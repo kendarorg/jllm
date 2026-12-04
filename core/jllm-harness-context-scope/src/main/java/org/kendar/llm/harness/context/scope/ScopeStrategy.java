@@ -276,7 +276,7 @@ public class ScopeStrategy implements ContextStrategy {
         // inherited copy did it already)
         if (!inheritsCopy(t) && (force || estimate(msgs, t.prefix(), null) > budget)) {
             long room = (force ? scaledBudget(t) : budget) - TokenEstimator.fixedTokens(t.prefix());
-            changed |= manager.cutInsideTurn(msgs, room, t.usageSink(), force ? 0 : MIN_TURN_CUT_TOKENS);
+            changed |= manager.cutInsideTurn(t.chatId(), msgs, room, t.usageSink(), force ? 0 : MIN_TURN_CUT_TOKENS);
         }
         if (!force && estimate(msgs, t.prefix(), null) > budget) {
             t.sink().emit("warning", mapper.createObjectNode().put("message",
@@ -380,7 +380,7 @@ public class ScopeStrategy implements ContextStrategy {
             original = mapper.createArrayNode();
             for (int i = head; i < beforeClear.size(); i++) original.add(beforeClear.get(i));
         }
-        CompactResult r = manager.compactNow(rest, focus, t.usageSink(), null, original);
+        CompactResult r = manager.compactNow(t.chatId(), rest, focus, t.usageSink(), null, original);
         if (!r.changed()) return false;
         ArrayNode out = mapper.createArrayNode();
         if (head > 0) {

@@ -446,7 +446,7 @@ container per OS user; the full path is the label `jllm.path` and `/status` show
   chat may continue in a shared-local sandbox (never as a plain host shell), only on Linux with a working `bwrap` unless
   the testing flag is set. Leave it off for roles whose files must not be touched by a weaker confinement.
 - **Single node.** The registry, the idle sweep and DNS pins are per JVM: one server per set of containers (see
-  [Deployment](deployment.md)).
+  [Deployment](../enterprise/deployment.md)).
 
 ### Docker missing
 
@@ -659,7 +659,7 @@ Administration, Docker hosts, or `GET`/`PUT /api/admin/sandbox/docker-hosts`):
 - The orphan sweep at startup visits the main host and every host of the allowlist (each once, even if listed twice), removing
   the chat-scope containers whose chat is gone. A host that cannot be reached is skipped with a log line and the others go
   on. The sweep only runs `docker ps` and `rm` against each endpoint, so the per-host truststore is not used by it. Registry,
-  sweep and DNS pins are per JVM: the pilot is a single node (see [Deployment](deployment.md)).
+  sweep and DNS pins are per JVM: the pilot is a single node (see [Deployment](../enterprise/deployment.md)).
 
 ### Status of the web features
 
@@ -670,7 +670,7 @@ Administration, Docker hosts, or `GET`/`PUT /api/admin/sandbox/docker-hosts`):
 | Sandbox per role (`none`, `local`, `docker-isolated`, `docker-open`, scope, network), stored in `roles.settings`; role editor with the local-runner warning | implemented |
 | Backup tarballs behind `BigFilesStorage` (`LocalBigFilesStorage`), streamed; SQL `BackupRecordStore` (`sandbox_backups`) wired in the web | implemented |
 | Role limits (memory, cpus, pids) and clean-up policy (idle time, action, retention, workspace quota, image cap), validated on save, with the sweep skipping busy containers; admin allowlist of docker hosts, main host and per-user override, with their admin UI | implemented |
-| `UserLifecycle` (cleanup steps run by the admin delete API; the sandbox step drops containers, volumes, tarballs and backup records of the user); allowed container images per role with their mode (isolated or exposed), digest pinning, admin UI | implemented |
+| `UserLifecycle` (cleanup steps run by the admin delete API and the expiry sweep; the sandbox step drops containers, volumes, tarballs and backup records of the user on every allowlisted docker host); allowed container images per role with their mode (isolated or exposed), digest pinning, admin UI | implemented |
 | Allowed scopes per role and the user's picker (Settings, Sandbox); tarball download endpoint and the `downloadBackups` role permission; scope-change warning, confirmation and migration of the workspaces (admin role editor and user picker) | implemented |
 
 ### Allowed images per role
@@ -693,11 +693,28 @@ section `web.sandboxImages` of the settings: `{"images": [{"name": "safe", "imag
 
 ### Deleting a user: `UserLifecycle`
 
-`UserLifecycle` holds named clean-up steps (`register(name, step)`); `drop(userId)` runs all of them and reports the ones
-that failed. The admin delete API runs it first and keeps the user when a step fails (500, retry; steps are idempotent).
-The sandbox registers `sandbox`: `RemoteExecSandboxExecutor.dropUser` (containers, the `jllm-<user>` volume, tarballs,
-image records and images). Other parts attach their step to the same service (`services.lookup(UserLifecycle.class)`),
-for example a LiteLLM key delete or a session revoke; none is built yet.
+`UserLifecycle` holds named clean-up steps (`register(name, phase, step)`); `drop(userId)` runs them by phase: first
+`REVOKE` (sign-in sessions revoked, running chats cancelled), then `DATA`, the user row (`ACCOUNT`, with the per-user
+settings) last. A step that fails does not stop the others of its phase; later phases are skipped, so the user and
+their login stay and the admin can retry (500; every step is idempotent). The result lists each step ok, failed or
+skipped and is raised as the `AUDIT` event `user.delete.data` (`user.expire.data` for the sweep).
+
+The steps: `sessions`, `runs`; `chats` (chats and history, uploaded files, chat workspaces, sub-agent runs), `skills`,
+`instructions`, `plugin-storage` (every plugin and collection, the user's area), `tokens` (OAuth tokens, per-user
+provider keys, MCP sessions), `sign-in-locks`, `sandbox`, `spend`, `litellm-key` ([LiteLLM](litellm.md)),
+`flow-runs`, `rate-limits`; then `user`. The `sandbox` step
+(`RemoteExecSandboxExecutor.dropUser`) removes containers, the `jllm-<user>` volume, tarballs, image records and images on
+the main docker host and on every host of the `web.dockerHosts` allowlist (and the hosts already used); a host that cannot
+be reached is skipped and named in the `sandbox.drop` event, so check it and repeat the delete when the host is back.
+Not deleted: audit records and settings backups already taken (they age out with `jllm.backup.keep`); say so in the
+privacy notice. Other parts attach their step to the same service (`services.lookup(UserLifecycle.class)`).
+
+**Export.** `GET /api/admin/users/{id}/export` (Users tab, "Export data") returns a zip with one folder per section
+(`registerExport(section, exporter)`) and a `manifest.json` listing the sections and any failure: `profile` (user and
+settings; never the password hash), `chats` (metadata and messages), `files` (the chat workspaces, links skipped),
+`skills`, `instructions`, `plugin-storage`, `tokens` (the names of the connections, never the secrets), `spend`,
+`sandbox` (backup records; the tarballs are not copied). Audited as `user.export`. Take it before the delete for a
+data-subject request.
 
 #### Optional user expiry
 
@@ -706,8 +723,7 @@ sets one). An admin sets or clears it in the Users tab (Expires column) or with 
 `{"expiresAt": "2027-01-31T12:00:00Z"}` (`null` or empty clears it; a bad value is 400). It is stored on the user (SQL
 schema version 10, column `users.expires_at`; the file store keeps `expiresAt` in the user's JSON). A sweep
 (`UserExpirySweep`, every `jllm.user-expiry-sweep-minutes`, default 5) removes the users whose expiry has passed through
-the same path as the admin delete, `UserLifecycle.drop` first (containers, volumes, tarballs, backup records), then the
-user. A user whose clean-up fails is kept and retried at the next sweep; the last admin is never swept; users without an
+the same path as the admin delete, `UserLifecycle.drop` (all the data of the user, the user row last). A user whose clean-up fails is kept and retried at the next sweep; the last admin is never swept; users without an
 expiry are never touched. Each removal is audited as `user.expire` (actor `system`). Single node: every instance runs its
 own sweep, which is harmless (the delete is idempotent).
 
@@ -824,7 +840,7 @@ network of its own. It runs in an embedded GraalJS engine and its only view of t
   file tools). The tool calls of a script go through the chat's runner (`RunJsTool.run` calls the catalog with the chat's
   context), never a runner of their own; there is no setting for it.
 - Limits: per-call and total wall time, tool calls per script, concurrent runs, heap, isolate memory, allocation budget.
-- GraalJS is not shipped in the jars; it is fetched by `scripts/setup` / `fetch-graaljs` into `lib-ext/`. Without it the
+- GraalJS is not shipped in the jars; it is fetched by `scripts/setup/setup` / `fetch-graaljs` into `lib-ext/`. Without it the
   plugin registers nothing and `run_js` is absent.
 
 It does not remove `bash`: a role that has `bash` still has the host (local runner) or the container. A role with `run_js`

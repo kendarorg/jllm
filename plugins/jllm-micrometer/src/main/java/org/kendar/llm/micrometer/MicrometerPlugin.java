@@ -1,7 +1,9 @@
 package org.kendar.llm.micrometer;
 
+import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
+import org.kendar.llm.harness.audit.AuditStore;
 import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
@@ -17,9 +19,18 @@ import java.time.Duration;
  *   <li>{@code jllm.llm.duration} timer, tags {@code agent}, {@code outcome} ({@code ok}/{@code error})</li>
  *   <li>{@code jllm.tool.duration} timer, tags {@code tool}, {@code outcome}</li>
  *   <li>{@code jllm.llm.tokens} counter, tags {@code agent}, {@code type} ({@code input}, {@code output},
- *       {@code cache_read}, {@code cache_creation})</li>
+ *       {@code cache_read}, {@code cache_creation}, {@code reasoning}: the part of the output spent on reasoning)</li>
+ *   <li>{@code jllm.llm.cost} counter in USD, tag {@code agent}: the estimated cost of the priced calls (a
+ *       provider without pricing adds nothing); {@code jllm.llm.unpriced} counts the calls that used tokens but had
+ *       no price</li>
  *   <li>{@code jllm.llm.errors}, {@code jllm.tool.errors}, {@code jllm.agent.errors} counters</li>
  *   <li>{@code jllm.agent.runs} counter, tags {@code agent}, {@code outcome}</li>
+ *   <li>{@code jllm.limit.hits} counter, tag {@code limit} (the key of the role limit, for example
+ *       {@code runsPerHour}): every {@code limit.hit} audit event, so once per user, key and window, not per request</li>
+ *   <li>{@code jllm.audit.events} counter, tag {@code action}: every audit event raised on the harness (including
+ *       {@code sandbox.create.failed} and {@code budget.blocked})</li>
+ *   <li>{@code jllm.audit.failures} counter: records the audit store failed to write since the process started
+ *       (present when the audit plugin is installed)</li>
  * </ul>
  * Without an argument the plugin records into {@link Metrics#globalRegistry}.
  */
@@ -55,6 +66,15 @@ public final class MicrometerPlugin implements HarnessPlugin {
             agent(c);
             return HookResult.allow();
         });
+        r.hook(HookEvent.AUDIT, c -> {
+            audit(c);
+            return HookResult.allow();
+        });
+        // the audit plugin publishes its store; looked up at each scrape, so the install order does not matter
+        var services = r.services();
+        FunctionCounter.builder("jllm.audit.failures", services,
+                        s -> s.lookup(AuditStore.class).map(AuditStore::failures).orElse(0L))
+                .description("Audit records the store failed to write").register(registry);
     }
 
     private static String outcome(boolean error) {
@@ -76,6 +96,13 @@ public final class MicrometerPlugin implements HarnessPlugin {
             tokens(agent, "output", u.outputTokens());
             tokens(agent, "cache_read", u.cacheReadTokens());
             tokens(agent, "cache_creation", u.cacheCreationTokens());
+            tokens(agent, "reasoning", u.reasoningTokens());
+            if (u.costUsd() > 0) {
+                registry.counter("jllm.llm.cost", "agent", agent).increment(u.costUsd());
+            }
+            if (u.unpricedTurns() > 0) {
+                registry.counter("jllm.llm.unpriced", "agent", agent).increment(u.unpricedTurns());
+            }
         }
     }
 
@@ -88,6 +115,17 @@ public final class MicrometerPlugin implements HarnessPlugin {
         registry.timer("jllm.tool.duration", "tool", tool, "outcome", outcome(c.isError()))
                 .record(Duration.ofMillis(Math.max(0, c.durationMs())));
         if (c.isError()) registry.counter("jllm.tool.errors", "tool", tool).increment();
+    }
+
+    private void audit(HookContext c) {
+        var in = c.input();
+        String action = in == null || !in.hasNonNull("action") ? "unknown" : in.get("action").asText();
+        registry.counter("jllm.audit.events", "action", action).increment();
+        if ("limit.hit".equals(action)) {
+            String detail = in.path("detail").asText("");
+            int sp = detail.indexOf(' ');
+            registry.counter("jllm.limit.hits", "limit", sp > 0 ? detail.substring(0, sp) : "unknown").increment();
+        }
     }
 
     private void agent(HookContext c) {

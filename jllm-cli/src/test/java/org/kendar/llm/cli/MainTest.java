@@ -42,7 +42,7 @@ class MainTest {
 
     /** Flags for the fake server as a session-only provider, plus {@code more}. */
     private String[] args(String... more) {
-        List<String> a = new ArrayList<>(List.of("--workdir", project.toString(), "--provider", "fake",
+        List<String> a = new ArrayList<>(List.of("--workdir", project.toString(), "--provider", "fakesrv",
                 "--base-url", server.baseUrl(), "--model", "fake-model", "--api-key", "k1"));
         a.addAll(List.of(more));
         return a.toArray(String[]::new);
@@ -481,6 +481,57 @@ class MainTest {
     }
 
     @Test
+    void priceCommandSavesInTheGlobalSettingsAndReloadsTheProviders() throws Throwable {
+        Path global = Files.createDirectories(home.resolve(".jllm")).resolve("settings.json");
+        Files.writeString(global, """
+                {"providers": [{"name": "local", "type": "openai", "baseUrl": "%s", "apiKey": "k", "model": "m"}],
+                 "defaultProvider": "local", "keep": 1}
+                """.formatted(server.baseUrl()));
+        CliSession s = cli().start("--workdir", project.toString());
+        s.await("default> ");
+
+        s.type("/price");
+        s.await("local: unpriced");
+        s.type("/price local 3 15 0.3 3.75");
+        s.await("local: input 3, output 15, cache read 0.3, cache write 3.75 (saved in ");
+        JsonNode saved = new com.fasterxml.jackson.databind.ObjectMapper().readTree(global.toFile());
+        JsonNode pricing = saved.path("providers").get(0).path("pricing");
+        assertEquals(3.0e-6, pricing.path("input_cost_per_token").asDouble(), 1e-15);
+        assertEquals(3.75e-6, pricing.path("cache_creation_input_token_cost").asDouble(), 1e-15);
+        assertEquals(1, saved.path("keep").asInt(), "the rest of the file is kept");
+        assertEquals("m", saved.path("providers").get(0).path("model").asText());
+
+        s.type("/price local");
+        s.await("local: input 3, output 15, cache read 0.3, cache write 3.75"); // the reloaded provider
+
+        String before = Files.readString(global);
+        s.type("/price local abc 1");
+        s.await("Not a price: 'abc'");
+        s.type("/price local -1 1");
+        s.await("Not a price: '-1'");
+        s.type("/price nope 1 2");
+        s.await("Unknown provider 'nope'");
+        assertEquals(before, Files.readString(global), "invalid input writes nothing");
+
+        s.type("/price local 1 2");
+        s.await("local: input 1, output 2, cache read -, cache write -");
+        s.type("/price anthropic 5 25");
+        s.await("anthropic: input 5, output 25");
+        JsonNode list = new com.fasterxml.jackson.databind.ObjectMapper().readTree(global.toFile()).path("providers");
+        assertEquals(2, list.size());
+        assertEquals("anthropic", list.get(1).path("name").asText());
+
+        s.type("/price local clear");
+        s.await("local: unpriced (saved in ");
+        assertTrue(new com.fasterxml.jackson.databind.ObjectMapper().readTree(global.toFile())
+                .path("providers").get(0).path("pricing").isMissingNode());
+        s.type("/quit");
+        s.await("Stop the whole process and exit? [y/N] ");
+        s.type("y");
+        assertNull(s.failure());
+    }
+
+    @Test
     void newChatSwitchesTheSession() throws Throwable {
         CliSession s = cli().start(args());
         String first = chatIdIn(s.await("agent-harness chat "));
@@ -657,9 +708,12 @@ class MainTest {
     @Test
     void aCompletedPromptExitsZeroAndWritesTheResult() throws Throwable {
         Path result = tmp.resolve("out").resolve("result.json");
+        Files.writeString(Files.createDirectories(home.resolve(".jllm")).resolve("settings.json"), """
+                {"providers": [{"name": "fakesrv", "type": "openai", "pricing":
+                    {"input_cost_per_token": 1, "output_cost_per_token": 2}}]}
+                """);
         CliSession s = cli().startProcess(args("--mode", "auto", "--prompt", "PLEASE WRITE now",
-                "--json-result", result.toString(),
-                "--pricing.input-per-million=1000000", "--pricing.output-per-million=2000000"));
+                "--json-result", result.toString()));
         assertEquals(0, s.exitCode(), s.output());
         assertEquals(FakeOpenAiServer.WRITTEN, Files.readString(project.resolve("out.txt")));
 

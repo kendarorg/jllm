@@ -72,7 +72,7 @@ final class ToolOffer {
         var registry = deps.registry();
         var toolSelector = deps.toolSelector();
         if (!sessions.hasToolGroups(chatId)) {
-            sessions.setToolGroups(chatId, toolSelector.selectGroups(userText, registry.all()));
+            sessions.setToolGroups(chatId, toolSelector.selectGroups(chatId, userText, registry.all()));
         } else if (userText != null && !userText.isBlank()) {
             Set<String> named = ToolSelector.namedGroups(userText, registry.all(), sessions.toolGroups(chatId));
             if (!named.isEmpty()) sessions.addToolGroups(chatId, named);

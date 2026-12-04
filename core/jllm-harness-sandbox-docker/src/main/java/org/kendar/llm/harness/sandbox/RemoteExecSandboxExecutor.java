@@ -588,6 +588,24 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
         return backups.files().open(r.tarball());
     }
 
+    /** The owner keys ({@code chat/<id>}, {@code user/<id>}) that have a stored workspace backup (web backup). */
+    public java.util.List<String> backupOwners() {
+        if (kind != Kind.WEB) return java.util.List.of();
+        return backups.store().keys().stream().filter(k -> backupInfo(k).isPresent()).sorted().toList();
+    }
+
+    /**
+     * Stores a workspace tarball taken from an archive as the backup of an owner (restore): the zip replaces the
+     * stored one and the record points to it, so the next container of the owner starts from it. No image is kept.
+     */
+    public void importBackup(String ownerKey, String userId, java.io.InputStream zip) throws IOException {
+        if (kind != Kind.WEB) throw new IOException("Workspace backups exist only on the web");
+        String key = WorkspaceBackups.storageKey(ownerKey);
+        backups.files().put(key, zip);
+        long now = System.currentTimeMillis();
+        backups.store().put(ownerKey, new BackupRecord(null, key, registry.endpoint(null).key(), now, 0, userId));
+    }
+
     // ── scope migration ───────────────────────────────────────────────────────
 
     /**
@@ -774,6 +792,26 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
      */
     public List<String> dropUser(String userId) {
         return registry.dropUser(userId);
+    }
+
+    /** A user was disabled: stops their containers on every docker host of the allowlist given; data stays. */
+    public List<String> stopUser(String userId, java.util.Collection<DockerHostSpec> hosts) {
+        return registry.stopUser(userId, hosts);
+    }
+
+    /** The backup records of a user (their user-scope record and those of their chats), by owner key (data export). */
+    public java.util.Map<String, BackupRecord> backupRecordsOf(String userId) {
+        java.util.Map<String, BackupRecord> out = new java.util.TreeMap<>();
+        for (String key : new java.util.ArrayList<>(backups.store().keys())) {
+            backups.store().get(key).filter(r -> key.equals("user/" + userId) || userId.equals(r.userId()))
+                    .ifPresent(r -> out.put(key, r));
+        }
+        return out;
+    }
+
+    /** As {@link #dropUser(String)}, also on every docker host of the allowlist given. */
+    public List<String> dropUser(String userId, java.util.Collection<DockerHostSpec> hosts) {
+        return registry.dropUser(userId, hosts);
     }
 
     /** CLI flag {@code --sandbox-clean}: removes the containers of {@code startupDir}. Returns the names removed. */

@@ -3,7 +3,6 @@ package org.kendar.llm.eval.report;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import org.kendar.llm.harness.HarnessPricing;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -22,7 +21,7 @@ public final class ReportMerger {
     public static JsonNode merge(List<Path> runDirs, Path out) {
         List<JsonNode> sums = new ArrayList<>();
         for (Path p : runDirs)
-            sums.add(RunStats.summarize(ResultLoader.load(p), new HarnessPricing(0, 0, 0, 0), false));
+            sums.add(RunStats.summarize(ResultLoader.load(p), null, false));
 
         List<String> labels = new ArrayList<>();
         for (JsonNode s : sums) {

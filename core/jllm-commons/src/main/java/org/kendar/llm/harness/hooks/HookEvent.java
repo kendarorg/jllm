@@ -31,8 +31,10 @@ public enum HookEvent {
      * Raised by the host, outside any chat: an administrator changed a security-relevant setting (sandbox scope, docker
      * host, images, policy, permissions), or a sandbox container changed state (start, stop, backup, remove, drop).
      * {@link HookContext#input()} holds {@code action}, {@code actor} (the administrator, or {@code system}),
-     * {@code target} (the role, user or container) and {@code detail}. Observation only: an audit trail; there is no
-     * audit store, a hook decides where it goes.
+     * {@code target} (the role, user or container), {@code detail} and, for an event of a chat (an approval),
+     * {@code chatId}. Also raised for sign-in and sign-out ({@code auth.*}) and approvals ({@code approval.*}).
+     * Observation only: an audit trail; the audit plugin ({@code jllm-audit}) keeps it in an {@code AuditStore}, other
+     * hooks may forward it elsewhere.
      */
     AUDIT
 }

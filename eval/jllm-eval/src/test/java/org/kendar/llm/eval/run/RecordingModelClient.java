@@ -111,21 +111,21 @@ public final class RecordingModelClient implements ModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return simple(system, user, maxTokens, null, (sink) -> inner.simpleComplete(system, user, maxTokens, sink));
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return simple(system, user, maxTokens, null, (sink) -> inner.simpleComplete(chatId, system, user, maxTokens, sink));
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                  Consumer<Usage> usageSink) {
         return simple(system, user, maxTokens, usageSink,
-                (sink) -> inner.simpleComplete(system, user, maxTokens, temperature, sink));
+                (sink) -> inner.simpleComplete(chatId, system, user, maxTokens, temperature, sink));
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Consumer<Usage> usageSink) {
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Consumer<Usage> usageSink) {
         return simple(system, user, maxTokens, usageSink,
-                (sink) -> inner.simpleComplete(system, user, maxTokens, sink));
+                (sink) -> inner.simpleComplete(chatId, system, user, maxTokens, sink));
     }
 
     private String simple(String system, String user, int maxTokens, Consumer<Usage> outer,

@@ -22,7 +22,7 @@ class RunExecutorPlainTest {
     private static ModelClient fake(String name, AtomicReference<String> seen) {
         return new ModelClient() {
             @Override public ModelResponse complete(ModelRequest request) { throw new UnsupportedOperationException(); }
-            @Override public String simpleComplete(String system, String user, int maxTokens) {
+            @Override public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 seen.set(system + "|" + user);
                 return name;
             }
@@ -87,7 +87,7 @@ class RunExecutorPlainTest {
         CountDownLatch started = new CountDownLatch(1), interrupted = new CountDownLatch(1);
         ModelClient slow = new ModelClient() {
             @Override public ModelResponse complete(ModelRequest request) { throw new UnsupportedOperationException(); }
-            @Override public String simpleComplete(String system, String user, int maxTokens) {
+            @Override public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 seen.set(CallerScope.current());
                 started.countDown();
                 try {

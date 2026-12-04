@@ -1,5 +1,6 @@
 import {nextTick, onMounted, ref, watch} from '../vendor/vue.esm-browser.prod.js';
-import {connectSource, store} from '../store.js';
+import {connectSource, store, toast} from '../store.js';
+import {post} from '../api.js';
 
 export default {
   setup() {
@@ -35,14 +36,27 @@ export default {
       } catch (e) { /* the event carries a cut output: read the statuses from the text */ }
       return [...t.output.matchAll(/"status"\s*:\s*"(\w+)"/g)].map(m => ({ status: m[1], warning: '' }));
     };
-    return { store, SYMBOL, el, running, failed, brief, pretty, subRuns, subClass, connectSource };
+    // a thumb under an answer (POST /api/feedback); one per answer in this page view
+    const rated = ref({});
+    const rate = async (it, rating) => {
+      try {
+        await post('/api/feedback', { kind: 'answer', rating, chatId: store.chatId, messageIndex: store.items.indexOf(it) });
+        rated.value = { ...rated.value, [it.key]: rating };
+        toast('Thanks for the feedback', 'success');
+      } catch (e) { toast(e.message, 'error'); }
+    };
+    return { rated, rate, store, SYMBOL, el, running, failed, brief, pretty, subRuns, subClass, connectSource };
   },
   template: `
   <div class="stream" ref="el" role="log" aria-live="polite" aria-label="Messages">
     <div v-if="!store.chatId" class="empty">Create or select a chat to begin.</div>
     <template v-for="it in store.items" :key="it.key">
       <div v-if="it.kind === 'msg'" class="msg" :class="it.cls">{{ it.text }}
-        <button v-if="it.connect" class="btn-sm btn-primary" @click="connectSource(it.connect)">Connect {{ it.connect }}</button></div>
+        <button v-if="it.connect" class="btn-sm btn-primary" @click="connectSource(it.connect)">Connect {{ it.connect }}</button>
+        <span v-if="it.cls === 'assistant'" class="thumbs">
+          <button class="btn-sm" :disabled="!!rated[it.key]" :class="{active: rated[it.key] === 'up'}" aria-label="Good answer" title="Good answer" @click="rate(it, 'up')">👍</button>
+          <button class="btn-sm" :disabled="!!rated[it.key]" :class="{active: rated[it.key] === 'down'}" aria-label="Poor answer" title="Poor answer" @click="rate(it, 'down')">👎</button>
+        </span></div>
       <details v-else class="toolgroup">
         <summary>Tool calls ({{ it.tools.length }})
           <span v-if="running(it)" class="gstatus-run">… {{ running(it) }} running</span>

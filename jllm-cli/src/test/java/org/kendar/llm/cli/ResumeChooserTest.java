@@ -39,7 +39,7 @@ class ResumeChooserTest {
                     }
 
                     @Override
-                    public String simpleComplete(String system, String user, int maxTokens) {
+                    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                         throw new IllegalStateException("no model in this test");
                     }
                 })

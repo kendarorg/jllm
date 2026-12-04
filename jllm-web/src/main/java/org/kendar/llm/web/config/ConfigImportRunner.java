@@ -2,6 +2,7 @@ package org.kendar.llm.web.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.settings.ConfigProvider;
+import org.kendar.llm.harness.settings.SettingsSink;
 import org.kendar.llm.harness.settings.VirtualConfigProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,11 +26,13 @@ public class ConfigImportRunner implements ApplicationRunner {
     private static final Logger LOG = LoggerFactory.getLogger(ConfigImportRunner.class);
 
     private final ConfigProvider provider;
+    private final SettingsSink sink;
     private final ObjectMapper mapper;
     private final org.springframework.core.env.Environment env;
 
-    public ConfigImportRunner(ConfigProvider provider, ObjectMapper mapper, org.springframework.core.env.Environment env) {
+    public ConfigImportRunner(ConfigProvider provider, SettingsSink sink, ObjectMapper mapper, org.springframework.core.env.Environment env) {
         this.provider = provider;
+        this.sink = sink;
         this.mapper = mapper;
         this.env = env;
     }
@@ -40,7 +43,7 @@ public class ConfigImportRunner implements ApplicationRunner {
             throw new IllegalStateException("No virtual configuration provider to import into");
         }
         Path dir = Path.of(env.getRequiredProperty(PROPERTY));
-        var result = ConfigImporter.importDir(dir, virtual, mapper);
+        var result = ConfigImporter.importDir(dir, virtual, sink, mapper);
         LOG.info("Imported the configuration of {} into {}: {}", dir.toAbsolutePath().normalize(), virtual.describe(), result);
     }
 }

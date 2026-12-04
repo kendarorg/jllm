@@ -9,12 +9,12 @@ import java.util.function.Predicate;
 
 /**
  * The providers of a harness: those of the settings list, the implicit built-ins ({@code anthropic}, {@code openai}, {@code openaiGpt62},
- * {@code qwen}, {@code llamacpp}, {@code ollama}) and one {@code custom} entry that lives for the session only.
+ * {@code qwen}, {@code llamacpp}, {@code ollama}, {@code litellm}, {@code fake}) and one {@code custom} entry that lives for the session only.
  */
 public final class ProviderCatalog {
 
     public static final String CUSTOM = "custom (session)";
-    private static final Set<String> BUILT_INS = Set.of("anthropic", "openai", ProviderNames.OPENAI_RESPONSES, "gemini", "grok", "qwen", "llamacpp", "ollama");
+    private static final Set<String> BUILT_INS = Set.of("anthropic", "openai", ProviderNames.OPENAI_RESPONSES, "gemini", "grok", "qwen", "llamacpp", "ollama", ProviderNames.LITELLM, ProviderNames.FAKE);
 
     private volatile Map<String, ProviderSettings> configured = Map.of();
     private volatile ProviderSettings custom;
@@ -93,6 +93,11 @@ public final class ProviderCatalog {
         return out;
     }
 
+    /** Whether {@code name} is an implicit built-in provider (usable without being configured). */
+    public static boolean isBuiltIn(String name) {
+        return name != null && BUILT_INS.contains(name.trim().toLowerCase(Locale.ROOT));
+    }
+
     /** The provider by name: configured, the session entry, or an implicit built-in; null if unknown. */
     public ProviderSettings find(String name) {
         if (name == null) return null;
@@ -102,7 +107,7 @@ public final class ProviderCatalog {
         String key = name.trim().toLowerCase(Locale.ROOT);
         if (BUILT_INS.contains(key)) {
             return new ProviderSettings(key, key, null, null, null, defaultMaxTokens, null, null, null, null, null,
-                    null, null, null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         }
         return null;
     }
@@ -114,7 +119,7 @@ public final class ProviderCatalog {
                 settings.maxRetries(), settings.timeoutSeconds(), settings.requireApiKey(),
                 settings.useMaxCompletionTokens(), settings.contextTokens(), settings.smallModel(),
                 settings.temperature(), settings.order(), settings.thinking(), settings.stream(),
-                null, null, null, settings.headers(), null, settings.grounding()); // a session override never keeps a user's login
+                null, null, null, settings.headers(), null, settings.grounding(), settings.pricing(), settings.latencyMs(), null); // a session override never keeps a user's login
         return CUSTOM;
     }
 
@@ -177,7 +182,10 @@ public final class ProviderCatalog {
         ModelClient c = ModelClients.from(p.toLlmSettings(), mapper);
         if (ProviderAuth.needed(p)) {
             AuthSource auth = new ProviderAuth(p, credentials)
-                    .onCredential((user, kind) -> credentialUse.used(user, p.name(), kind));
+                    .onCredential((user, kind) -> {
+                        OwnKeyCall.credential(kind);
+                        credentialUse.used(user, p.name(), kind);
+                    });
             if (c instanceof ConfigurableModelClient m) m.authSource(auth);
         }
         if (!p.streams()) {
@@ -190,6 +198,6 @@ public final class ProviderCatalog {
             c = new TemperatureModelClient(c, p.temperature());
         }
         if (p.thinking() != null) c = new ThinkingModelClient(c, p.thinking());
-        return c;
+        return new PricingModelClient(c, p.pricing());
     }
 }

@@ -16,10 +16,10 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * The isolate of the edition that is NOT set up here. The regular build runs the edition {@code scripts/setup}
+ * The isolate of the edition that is NOT set up here. The regular build runs the edition {@code scripts/setup/setup}
  * installed; this test starts a JVM with the same class path minus every GraalJS jar plus the jars of the other
  * edition ({@code -Djllm.graal.other.dir=<folder of jars>}, e.g. made with
- * {@code release/graaljs/resolve.sh community <dir>}), and checks that the isolate is verified and a script runs.
+ * {@code scripts/release/graaljs/resolve.sh community <dir>}), and checks that the isolate is verified and a script runs.
  * Without the property it is skipped. {@code -Djllm.graal.other.edition=community|oracle} is the expected edition.
  */
 class OtherEditionTest {

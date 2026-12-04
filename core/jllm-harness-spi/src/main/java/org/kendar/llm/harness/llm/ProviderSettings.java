@@ -12,7 +12,8 @@ import java.util.Map;
  * @param name           descriptive name used by {@code --provider}, {@code /model} and agent settings
  * @param type           {@code anthropic}, or {@code openaiGpt62} (OpenAI Responses API), or an
  *                       OpenAI-compatible kind ({@code openai}, {@code qwen},
- *                       {@code llamacpp}, {@code ollama}); default: the name
+ *                       {@code llamacpp}, {@code ollama}), {@code litellm} (a LiteLLM proxy), or {@code fake} (offline echo model);
+ *                       default: the name
  * @param contextTokens  context window of the model; used by the fit check when switching models
  * @param smallModel     the model is small: the system prompt gets the stricter small-model rules
  * @param temperature    sampling temperature (0 to 2; above 1 is ignored for Anthropic); null = not sent
@@ -35,13 +36,19 @@ import java.util.Map;
  * @param grounding      {@code gemini} only: always add Google Search grounding to the native request (the {@code googleSearch} tool;
  *                       independent of the opt-in {@code google_search} tool; default false; a search
  *                       sends the prompt's queries to Google and bills extra); rejected for other types
+ * @param pricing        price of the model in LiteLLM's per-token shape, for the cost estimate; null = unpriced
+ * @param latencyMs      {@code fake} only: delay in milliseconds before each reply and between stream chunks
+ *                       (default 0); rejected for other types
+ * @param provisioned    {@code litellm} only: the server makes the key of each user, with the limits of the role;
+ *                       users cannot enter one; needs {@code userAuth: token}; rejected for other types
  */
 public record ProviderSettings(String name, String type, String baseUrl, String apiKey, String model,
                                Integer maxTokens, Integer maxRetries, Integer timeoutSeconds,
                                Boolean requireApiKey, Boolean useMaxCompletionTokens, Integer contextTokens,
                                Boolean smallModel, Double temperature, Integer order, ThinkingLevel thinking,
                                Boolean stream, String userAuth, OAuthSettings oauth, Boolean allowGlobalFallback,
-                               Map<String, String> headers, Boolean fast, Boolean grounding) {
+                               Map<String, String> headers, Boolean fast, Boolean grounding, ModelPricing pricing,
+                               Integer latencyMs, Boolean provisioned) {
 
     public static final String USER_AUTH_TOKEN = "token";
     public static final String USER_AUTH_OAUTH = "oauth";
@@ -94,6 +101,20 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
         if (Boolean.TRUE.equals(grounding) && !"gemini".equals(effectiveType(type, name))) {
             throw new IllegalArgumentException("Provider '" + name + "': grounding is only supported by type gemini");
         }
+        if (latencyMs != null && latencyMs < 0) {
+            throw new IllegalArgumentException("Provider '" + name + "': latencyMs must not be negative");
+        }
+        if (latencyMs != null && !ProviderNames.FAKE.equals(effectiveType(type, name))) {
+            throw new IllegalArgumentException("Provider '" + name + "': latencyMs is only supported by type fake");
+        }
+        if (Boolean.TRUE.equals(provisioned)) {
+            if (!ProviderNames.LITELLM.equals(effectiveType(type, name))) {
+                throw new IllegalArgumentException("Provider '" + name + "': provisioned is only supported by type litellm");
+            }
+            if (!USER_AUTH_TOKEN.equals(userAuth)) {
+                throw new IllegalArgumentException("Provider '" + name + "': provisioned needs userAuth token");
+            }
+        }
         headers = headers == null ? Map.of() : Map.copyOf(headers);
     }
 
@@ -130,7 +151,7 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
                 blank(newApiKey) ? apiKey : newApiKey, blank(newModel) ? model : newModel,
                 maxTokens != null ? maxTokens : defaultMaxTokens, maxRetries, timeoutSeconds, requireApiKey,
                 useMaxCompletionTokens, contextTokens, smallModel, temperature, null, thinking, stream, null, null,
-                null, headers, null, grounding);
+                null, headers, null, grounding, pricing, latencyMs, null);
     }
 
     private static boolean blank(String s) {
@@ -147,6 +168,11 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
         return t == null ? "" : t.trim().toLowerCase(Locale.ROOT);
     }
 
+    /** True only when {@code provisioned} is set: the server makes the key of each user. */
+    public boolean isProvisioned() {
+        return Boolean.TRUE.equals(provisioned);
+    }
+
     /** True only when {@code grounding} is set. */
     public boolean grounded() {
         return Boolean.TRUE.equals(grounding);
@@ -155,7 +181,7 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
     /** Connection settings for {@link ModelClients#from}; the client is picked by the type. */
     public LlmSettings toLlmSettings() {
         String t = effectiveType();
-        boolean local = t.equals("ollama") || t.equals("llamacpp");
+        boolean local = t.equals("ollama") || t.equals("llamacpp") || t.equals(ProviderNames.FAKE);
         String defUrl = switch (t) {
             case "anthropic" -> "https://api.anthropic.com";
             case "gemini" -> "https://generativelanguage.googleapis.com/v1beta";
@@ -163,6 +189,8 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
             case "qwen" -> "https://dashscope-intl.aliyuncs.com/compatible-mode/v1";
             case "ollama" -> ProviderNames.OLLAMA_URL;
             case "llamacpp" -> "http://localhost:8080/v1";
+            case ProviderNames.FAKE -> "";
+            case ProviderNames.LITELLM -> ProviderNames.LITELLM_URL;
             default -> "https://api.openai.com/v1";
         };
         String defModel = switch (t) {
@@ -172,15 +200,18 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
             case "qwen" -> "qwen3-coder-plus";
             case "ollama" -> ProviderNames.OLLAMA_DEFAULT_MODEL;
             case "llamacpp" -> "local";
+            case ProviderNames.FAKE -> ProviderNames.FAKE_DEFAULT_MODEL;
+            case ProviderNames.LITELLM -> ProviderNames.LITELLM_DEFAULT_MODEL;
             case ProviderNames.OPENAI_RESPONSES -> ProviderNames.OPENAI_RESPONSES_DEFAULT_MODEL;
             default -> "gpt-4.1";
         };
         String key = apiKey != null && !apiKey.isBlank() ? apiKey : ProviderNames.envKey(t);
         return new LlmSettings(t, baseUrl != null ? baseUrl : defUrl, key == null ? "" : key,
                 model != null ? model : defModel, maxTokens != null ? maxTokens : 8192,
-                maxRetries != null ? maxRetries : local ? 2 : 5, timeoutSeconds != null ? timeoutSeconds : local ? 1800 : 600,
+                maxRetries != null ? maxRetries : t.equals(ProviderNames.FAKE) ? 0 : local ? 2 : 5, timeoutSeconds != null ? timeoutSeconds : local ? 1800 : 600,
                 requireApiKey != null ? requireApiKey : !local,
                 useMaxCompletionTokens != null ? useMaxCompletionTokens
-                        : t.equals("openai") || t.equals(ProviderNames.OPENAI_RESPONSES), grounded());
+                        : t.equals("openai") || t.equals(ProviderNames.OPENAI_RESPONSES), grounded(),
+                latencyMs != null ? latencyMs : 0);
     }
 }
