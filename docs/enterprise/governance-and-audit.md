@@ -98,8 +98,11 @@ no built-in forwarder yet, an `AUDIT` hook or a copy of the files does it.
 ### Retention
 
 Retention removes records older than `retentionDays`. The file store deletes whole day files, so a day file stays
-until its last record is old enough; the SQL store deletes rows by time. The oldest record left becomes the start of
-the chain, so verify stays valid after a purge. Audit records are not deleted with a user (accountability) and are not
+until its last record is old enough; the SQL store deletes a contiguous prefix by sequence number (not by each node's
+clock, which may be skewed). Both always keep the newest file or row as the chain anchor, even when it is older than
+the cutoff. The oldest record left becomes the start of the chain, so verify stays valid after a purge. A file torn by a
+crash or a failed write is repaired on start (and before the next append): the cut bytes go to
+`audit-YYYY-MM-DD.jsonl.partial` for forensics and the chain continues from the last complete line. Audit records are not deleted with a user (accountability) and are not
 part of a settings backup; retention is the only way they go. The same holds for the settings backups already taken (they
 age out with `jllm.backup.keep`). State both in the privacy notice. The delete itself is recorded as `user.delete.data`,
 with the outcome of each clean-up step, and the data export as `user.export`.

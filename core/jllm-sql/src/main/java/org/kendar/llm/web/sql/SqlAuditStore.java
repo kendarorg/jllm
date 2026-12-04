@@ -101,7 +101,20 @@ public final class SqlAuditStore implements AuditStore {
 
     @Override
     public int purgeBefore(Instant cutoff) {
-        return db.tx(tx -> tx.update("DELETE FROM audit_events WHERE at < ?", cutoff.toEpochMilli()));
+        // `at` is each node's own clock, the chain is ordered by seq: purge a contiguous prefix by seq, never by `at`,
+        // and keep the newest row as the chain anchor
+        return db.tx(tx -> {
+            List<Long> min = tx.query("SELECT MIN(seq) AS m FROM audit_events WHERE at >= ?",
+                    rs -> rs.getObject("m") == null ? null : rs.getLong("m"), cutoff.toEpochMilli());
+            Long keepFrom = min.isEmpty() ? null : min.get(0);
+            if (keepFrom == null) {
+                List<Long> max = tx.query("SELECT MAX(seq) AS m FROM audit_events",
+                        rs -> rs.getObject("m") == null ? null : rs.getLong("m"));
+                keepFrom = max.isEmpty() ? null : max.get(0);
+            }
+            if (keepFrom == null) return 0;
+            return tx.update("DELETE FROM audit_events WHERE seq < ?", keepFrom);
+        });
     }
 
     @Override

@@ -190,8 +190,11 @@ class AuditStoreContractTest {
 
         s.append(List.of(rec("r11", "2026-01-04T00:00:00Z", "bob", "auth.signin", "bob")));
         assertTrue(s.verify().ok());
-        assertEquals(left.size() + 1, s.purgeBefore(Instant.parse("2026-02-01T00:00:00Z")));
-        assertEquals(List.of(), s.query(AuditQuery.all(10)));
+        // everything is old: the newest file / row stays as the chain anchor
+        s.purgeBefore(Instant.parse("2026-02-01T00:00:00Z"));
+        assertEquals(List.of("r11"), kind.equals("file") ? ids(s.query(AuditQuery.all(10)))
+                : ids(s.query(AuditQuery.all(10))));
+        assertTrue(s.verify().ok());
     }
 
     @Test
@@ -226,5 +229,78 @@ class AuditStoreContractTest {
         assertEquals(Schema.VERSION, Schema.version(sql.database()));
         s.append(sample());
         assertTrue(s.verify().ok());
+    }
+
+    @Test
+    void fileCrashTornTailIsRepairedOnReopen() throws IOException {
+        open("file").append(sample());
+        Path f = tmp.resolve("audit").resolve("audit-2026-01-03.jsonl");
+        Files.write(f, "{\"id\":\"cut".getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.APPEND);
+        AuditStore s = open("file");
+        assertTrue(s.verify().ok(), s.verify().toString());
+        assertEquals(10, s.verify().checked());
+        assertEquals("{\"id\":\"cut", Files.readString(
+                tmp.resolve("audit").resolve("audit-2026-01-03.jsonl.partial"), StandardCharsets.UTF_8));
+        s.append(List.of(rec("r11", "2026-01-03T04:00:00Z", "bob", "x", null)));
+        assertTrue(s.verify().ok(), s.verify().toString());
+        assertEquals(11, s.verify().checked());
+    }
+
+    @Test
+    void fileFailedAppendIsRepairedBeforeTheNextAppend() throws IOException {
+        AuditStore s = open("file");
+        s.append(sample().subList(0, 3));
+        s.append(java.util.Arrays.asList(rec("r04", "2026-01-01T23:00:00Z", "bob", "x", null), null)); // fails midway
+        assertTrue(s.failures() > 0);
+        Files.write(tmp.resolve("audit").resolve("audit-2026-01-01.jsonl"), "{\"half".getBytes(StandardCharsets.UTF_8),
+                java.nio.file.StandardOpenOption.APPEND);
+        s.append(List.of(rec("r05", "2026-01-01T23:30:00Z", "bob", "x", null)));
+        AuditVerification v = s.verify();
+        assertTrue(v.ok(), v.toString());
+        assertEquals(5, v.checked()); // r04 was written whole before the failure
+    }
+
+    @Test
+    void fileCorruptMiddleLineIsStillReported() throws IOException {
+        AuditStore s = open("file");
+        s.append(sample());
+        Path f = tmp.resolve("audit").resolve("audit-2026-01-02.jsonl");
+        Files.writeString(f, Files.readString(f, StandardCharsets.UTF_8).replaceFirst("\\{\"[^\n]*\"r05\"[^\n]*\n", "garbage\n"),
+                StandardCharsets.UTF_8);
+        AuditStore reopened = open("file");
+        assertFalse(reopened.verify().ok());
+    }
+
+    @Test
+    void filePurgeKeepsTheNewestFile() {
+        AuditStore s = open("file");
+        s.append(sample().subList(0, 4));
+        s.purgeBefore(Instant.parse("2030-01-01T00:00:00Z"));
+        assertTrue(Files.exists(tmp.resolve("audit").resolve("audit-2026-01-02.jsonl")));
+        assertFalse(Files.exists(tmp.resolve("audit").resolve("audit-2026-01-01.jsonl")));
+        assertTrue(s.verify().ok());
+    }
+
+    @Test
+    void sqlPurgeIsAPrefixBySeqDespiteClockSkew() {
+        AuditStore s = open("sql");
+        s.append(List.of(rec("a", "2026-01-05T00:00:00Z", "bob", "x", null),
+                rec("b", "2026-01-01T00:00:00Z", "bob", "x", null), // skewed node: older than the cutoff, mid-chain
+                rec("c", "2026-01-06T00:00:00Z", "bob", "x", null)));
+        assertEquals(0, s.purgeBefore(Instant.parse("2026-01-03T00:00:00Z")));
+        assertEquals(3, s.query(AuditQuery.all(10)).size());
+        assertTrue(s.verify().ok(), s.verify().toString());
+    }
+
+    @Test
+    void sqlFullPurgeKeepsOneAnchorAndChainContinues() {
+        AuditStore s = open("sql");
+        s.append(sample());
+        assertEquals(9, s.purgeBefore(Instant.parse("2030-01-01T00:00:00Z")));
+        assertEquals(List.of("r10"), ids(s.query(AuditQuery.all(10))));
+        s.append(List.of(rec("r11", "2026-01-04T00:00:00Z", "bob", "x", null)));
+        AuditVerification v = s.verify();
+        assertTrue(v.ok(), v.toString());
+        assertEquals(2, v.checked());
     }
 }

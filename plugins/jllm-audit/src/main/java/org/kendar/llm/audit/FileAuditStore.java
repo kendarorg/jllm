@@ -43,28 +43,55 @@ public final class FileAuditStore implements AuditStore {
     private String lastHash;
     private LocalDate openDay;
     private FileChannel open;
+    private boolean needsRepair;
 
     /** Opens (creating it when missing) the directory and finds the end of the chain. */
     public FileAuditStore(Path dir) {
         this.dir = dir.toAbsolutePath().normalize();
         try {
             Files.createDirectories(this.dir);
-            List<DayFile> files = files();
-            if (!files.isEmpty()) {
-                DayFile last = files.get(files.size() - 1);
-                openDay = last.day();
-                List<String> lines = lines(last.path());
-                if (!lines.isEmpty()) lastHash = AuditChain.hash(lines.get(lines.size() - 1));
-                long size = Files.size(last.path());
-                if (size > 0 && !endsWithNewline(last.path(), size)) {
-                    // a line cut by a crash: left as it is (verify reports it), the next line starts on its own
-                    log.warn("Audit file {} ends in a partial line; appending after it", last.path());
-                    channel(last.day()).write(ByteBuffer.wrap(new byte[]{'\n'}));
-                }
-            }
+            repairTail();
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot open the audit directory " + this.dir, e);
         }
+    }
+
+    /**
+     * Brings the newest file back to complete lines: bytes after the last {@code \n} (a crash or a failed write cut
+     * them) are copied to {@code audit-YYYY-MM-DD.jsonl.partial} for forensics and removed from the file, then the
+     * chain end is recomputed from the last complete line (of the previous file when the newest becomes empty).
+     * A corrupt line in the middle of a file is left alone: verify() reports it.
+     */
+    private void repairTail() throws IOException {
+        closeChannel();
+        List<DayFile> files = files();
+        lastHash = null;
+        if (files.isEmpty()) {
+            needsRepair = false;
+            return;
+        }
+        DayFile last = files.get(files.size() - 1);
+        openDay = last.day();
+        long size = Files.size(last.path());
+        if (size > 0 && !endsWithNewline(last.path(), size)) {
+            byte[] bytes = Files.readAllBytes(last.path());
+            int cut = bytes.length - 1;
+            while (cut >= 0 && bytes[cut] != '\n') cut--;
+            Path partial = last.path().resolveSibling(last.path().getFileName() + ".partial");
+            Files.write(partial, java.util.Arrays.copyOfRange(bytes, cut + 1, bytes.length),
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
+            try (FileChannel ch = FileChannel.open(last.path(), StandardOpenOption.WRITE)) {
+                ch.truncate(cut + 1);
+                ch.force(false);
+            }
+            log.warn("Audit file {} ended in a partial line ({} bytes): moved to {}", last.path(),
+                    bytes.length - cut - 1, partial.getFileName());
+        }
+        for (int i = files.size() - 1; i >= 0 && lastHash == null; i--) {
+            List<String> lines = lines(files.get(i).path());
+            if (!lines.isEmpty()) lastHash = AuditChain.hash(lines.get(lines.size() - 1));
+        }
+        needsRepair = false;
     }
 
     public Path dir() {
@@ -75,6 +102,7 @@ public final class FileAuditStore implements AuditStore {
     public synchronized void append(List<AuditRecord> records) {
         if (records.isEmpty()) return;
         try {
+            if (needsRepair) repairTail();
             for (AuditRecord r : records) {
                 LocalDate day = LocalDate.ofInstant(r.at(), ZoneOffset.UTC);
                 if (openDay != null && day.isBefore(openDay)) day = openDay;
@@ -89,6 +117,7 @@ public final class FileAuditStore implements AuditStore {
             failures.addAndGet(records.size());
             log.warn("Audit write to {} failed ({} records): {}", dir, records.size(), e.toString());
             closeChannel();
+            needsRepair = true;
         }
     }
 
@@ -148,7 +177,9 @@ public final class FileAuditStore implements AuditStore {
     public synchronized int purgeBefore(Instant cutoff) {
         int removed = 0;
         try {
-            for (DayFile f : files()) {
+            List<DayFile> files = files();
+            // the newest file is the chain anchor: it stays even when its whole day is older than the cutoff
+            for (DayFile f : files.subList(0, Math.max(0, files.size() - 1))) {
                 Instant end = f.day().plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
                 if (end.isAfter(cutoff)) break;
                 if (f.day().equals(openDay)) closeChannel();

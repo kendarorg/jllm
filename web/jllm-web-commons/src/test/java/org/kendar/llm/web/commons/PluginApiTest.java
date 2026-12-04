@@ -43,10 +43,10 @@ class PluginApiTest {
     /** A plugin that answers the roles it was handed. */
     private static PluginApi rolesApi() {
         WebPluginHost host = new WebPluginHost(new ServiceRegistry(), id -> new MemoryPluginStorage(),
-                Fixtures.MAPPER.createObjectNode().set("r", Fixtures.MAPPER.createObjectNode().put("enabled", true)));
+                Fixtures.MAPPER.createObjectNode().set("rolesprobe", Fixtures.MAPPER.createObjectNode().put("enabled", true)));
         host.load(List.of(new WebPlugin() {
             public String id() {
-                return "r";
+                return "rolesprobe";
             }
 
             public void install(org.kendar.llm.harness.plugin.WebContext c) {
@@ -62,7 +62,7 @@ class PluginApiTest {
 
     private static Set<String> rolesOf(org.kendar.llm.harness.identity.Principal p) {
         Set<String> out = new TreeSet<>();
-        rolesApi().handle("r", "GET", "/roles", Map.of(), null, p).body().forEach(n -> out.add(n.asText()));
+        rolesApi().handle("rolesprobe", "GET", "/roles", Map.of(), null, p).body().forEach(n -> out.add(n.asText()));
         return out;
     }
 
