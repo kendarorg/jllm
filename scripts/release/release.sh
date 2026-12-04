@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds target/release/jllm-<version>.zip: cli + web + plugins + configs (unsafe, webSafe, cliSafe) + runners + an empty lib-ext, and
-# copies setup.sh / setup.ps1 (scripts/release/setup) next to the zip as separate release files.
+# copies setup.sh / setup.ps1 (scripts/release/setup) and jllm-cli.jar / jllm-web.jar next to the zip as separate release files
+# (direct downloads).
 # Usage: scripts/release/release.sh [--build] [--tests] [--out DIR]
 # No GraalJS jar is shipped: lib-ext/manifests/ holds the manifests of both editions (resolved with scripts/release/graaljs) and
 # the user runs setup.sh / setup.ps1, which unzips the distribution, asks the edition and fetches it with fetch-graaljs.
@@ -64,7 +65,7 @@ for c in webSafe cliSafe; do
 done
 # SQL store: the starter and its jars go to lib-ext/sql (fetch-graaljs empties lib-ext/*.jar, not lib-ext/sql); the JDBC
 # drivers (MySQL GPL, PostgreSQL BSD) are never shipped: fetch-sql-driver downloads them into lib-ext and checks the manifests
-sqlstarter="web/jllm-sql-spring-starter/target"
+sqlstarter="frameworks/jllm-sql-spring-starter/target"
 mkdir -p "$stage/lib-ext/sql"
 cp "$sqlstarter/jllm-sql-spring-starter-$version.jar" "$sqlstarter"/lib-sql/*.jar "$stage/lib-ext/sql/"
 cp scripts/setup/fetch-sql-driver.sh scripts/setup/fetch-sql-driver.ps1 scripts/setup/fetch-sql-driver.cmd "$stage/"
@@ -83,7 +84,7 @@ for j in "$stage/jllm-cli.jar" "$stage/jllm-web.jar"; do
   fi
 done
 mkdir -p "$stage/lib-ext/manifests"
-cp web/jllm-sql/src/main/resources/db/drivers/*.manifest "$stage/lib-ext/manifests/"
+cp core/jllm-sql/src/main/resources/db/drivers/*.manifest "$stage/lib-ext/manifests/"
 # manifests only, nothing is shipped: the operator accepts the terms of the oracle edition in setup / fetch-graaljs
 for ed in community oracle; do
   tmped=$(mktemp -d)
@@ -91,11 +92,12 @@ for ed in community oracle; do
   cp "$tmped/graaljs-$ed.manifest" "$stage/lib-ext/manifests/"; rm -rf "$tmped"
 done
 cp scripts/release/setup/setup.sh scripts/release/setup/setup.ps1 "$out/"; chmod +x "$out/setup.sh"
+cp "$stage/jllm-cli.jar" "$stage/jllm-web.jar" "$out/"
 cd "$out"
 if command -v zip >/dev/null; then zip -qr "$name.zip" "$name"
 elif command -v python3 >/dev/null || command -v python >/dev/null; then
   "$(command -v python3 || command -v python)" -c 'import shutil,sys; shutil.make_archive(sys.argv[1], "zip", ".", sys.argv[1])' "$name"
 else echo "need zip or python to build the archive" >&2; exit 1; fi
-sha256sum "$name.zip" > SHA256SUMS
+sha256sum "$name.zip" jllm-cli.jar jllm-web.jar > SHA256SUMS
 echo "built $out/$name.zip"
-echo "publish: gh release create v$version \"$out/$name.zip\" \"$out/SHA256SUMS\" \"$out/setup.sh\" \"$out/setup.ps1\" --title \"jllm $version\" --notes-file \"$root/scripts/release/template/README.md\""
+echo "publish: gh release create v$version \"$out/$name.zip\" \"$out/SHA256SUMS\" \"$out/setup.sh\" \"$out/setup.ps1\" \"$out/jllm-cli.jar\" \"$out/jllm-web.jar\" --title \"jllm $version\" --notes-file \"$root/scripts/release/template/README.md\""

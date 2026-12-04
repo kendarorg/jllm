@@ -65,6 +65,11 @@ public interface HarnessIdentity {
         return false;
     }
 
+    /** Whether a user holding these roles may run shell commands from workflows (a role with {@code run-commands: true}). */
+    default boolean mayRunCommands(java.util.Set<String> roles) {
+        return false;
+    }
+
     /**
      * Where the tools a user switched off per flow are kept (their profile); none by default, then the workflows plugin
      * keeps them in a file of its own.

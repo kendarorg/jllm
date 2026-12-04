@@ -64,7 +64,7 @@ class ChecklistTest {
     @Test
     void everyItemRunsInAFreshContextAndIsTickedByTheChecks() {
         List<String> titles = new ArrayList<>(), prompts = new ArrayList<>();
-        Registry reg = new Registry().model(Models.text(c -> {
+        Registry reg = new Registry().commandUsers(u -> true).model(Models.text(c -> {
             titles.add(c.title());
             prompts.add(c.prompt());
             create(itemOf(c.prompt()) + ".txt");
@@ -82,7 +82,7 @@ class ChecklistTest {
     @Test
     void theModelsClaimIsNotACheck() {
         List<String> prompts = new ArrayList<>();
-        Registry reg = new Registry().model(Models.text(c -> {
+        Registry reg = new Registry().commandUsers(u -> true).model(Models.text(c -> {
             prompts.add(c.prompt());
             if (!itemOf(c.prompt()).equals("a") || prompts.size() > 1) create(itemOf(c.prompt()) + ".txt");
             return "done"; // always claims success; the first try of item a did nothing
@@ -98,7 +98,7 @@ class ChecklistTest {
     @Test
     void anItemThatNeverPassesFailsTheStepAfterMaxAttempts() {
         List<String> prompts = new ArrayList<>();
-        Registry reg = new Registry().model(Models.text(c -> {
+        Registry reg = new Registry().commandUsers(u -> true).model(Models.text(c -> {
             prompts.add(c.prompt());
             return "done";
         }));
@@ -112,7 +112,7 @@ class ChecklistTest {
     @Test
     void aResumeContinuesAtTheFirstUntickedItem() {
         List<String> calls = new ArrayList<>();
-        Registry reg = new Registry().model(c -> {
+        Registry reg = new Registry().commandUsers(u -> true).model(c -> {
             String it = itemOf(c.prompt());
             calls.add(it);
             if (it.equals("b") && !c.approved().contains("pay")) return Models.needsApproval("pay");
@@ -130,7 +130,7 @@ class ChecklistTest {
 
     @Test
     void theCommitIsOffUnlessConfigured() {
-        Registry reg = new Registry().model(Models.text(c -> {
+        Registry reg = new Registry().commandUsers(u -> true).model(Models.text(c -> {
             create(itemOf(c.prompt()) + ".txt");
             return "done";
         }));
@@ -157,7 +157,7 @@ class ChecklistTest {
     @Test
     void itemsCanComeFromTheInput() {
         List<String> seen = new ArrayList<>();
-        Registry reg = new Registry().model(Models.text(c -> {
+        Registry reg = new Registry().commandUsers(u -> true).model(Models.text(c -> {
             seen.add(itemOf(c.prompt()));
             create(itemOf(c.prompt()) + ".txt");
             return "ok";
@@ -188,7 +188,7 @@ class ChecklistTest {
         Path md = dir.resolve("todo.md");
         Files.writeString(md, "# Todo\n- [x] a\n- [ ] b\n* [ ] c\nnotes\n");
         List<String> seen = new ArrayList<>();
-        Registry reg = new Registry().model(Models.text(c -> {
+        Registry reg = new Registry().commandUsers(u -> true).model(Models.text(c -> {
             seen.add(itemOf(c.prompt()));
             create(itemOf(c.prompt()) + ".txt");
             return "ok";
@@ -202,7 +202,7 @@ class ChecklistTest {
 
     @Test
     void onFailureSkipGoesOnAndReportsTheSkipped() {
-        Registry reg = new Registry().model(Models.text(c -> {
+        Registry reg = new Registry().commandUsers(u -> true).model(Models.text(c -> {
             if (!itemOf(c.prompt()).equals("b")) create(itemOf(c.prompt()) + ".txt");
             return "ok";
         }));
@@ -215,7 +215,7 @@ class ChecklistTest {
     @Test
     void freshContextOffSharesOneChat() {
         List<String> titles = new ArrayList<>();
-        Registry reg = new Registry().model(Models.text(c -> {
+        Registry reg = new Registry().commandUsers(u -> true).model(Models.text(c -> {
             titles.add(c.title());
             create(itemOf(c.prompt()) + ".txt");
             return "ok";
@@ -226,7 +226,7 @@ class ChecklistTest {
 
     @Test
     void perItemChecksOverrideTheGlobalOnes() {
-        Registry reg = new Registry().model(Models.text(c -> "ok")); // creates nothing: only the item's own check can pass
+        Registry reg = new Registry().commandUsers(u -> true).model(Models.text(c -> "ok")); // creates nothing: only the item's own check can pass
         String own = "'items':[{'title':'a','checks':[{'command':'" + (WINDOWS ? "exit 0" : "true") + "'}]}]";
         var r = FlowEngine.simple(reg).run(custom(own), j("{}"), "u");
         assertEquals(FlowEngine.Status.COMPLETED, r.status(), String.valueOf(r.error()));

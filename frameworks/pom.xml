@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.kendar.llm</groupId>
+        <artifactId>jllm</artifactId>
+        <version>${revision}</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>jllm-frameworks-group</artifactId>
+    <packaging>pom</packaging>
+    <name>jllm-frameworks-group</name>
+    <description>Framework integrations of jllm: the Spring Boot starters.</description>
+
+    <url>https://github.com/kendarorg/jllm</url>
+
+    <scm>
+        <connection>scm:git:git://github.com/kendarorg/jllm.git</connection>
+        <developerConnection>scm:git:git://github.com/kendarorg/jllm.git</developerConnection>
+        <url>https://www.github.com/kendarorg/jllm</url>
+        <tag>HEAD</tag>
+    </scm>
+
+    <modules>
+        <module>jllm-web-spring-starter</module>
+        <module>jllm-harness-spring-starter</module>
+        <module>jllm-sql-spring-starter</module>
+        <module>jllm-otel-spring-starter</module>
+        <module>jllm-micrometer-spring-starter</module>
+    </modules>
+</project>

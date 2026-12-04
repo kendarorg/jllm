@@ -1,5 +1,5 @@
 # Builds target\release\jllm-<version>.zip: cli + web + plugins + configs (unsafe, webSafe, cliSafe) + runners + an empty lib-ext, and
-# copies setup.sh / setup.ps1 (scripts\release\setup) next to the zip as separate release files.
+# copies setup.sh / setup.ps1 (scripts\release\setup) and jllm-cli.jar / jllm-web.jar next to the zip as separate release files.
 # Usage: scripts\release\release.ps1 [-Build] [-Out DIR]
 # No GraalJS jar is shipped: lib-ext\manifests\ holds the manifests of both editions (resolved with scripts\release\graaljs) and
 # the user runs setup.sh / setup.ps1, which unzips the distribution, asks the edition and fetches it with fetch-graaljs.
@@ -92,8 +92,11 @@ foreach ($ed in 'community', 'oracle') {
   } finally { Remove-Item -Recurse -Force $tmpEd -ErrorAction SilentlyContinue }
 }
 Copy-Item (Join-Path $root 'scripts\release\setup\setup.sh'), (Join-Path $root 'scripts\release\setup\setup.ps1') $Out
+Copy-Item (Join-Path $stage 'jllm-cli.jar'), (Join-Path $stage 'jllm-web.jar') $Out
 Compress-Archive -Path $stage -DestinationPath $zip
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-"$hash  $name.zip" | Set-Content (Join-Path $Out 'SHA256SUMS') -Encoding ascii
+$lines = @("$hash  $name.zip")
+foreach ($f in 'jllm-cli.jar', 'jllm-web.jar') { $lines += ((Get-FileHash (Join-Path $Out $f) -Algorithm SHA256).Hash.ToLower() + "  $f") }
+$lines | Set-Content (Join-Path $Out 'SHA256SUMS') -Encoding ascii
 Write-Host "built $zip"
-Write-Host "publish: gh release create v$version `"$zip`" `"$(Join-Path $Out 'SHA256SUMS')`" `"$(Join-Path $Out 'setup.sh')`" `"$(Join-Path $Out 'setup.ps1')`" --title `"jllm $version`" --notes-file scripts\release\template\README.md"
+Write-Host "publish: gh release create v$version `"$zip`" `"$(Join-Path $Out 'SHA256SUMS')`" `"$(Join-Path $Out 'setup.sh')`" `"$(Join-Path $Out 'setup.ps1')`" `"$(Join-Path $Out 'jllm-cli.jar')`" `"$(Join-Path $Out 'jllm-web.jar')`" --title `"jllm $version`" --notes-file scripts\release\template\README.md"

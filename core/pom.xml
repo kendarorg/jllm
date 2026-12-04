@@ -59,5 +59,6 @@
         <module>jllm-harness-sandbox-test</module>
         <module>jllm-mcp-test</module>
         <module>jllm-test-support</module>
+        <module>jllm-sql</module>
     </modules>
 </project>

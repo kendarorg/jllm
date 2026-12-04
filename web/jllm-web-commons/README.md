@@ -2,7 +2,7 @@
 
 The framework-free half of the web API: handlers for chats, files, OAuth logins, web plugins, sign-in, the signed-in
 user's settings and administration, plus the `Gate` that decides who may call what. It imports no Spring and no servlet
-class (a test fails the build if it does). [jllm-web-spring-starter](../jllm-web-spring-starter/README.md) mounts the
+class (a test fails the build if it does). [jllm-web-spring-starter](../../frameworks/jllm-web-spring-starter/README.md) mounts the
 handlers on Spring MVC, and [jllm-web](../../jllm-web/README.md) is the application built on both. The REST API, events
 and properties are documented there.
 

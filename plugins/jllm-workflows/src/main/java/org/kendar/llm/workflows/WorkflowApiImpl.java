@@ -37,9 +37,17 @@ public final class WorkflowApiImpl implements WorkflowApi {
     public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks, String adminRole,
                                          java.util.function.Predicate<Set<String>> mayRunUnattended,
                                          java.util.function.Supplier<RunStartGate> gate) {
+        return create(registry, runs, flows, tasks, adminRole, mayRunUnattended, null, gate);
+    }
+
+    /** As above, with the roles (besides administrators) that may run shell commands; null: administrators only. */
+    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks, String adminRole,
+                                         java.util.function.Predicate<Set<String>> mayRunUnattended,
+                                         java.util.function.Predicate<Set<String>> commandRoles,
+                                         java.util.function.Supplier<RunStartGate> gate) {
         ConcurrentHashMap<String, Set<String>> roles = new ConcurrentHashMap<>();
         return new WorkflowApiImpl(new Workflows(registry, runs, flows, tasks,
-                u -> roles.getOrDefault(u, Set.of()), adminRole, mayRunUnattended), roles, gate);
+                u -> roles.getOrDefault(u, Set.of()), adminRole, mayRunUnattended, commandRoles), roles, gate);
     }
 
     /** Remembers the caller and refuses when an administrator switched runs off (administrators are never refused). */

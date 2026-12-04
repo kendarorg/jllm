@@ -213,6 +213,12 @@ class RoleModesWebTest {
         assertFalse(permissions.mayRunUnattended(Set.of("day")));
         assertFalse(permissions.mayRunUnattended(Set.of()));
         assertFalse(permissions.mayRunUnattended(Set.of("unknown")));
+        // shell commands from flows: only a role with the run-commands setting
+        repo.save(new Role("ops", List.of("*"), false, "ask", false, Map.of(),
+                Map.of(Role.RUN_COMMANDS, com.fasterxml.jackson.databind.node.BooleanNode.TRUE)));
+        assertTrue(permissions.mayRunCommands(Set.of("ops")));
+        assertFalse(permissions.mayRunCommands(Set.of("day")));
+        assertFalse(permissions.mayRunCommands(Set.of()));
     }
 
     @Test

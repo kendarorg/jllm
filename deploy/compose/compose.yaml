@@ -15,7 +15,7 @@ x-hardening: &hardening
 services:
   jllm-web:
     <<: *hardening
-    image: ${JLLM_IMAGE:-jllm-web:2.2.0-jllm}
+    image: ${JLLM_IMAGE:-jllm-web:2.3.0-jllm}
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }

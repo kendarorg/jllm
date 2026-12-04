@@ -7,7 +7,7 @@ about sign-in; the web layer asks three small interfaces, so you can plug in you
 
 ## Three interfaces
 
-Defined in [jllm-web-commons](../../web/jllm-web-commons/README.md), mounted by [jllm-web-spring-starter](../../web/jllm-web-spring-starter/README.md). Each has a deny-by-default fallback, so a missing
+Defined in [jllm-web-commons](../../web/jllm-web-commons/README.md), mounted by [jllm-web-spring-starter](../../frameworks/jllm-web-spring-starter/README.md). Each has a deny-by-default fallback, so a missing
 implementation locks the application instead of opening it.
 
 | Interface | Question it answers | Fallback |
@@ -54,7 +54,7 @@ A chat a user may not see answers 404, as if it did not exist.
   [role mapping](idp-role-mapping.md) when the broker puts them in the ID token. Setup: [Authentication and authorization](authn-and-authz.md#saml-through-a-broker).
 - Users, roles, skills and sessions are stored in SQL (`jllm-sql-spring-starter`: SQLite, MySQL, PostgreSQL), as files
   (`jllm.store=file`) or in memory (sessions in file mode). The repository interfaces are in `jllm-harness`, so another
-  implementation does not touch the controllers or the harness ([SQL starter](../../web/jllm-sql-spring-starter/README.md)).
+  implementation does not touch the controllers or the harness ([SQL starter](../../frameworks/jllm-sql-spring-starter/README.md)).
 
 If you embed the harness in an application with its own users, skip `jllm-web` and pass your own principal to
 `AgentHarness`; see [Embedding](../getting-started/embed-in-java.md) and

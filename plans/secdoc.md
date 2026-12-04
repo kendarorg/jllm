@@ -25,7 +25,7 @@ Code starting points for the inventory:
   `Gate`, `users/{Permissions,UserCredentialResolver}`, `admin/AdminApi`, `me/MeApi`.
 - `core/jllm-harness`: `identity/{Role,LoginSessionRepository}`, `agent/ToolSelector`, `auth/OAuthCredentialResolver`.
 - `core/jllm-commons`: `permission/ToolApprovalPolicy`, `auth/{UserPolicy,UserPolicyResolver,TokenStore}`.
-- SQL and file repositories (`web/jllm-sql`, `jllm-web/.../users`); LiteLLM: `core/jllm-harness-llm-litellm`, `LiteLlmKeys`, `LiteLlmProperties`, `LiteLlmAdminController`.
+- SQL and file repositories (`core/jllm-sql`, `jllm-web/.../users`); LiteLLM: `core/jllm-harness-llm-litellm`, `LiteLlmKeys`, `LiteLlmProperties`, `LiteLlmAdminController`.
 
 ## Design
 

@@ -25,6 +25,7 @@ class DevelopAppFlowTest {
     private static Registry builtins() {
         Registry r = new Registry();
         new BuiltinActions().register(r);
+        r.commandUsers(u -> true);
         return r;
     }
 

@@ -542,6 +542,10 @@ public class AdminApi {
         if (ownKeys != null && !ownKeys.isNull() && !ownKeys.isBoolean()) {
             throw new IllegalArgumentException("'" + Role.OWN_PROVIDER_KEYS + "' must be true or false");
         }
+        JsonNode runCommands = settings.get(Role.RUN_COMMANDS);
+        if (runCommands != null && !runCommands.isNull() && !runCommands.isBoolean()) {
+            throw new IllegalArgumentException("'" + Role.RUN_COMMANDS + "' must be true or false");
+        }
         JsonNode budget = settings.get(Role.COST_BUDGET);
         if (budget != null && !budget.isNull()) {
             settings.put(Role.COST_BUDGET, org.kendar.llm.harness.identity.CostBudget.parse(budget).toJson());

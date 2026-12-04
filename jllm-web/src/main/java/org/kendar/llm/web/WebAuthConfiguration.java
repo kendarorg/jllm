@@ -443,6 +443,11 @@ public class WebAuthConfiguration {
             }
 
             @Override
+            public boolean mayRunCommands(java.util.Set<String> roles) {
+                return permissions.mayRunCommands(roles);
+            }
+
+            @Override
             public org.kendar.llm.harness.workflows.FlowToolSwitchService flowToolSwitches() {
                 return new org.kendar.llm.web.commons.users.UserFlowToolSwitches(users);
             }

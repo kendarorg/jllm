@@ -80,3 +80,4 @@ samples/runConfigs/*/tmp/*
 ### Crash dumps ###
 grep.exe.stackdump
 *.stackdump
+dependency-reduced-pom.xml

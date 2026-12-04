@@ -677,7 +677,7 @@ only holds the default SQLite file).
 
 MySQL and PostgreSQL drivers are not bundled: run
 `scripts/setup/setup` (checkout) or `setup` / `fetch-sql-driver` (release); see the
-[starter README](../../web/jllm-sql-spring-starter/README.md). Plain JDBC: no JPA, Hibernate or Spring Data.
+[starter README](../../frameworks/jllm-sql-spring-starter/README.md). Plain JDBC: no JPA, Hibernate or Spring Data.
 
 ### Front-end contract
 

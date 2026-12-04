@@ -158,7 +158,7 @@ sessions in memory (a restart signs everyone out).
 The dialect comes from the URL scheme alone. Other settings: `jllm.sql.user`, `jllm.sql.password`, `jllm.sql.pool`
 (default 10 for non-SQLite), `jllm.sql.seed` (default `true`: a new database gets admin, poweru, guest with password =
 name; combine with `jllm.web.use-real-password=true` or create users and set `seed=false`), `jllm.sql.driver-dir`.
-Details: [jllm-sql-spring-starter](../../web/jllm-sql-spring-starter/README.md).
+Details: [jllm-sql-spring-starter](../../frameworks/jllm-sql-spring-starter/README.md).
 
 Drivers: run `fetch-sql-driver.sh|.cmd|.ps1 <mysql|postgres>` (or `setup`). In a release zip the jar lands in `lib-ext/`;
 in a source checkout in `.downloaded-libs/<db>/<version>`. The SHA-256 is checked against a pinned manifest at download

@@ -44,7 +44,7 @@ files and sessions in memory, so a restart signs everyone out). That fits one in
 
 - Chat, sub-agent and state stores are ports (`ChatSessionStore`, `SubAgentRunLog`, `StateStore`).
 - Users, roles, skills and login sessions have repository interfaces in `jllm-harness`. `jllm-sql-spring-starter`
-  ([README](../../web/jllm-sql-spring-starter/README.md)) implements them, and the chat, state, settings, trust and token
+  ([README](../../frameworks/jllm-sql-spring-starter/README.md)) implements them, and the chat, state, settings, trust and token
   stores, in SQL: SQLite (default, bundled), MySQL or PostgreSQL,
   chosen by the scheme of `jllm.sql.url` alone; plain JDBC, no JPA/Hibernate/Spring Data. The release ships it in
   `lib-ext/sql` (SQL by default; `jllm.store=file` keeps the files). The MySQL (GPL) and PostgreSQL drivers are not
@@ -125,7 +125,7 @@ schema upgrades itself at start (versioned `Schema` steps; a database newer than
 - The SQL schema has a version (table `schema_version`, one row). `schema.sql` creates a new database at the current
   version; an older database is brought up by the migration steps above its version, in order, under the schema lock, so
   several nodes may start together. Each step is idempotent: one interrupted half way runs again at the next start. The
-  steps are listed in `Schema.STEPS` (`web/jllm-sql`); each release's notes say the version range.
+  steps are listed in `Schema.STEPS` (`core/jllm-sql`); each release's notes say the version range.
 - Steps only go forward. A server refuses a database newer than itself (`The database schema is version N, newer than
   this server`): that is how a rollback without a database restore shows up.
 - Tested: `AbstractSqlStoresTest` sets a database back to versions 6, 7 and 9 and checks that the start reaches the

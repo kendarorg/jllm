@@ -33,7 +33,7 @@ The SQL drivers (MySQL, PostgreSQL; SQLite is bundled) follow the same pattern i
 fetches them (`--sql mysql|postgres|all|none`, default all) into `.downloaded-libs/<db>/<version>/`, and the release
 `setup` / `fetch-sql-driver` put them into `lib-ext/` with their manifests in `lib-ext/manifests/`; each fetch leaves the
 other set alone. MySQL asks to accept its GPL terms. See the
-[SQL starter README](../../web/jllm-sql-spring-starter/README.md#jdbc-drivers).
+[SQL starter README](../../frameworks/jllm-sql-spring-starter/README.md#jdbc-drivers).
 
 Layouts. The release:
 

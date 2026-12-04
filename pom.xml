@@ -49,15 +49,16 @@
         <module>plugins</module>
         <module>jllm-cli</module>
         <module>web</module>
+        <module>frameworks</module>
         <module>jllm-web</module>
         <module>jacoco</module>
     </modules>
 
     <properties>
-        <revision>2.2.0-jllm</revision>
+        <revision>2.3.0-jllm</revision>
         <central-publish.skip>false</central-publish.skip>
         <graalvm.version>25.5.5.0.3</graalvm.version>
-        <!-- JDBC drivers (MySQL: GPLv2 + FOSS exception; PostgreSQL: BSD): pinned here, never bundled; fetched by scripts/setup/setup (fetch-sql-driver) into .downloaded-libs/ and verified against web/jllm-sql/.../db/drivers/<db>.manifest. SQLite is bundled. -->
+        <!-- JDBC drivers (MySQL: GPLv2 + FOSS exception; PostgreSQL: BSD): pinned here, never bundled; fetched by scripts/setup/setup (fetch-sql-driver) into .downloaded-libs/ and verified against core/jllm-sql/.../db/drivers/<db>.manifest. SQLite is bundled. -->
         <mysql.version>9.2.0</mysql.version>
         <postgresql.version>42.7.12</postgresql.version>
         <maven.compiler.source>21</maven.compiler.source>

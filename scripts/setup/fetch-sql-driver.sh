@@ -6,7 +6,7 @@
 # - MySQL (mysql-connector-j) is GPLv2 with the Universal FOSS Exception, never bundled: whoever fetches it accepts those
 #   terms (asked y/N; --accept-license accepts silently; without a terminal and without the flag it fails).
 #   PostgreSQL (BSD-2-Clause) needs no acceptance.
-# - version and SHA-256 come from the manifests (web/jllm-sql/src/main/resources/db/drivers/<db>.manifest; in a release
+# - version and SHA-256 come from the manifests (core/jllm-sql/src/main/resources/db/drivers/<db>.manifest; in a release
 #   zip lib-ext/manifests/<db>.manifest, copied to lib-ext/); a download whose SHA-256 differs is deleted and the script fails
 # - source checkout: the manifest version must equal mysql.version / postgresql.version of the root pom
 # - --base-url replaces https://repo1.maven.org/maven2 (a mirror, or file:///... for tests)
@@ -29,7 +29,7 @@ fetch() { # $1 = mysql | postgres
     manifest="$here/lib-ext/manifests/$db.manifest"; out="$here/lib-ext"; release=1
   else
     local root; root=$(cd "$here/../.." && pwd)
-    manifest="$root/web/jllm-sql/src/main/resources/db/drivers/$db.manifest"
+    manifest="$root/core/jllm-sql/src/main/resources/db/drivers/$db.manifest"
     [ -f "$manifest" ] || { echo "manifest not found: $manifest" >&2; exit 1; }
     mv=$(sed -n 's/^version=//p' "$manifest" | tr -d '\r')
     local prop=mysql.version; [ "$db" = postgres ] && prop=postgresql.version

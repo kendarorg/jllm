@@ -27,7 +27,7 @@ export default {
       sandbox: {kind: 'none', scope: '', scopes: [], downloadBackups: false, network: '', localFallback: false, images: [], defaultImage: '',
         memory: '', cpus: '', pidsLimit: '', idleMinutes: '', action: '', retentionDays: '', maxWorkspaceMb: '', maxImageMb: ''},
       idpGroups: '', idpPriority: 100,
-      modes: [...MODES], unattended: false, scopedInstructions: false, ownProviderKeys: true,
+      modes: [...MODES], unattended: false, scopedInstructions: false, ownProviderKeys: true, runCommands: false,
       budget: {limit: '', period: 'month', warn: 80, action: 'block'},
       llm: {maxBudget: '', budgetDuration: '', rpm: '', tpm: '', models: '', teamId: ''},
       rawSettings: '', rawEdited: false});
@@ -54,6 +54,7 @@ export default {
       form.unattended = !!r.unattended;
       form.scopedInstructions = !!(r.settings || {})['scoped-instructions'];
       form.ownProviderKeys = (r.settings || {})['own-provider-keys'] !== false;
+      form.runCommands = (r.settings || {})['run-commands'] === true;
       const cb = (r.settings || {})['cost-budget'];
       form.budget = cb ? {limit: cb.limitUsd, period: cb.period || 'month', warn: cb.warnAtPercent ?? 80, action: cb.action || 'block'}
         : {limit: '', period: 'month', warn: 80, action: 'block'};
@@ -92,6 +93,7 @@ export default {
       else delete settings['allowed-modes'];
       if (form.scopedInstructions) settings['scoped-instructions'] = true; else delete settings['scoped-instructions'];
       if (!form.ownProviderKeys) settings['own-provider-keys'] = false; else delete settings['own-provider-keys'];
+      if (form.runCommands) settings['run-commands'] = true; else delete settings['run-commands'];
       // an empty limit = no budget (the server validates the rest: limit > 0, whole warn share 1..100)
       if (form.budget.limit === '' || form.budget.limit === null) delete settings['cost-budget'];
       else settings['cost-budget'] = {limitUsd: Number(form.budget.limit), period: form.budget.period,
@@ -313,6 +315,13 @@ export default {
         uses per-user keys (the administrator always can). OAuth logins are not affected.</p>
       <label class="tp-check"><input type="checkbox" v-model="form.ownProviderKeys" @change="touch" /> Users may enter
         their own provider key</label>
+    </fieldset>
+    <fieldset class="role-run-commands">
+      <legend>Shell commands in flows</legend>
+      <p class="muted">Off by default: only administrators may save or run a flow with a run-command step, checklist
+        checks or a commit command (these run on the server). Turn on only for roles you trust with a shell.</p>
+      <label class="tp-check"><input type="checkbox" v-model="form.runCommands" @change="touch" /> Users may run shell
+        commands from flows</label>
     </fieldset>
     <fieldset class="role-cost-budget">
       <legend>Cost budget</legend>

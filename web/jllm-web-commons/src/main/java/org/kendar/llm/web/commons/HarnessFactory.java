@@ -173,6 +173,8 @@ public final class HarnessFactory {
         services.publish(org.kendar.llm.harness.plugin.PluginStorages.class, virtual.pluginStorages());
         // flows may be marked unattended only by administrators and by roles that have the flag
         services.publish(org.kendar.llm.harness.workflows.UnattendedRoles.class, identity::mayRunUnattended);
+        // shell commands from flows: administrators and roles with run-commands (editable in the role editor)
+        services.publish(org.kendar.llm.harness.workflows.CommandRoles.class, identity::mayRunCommands);
         // the tools a user switched off per flow are kept in the user profile, in whichever store the users are
         if (identity.flowToolSwitches() != null) {
             services.publish(org.kendar.llm.harness.workflows.FlowToolSwitchService.class, identity.flowToolSwitches());

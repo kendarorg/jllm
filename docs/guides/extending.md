@@ -235,8 +235,8 @@ A tool call carries no agent name, so a tool span or trace line is attributed to
 exact for one running agent, approximate while several sub-agents of one chat run in parallel.
 
 In a Spring Boot application add the starter instead of the plugin jar (the application's `OpenTelemetry` / `MeterRegistry`
-bean is used): [jllm-otel-spring-starter](../../web/jllm-otel-spring-starter/README.md),
-[jllm-micrometer-spring-starter](../../web/jllm-micrometer-spring-starter/README.md). A starter is a `HarnessPlugin` bean,
+bean is used): [jllm-otel-spring-starter](../../frameworks/jllm-otel-spring-starter/README.md),
+[jllm-micrometer-spring-starter](../../frameworks/jllm-micrometer-spring-starter/README.md). A starter is a `HarnessPlugin` bean,
 which `jllm-web-spring-starter` installs; use the starter or the plugin jar for an id, not both.
 
 Writing your own adapter is the same few lines (the plugins above are the worked examples):
@@ -683,7 +683,7 @@ ScriptedModel model = new ScriptedModel().enqueue(text("one row"));
 
 A web application built on `jllm-web-spring-starter` keeps its users, roles, skills, sign-in sessions, settings and tokens
 behind interfaces. `jllm-web` ships file and in-memory implementations (`FileStoresAutoConfiguration`, used when no other bean of the
-type exists); `jllm-sql-spring-starter` ships SQL ones ([README](../../web/jllm-sql-spring-starter/README.md): SQLite,
+type exists); `jllm-sql-spring-starter` ships SQL ones ([README](../../frameworks/jllm-sql-spring-starter/README.md): SQLite,
 MySQL, PostgreSQL by JDBC url, plain JDBC). `jllm.store` is `file` or `sql` (anything else stops the start). The
 controllers and the harness depend only on the interfaces.
 
@@ -815,7 +815,7 @@ optional beans read by `JllmWebAutoConfiguration`; without them `HarnessFactory`
 (`<base>/<chatId>/.jllm/history`). Chat retention (`chatRetentionLimit`) picks the chats to delete from `ChatSessionService.list()` (all chats).
 The web chat list asks the store only for what the user may see (`ChatAccess.visibility(user)` -> `ChatVisibility`: everything, owned, one owner, nothing); `canSee` stays the final check.
 
-The SQL implementation is a worked example: [jllm-sql-spring-starter](../../web/jllm-sql-spring-starter/README.md) (tables, error
+The SQL implementation is a worked example: [jllm-sql-spring-starter](../../frameworks/jllm-sql-spring-starter/README.md) (tables, error
 mapping, token table with optional encryption, per-dialect schema script).
 
 ## 14. Exceptions
