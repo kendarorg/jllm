@@ -44,6 +44,8 @@ USAGE_LIMIT = re.compile(
     r"quota (exceeded|exhausted|reached)|billing",
     re.IGNORECASE,
 )
+# A 429 counts as a quota stop only with these words: a plain per-minute rate limit is not one.
+QUOTA_WORDS = re.compile(r"quota|credit|billing|usage limit|spend|budget|exhausted", re.IGNORECASE)
 SETUP_OUTCOMES = ("setup_failed", "setup_error")
 
 
@@ -113,7 +115,7 @@ def is_usage_limit(result: JllmResult, stderr: str) -> bool:
     if result.completed:
         return False
     text = f"{result.error or ''}\n{stderr[-4000:]}"
-    return bool(USAGE_LIMIT.search(text)) or ("429" in text and bool(re.search(r"quota|limit", text, re.IGNORECASE)))
+    return bool(USAGE_LIMIT.search(text)) or ("429" in text and bool(QUOTA_WORDS.search(text)))
 
 
 def _finish(result: JllmResult, rc: int | None) -> JllmResult:

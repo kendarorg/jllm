@@ -191,6 +191,9 @@ def test_usage_limit_detection():
     assert is_usage_limit(JllmResult(outcome="failed", error="HTTP 429: You have exceeded your monthly quota"), "")
     assert is_usage_limit(JllmResult(outcome="failed"), "Claude usage limit reached")
     assert not is_usage_limit(JllmResult(outcome="failed", error="HTTP 500 overloaded"), "")
+    # a per-minute rate limit is retryable, not a quota stop
+    assert not is_usage_limit(JllmResult(outcome="failed", error="HTTP 429 rate limit, retry after 20s"), "")
+    assert is_usage_limit(JllmResult(outcome="failed", error="HTTP 429: credit balance too low"), "")
     assert not is_usage_limit(JllmResult(outcome="completed"), "usage limit reached")
 
 
@@ -454,3 +457,19 @@ def test_ensure_jre_checks_the_checksum(tmp_path, monkeypatch):
         assert [m.name for m in t.getmembers()] == ["jllm/jre/bin/java"]
     with pytest.raises(container.ContainerError, match="checksum"):
         container.ensure_jre(tmp_path / "cache2", url="https://example.invalid/jre.tar.gz", sha256="0" * 64)
+
+
+def test_resume_refuses_a_changed_prompt_file(tmp_path):
+    from jllm_swe.profile import sha256_file
+
+    f = tmp_path / "p.md"
+    f.write_text("verify", encoding="utf-8")
+    spec = RunSpec(instance_ids=("a",), fake="gold", system_prompt_file=str(f), system_prompt_sha256=sha256_file(f))
+    args = build_parser().parse_args(["--resume", "r"])
+    check_resume(args, spec)
+    f.write_text("changed", encoding="utf-8")
+    with pytest.raises(SystemExit, match="system prompt file"):
+        check_resume(args, spec)
+    f.unlink()
+    with pytest.raises(SystemExit, match="missing"):
+        check_resume(args, spec)

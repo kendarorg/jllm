@@ -68,12 +68,16 @@ RESUME_FIXED = (
 
 def check_resume(a: argparse.Namespace, spec: RunSpec) -> None:
     bad = [f"--{n.replace('_', '-')}" for n in RESUME_FIXED if getattr(a, n) is not None and getattr(a, n) != getattr(spec, n)]
+    if spec.system_prompt_file:
+        p = Path(spec.system_prompt_file)
+        if not p.is_file() or sha256_file(p) != spec.system_prompt_sha256:
+            bad.append(f"the system prompt file {p} changed or is missing since the run started")
     if a.ids and tuple(a.ids) != spec.instance_ids:
         bad.append("--id")
     if a.limit is not None and a.limit != len(spec.instance_ids):
         bad.append("--limit")
     if bad:
-        raise SystemExit("ERROR: a resume keeps the original parameters; differing: " + ", ".join(bad))
+        raise SystemExit("ERROR: a resume keeps the original parameters; differing: " + "; ".join(bad))
 
 
 def check_keys(spec: RunSpec, env: dict[str, str]) -> dict[str, str]:
