@@ -14,6 +14,8 @@ Fixed per run and recorded: model, `--system-prompt*`, `--small-model`, max turn
 1. SWE-bench runner (`eval/jllm-swe/`): per instance, repo at `base_commit`, CLI `--mode auto --workdir /testbed`,
    `git diff` as patch; write `predictions.jsonl`; score with the official harness; Verified subset (~20) then 500.
    Prompt contains only the issue text.
+   Step 1 done (`eval/jllm-swe`): runner + `--fake` smoke with the fake provider (offline, tests green on Windows).
+   Left: Verified dataset download (JSONL), per-instance Docker images (run in WSL), scoring run, real model.
 2. Harbor adapter (`eval/jllm-harbor/`): `JllmAgent(BaseInstalledAgent)`; `run()` executes
    `java -jar jllm.jar --mode auto --workdir <cwd> --prompt <instruction> --max-turns N --timeout T --json-result /logs/jllm-result.json`;
    key via env only; parse result into Harbor token/cost fields; smoke 3-5 tasks, then full set. Record model, commit,
