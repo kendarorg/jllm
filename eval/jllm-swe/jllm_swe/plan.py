@@ -30,8 +30,8 @@ class PlanError(SystemExit):
     """Bad or missing size options; exit code 2."""
 
     def __init__(self, msg: str) -> None:
-        super().__init__(f"ERROR: {msg}")
-        self.code = 2
+        super().__init__(2)
+        print(f"ERROR: {msg}", file=sys.stderr)
 
 
 def interactive(yes: bool = False, env: dict[str, str] | None = None) -> bool:
