@@ -483,3 +483,143 @@ def test_resume_refuses_a_changed_prompt_file(tmp_path):
     f.unlink()
     with pytest.raises(SystemExit, match="missing"):
         check_resume(args, spec)
+
+
+# ---- execute(): usage limit, interrupt, workers, prompt file, worker questions (run_instance is replaced)
+
+def _fake_jar(tmp_path):
+    import zipfile
+
+    jar = tmp_path / "x.jar"
+    with zipfile.ZipFile(jar, "w") as z:
+        z.writestr(profile.SYSTEM_PROMPT_RESOURCE, "prompt")
+    return jar
+
+
+def _insts(n):
+    from jllm_swe.instances import Instance
+
+    return [Instance(f"i{k}", "o/r", "c", "p", {}) for k in range(n)]
+
+
+def _execute(tmp_path, monkeypatch, behaviour, n=3, workers=1, trials=1):
+    from jllm_swe import runner
+
+    spec = RunSpec(instance_ids=tuple(f"i{k}" for k in range(n)), provider="anthropic", network="net", trials=trials)
+    env = runner.Env(jar=_fake_jar(tmp_path))
+    results = tmp_path / "res"
+    run_dir = results / "swe" / "r"
+    state = runner.start_state(run_dir, spec, env, workers)
+    monkeypatch.setattr(runner, "run_instance", behaviour)
+    return runner, state, run_dir, results, env
+
+
+def _ok(inst, trial, spec, env, tdir, pricing=None):
+    from jllm_swe.runner import Attempt
+
+    return Attempt(Prediction(inst.instance_id, "m", "diff"), JllmResult(outcome="completed"), "", 4, 1)
+
+
+def test_execute_runs_every_instance_with_workers(tmp_path, monkeypatch):
+    runner, state, run_dir, results, env = _execute(tmp_path, monkeypatch, _ok, n=6, workers=3, trials=2)
+    assert runner.execute(state, _insts(6), run_dir, results, env, workers=3) == runner.EXIT_OK
+    assert len(state.rows) == 12
+    for t in (1, 2):
+        ids = [json.loads(x)["instance_id"] for x in (run_dir / f"trial-{t}" / "predictions.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert ids == [f"i{k}" for k in range(6)]  # once each, in instance order
+    assert "Patch: 12/12" in (results / "swe" / "r" / "summary.md").read_text(encoding="utf-8")
+
+
+def test_usage_limit_stops_and_leaves_the_rest_unfinished(tmp_path, monkeypatch):
+    from jllm_swe.runner import Attempt
+
+    def behaviour(inst, trial, spec, env, tdir, pricing=None):
+        if inst.instance_id == "i1":
+            return Attempt(Prediction("i1", "m", "partial"), JllmResult(outcome="failed", error="HTTP 429: credit balance too low"), "")
+        return _ok(inst, trial, spec, env, tdir)
+
+    runner, state, run_dir, results, env = _execute(tmp_path, monkeypatch, behaviour)
+    assert runner.execute(state, _insts(3), run_dir, results, env) == runner.EXIT_USAGE_LIMIT
+    assert [r["task_id"] for r in state.rows] == ["i0"]  # the interrupted one and the rest are unfinished, partial discarded
+    preds = (run_dir / "trial-1" / "predictions.jsonl").read_text(encoding="utf-8")
+    assert "partial" not in preds and "i2" not in preds
+    assert "incomplete (2 unfinished)" in (results / "swe" / "r" / "summary.md").read_text(encoding="utf-8")
+    # resume finishes the other two and only those
+    monkeypatch.setattr(runner, "run_instance", _ok)
+    state2 = runner.RunState.load(run_dir)
+    assert runner.execute(state2, _insts(3), run_dir, results, env) == runner.EXIT_OK
+    assert sorted(r["task_id"] for r in state2.rows) == ["i0", "i1", "i2"]
+    assert "Status: final" in (results / "swe" / "r" / "summary.md").read_text(encoding="utf-8")
+
+
+def test_interrupt_removes_containers_and_writes_an_incomplete_summary(tmp_path, monkeypatch):
+    removed = []
+
+    class C:
+        def remove(self):
+            removed.append(1)
+
+    def behaviour(inst, trial, spec, env, tdir, pricing=None):
+        raise KeyboardInterrupt
+
+    runner, state, run_dir, results, env = _execute(tmp_path, monkeypatch, behaviour, n=2)
+    runner.ACTIVE.add(C())
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            runner.execute(state, _insts(2), run_dir, results, env)
+    finally:
+        runner.ACTIVE.clear()
+    assert removed == [1]
+    assert "incomplete" in (results / "swe" / "r" / "summary.md").read_text(encoding="utf-8")
+
+
+def test_run_cap_leaves_instances_unfinished(tmp_path, monkeypatch):
+    from jllm_swe import runner
+    from jllm_swe.runner import Attempt
+
+    def costly(inst, trial, spec, env, tdir, pricing=None):
+        return Attempt(Prediction(inst.instance_id, "m", "d"), JllmResult(outcome="completed", cost_usd=5.0), "", 1, 1)
+
+    spec = RunSpec(instance_ids=("i0", "i1", "i2"), provider="anthropic", network="net", max_run_cost=4.0)
+    env = runner.Env(jar=_fake_jar(tmp_path))
+    run_dir = tmp_path / "res" / "swe" / "r"
+    state = runner.start_state(run_dir, spec, env, 1)
+    monkeypatch.setattr(runner, "run_instance", costly)
+    assert runner.execute(state, _insts(3), run_dir, tmp_path / "res", env) == runner.EXIT_INCOMPLETE
+    assert len(state.rows) == 1
+    assert "incomplete (2 unfinished)" in runner.write_run_summary(tmp_path / "res", run_dir, state).read_text(encoding="utf-8")
+
+
+def test_prompt_file_reaches_the_cli_and_the_hashes(tmp_path):
+    from jllm_swe import runner
+    from jllm_swe.cli import spec_from_args
+
+    f = tmp_path / "p.md"
+    f.write_text("verify", encoding="utf-8")
+    a = build_parser().parse_args(["--provider", "anthropic", "--network", "n", "--system-prompt-file", str(f)])
+    spec = spec_from_args(a, ("a",), 1)
+    assert spec.system_prompt_sha256 == profile.sha256_file(f) and spec.system_prompt_file == str(f.resolve())
+    args = runner.make_params(spec, "/jllm/settings.json", None, "/jllm/system-prompt.md").cli_args("/testbed", "/o.json")
+    assert args[args.index("--system-prompt-file") + 1] == "/jllm/system-prompt.md"
+    env = runner.Env(jar=_fake_jar(tmp_path))
+    plain = runner.run_info_params(RunSpec(instance_ids=("a",), provider="anthropic", network="n"), env, 1)
+    with_file = runner.run_info_params(spec, env, 1)
+    assert plain["sha256"]["system_prompt"] != with_file["sha256"]["system_prompt"]
+
+
+def test_ask_workers_sizes_from_the_daemon(monkeypatch, capsys):
+    from jllm_swe import cli
+
+    class Client:
+        def info(self):
+            return {"NCPU": 16, "MemTotal": 32 * 2**30, "DockerRootDir": "/r"}
+
+    a = build_parser().parse_args([])
+    assert cli.ask_workers(False, None, a, True) == (1, 1)  # no daemon (host backend)
+    assert cli.ask_workers(False, Client(), a, True) == (1, 8)  # non-interactive: 1 worker, scoring min(8, proposal 8)
+    answers = iter(["", ""])
+    monkeypatch.setattr("builtins.input", lambda _="": next(answers))
+    assert cli.ask_workers(True, Client(), a, True) == (2, 8)  # the defaults of the questions
+    given = build_parser().parse_args(["--workers", "12"])
+    assert cli.ask_workers(False, Client(), given, False)[0] == 12
+    assert "WARNING" in capsys.readouterr().err  # 12 is above the 8 this daemon fits
