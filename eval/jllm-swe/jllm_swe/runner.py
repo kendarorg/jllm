@@ -96,7 +96,7 @@ def model_name(spec: RunSpec) -> str:
     return f"{spec.provider or 'default'}/{spec.model or ''}".rstrip("/")
 
 
-def make_params(spec: RunSpec, settings_file: str, pricing: dict[str, float] | None = None) -> JllmParams:
+def make_params(spec: RunSpec, settings_file: str, pricing: dict[str, float] | None = None, prompt_file: str | None = None) -> JllmParams:
     return JllmParams(
         limits=Limits(spec.max_turns, spec.timeout, spec.max_task_cost, spec.max_run_cost),
         provider="fake" if spec.fake else spec.provider,
@@ -104,6 +104,7 @@ def make_params(spec: RunSpec, settings_file: str, pricing: dict[str, float] | N
         base_url=spec.base_url,
         pricing=pricing or {},
         settings_file=settings_file,
+        system_prompt_file=prompt_file,
     )
 
 
@@ -170,7 +171,8 @@ def run_in_container(inst: Instance, spec: RunSpec, params: JllmParams, env: Env
         c.put(
             container.tar_stream(
                 dirs=("jllm", "jllm/out", "jllm/home"),
-                files={"jllm/jllm-cli.jar": env.jar.read_bytes(), "jllm/settings.json": profile.SETTINGS_FILE.read_bytes()},
+                files={"jllm/jllm-cli.jar": env.jar.read_bytes(), "jllm/settings.json": profile.SETTINGS_FILE.read_bytes(),
+                       **({"jllm/system-prompt.md": Path(spec.system_prompt_file).read_bytes()} if spec.system_prompt_file else {})},
             )
         )
         assert env.jre is not None
@@ -232,9 +234,9 @@ def run_instance(inst: Instance, trial: int, spec: RunSpec, env: Env, trial_dir:
     try:
         prompt = fake_prompt(inst, spec.fake) if spec.fake else issue_prompt(inst)
         if spec.backend == "host":
-            params = make_params(spec, str(profile.SETTINGS_FILE), pricing)
+            params = make_params(spec, str(profile.SETTINGS_FILE), pricing, spec.system_prompt_file)
             return run_on_host(inst, spec, params, env, inst_dir, prompt)
-        params = make_params(spec, f"{container.JLLM_DIR}/settings.json", pricing)
+        params = make_params(spec, f"{container.JLLM_DIR}/settings.json", pricing, f"{container.JLLM_DIR}/system-prompt.md" if spec.system_prompt_file else None)
         return run_in_container(inst, spec, params, env, inst_dir, trial, prompt)
     except (RuntimeError, OSError, ValueError) as e:  # ContainerError is a RuntimeError
         msg = str(e)
@@ -348,7 +350,7 @@ def run_info_params(spec: RunSpec, env: Env, workers: int, dataset_note: str = "
         "sha256": {
             "settings": profile.sha256_file(profile.SETTINGS_FILE),
             "jar": profile.sha256_file(env.jar),
-            "system_prompt": profile.system_prompt_sha256(env.jar),
+            "system_prompt": profile.system_prompt_sha256(env.jar, Path(spec.system_prompt_file) if spec.system_prompt_file else None),
             **({"jre": env.jre.sha256, "jre_version": env.jre.version} if env.jre else {}),
         },
     }

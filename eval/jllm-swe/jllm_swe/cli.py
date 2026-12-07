@@ -12,11 +12,14 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from pathlib import Path
+
 from jllm_eval_common.runinfo import find_jar, pricing_from_env, results_dir
 
 from . import container, plan, runner
 from .fetch import fetch_rows, write_rows
 from .instances import Instance, load_instances
+from .profile import sha256_file
 from .prompt import FAKE_MODES
 from .runspec import DEFAULT_DATASET, DEFAULT_MAX_TURNS, DEFAULT_SPLIT, DEFAULT_TIMEOUT, RunSpec
 from .score import MIN_FREE_GB, score_run
@@ -48,6 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--memory", help="container memory limit, default 4g")
     ap.add_argument("--cpus", type=float, help="container CPUs, default 2")
     ap.add_argument("--xmx", help="JVM heap, default 1g")
+    ap.add_argument("--system-prompt-file", help="text appended to the system prompt (fixed per run, hash recorded)")
     ap.add_argument("--backend", choices=("container", "host"), help="host: fake runs on a local fixture only")
     ap.add_argument("--source", help="host backend: clone source, {repo} = owner/name (a local path works)")
     ap.add_argument("--no-score", action="store_true")
@@ -58,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
 # options that fix the result of a run: a resume may repeat them but not change them
 RESUME_FIXED = (
     "dataset", "split", "trials", "provider", "model", "base_url", "max_turns", "timeout", "max_task_cost", "max_run_cost",
-    "fake", "backend", "source", "network", "memory", "cpus", "xmx",
+    "fake", "backend", "source", "network", "memory", "cpus", "xmx", "system_prompt_file",
 )
 
 
@@ -105,6 +109,8 @@ def spec_from_args(a: argparse.Namespace, ids: tuple[str, ...], trials: int) -> 
             memory=a.memory or "4g",
             cpus=a.cpus or 2.0,
             xmx=a.xmx or "1g",
+            system_prompt_file=str(Path(a.system_prompt_file).resolve()) if a.system_prompt_file else None,
+            system_prompt_sha256=sha256_file(Path(a.system_prompt_file)) if a.system_prompt_file else None,
             key_env=tuple(a.key_env or ()),
         )
     except ValueError as e:

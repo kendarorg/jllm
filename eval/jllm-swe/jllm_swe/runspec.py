@@ -31,6 +31,8 @@ class RunSpec:
     memory: str = "4g"
     cpus: float = 2.0
     xmx: str = "1g"
+    system_prompt_file: str | None = None  # appended to the system prompt (host path); copied into the container
+    system_prompt_sha256: str | None = None  # of that file, fixed at the start: a resume must see the same text
     key_env: tuple[str, ...] = field(default=())  # extra names of environment variables handed to the CLI
 
     def __post_init__(self) -> None:
