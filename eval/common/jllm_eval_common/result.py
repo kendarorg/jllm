@@ -1,7 +1,7 @@
 """Reads the file written by ``jllm-cli --json-result FILE`` and maps CLI exit codes to outcomes.
 
 File shape: ``{chatId, outcome, turns, durationMs, usage{input,output,cacheRead,cacheCreation}, costUsd,
-toolCalls[{name,input,isError}], error}``. The CLI writes it also on failure; a missing or unreadable file is reported
+toolCalls[{name,input,isError}], denied[{tool,reason}], deniedCount, error}``. The CLI writes it also on failure; a missing or unreadable file is reported
 as outcome ``missing`` with the reason in ``error``.
 """
 
@@ -59,6 +59,14 @@ class ToolCall:
 
 
 @dataclass(frozen=True)
+class Denial:
+    """A call or output denied because nobody could approve it (unattended run)."""
+
+    tool: str
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class JllmResult:
     outcome: str
     chat_id: str | None = None
@@ -67,6 +75,8 @@ class JllmResult:
     usage: Usage = field(default_factory=Usage)
     cost_usd: float = 0.0
     tool_calls: tuple[ToolCall, ...] = ()
+    denied: tuple[Denial, ...] = ()
+    denied_count: int = 0
     error: str | None = None
 
     @property
@@ -84,6 +94,7 @@ class JllmResult:
     def from_dict(cls, data: dict[str, Any]) -> JllmResult:
         usage = data.get("usage") or {}
         calls = data.get("toolCalls") or []
+        denied = tuple(Denial(tool=str(d.get("tool")), reason=str(d.get("reason") or "")) for d in data.get("denied") or [])
         return cls(
             outcome=str(data.get("outcome") or MISSING),
             chat_id=data.get("chatId"),
@@ -100,6 +111,8 @@ class JllmResult:
                 ToolCall(name=str(c.get("name")), input=c.get("input"), is_error=bool(c.get("isError")))
                 for c in calls
             ),
+            denied=denied,
+            denied_count=int(data.get("deniedCount") or len(denied)),
             error=data.get("error"),
         )
 

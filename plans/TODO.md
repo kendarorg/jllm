@@ -77,8 +77,8 @@ from [issue #31](https://github.com/kendarorg/jllm/issues/31) and from an extern
 ### In parallel, any time
 - [ ] [secdoc](secdoc.md): documentation of how authentication and authorization fit together. Open: tasks 0, 3, 4, 5.
 - Eval track, independent of the above, never during a model eval:
-  - [ ] [evalfolder](evalfolder.md) + [harborswe](harborswe.md): layout and common helpers done; open: the `eval/jllm-swe`
-    and `eval/jllm-harbor` runners. **Decided:** the hard cost cap lives in the runner only (`eval/common/budget.py`),
+  - [ ] [evalfolder](evalfolder.md) + [harborswe](harborswe.md): layout, common helpers and the `eval/jllm-swe` runner done (acceptance steps open, run by the user); open:
+    the `eval/jllm-harbor` runner. **Decided:** the hard cost cap lives in the runner only (`eval/common/budget.py`),
     `jllm-cli` stays unchanged.
 
 ### Phase 6: features (not scheduled)

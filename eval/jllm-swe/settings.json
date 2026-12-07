@@ -1,0 +1,28 @@
+{
+  "mcpServers": [],
+  "restApis": [],
+  "skills": [],
+  "agents": [],
+  "plugins": {},
+  "providers": [],
+  "instructionFiles": [],
+  "permissions": {
+    "deny": [
+      "web_fetch",
+      "web_download",
+      "web_search",
+      "web_allowed",
+      "wikipedia_search",
+      "task",
+      "mcp__.*",
+      ".+__.+",
+      "bash(/jllm)"
+    ],
+    "allow": [
+      "read_file|ls|glob|grep|grep_code|write_file|edit_file(^(?!/(?!(testbed|tmp)(/|$))))",
+      "bash",
+      "todo_write",
+      "todo_read"
+    ]
+  }
+}

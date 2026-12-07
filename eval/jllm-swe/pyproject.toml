@@ -3,7 +3,11 @@ name = "jllm-swe"
 version = "0.1.0"
 description = "SWE-bench runner for the unchanged jllm harness: one CLI run per instance, git diff as prediction."
 requires-python = ">=3.10"
-dependencies = ["jllm-eval-common"]
+dependencies = [
+    "jllm-eval-common",
+    "docker>=7,<8",
+    "swebench>=4.0,<5",  # score and the dataset (datasets)
+]
 
 [dependency-groups]
 dev = ["pytest==9.2.0"]
@@ -14,11 +18,6 @@ jllm-eval-common = { path = "../common", editable = true }
 [project.scripts]
 jllm-swe = "jllm_swe.cli:main"
 
-[project.optional-dependencies]
-score = [
-    "swebench>=4.0,<5",
-]
-
 [build-system]
 requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
@@ -28,3 +27,4 @@ packages = ["jllm_swe"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["docker: needs a docker daemon and network access (skipped without a daemon)"]

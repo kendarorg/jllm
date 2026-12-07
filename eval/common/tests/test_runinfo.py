@@ -85,3 +85,8 @@ def test_install_script_is_posix_sh_with_pinned_jre():
     for asset in ("x64_linux", "aarch64_linux", "x64_alpine-linux", "aarch64_mac"):
         assert f"OpenJDK21U-jre_{asset}_hotspot_21.0.13.1_2.tar.gz" in text
     assert "\r\n" not in text
+
+
+def test_cli_args_settings_file():
+    a = JllmParams(limits=Limits(5, 60), provider="fake", settings_file="/jllm/settings.json").cli_args("/testbed", "/o.json")
+    assert a[a.index("--settings") + 1] == "/jllm/settings.json" and a[:2] == ["--mode", "auto"]

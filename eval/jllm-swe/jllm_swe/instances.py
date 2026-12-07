@@ -17,8 +17,13 @@ class Instance:
     raw: dict[str, Any] = field(default_factory=dict, compare=False)
 
     @property
+    def gold_patch(self) -> str:
+        """The reference fix (dataset field ``patch``); only used by ``--fake gold``, never shown to the agent."""
+        return str(self.raw.get("patch") or "")
+
+    @property
     def fake_edits(self) -> list[dict[str, str]]:
-        """Fake-provider scenario: files to write ``[{path, content}]``; only used with ``--fake``."""
+        """Fake-provider scenario: files to write ``[{path, content}]``; only used with ``--fake edits``."""
         return list(self.raw.get("fake_edits") or [])
 
 

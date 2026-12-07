@@ -1,8 +1,17 @@
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
+
+GOLD = (
+    "diff --git a/calc.py b/calc.py\n"
+    "--- a/calc.py\n"
+    "+++ b/calc.py\n"
+    "@@ -1,2 +1,2 @@\n"
+    " def add(a, b):\n"
+    "-    return a - b\n"
+    "+    return a + b\n"
+)
 
 
 def _git(cwd, *a):
@@ -15,13 +24,14 @@ def fixture_repo(tmp_path):
     repo = tmp_path / "src"
     repo.mkdir()
     _git(repo, "init", "-q")
-    (repo / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+    (repo / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8", newline="\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base")
     base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
     (repo / "later.txt").write_text("not in base\n", encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "later")
+    _git(repo, "tag", "v-later")
     return repo, base
 
 
@@ -34,6 +44,7 @@ def instances_file(tmp_path, fixture_repo):
         "base_commit": base,
         "problem_statement": "add() subtracts instead of adding.",
         "fake_edits": [{"path": "calc.py", "content": "def add(a, b):\n    return a + b\n"}],
+        "patch": GOLD,
     }
     f = tmp_path / "instances.jsonl"
     f.write_text(json.dumps(inst) + "\n", encoding="utf-8")

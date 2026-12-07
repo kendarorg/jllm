@@ -57,3 +57,15 @@ def test_exit_code_meaning():
     assert "max_turns" in exit_code_meaning(EXIT_LIMIT)
     assert exit_code_meaning(EXIT_USAGE) == "usage error"
     assert "unexpected" in exit_code_meaning(99)
+
+
+def test_reads_denied(tmp_path):
+    p = tmp_path / "r.json"
+    p.write_text(
+        json.dumps({**SAMPLE, "denied": [{"tool": "web_fetch", "reason": "nobody to ask"}], "deniedCount": 1}),
+        encoding="utf-8",
+    )
+    r = read_result(p)
+    assert r.denied_count == 1 and r.denied[0].tool == "web_fetch" and r.denied[0].reason == "nobody to ask"
+    p.write_text(json.dumps(SAMPLE), encoding="utf-8")
+    assert read_result(p).denied_count == 0

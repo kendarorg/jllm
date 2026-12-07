@@ -526,6 +526,28 @@ Branch `15-litellm-integration` (squashed into one commit). No backward compatib
 - **Plans:** the `backup-restore`, `litellm` and `saml` plans are finished and removed, and the plans now list only open
   work (backup and pilot leftovers, hardening 6 leftovers, the enterprise and secdoc tracks, the eval runners).
 
+## 28. SWE-bench runner made safe (`eval/jllm-swe`)
+Review of the first runner (it had not been run yet) found that a real model would have worked on the host: the clone
+carried the fix commit, the user's `~/.jllm` leaked in, and the agent had no repo environment. Changed, without
+backward compatibility:
+- **Container backend:** the agent runs in the official SWE-bench instance container (Docker SDK, `put_archive` /
+  `get_archive`, no bind mounts, memory 4 GB, 2 CPUs, JVM `-Xmx1g`) with a pinned Temurin 21 JRE and the jar copied in
+  under `/jllm`. Exec output and exit status are read through files, so a daemon behind `wslrelay` cannot lose them.
+  Real runs need an `--internal` Docker network (the model endpoint attached); fake runs use `network_mode=none`.
+  Removing the container is the hard-timeout kill. The host path stays for fake runs on a local fixture only.
+- **History:** the instance image already ends with a `SWE-bench` setup commit on top of `base_commit`; the runner
+  strips remotes and refs, expires the reflog, prunes, and fails the instance as `setup_failed` unless
+  `git rev-list --all` equals `git rev-list HEAD`. The patch is taken against that commit, also after a crash or a
+  timeout.
+- **Fixed profile:** `eval/jllm-swe/settings.json` (no fast provider, web tools, sub-agents, MCP and REST denied, file
+  tools limited to `/testbed` and `/tmp`) with an empty `jllm.home`; the hashes of settings, jar, JRE and system prompt
+  are recorded. Any denied call is a `setup_error`.
+- **Fake modes:** `gold` (replays the gold patch, scored and expected 100%), `noop`, `edits` (offline fixture).
+- **Runs:** `--trials`, `--workers`, `--resume`, questions and a confirmation before a run (default 3 instances, 1
+  trial), an estimate, no cost caps by default (opt-in caps mark a run "capped"), a clean stop with exit code 75 on a
+  provider usage limit. Scoring reads the harness report into `resolved` / `unresolved` / `error`; fake runs stay out
+  of the benchmark index. Default dataset: SWE-bench Lite.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share.

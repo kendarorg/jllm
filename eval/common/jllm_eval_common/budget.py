@@ -7,6 +7,7 @@ benchmark says, and a run stops starting tasks once ``max_run_cost_usd`` is spen
 
 from __future__ import annotations
 
+import threading
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -52,16 +53,21 @@ class RunBudget:
     spent_usd: float = 0.0
     tasks: int = 0
     over_cap: list[str] = field(default_factory=list)
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def record(self, task_id: str, result: JllmResult) -> list[str]:
-        self.tasks += 1
-        self.spent_usd += result.cost_usd
+        """Thread-safe: workers record their results concurrently."""
         violations = task_violations(result, self.limits)
-        if violations:
-            self.over_cap.append(task_id)
+        with self._lock:
+            self.tasks += 1
+            self.spent_usd += result.cost_usd
+            if violations:
+                self.over_cap.append(task_id)
         return violations
 
     @property
     def exhausted(self) -> bool:
+        """Checked before each task start (under the lock, so a start sees every recorded cost)."""
         cap = self.limits.max_run_cost_usd
-        return cap is not None and self.spent_usd >= cap
+        with self._lock:
+            return cap is not None and self.spent_usd >= cap
