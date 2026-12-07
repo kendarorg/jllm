@@ -14,7 +14,7 @@ from pathlib import Path
 
 from jllm_eval_common import dockerhost
 
-from .runner import RunState, trial_dir, write_run_summary
+from .runner import SETUP_OUTCOMES, RunState, trial_dir, write_run_summary
 from .runspec import DEFAULT_DATASET, DEFAULT_SPLIT
 
 # Free disk the Docker root should have for the prebuilt images with --cache_level env.
@@ -74,7 +74,8 @@ def find_report(cwd: Path, run_id: str) -> dict | None:
 def merge_outcomes(state: RunState, trial: int, outcomes: dict[str, str]) -> None:
     for r in state.rows:
         if r["trial"] == trial and r["task_id"] in outcomes:
-            r["resolution"] = outcomes[r["task_id"]]
+            # an instance that never produced a patch because of a setup problem is an error, not unresolved
+            r["resolution"] = "error" if r["outcome"] in SETUP_OUTCOMES else outcomes[r["task_id"]]
 
 
 def score_run(state: RunState, run_dir: Path, results: Path, workers: int, harness=run_harness) -> bool:

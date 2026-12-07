@@ -150,6 +150,16 @@ def test_diff_excludes_noise(tmp_path, fixture_repo):
     assert workspace.patch_stats(d) == (len(d.encode()), 2)
 
 
+def test_diff_survives_an_ignored_build_folder(tmp_path, fixture_repo):
+    dest, git, anchor, _ = _clone_with_future(tmp_path, fixture_repo)
+    (dest / ".gitignore").write_text("build/\n", encoding="utf-8")
+    (dest / "build").mkdir()
+    (dest / "build" / "x.py").write_text("x", encoding="utf-8")
+    (dest / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8", newline="\n")
+    d = workspace.diff(git, anchor)  # used to fail: "paths are ignored by one of your .gitignore files: build"
+    assert "calc.py" in d and "build/x.py" not in d
+
+
 def test_prepare_refuses_non_empty(tmp_path, fixture_repo):
     src, base = fixture_repo
     (tmp_path / "w").mkdir()

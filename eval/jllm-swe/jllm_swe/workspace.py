@@ -107,7 +107,9 @@ def check_history(git: Git, base_commit: str) -> None:
 
 def diff(git: Git, anchor: str) -> str:
     """Everything changed against ``anchor``, new files included, without the excluded paths."""
-    git("add", "-A", "--", *PATHSPEC)
+    # `add` takes no exclude pathspecs: git refuses them when one names an ignored folder (build/). The exclusions
+    # apply to the diff, so excluded files may sit in the index but never in the patch.
+    git("add", "-A", "--", ".")
     return git("diff", "--cached", "--binary", anchor, "--", *PATHSPEC)
 
 
