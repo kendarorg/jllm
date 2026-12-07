@@ -225,7 +225,11 @@ def ensure_image(client, instance_id: str) -> str:
         pass
     repo, tag = key.rsplit(":", 1)
     try:
-        client.images.pull(repo, tag=tag)
+        # the SDK's images.pull() ignores errors inside the stream (disk full, registry limits) and then reports a 404
+        for event in client.api.pull(repo, tag=tag, stream=True, decode=True):
+            if isinstance(event, dict) and event.get("error"):
+                raise ContainerError(f"image {key} cannot be pulled: {event['error']}")
+        client.images.get(key)
     except docker.errors.DockerException as e:
         raise ContainerError(
             f"image {key} cannot be pulled ({e}); build it with python -m swebench.harness.prepare_images --namespace none"

@@ -24,6 +24,8 @@ from .prompt import FAKE_MODES
 from .runspec import DEFAULT_DATASET, DEFAULT_MAX_TURNS, DEFAULT_SPLIT, DEFAULT_TIMEOUT, RunSpec
 from .score import MIN_FREE_GB, score_run
 
+MIN_FREE_RUN_GB = 10  # for the images and containers of a run, not for scoring
+
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="jllm-swe", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -142,6 +144,13 @@ def ask_workers(is_interactive: bool, client, a: argparse.Namespace, will_score:
     return workers, score_workers
 
 
+def check_free_disk(client) -> None:
+    """Refuses to start when the Docker root is nearly full: pulls and containers would fail instance by instance."""
+    free = container.free_disk_gb(client, container.daemon_size(client)["root"])
+    if free is not None and free < MIN_FREE_RUN_GB:
+        raise SystemExit(f"ERROR: the Docker root has {free:.1f} GB free (need {MIN_FREE_RUN_GB} GB at least): free space first (docker image prune, docker builder prune)")
+
+
 def warn_disk(client) -> None:
     size = container.daemon_size(client)
     free = container.free_disk_gb(client, size["root"])
@@ -193,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     client = None
     if spec.backend == "container":
         client = container.connect()
+        check_free_disk(client)
         if not spec.fake:
             container.check_network(client, spec.network)
         if will_score:
@@ -202,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     model = runner.model_name(spec)
     remaining = None
     if state is not None:
-        remaining = len(spec.instance_ids) * spec.trials - len(state.rows)
+        remaining = state.unfinished()
         if remaining == 0 and state.scored:
             print("nothing to do: the run is finished and scored")
             return 0
@@ -224,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\ninterrupted. Resume with: jllm-swe --resume {run_id}")
         return 130
     if code == runner.EXIT_USAGE_LIMIT or code == runner.EXIT_INCOMPLETE:
-        print(f"run is incomplete ({len(state.rows)}/{len(spec.instance_ids) * spec.trials} finished). Resume with: jllm-swe --resume {run_id}")
+        print(f"run is incomplete ({state.unfinished()} unfinished). Resume with: jllm-swe --resume {run_id}")
         return code
     if will_score:
         print("scoring (official harness)")

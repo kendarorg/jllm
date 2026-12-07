@@ -623,3 +623,62 @@ def test_ask_workers_sizes_from_the_daemon(monkeypatch, capsys):
     given = build_parser().parse_args(["--workers", "12"])
     assert cli.ask_workers(False, Client(), given, False)[0] == 12
     assert "WARNING" in capsys.readouterr().err  # 12 is above the 8 this daemon fits
+
+
+def test_setup_failed_is_unfinished_and_retried_on_resume(tmp_path, monkeypatch):
+    from jllm_swe.runner import Attempt
+
+    calls = []
+
+    def flaky(inst, trial, spec, env, tdir, pricing=None):
+        calls.append(inst.instance_id)
+        if inst.instance_id == "i1" and len(calls) <= 3:
+            return Attempt(Prediction("i1", "m", ""), JllmResult(outcome="setup_failed", error="no space left on device"))
+        return _ok(inst, trial, spec, env, tdir)
+
+    runner, state, run_dir, results, env = _execute(tmp_path, monkeypatch, flaky)
+    assert runner.execute(state, _insts(3), run_dir, results, env) == runner.EXIT_INCOMPLETE
+    assert state.unfinished() == 1 and "incomplete (1 unfinished)" in (results / "swe" / "r" / "summary.md").read_text(encoding="utf-8")
+    assert not score_run(state, run_dir, results, 1, harness=lambda *a, **k: 0)  # an incomplete run is not scored
+    state2 = runner.RunState.load(run_dir)
+    assert runner.execute(state2, _insts(3), run_dir, results, env) == runner.EXIT_OK
+    assert calls == ["i0", "i1", "i2", "i1"]  # only the failed one ran again
+    assert [r["outcome"] for r in sorted(state2.rows, key=lambda r: r["task_id"])] == ["completed"] * 3 and len(state2.rows) == 3
+    ids = [json.loads(x)["instance_id"] for x in (run_dir / "trial-1" / "predictions.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert ids == ["i0", "i1", "i2"]
+
+
+def test_check_free_disk_refuses_a_full_docker_root(monkeypatch):
+    from jllm_swe import cli
+
+    class Client:
+        def info(self):
+            return {"NCPU": 4, "MemTotal": 2**34, "DockerRootDir": "/r"}
+
+    monkeypatch.setattr(cli.container, "free_disk_gb", lambda c, root: 0.0)
+    with pytest.raises(SystemExit, match="free space first"):
+        cli.check_free_disk(Client())
+    monkeypatch.setattr(cli.container, "free_disk_gb", lambda c, root: 50.0)
+    cli.check_free_disk(Client())
+    monkeypatch.setattr(cli.container, "free_disk_gb", lambda c, root: None)  # unknown: do not block
+    cli.check_free_disk(Client())
+
+
+def test_pull_reports_the_stream_error(monkeypatch):
+    import docker
+
+    class Images:
+        def get(self, key):
+            raise docker.errors.ImageNotFound("x")
+
+    class Api:
+        def pull(self, repo, tag=None, stream=True, decode=True):
+            yield {"status": "Downloading"}
+            yield {"error": "failed to register layer: no space left on device"}
+
+    class Client:
+        images = Images()
+        api = Api()
+
+    with pytest.raises(container.ContainerError, match="no space left on device"):
+        container.ensure_image(Client(), "sympy__sympy-12419")

@@ -82,7 +82,7 @@ def score_run(state: RunState, run_dir: Path, results: Path, workers: int, harne
     """Scores every trial of a complete run and rewrites ``run.json`` and the summary. False when the run is
     incomplete (never scored) or a harness run left no report."""
     spec = state.spec
-    if len(state.rows) < len(spec.instance_ids) * spec.trials:
+    if state.unfinished():
         print("run is incomplete: not scored")
         return False
     ok = True

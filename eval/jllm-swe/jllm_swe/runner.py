@@ -273,9 +273,18 @@ class RunState:
         )
         tmp.replace(self.path)
 
+    @staticmethod
+    def is_final(row: dict[str, Any]) -> bool:
+        """A ``setup_failed`` row (Docker, disk, history check) is an infrastructure failure, not a result: a resume runs it again."""
+        return row["outcome"] != "setup_failed"
+
     def finished(self) -> set[tuple[int, str]]:
         with self.lock:
-            return {(r["trial"], r["task_id"]) for r in self.rows}
+            return {(r["trial"], r["task_id"]) for r in self.rows if self.is_final(r)}
+
+    def unfinished(self) -> int:
+        with self.lock:
+            return max(0, len(self.spec.instance_ids) * self.spec.trials - sum(1 for r in self.rows if self.is_final(r)))
 
     def add(self, row: dict[str, Any]) -> None:
         with self.lock:
@@ -361,7 +370,6 @@ def run_info_params(spec: RunSpec, env: Env, workers: int, dataset_note: str = "
 
 def write_run_summary(results: Path, run_dir: Path, state: RunState) -> Path:
     spec = state.spec
-    expected = len(spec.instance_ids) * spec.trials
     info = RunInfo(
         "swe",
         run_dir.name,
@@ -370,7 +378,7 @@ def write_run_summary(results: Path, run_dir: Path, state: RunState) -> Path:
         state.info["commit"],
         state.info["params"],
         label="Resolved" if state.scored else "Patch",
-        unfinished=max(0, expected - len(state.rows)),
+        unfinished=state.unfinished(),
         capped=spec.capped,
         fake=bool(spec.fake),
     )
@@ -457,4 +465,4 @@ def execute(
     if limit_hit:
         print("usage limit or quota reached; run stopped: " + limit_hit[0])
         return EXIT_USAGE_LIMIT
-    return EXIT_OK if len(state.rows) >= len(order) * spec.trials else EXIT_INCOMPLETE
+    return EXIT_OK if state.unfinished() == 0 else EXIT_INCOMPLETE
