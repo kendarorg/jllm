@@ -415,6 +415,58 @@
                         <configuration>
                             <publishingServerId>central</publishingServerId>
                             <skipPublishing>${central-publish.skip}</skipPublishing>
+                            <!-- skipPublishing does not keep a module out of the bundle: only the ten artifacts left out of this list are public; never web, cli, jacoco, plugins... -->
+                            <excludeArtifacts>
+                                <excludeArtifact>jllm</excludeArtifact>
+                                <excludeArtifact>jllm-audit</excludeArtifact>
+                                <excludeArtifact>jllm-audit-siem</excludeArtifact>
+                                <excludeArtifact>jllm-cli</excludeArtifact>
+                                <excludeArtifact>jllm-commons</excludeArtifact>
+                                <excludeArtifact>jllm-core</excludeArtifact>
+                                <excludeArtifact>jllm-docs</excludeArtifact>
+                                <excludeArtifact>jllm-frameworks-group</excludeArtifact>
+                                <excludeArtifact>jllm-fs</excludeArtifact>
+                                <excludeArtifact>jllm-harness-agent</excludeArtifact>
+                                <excludeArtifact>jllm-harness-auth</excludeArtifact>
+                                <excludeArtifact>jllm-harness-context</excludeArtifact>
+                                <excludeArtifact>jllm-harness-context-compaction</excludeArtifact>
+                                <excludeArtifact>jllm-harness-context-mnemonic</excludeArtifact>
+                                <excludeArtifact>jllm-harness-context-noise</excludeArtifact>
+                                <excludeArtifact>jllm-harness-context-scope</excludeArtifact>
+                                <excludeArtifact>jllm-harness-governance</excludeArtifact>
+                                <excludeArtifact>jllm-harness-llm</excludeArtifact>
+                                <excludeArtifact>jllm-harness-llm-anthropic</excludeArtifact>
+                                <excludeArtifact>jllm-harness-llm-fake</excludeArtifact>
+                                <excludeArtifact>jllm-harness-llm-google</excludeArtifact>
+                                <excludeArtifact>jllm-harness-llm-litellm</excludeArtifact>
+                                <excludeArtifact>jllm-harness-llm-openai</excludeArtifact>
+                                <excludeArtifact>jllm-harness-llm-openai-responses</excludeArtifact>
+                                <excludeArtifact>jllm-harness-llm-test</excludeArtifact>
+                                <excludeArtifact>jllm-harness-sandbox</excludeArtifact>
+                                <excludeArtifact>jllm-harness-sandbox-docker</excludeArtifact>
+                                <excludeArtifact>jllm-harness-sandbox-local</excludeArtifact>
+                                <excludeArtifact>jllm-harness-sandbox-test</excludeArtifact>
+                                <excludeArtifact>jllm-harness-session</excludeArtifact>
+                                <excludeArtifact>jllm-harness-spi</excludeArtifact>
+                                <excludeArtifact>jllm-harness-tools</excludeArtifact>
+                                <excludeArtifact>jllm-jacoco</excludeArtifact>
+                                <excludeArtifact>jllm-js</excludeArtifact>
+                                <excludeArtifact>jllm-mcp</excludeArtifact>
+                                <excludeArtifact>jllm-mcp-http</excludeArtifact>
+                                <excludeArtifact>jllm-mcp-stdio</excludeArtifact>
+                                <excludeArtifact>jllm-mcp-test</excludeArtifact>
+                                <excludeArtifact>jllm-micrometer</excludeArtifact>
+                                <excludeArtifact>jllm-otel</excludeArtifact>
+                                <excludeArtifact>jllm-pdf</excludeArtifact>
+                                <excludeArtifact>jllm-plugins</excludeArtifact>
+                                <excludeArtifact>jllm-restapi</excludeArtifact>
+                                <excludeArtifact>jllm-trace</excludeArtifact>
+                                <excludeArtifact>jllm-web</excludeArtifact>
+                                <excludeArtifact>jllm-web-group</excludeArtifact>
+                                <excludeArtifact>jllm-webbrowse</excludeArtifact>
+                                <excludeArtifact>jllm-workflow-web</excludeArtifact>
+                                <excludeArtifact>jllm-workflows</excludeArtifact>
+                            </excludeArtifacts>
                         </configuration>
                     </plugin>
                 </plugins>
