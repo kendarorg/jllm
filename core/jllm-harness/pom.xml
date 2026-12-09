@@ -227,6 +227,14 @@
                     <parameters>true</parameters>
                 </configuration>
             </plugin>
+            <!-- the shade plugin attaches the (merged) sources jar itself: a second one from the deploy profile would clash -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-source-plugin</artifactId>
+                <configuration>
+                    <skipSource>true</skipSource>
+                </configuration>
+            </plugin>
             <!-- jllm-commons, jllm-fs, jllm-webbrowse and the jllm-harness-*, jllm-mcp* and jllm-restapi modules are bundled directly inside the harness jar -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
