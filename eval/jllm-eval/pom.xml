@@ -25,7 +25,6 @@
         <run.parallel.enabled>false</run.parallel.enabled>
         <run.parallel.classes>same_thread</run.parallel.classes>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <central-publish.skip>true</central-publish.skip>
     </properties>
 
     <dependencies>

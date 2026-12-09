@@ -320,6 +320,26 @@
     </build>
 
     <profiles>
+        <!-- mvn -Pdeploy: the shade plugin replaces the project pom with dependency-reduced-pom.xml, which still has the unresolved ${revision} parent and no license/developers
+             (Central rejects it). Flatten again AFTER shade so the published pom is the reduced one, flattened. -->
+        <profile>
+            <id>deploy</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>flatten-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>flatten-after-shade</id>
+                                <phase>package</phase>
+                                <goals><goal>flatten</goal></goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <!-- mvn -Prelease package: also builds the javadoc jar needed for publishing -->
         <profile>
             <id>release</id>

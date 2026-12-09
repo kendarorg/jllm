@@ -51,7 +51,6 @@
         <module>web</module>
         <module>frameworks</module>
         <module>jllm-web</module>
-        <module>jacoco</module>
     </modules>
 
     <properties>
@@ -271,6 +270,14 @@
     </build>
 
     <profiles>
+        <!-- coverage aggregation: part of the default build, NOT of -Pdeploy (activeByDefault is switched off by any explicitly activated profile). Never published. -->
+        <profile>
+            <id>coverage</id>
+            <activation><activeByDefault>true</activeByDefault></activation>
+            <modules>
+                <module>jacoco</module>
+            </modules>
+        </profile>
         <!-- jllm-eval: real-model evaluation, never part of the default build. Use: mvn -Peval -pl eval/jllm-eval -am test -->
         <profile>
             <id>eval</id>
@@ -415,7 +422,11 @@
                         <configuration>
                             <publishingServerId>central</publishingServerId>
                             <skipPublishing>${central-publish.skip}</skipPublishing>
-                            <!-- skipPublishing does not keep a module out of the bundle: only the ten artifacts left out of this list are public; never web, cli, jacoco, plugins... -->
+                            <!-- The plugin uploads from the LAST module of the reactor and honours skipPublishing only there, so no module may set it to true (jllm-web is last).
+                                 Which modules reach Central is decided ONLY by this list.
+                                 ALLOW (published, deliberately absent below): jllm-harness, jllm-test-support, jllm-sql, jllm-web-commons, jllm-web-backup,
+                                   jllm-web-spring-starter, jllm-harness-spring-starter, jllm-sql-spring-starter, jllm-otel-spring-starter, jllm-micrometer-spring-starter.
+                                 DENY (listed below, incl. jllm-cli, jllm-web, jllm-jacoco, all plugins): everything else. A new module is published unless added here. -->
                             <excludeArtifacts>
                                 <excludeArtifact>jllm</excludeArtifact>
                                 <excludeArtifact>jllm-audit</excludeArtifact>

@@ -27,7 +27,6 @@
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <central-publish.skip>true</central-publish.skip>
         <!-- tests tagged "slow" or "docker" are skipped; run them with: mvn test -DexcludedGroups=none -Dgroups=slow|docker -->
         <excludedGroups>slow,docker</excludedGroups>
     </properties>

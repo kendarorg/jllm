@@ -18,7 +18,6 @@
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <central-publish.skip>true</central-publish.skip>
         <coverage.dir>${maven.multiModuleProjectDirectory}/docs/coverage</coverage.dir>
         <coverage.html.dir>${coverage.dir}/html</coverage.html.dir>
         <!-- the report (and the committed README.md) is written only with -Pcoverage -->
