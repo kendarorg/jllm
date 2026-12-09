@@ -164,7 +164,7 @@ def run_in_container(inst: Instance, spec: RunSpec, params: JllmParams, env: Env
         container.safe_name("jllm-swe", inst_dir.parents[2].name, f"t{trial}", inst.instance_id),
         memory=spec.memory,
         cpus=spec.cpus,
-        network=None if spec.fake else spec.network,
+        network=spec.container_network,
     )
     with ACTIVE_LOCK:
         ACTIVE.add(c)
@@ -355,6 +355,7 @@ def run_info_params(spec: RunSpec, env: Env, workers: int, dataset_note: str = "
         "fake": spec.fake or "no",
         "backend": spec.backend,
         "network": spec.network_mode,
+        "isolated": spec.fake is not None or spec.net == "closed",
         "workers": workers,
         "container": {"memory": spec.memory, "cpus": spec.cpus, "xmx": spec.xmx} if spec.backend == "container" else "host",
         "subagents": "denied (task tool)",

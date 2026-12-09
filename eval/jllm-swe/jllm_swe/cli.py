@@ -49,7 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--max-run-cost", type=float, help="opt-in cap; the run is then marked capped, never a benchmark result")
     ap.add_argument("--workers", type=int, help="containers in parallel (default 1; asked on a terminal)")
     ap.add_argument("--score-workers", type=int, help="parallel evaluations of the official harness")
-    ap.add_argument("--network", help="internal docker network where only the model endpoint is reachable (real runs)")
+    ap.add_argument("--net", choices=("closed", "open"), help="network of the agent containers: closed (internal network, model endpoint only; needs --network; default) or open (internet reachable; the run is not isolated)")
+    ap.add_argument("--network", help="docker network: with --net closed an internal one where only the model endpoint is reachable; with --net open optional (default bridge)")
     ap.add_argument("--memory", help="container memory limit, default 4g")
     ap.add_argument("--cpus", type=float, help="container CPUs, default 2")
     ap.add_argument("--xmx", help="JVM heap, default 1g")
@@ -64,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
 # options that fix the result of a run: a resume may repeat them but not change them
 RESUME_FIXED = (
     "dataset", "split", "trials", "provider", "model", "base_url", "max_turns", "timeout", "max_task_cost", "max_run_cost",
-    "fake", "backend", "source", "network", "memory", "cpus", "xmx", "system_prompt_file",
+    "fake", "backend", "source", "net", "network", "memory", "cpus", "xmx", "system_prompt_file",
 )
 
 
@@ -112,6 +113,7 @@ def spec_from_args(a: argparse.Namespace, ids: tuple[str, ...], trials: int) -> 
             backend=a.backend or ("host" if fake == "edits" else "container"),
             source=a.source or "https://github.com/{repo}.git",
             network=a.network,
+            net=a.net or "closed",
             memory=a.memory or "4g",
             cpus=a.cpus or 2.0,
             xmx=a.xmx or "1g",
@@ -190,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
             instances = [Instance(r["instance_id"], r["repo"], r["base_commit"], r["problem_statement"], r) for r in rows]
         if not instances:
             raise SystemExit("ERROR: no instances selected")
+        if a.net is None and not fake and is_interactive:
+            a.net = plan.ask_net()
         spec = spec_from_args(a, tuple(i.instance_id for i in instances), trials)
         run_id = a.run_id or datetime.now().strftime("%Y%m%d-%H%M%S") + ("-fake" if spec.fake else "")
         run_dir = results / "swe" / run_id
@@ -203,8 +207,10 @@ def main(argv: list[str] | None = None) -> int:
     if spec.backend == "container":
         client = container.connect()
         check_free_disk(client)
-        if not spec.fake:
+        if not spec.fake and spec.net == "closed":
             container.check_network(client, spec.network)
+        elif spec.net == "open" and spec.network:
+            container.check_network_exists(client, spec.network)
         if will_score:
             warn_disk(client)
     workers, score_workers = ask_workers(is_interactive, client, a, will_score)

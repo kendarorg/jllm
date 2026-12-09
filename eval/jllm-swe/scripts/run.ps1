@@ -3,6 +3,7 @@
 .EXAMPLE   .\run.ps1 --fake                              # gold replay of 3 instances, scored: checks the plumbing
 .EXAMPLE   .\run.ps1 --fake noop --limit 5               # empty patches: 0 resolved
 .EXAMPLE   .\run.ps1 --provider anthropic --model claude-haiku-5-5 --network jllm-eval --limit 3
+.EXAMPLE   .\run.ps1 --provider anthropic --model claude-haiku-5-5 --net open --limit 3   # internet reachable, not isolated
 .EXAMPLE   .\run.ps1 --resume 20261207-101500            # finish an interrupted run
 On a terminal without --limit/--id it asks (default 3 instances, 1 trial) and asks to confirm; without a terminal (or
 with --yes) --limit or --id is required. Keys come from the environment (ANTHROPIC_API_KEY, ...), never from options.

@@ -74,6 +74,13 @@ out of the benchmark index and are marked `fake` in the summary.
   instance into `run.json` and the summary ("Resolved: x/n"). Before it the column is "Patch" (a non-empty patch is not
   a pass). The default dataset is SWE-bench Verified Mini, 50 tasks (`MariusHobbhahn/swe-bench-verified-mini`; `--dataset` selects another, e.g. `princeton-nlp/SWE-bench_Verified` or `princeton-nlp/SWE-bench_Lite`).
 
+## Network
+
+`--net closed` (default) runs the agent in an `--internal` docker network where only the model endpoint is reachable
+(`--network NAME` required, checked). `--net open` gives the container the internet (`--network NAME` optional,
+default `bridge`): the agent can download anything, so the run is **not isolated**; `run.json` records
+`"isolated": false`. On a terminal without `--net` the runner asks (default closed). A resume keeps the original value.
+
 ## Account
 
 A Claude Teams subscription is not API credit. A run needs an API key (or a LiteLLM proxy with its own key and budget).

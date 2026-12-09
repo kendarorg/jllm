@@ -42,6 +42,17 @@ def interactive(yes: bool = False, env: dict[str, str] | None = None) -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def ask_net(ask: Ask = input) -> str:
+    """Network of the agent containers: closed (default) or open."""
+    while True:
+        raw = ask("Network in the containers: closed (model endpoint only, isolated) or open (internet, not isolated) [closed]: ").strip().lower()
+        if raw in ("", "c", "closed"):
+            return "closed"
+        if raw in ("o", "open"):
+            return "open"
+        print("  enter closed or open")
+
+
 def _ask_int(ask: Ask, text: str, default: int, minimum: int = 1, maximum: int | None = None) -> int:
     while True:
         raw = ask(f"{text} [{default}]: ").strip()

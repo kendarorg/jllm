@@ -682,3 +682,23 @@ def test_pull_reports_the_stream_error(monkeypatch):
 
     with pytest.raises(container.ContainerError, match="no space left on device"):
         container.ensure_image(Client(), "sympy__sympy-12419")
+
+
+def test_open_net_needs_no_network_and_defaults_to_bridge() -> None:
+    s = RunSpec(instance_ids=("a",), provider="anthropic", net="open")
+    assert s.container_network == "bridge" and "not isolated" in s.network_mode and RunSpec.from_dict(s.to_dict()) == s
+    assert RunSpec(instance_ids=("a",), provider="anthropic", net="open", network="mynet").container_network == "mynet"
+    assert RunSpec(instance_ids=("a",), provider="anthropic", network="n").container_network == "n"
+    assert RunSpec(instance_ids=("a",), fake="gold", net="open").container_network is None
+    with pytest.raises(ValueError, match="--network"):
+        RunSpec(instance_ids=("a",), provider="anthropic")
+    with pytest.raises(ValueError, match="net"):
+        RunSpec(instance_ids=("a",), provider="anthropic", net="x", network="n")
+
+
+def test_ask_net() -> None:
+    from jllm_swe.plan import ask_net
+
+    answers = iter(["maybe", "open"])
+    assert ask_net(lambda _: next(answers)) == "open"
+    assert ask_net(lambda _: "") == "closed"

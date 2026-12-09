@@ -27,7 +27,8 @@ class RunSpec:
     fake: str | None = None  # None, "gold", "noop" or "edits"
     backend: str = "container"  # "container", or "host" (fake runs on a local fixture only)
     source: str = "https://github.com/{repo}.git"  # host backend: clone source
-    network: str | None = None  # container backend: internal docker network of the model endpoint; None with --fake
+    network: str | None = None  # container backend: docker network; closed: internal, model endpoint only; open: optional, default "bridge"
+    net: str = "closed"  # "closed": no route out except the model endpoint; "open": full internet, not isolated
     memory: str = "4g"
     cpus: float = 2.0
     xmx: str = "1g"
@@ -44,9 +45,11 @@ class RunSpec:
             raise ValueError(f"unknown backend {self.backend!r}")
         if self.backend == "host" and not self.fake:
             raise ValueError("a run with a real model needs the container backend: the host has no jail")
-        if self.backend == "container" and not self.fake and not self.network:
+        if self.net not in ("closed", "open"):
+            raise ValueError(f"unknown net {self.net!r}: closed or open")
+        if self.backend == "container" and not self.fake and self.net == "closed" and not self.network:
             raise ValueError(
-                "a run with a real model needs --network: an internal docker network where only the model endpoint is reachable"
+                "a closed-network run with a real model needs --network: an internal docker network where only the model endpoint is reachable (or --net open)"
             )
 
     @property
@@ -55,7 +58,16 @@ class RunSpec:
 
     @property
     def network_mode(self) -> str:
-        return "none" if self.fake or not self.network else "model-endpoint-only"
+        if self.fake:
+            return "none"
+        return "open (internet reachable, not isolated)" if self.net == "open" else "model-endpoint-only"
+
+    @property
+    def container_network(self) -> str | None:
+        """Docker network of the agent container; None: ``network_mode=none``."""
+        if self.fake:
+            return None
+        return (self.network or "bridge") if self.net == "open" else self.network
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

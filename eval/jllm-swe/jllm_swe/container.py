@@ -200,6 +200,13 @@ def free_disk_gb(client, root: str) -> float | None:
         return None
 
 
+def check_network_exists(client, name: str) -> None:
+    try:
+        client.networks.get(name)
+    except Exception as e:  # boundary: not found, daemon error
+        raise ContainerError(f"docker network '{name}' not found: {e}") from e
+
+
 def check_network(client, name: str) -> None:
     """A real run needs a Docker network that is ``internal`` (no route out); the model endpoint is attached to it."""
     try:

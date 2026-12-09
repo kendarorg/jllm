@@ -4,6 +4,7 @@
 #   run.sh --fake                                        # gold replay of 3 instances, scored: checks the plumbing
 #   run.sh --fake noop --limit 5                         # empty patches: 0 resolved
 #   run.sh --provider anthropic --model claude-haiku-5-5 --network jllm-eval --limit 3
+#   run.sh --provider anthropic --model claude-haiku-5-5 --net open --limit 3   # internet reachable, not isolated
 #   run.sh --resume 20261207-101500                      # finish an interrupted run
 # On a terminal without --limit/--id it asks (default 3 instances, 1 trial) and asks to confirm; without a terminal
 # (or with --yes) --limit or --id is required. Keys come from the environment (ANTHROPIC_API_KEY, ...), never from
