@@ -45,6 +45,9 @@ public final class OtelPlugin implements HarnessPlugin {
     static final AttributeKey<Long> OUTPUT_TOKENS = AttributeKey.longKey("gen_ai.usage.output_tokens");
     static final AttributeKey<Long> CACHE_READ = AttributeKey.longKey("jllm.usage.cache_read_tokens");
     static final AttributeKey<Long> CACHE_CREATION = AttributeKey.longKey("jllm.usage.cache_creation_tokens");
+    static final AttributeKey<Long> REASONING = AttributeKey.longKey("jllm.usage.reasoning_tokens");
+    static final AttributeKey<Double> COST_USD = AttributeKey.doubleKey("jllm.usage.cost_usd");
+    static final AttributeKey<Boolean> UNPRICED = AttributeKey.booleanKey("jllm.usage.unpriced");
     static final AttributeKey<String> CHAT_ID = AttributeKey.stringKey("jllm.chat.id");
     static final AttributeKey<String> ERROR_TYPE = AttributeKey.stringKey("error.type");
 
@@ -164,6 +167,9 @@ public final class OtelPlugin implements HarnessPlugin {
             s.setAttribute(OUTPUT_TOKENS, u.outputTokens());
             s.setAttribute(CACHE_READ, u.cacheReadTokens());
             s.setAttribute(CACHE_CREATION, u.cacheCreationTokens());
+            s.setAttribute(REASONING, u.reasoningTokens());
+            s.setAttribute(COST_USD, u.costUsd());
+            if (u.unpricedTurns() > 0) s.setAttribute(UNPRICED, true);
         }
         if (c.isError()) {
             s.setStatus(StatusCode.ERROR);

@@ -40,11 +40,11 @@ public class ToolClassifier {
         this.timeoutSeconds = timeoutSeconds;
     }
 
-    public Verdict classify(String tool, JsonNode input, Path cwd, String userIntent) {
+    public Verdict classify(String chatId, String tool, JsonNode input, Path cwd, String userIntent) {
         String prompt = "Working directory: " + cwd + "\nUser request: " + clip(userIntent, 1000)
                 + "\nTool: " + tool + "\nInput: " + clip(String.valueOf(input), 4000);
         try {
-            String answer = CompletableFuture.supplyAsync(CallerScope.wrap(() -> model.simpleComplete(SYSTEM, prompt, 60)))
+            String answer = CompletableFuture.supplyAsync(CallerScope.wrap(() -> model.simpleComplete(chatId, SYSTEM, prompt, 60)))
                     .get(timeoutSeconds, TimeUnit.SECONDS);
             return parse(answer);
         } catch (InterruptedException e) {

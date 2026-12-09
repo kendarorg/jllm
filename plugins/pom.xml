@@ -30,6 +30,8 @@
         <module>jllm-trace</module>
         <module>jllm-otel</module>
         <module>jllm-micrometer</module>
+        <module>jllm-audit</module>
+        <module>jllm-audit-siem</module>
         <module>jllm-js</module>
         <module>jllm-docs</module>
         <module>jllm-workflows</module>

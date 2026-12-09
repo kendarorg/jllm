@@ -183,7 +183,7 @@ public final class RunGuards {
             return ev;
         };
         if (cfg.confirm() && deps.stuckJudge() != null) {
-            StuckJudge.Verdict v = deps.stuckJudge().judge(d.what(), messages);
+            StuckJudge.Verdict v = deps.stuckJudge().judge(chatId, d.what(), messages);
             if (v.progress()) {
                 stuck.dismiss();
                 sink.emit("stuck", event.apply("dismissed").put("reason", v.reason()));

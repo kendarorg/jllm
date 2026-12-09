@@ -31,8 +31,8 @@ class SampleUsersTest {
 
     /** The shipped permission files, copied into a temp folder so the test reads what the sample ships. */
     private static Permissions shipped(Path dir) throws Exception {
-        Path src = Path.of("..", "runConfigs", "unsafe", "webauth", "permissions");
-        if (!Files.isDirectory(src)) src = Path.of("runConfigs", "unsafe", "webauth", "permissions");
+        Path src = Path.of("..", "samples", "runConfigs", "unsafe", "webauth", "permissions");
+        if (!Files.isDirectory(src)) src = Path.of("samples", "runConfigs", "unsafe", "webauth", "permissions");
         for (String role : List.of("guest", "reader", "poweru", "admin")) {
             Files.copy(src.resolve(role + ".json"), dir.resolve(role + ".json"));
         }

@@ -43,7 +43,7 @@ class ConnectionCheckTest {
                 return null;
             }
 
-            public String simpleComplete(String s, String u, int m) {
+            public String simpleComplete(String chatId, String s, String u, int m) {
                 return text;
             }
         };

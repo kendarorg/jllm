@@ -4,8 +4,8 @@
     <option name="INCLUDE_PROVIDED_SCOPE" value="true" />
     <option name="MAIN_CLASS_NAME" value="org.kendar.llm.cli.Main" />
     <module name="jllm-cli" />
-    <option name="PROGRAM_PARAMETERS" value="--plugin-dir $PROJECT_DIR$/target/plugins --settings $PROJECT_DIR$/runConfigs/unsafe/settings.json" />
-    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/runConfigs/unsafe/tmp" />
+    <option name="PROGRAM_PARAMETERS" value="--plugin-dir $PROJECT_DIR$/target/plugins --settings $PROJECT_DIR$/samples/runConfigs/unsafe/settings.json" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$/samples/runConfigs/unsafe/tmp" />
     <method v="2">
       <option name="Make" enabled="true" />
     </method>

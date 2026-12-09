@@ -15,6 +15,7 @@ import org.kendar.llm.harness.llm.ProviderSettings;
 import org.kendar.llm.harness.safety.ContentWarnings;
 import org.kendar.llm.harness.settings.FolderTrust;
 import org.kendar.llm.harness.settings.HarnessSettingsLoader;
+import org.kendar.llm.harness.settings.SettingsSink;
 import org.kendar.llm.harness.settings.VirtualConfigProvider;
 import org.kendar.llm.web.commons.ApiException;
 
@@ -27,9 +28,10 @@ import java.util.regex.Pattern;
 
 /**
  * Administration of the LLM providers and their authentication ({@code /api/admin/providers}): the {@code providers}
- * list of the settings document, and the state of each user's credential. Only admins get here.
+ * list and the {@code defaultProvider} of the settings, and the state of each user's credential. Only admins get here.
  * <p>
- * A change is saved to the settings document and applied to the running harness
+ * A change is saved to the settings sink ({@link StoredProviders}; the whole {@code providers} section, which on the
+ * first write also takes over what an older deployment kept in the global settings document) and applied to the running harness
  * ({@link AgentHarness#reloadProviders}): runs in progress keep their client, the next run uses the new definition.
  * What cannot be applied live is returned as {@code notices} ({@code restartRequired} is then true). Secrets are never
  * shown and never accepted as literals: {@code apiKey} and {@code oauth.clientSecret} are {@code ${ENV_VAR}}
@@ -44,15 +46,21 @@ public class ProviderAdminApi {
     /** The fields the admin screen edits; any other key of a stored provider is kept as it is. */
     private static final Set<String> EDITABLE = Set.of("type", "baseUrl", "apiKey", "model", "maxTokens",
             "contextTokens", "order", "fast", "stream", "smallModel", "temperature", "userAuth", "oauth",
-            "allowGlobalFallback", "grounding", "headers");
+            "allowGlobalFallback", "grounding", "headers", "pricing", "latencyMs", "provisioned");
+    /** The LiteLLM keys of a model price, in USD per token. */
+    private static final Set<String> PRICING_KEYS = Set.of("input_cost_per_token", "output_cost_per_token",
+            "cache_read_input_token_cost", "cache_creation_input_token_cost", "output_cost_per_reasoning_token");
 
     private final VirtualConfigProvider config;
+    private final StoredProviders store;
+    private final Object lock = new Object();
     private final AgentHarness harness;
     private final UserRepository users;
 
     /** The environment variables an admin may reference are those {@code config.envAllow()} lists. */
-    public ProviderAdminApi(VirtualConfigProvider config, AgentHarness harness, UserRepository users) {
+    public ProviderAdminApi(VirtualConfigProvider config, SettingsSink sink, AgentHarness harness, UserRepository users) {
         this.config = config;
+        this.store = new StoredProviders(config, sink);
         this.harness = harness;
         this.users = users;
     }
@@ -62,7 +70,7 @@ public class ProviderAdminApi {
     /** The providers of the settings document with the state of their per-user credentials. Never a secret. */
     public List<Map<String, Object>> list() {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (JsonNode p : storedProviders()) out.add(view(p));
+        for (JsonNode p : store.providers()) out.add(view(p));
         return out;
     }
 
@@ -71,9 +79,10 @@ public class ProviderAdminApi {
         String name = p.path("name").asText();
         m.put("name", name);
         for (String k : List.of("type", "baseUrl", "model", "maxTokens", "contextTokens", "order", "fast", "stream",
-                "smallModel", "temperature", "userAuth", "allowGlobalFallback", "grounding")) {
+                "smallModel", "temperature", "userAuth", "allowGlobalFallback", "grounding", "latencyMs", "provisioned")) {
             if (p.hasNonNull(k)) m.put(k, MAPPER.convertValue(p.get(k), Object.class));
         }
+        if (p.hasNonNull("pricing")) m.put("pricing", MAPPER.convertValue(p.get("pricing"), Object.class));
         if (p.has("headers")) {
             Map<String, Object> headers = new LinkedHashMap<>();
             p.get("headers").fields().forEachRemaining(e -> headers.put(e.getKey(),
@@ -132,6 +141,12 @@ public class ProviderAdminApi {
      * {@code forgetAll} is true.
      */
     public Map<String, Object> put(String name, Map<String, Object> body, boolean forgetAll) {
+        synchronized (lock) {
+            return doPut(name, body, forgetAll);
+        }
+    }
+
+    private Map<String, Object> doPut(String name, Map<String, Object> body, boolean forgetAll) {
         if (name == null || !NAME.matcher(name).matches()) {
             throw new ApiException(400, "Provider name: 1-64 of letters, digits, '_', '.' and '-'");
         }
@@ -139,8 +154,8 @@ public class ProviderAdminApi {
         for (String k : body.keySet()) {
             if (!EDITABLE.contains(k)) throw new ApiException(400, "Unknown provider field '" + k + "'");
         }
-        ObjectNode doc = settings();
-        ArrayNode list = providersOf(doc);
+        refuseBadPricing(body.get("pricing"));
+        ArrayNode list = store.providers();
         ObjectNode existing = null;
         int at = -1;
         for (int i = 0; i < list.size(); i++) {
@@ -169,10 +184,10 @@ public class ProviderAdminApi {
             orphaned = ids.size();
             if (forgetAll) ids.forEach(id -> harness.auth().tokenStore().remove(id, source));
         }
-        List<ProviderSettings> effective = effective(doc);
-        save(doc);
+        List<ProviderSettings> effective = effective(list, store.defaultProvider());
+        save(list);
         Map<String, Object> out = view(node);
-        List<String> notices = reload(effective);
+        List<String> notices = reload(effective, store.defaultProvider());
         out.put("notices", notices);
         out.put("restartRequired", !notices.isEmpty());
         out.put("orphanedCredentials", forgetAll ? 0 : orphaned);
@@ -180,22 +195,33 @@ public class ProviderAdminApi {
         return out;
     }
 
-    /** {@code DELETE /api/admin/providers/{name}}: removes it from the settings document (applies after a restart). */
+    /**
+     * {@code DELETE /api/admin/providers/{name}}: removes it from the stored providers and applies the list to the
+     * running server. Removing the default provider also clears the default (a default that names no provider would
+     * stop the next start).
+     */
     public void delete(String name, boolean forgetAll) {
+        synchronized (lock) {
+            doDelete(name, forgetAll);
+        }
+    }
+
+    private void doDelete(String name, boolean forgetAll) {
         stored(name);
-        ObjectNode doc = settings();
-        ArrayNode list = providersOf(doc);
+        ArrayNode list = store.providers();
         for (int i = list.size() - 1; i >= 0; i--) {
             if (name.equals(list.get(i).path("name").asText())) list.remove(i);
         }
         validate(list);
-        List<ProviderSettings> effective = effective(doc);
+        String defaultProvider = name.equals(store.defaultProvider()) ? null : store.defaultProvider();
+        List<ProviderSettings> effective = effective(list, defaultProvider);
         if (forgetAll) {
             String source = "provider:" + name;
             connected(source).forEach(id -> harness.auth().tokenStore().remove(id, source));
         }
-        save(doc);
-        reload(effective);
+        if (defaultProvider == null && store.defaultProvider() != null) store.putDefaultProvider(null);
+        save(list);
+        reload(effective, defaultProvider);
     }
 
     /** {@code DELETE /api/admin/providers/{name}/users/{id}}: removes the credential of one user (live). */
@@ -219,13 +245,127 @@ public class ProviderAdminApi {
         harness.auth().logout(null, source);
     }
 
+    /**
+     * {@code POST /api/admin/providers/{name}/test}: one tiny completion with the provider as it is now, to see that
+     * the address, the key and the model work. Always answers 200 with {@code ok}; on failure {@code error} says why,
+     * with every configured secret removed. A provider with per-user credentials and no shared key has nothing to
+     * test with: that is reported as a failure, not tried.
+     */
+    public Map<String, Object> test(String name) {
+        stored(name);
+        ProviderSettings p = harness.providers().find(name);
+        if (p == null) throw new ApiException(404, "Unknown provider " + name);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("name", name);
+        if (p.perUser() && !Boolean.TRUE.equals(p.allowGlobalFallback())) {
+            out.put("ok", false);
+            out.put("error", "Users sign in with their own credential and no shared key is allowed: nothing to test with");
+            return out;
+        }
+        long start = System.nanoTime();
+        try {
+            var client = org.kendar.llm.harness.llm.ModelClients.from(p.toLlmSettings(), MAPPER);
+            client.simpleComplete("provider-test", "Answer with one word.", "ping", 16);
+            out.put("ok", true);
+        } catch (RuntimeException e) { // boundary: any failure of the call is the answer of the test
+            out.put("ok", false);
+            out.put("error", redact(e, p));
+        }
+        out.put("latencyMs", (System.nanoTime() - start) / 1_000_000);
+        return out;
+    }
+
+    private static final Pattern TOKEN_LIKE = Pattern.compile("(?i)(bearer\\s+|sk-|key[=:]\\s*)[A-Za-z0-9._~+/=-]{8,}");
+
+    /** The message of the failure without the key, the header values or anything that looks like a token. */
+    private static String redact(Throwable e, ProviderSettings p) {
+        String m = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        List<String> secrets = new ArrayList<>();
+        secrets.add(p.apiKey());
+        if (p.headers() != null) secrets.addAll(p.headers().values());
+        for (String s : secrets) {
+            if (s != null && s.length() >= 4) m = m.replace(s, "***");
+        }
+        m = TOKEN_LIKE.matcher(m).replaceAll("$1***");
+        return m.length() > 500 ? m.substring(0, 500) + "..." : m;
+    }
+
+    /** {@code GET /api/admin/providers/_default}: the stored default provider, or null. */
+    public Map<String, Object> defaultProvider() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("defaultProvider", store.defaultProvider());
+        return out;
+    }
+
+    /**
+     * {@code PUT /api/admin/providers/_default}: sets (or, with null, clears) the default provider and applies it to
+     * the running server: when the active model is the old default (or there is none), the new default becomes active
+     * for the next run. A model set with {@code jllm.provider} differs from the default and stays.
+     */
+    public Map<String, Object> setDefaultProvider(String name) {
+        synchronized (lock) {
+            String value = name == null || name.isBlank() ? null : name;
+            ArrayNode list = store.providers();
+            if (value != null && harness.providers().find(value) == null && list.findValuesAsText("name").stream()
+                    .noneMatch(value::equals)) {
+                throw new ApiException(404, "Unknown provider " + value);
+            }
+            List<ProviderSettings> effective = effective(list, value);
+            try {
+                store.putDefaultProvider(value);
+            } catch (IllegalArgumentException e) {
+                throw new ApiException(400, e.getMessage());
+            }
+            List<String> notices = reload(effective, value);
+            Map<String, Object> out = defaultProvider();
+            out.put("restartRequired", !notices.isEmpty());
+            out.put("notices", notices);
+            return out;
+        }
+    }
+
+    /**
+     * {@code PUT /api/admin/providers/_order}: the fallback chain, in order. The listed providers get the order 1, 2,
+     * ... and the others none (never a fallback). An empty list clears every order.
+     */
+    public Map<String, Object> setOrder(List<String> names) {
+        synchronized (lock) {
+            return doSetOrder(names);
+        }
+    }
+
+    private Map<String, Object> doSetOrder(List<String> names) {
+        if (names == null) throw new ApiException(400, "No order given");
+        if (new java.util.HashSet<>(names).size() != names.size()) throw new ApiException(400, "A provider is listed twice");
+        for (String n : names) stored(n);
+        ArrayNode list = store.providers();
+        for (JsonNode n : list) {
+            ObjectNode o = (ObjectNode) n;
+            int at = names.indexOf(o.path("name").asText());
+            if (at < 0) o.remove("order");
+            else o.put("order", at + 1);
+        }
+        validate(list);
+        List<ProviderSettings> effective = effective(list, store.defaultProvider());
+        save(list);
+        List<String> notices = reload(effective, store.defaultProvider());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("order", names);
+        out.put("notices", notices);
+        out.put("restartRequired", !notices.isEmpty());
+        return out;
+    }
+
     // ---- helpers
 
     /**
      * The providers as the harness would load them from {@code doc}: environment references expanded, so a variable
      * that is not set on the server is refused here, before anything is saved.
      */
-    private List<ProviderSettings> effective(ObjectNode doc) {
+    private List<ProviderSettings> effective(ArrayNode providers, String defaultProvider) {
+        ObjectNode doc = JsonNodeFactory.instance.objectNode();
+        doc.set("providers", providers);
+        if (defaultProvider != null) doc.put("defaultProvider", defaultProvider);
         try {
             var layer = new org.kendar.llm.harness.settings.SettingsLayer(
                     org.kendar.llm.harness.settings.SettingsLayer.Kind.GLOBAL, "admin", doc);
@@ -236,10 +376,10 @@ public class ProviderAdminApi {
         }
     }
 
-    /** Applies the providers to the running harness; what it cannot apply live is returned. */
-    private List<String> reload(List<ProviderSettings> providers) {
+    /** Applies the providers and the default provider to the running harness; what it cannot apply live is returned. */
+    private List<String> reload(List<ProviderSettings> providers, String defaultProvider) {
         try {
-            return harness.reloadProviders(providers).notices();
+            return harness.reloadProviders(providers, defaultProvider).notices();
         } catch (IllegalArgumentException | IllegalStateException e) {
             throw new ApiException(409, "Saved, but not applied to the running server: " + e.getMessage());
         }
@@ -274,6 +414,22 @@ public class ProviderAdminApi {
             }
         } else {
             node.forEach(this::refuseUnlistedEnvironment);
+        }
+    }
+
+    /** {@code pricing}: an object of the four LiteLLM keys, each a finite number >= 0 (USD per token); null clears. */
+    private static void refuseBadPricing(Object pricing) {
+        if (pricing == null) return;
+        if (!(pricing instanceof Map<?, ?> m)) throw new ApiException(400, "pricing must be an object");
+        for (Map.Entry<?, ?> e : m.entrySet()) {
+            String k = String.valueOf(e.getKey());
+            if (!PRICING_KEYS.contains(k)) throw new ApiException(400, "Unknown pricing key '" + k + "'");
+            Object v = e.getValue();
+            if (v == null) continue;
+            if (!(v instanceof Number n) || Double.isNaN(n.doubleValue()) || Double.isInfinite(n.doubleValue())
+                    || n.doubleValue() < 0) {
+                throw new ApiException(400, "Pricing " + k + " must be a finite number >= 0");
+            }
         }
     }
 
@@ -313,32 +469,16 @@ public class ProviderAdminApi {
         }
     }
 
-    private ObjectNode settings() {
-        JsonNode d = config.settingsDocument();
-        return d != null && d.isObject() ? (ObjectNode) d.deepCopy() : JsonNodeFactory.instance.objectNode();
-    }
-
-    private static ArrayNode providersOf(ObjectNode doc) {
-        JsonNode p = doc.get("providers");
-        if (p instanceof ArrayNode a) return a;
-        return doc.putArray("providers");
-    }
-
-    private List<JsonNode> storedProviders() {
-        List<JsonNode> out = new ArrayList<>();
-        JsonNode p = config.settingsDocument().path("providers");
-        p.forEach(out::add);
-        return out;
-    }
-
     private JsonNode stored(String name) {
-        return storedProviders().stream().filter(p -> name != null && name.equals(p.path("name").asText()))
-                .findFirst().orElseThrow(() -> new ApiException(404, "Unknown provider " + name));
+        for (JsonNode p : store.providers()) {
+            if (name != null && name.equals(p.path("name").asText())) return p;
+        }
+        throw new ApiException(404, "Unknown provider " + name);
     }
 
-    private void save(ObjectNode doc) {
+    private void save(ArrayNode list) {
         try {
-            config.putSettings(doc);
+            store.putProviders(list);
         } catch (IllegalArgumentException e) {
             throw new ApiException(400, e.getMessage());
         }

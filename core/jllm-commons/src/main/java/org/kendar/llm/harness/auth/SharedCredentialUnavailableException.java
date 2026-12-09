@@ -13,6 +13,16 @@ public class SharedCredentialUnavailableException extends LoginRequiredException
                 + " is unavailable: connect your own account or contact the administrator", cause);
     }
 
+    /** The caller is not on the allow-list of the shared credential. */
+    public static SharedCredentialUnavailableException notAllowed(String source) {
+        return new SharedCredentialUnavailableException(source, "Shared account for " + name(source)
+                + " is not available to you: connect your own account or ask the administrator for access");
+    }
+
+    private SharedCredentialUnavailableException(String source, String message) {
+        super(source, message, null);
+    }
+
     private static String name(String source) {
         return source != null && source.startsWith("provider:") ? source.substring("provider:".length()) : source;
     }

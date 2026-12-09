@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.identity.Role;
 import org.kendar.llm.harness.llm.ModelClient;
 import org.kendar.llm.harness.llm.ModelRequest;
@@ -49,11 +48,11 @@ class RoleModesWebTest {
             public ModelResponse complete(ModelRequest request) {
                 var content = MAPPER.createArrayNode();
                 content.addObject().put("type", "text").put("text", "ok");
-                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0));
+                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
             }
 
             @Override
-            public String simpleComplete(String system, String user, int maxTokens) {
+            public String simpleComplete(String chatId, String system, String user, int maxTokens) {
                 return "";
             }
         };
@@ -106,14 +105,14 @@ class RoleModesWebTest {
                 String tool = calls.next();
                 content.addObject().put("type", "tool_use").put("id", "t-" + tool).put("name", tool)
                         .set("input", MAPPER.createObjectNode());
-                return new ModelResponse(content, "tool_use", new Usage(1, 1, 0, 0));
+                return new ModelResponse(content, "tool_use", new Usage(1, 1, 0, 0, 0, 0, 0));
             }
             content.addObject().put("type", "text").put("text", "done");
-            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0));
+            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             return "";
         }
     }
@@ -214,6 +213,12 @@ class RoleModesWebTest {
         assertFalse(permissions.mayRunUnattended(Set.of("day")));
         assertFalse(permissions.mayRunUnattended(Set.of()));
         assertFalse(permissions.mayRunUnattended(Set.of("unknown")));
+        // shell commands from flows: only a role with the run-commands setting
+        repo.save(new Role("ops", List.of("*"), false, "ask", false, Map.of(),
+                Map.of(Role.RUN_COMMANDS, com.fasterxml.jackson.databind.node.BooleanNode.TRUE)));
+        assertTrue(permissions.mayRunCommands(Set.of("ops")));
+        assertFalse(permissions.mayRunCommands(Set.of("day")));
+        assertFalse(permissions.mayRunCommands(Set.of()));
     }
 
     @Test

@@ -8,10 +8,11 @@ package org.kendar.llm.harness.llm;
  * @param useMaxCompletionTokens send max_completion_tokens instead of max_tokens (OpenAI proper)
  * @param grounding              Gemini only: the native client always adds Google Search grounding (the
  *                               {@code googleSearch} tool) to its requests; off by default
+ * @param latencyMs              {@code fake} only: delay in milliseconds before each reply and between stream chunks; 0 = none
  */
 public record LlmSettings(String name, String baseUrl, String apiKey, String model, int maxTokens,
                           int maxRetries, int timeoutSeconds, boolean requireApiKey,
-                          boolean useMaxCompletionTokens, boolean grounding) {
+                          boolean useMaxCompletionTokens, boolean grounding, int latencyMs) {
 
     /** Never shows the API key. */
     @Override

@@ -20,6 +20,6 @@ class GoogleModelClientContractTest extends ModelClientContract {
     @Override
     protected ModelClient newClient(String baseUrl, String key, int maxRetries) {
         return new GoogleModelClient(new LlmSettings("gemini", baseUrl + "/v1beta", key, "gemini-test", 2048,
-                maxRetries, 10, true, false, false), new ObjectMapper(), 1);
+                maxRetries, 10, true, false, false, 0), new ObjectMapper(), 1);
     }
 }

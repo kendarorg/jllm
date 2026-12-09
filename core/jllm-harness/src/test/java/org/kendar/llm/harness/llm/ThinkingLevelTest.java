@@ -63,12 +63,12 @@ class ThinkingLevelTest {
     }
 
     private ModelRequest req() {
-        return new ModelRequest("p", "", mapper.createArrayNode().add(mapper.createObjectNode()
+        return new ModelRequest(null, "p", "", mapper.createArrayNode().add(mapper.createObjectNode()
                 .put("role", "user").put("content", "q")), List.of(), 0);
     }
 
     private OpenAiCompatModelClient openAi(String name) {
-        return new OpenAiCompatModelClient(new LlmSettings(name, url() + "/v1", "k", "m", 100, 0, 10, false, false, false),
+        return new OpenAiCompatModelClient(new LlmSettings(name, url() + "/v1", "k", "m", 100, 0, 10, false, false, false, 0),
                 mapper, 1);
     }
 
@@ -118,7 +118,7 @@ class ThinkingLevelTest {
     @Test
     void forcedToolChoiceIsSuppressedWhenThinkingIsOn() {
         AnthropicModelClient c = new AnthropicModelClient(budgetModel(), mapper);
-        ModelRequest r = new ModelRequest("p", "", mapper.createArrayNode(), List.of(tool()), 0, "any", false)
+        ModelRequest r = new ModelRequest(null, "p", "", mapper.createArrayNode(), List.of(tool()), 0, "any", false)
                 .withThinkingLevel(ThinkingLevel.MEDIUM);
         assertEquals("auto", c.buildBody(r).path("tool_choice").path("type").asText());
         assertEquals("any", c.buildBody(r.withThinkingLevel(ThinkingLevel.MINIMAL))
@@ -128,7 +128,7 @@ class ThinkingLevelTest {
     @Test
     void effortModelsThinkAlwaysSoForcedToolUseIsNeverSent() {
         AnthropicModelClient c = new AnthropicModelClient(AnthropicSettings.defaults("k"), mapper);
-        ModelRequest r = new ModelRequest("p", "", mapper.createArrayNode(), List.of(tool()), 0, "any", false);
+        ModelRequest r = new ModelRequest(null, "p", "", mapper.createArrayNode(), List.of(tool()), 0, "any", false);
         JsonNode body = c.buildBody(r.withThinkingLevel(ThinkingLevel.MINIMAL));
         assertEquals("auto", body.path("tool_choice").path("type").asText());
         assertEquals("low", body.path("output_config").path("effort").asText());
@@ -182,20 +182,20 @@ class ThinkingLevelTest {
         ModelClient c = new ThinkingModelClient(new ThinkingModelClient(inner, ThinkingLevel.LOW), ThinkingLevel.MEDIUM);
         ArrayNode m = mapper.createArrayNode();
 
-        c.complete(new ModelRequest("p", "", m, List.of(), 10));
-        c.complete(new ModelRequest("p", "", m, List.of(), 10).withThinkingLevel(ThinkingLevel.HIGH));
-        new ThinkingModelClient(inner, ThinkingLevel.LOW).complete(new ModelRequest("p", "", m, List.of(), 10));
+        c.complete(new ModelRequest(null, "p", "", m, List.of(), 10));
+        c.complete(new ModelRequest(null, "p", "", m, List.of(), 10).withThinkingLevel(ThinkingLevel.HIGH));
+        new ThinkingModelClient(inner, ThinkingLevel.LOW).complete(new ModelRequest(null, "p", "", m, List.of(), 10));
 
         assertEquals(List.of(ThinkingLevel.MEDIUM, ThinkingLevel.HIGH, ThinkingLevel.LOW), seen);
     }
 
     @Test
     void helperCallsTurnThinkingOffOverTheDefault() throws Exception {
-        new ThinkingModelClient(openAi("llamacpp"), ThinkingLevel.HIGH).simpleComplete("s", "u", 16);
+        new ThinkingModelClient(openAi("llamacpp"), ThinkingLevel.HIGH).simpleComplete(null, "s", "u", 16);
         assertEquals("minimal", body(0).path("reasoning_effort").asText());
         assertFalse(body(0).path("chat_template_kwargs").path("enable_thinking").asBoolean(true));
 
-        openAi("openai").simpleComplete("s", "u", 16);
+        openAi("openai").simpleComplete(null, "s", "u", 16);
         assertEquals("minimal", body(1).path("reasoning_effort").asText());
         assertFalse(body(1).has("chat_template_kwargs"), "only llama.cpp takes the template variable");
     }
@@ -215,10 +215,10 @@ class ThinkingLevelTest {
             if (seen.size() > 1) return text("ok");
             ArrayNode c = mapper.createArrayNode();
             c.addObject().put("type", "thinking").put("thinking", "long reasoning");
-            return new ModelResponse(c, "max_tokens", new Usage(10, 256, 0, 0));
+            return new ModelResponse(c, "max_tokens", new Usage(10, 256, 0, 0, 0, 0, 0));
         };
         List<Usage> usage = new ArrayList<>();
-        String answer = new ThinkingModelClient(inner, ThinkingLevel.LOW).simpleComplete("s", "u", 256, usage::add);
+        String answer = new ThinkingModelClient(inner, ThinkingLevel.LOW).simpleComplete(null, "s", "u", 256, usage::add);
 
         assertEquals("ok", answer);
         assertEquals(2, seen.size());
@@ -234,16 +234,16 @@ class ThinkingLevelTest {
         ScriptedModel inner = new ScriptedModel();
         inner.handler = r -> {
             n.incrementAndGet();
-            return new ModelResponse(mapper.createArrayNode(), "end_turn", new Usage(1, 1, 0, 0));
+            return new ModelResponse(mapper.createArrayNode(), "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
         };
-        assertEquals("", new ThinkingModelClient(inner, ThinkingLevel.LOW).simpleComplete("s", "u", 16));
+        assertEquals("", new ThinkingModelClient(inner, ThinkingLevel.LOW).simpleComplete(null, "s", "u", 16));
         assertEquals(1, n.get());
     }
 
     @Test
     void providerCatalogAppliesTheProviderDefault() throws Exception {
         ProviderSettings p = new ProviderSettings("q", "llamacpp", url() + "/v1", null, "m", null, 0, null, null, null,
-                null, null, null, null, ThinkingLevel.LOW, null, null, null, null, null, null, null);
+                null, null, null, null, ThinkingLevel.LOW, null, null, null, null, null, null, null, null, null, null);
         new ProviderCatalog(List.of(p), mapper, 4096, org.kendar.llm.harness.auth.OAuthCredentialResolver.none()).client("q").complete(req());
         assertEquals("low", body(0).path("reasoning_effort").asText());
     }

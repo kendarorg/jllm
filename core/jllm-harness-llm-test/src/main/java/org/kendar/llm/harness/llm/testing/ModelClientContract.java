@@ -40,13 +40,13 @@ public abstract class ModelClientContract {
 
     @Test
     void returnsTheText() {
-        assertEquals("ok", newClient(server.url(), "k-123", 0).simpleComplete("s", "u", 16));
+        assertEquals("ok", newClient(server.url(), "k-123", 0).simpleComplete(null, "s", "u", 16));
         assertEquals(1, server.calls());
     }
 
     @Test
     void sendsTheKey() {
-        newClient(server.url(), "k-123", 0).simpleComplete("s", "u", 16);
+        newClient(server.url(), "k-123", 0).simpleComplete(null, "s", "u", 16);
         String sent = server.authorizationHeaders().get(0) + "|" + server.apiKeyHeaders().get(0);
         assertTrue(sent.contains("k-123"), sent);
     }
@@ -54,21 +54,21 @@ public abstract class ModelClientContract {
     @Test
     void retriesOn429And5xxThenSucceeds() {
         server.statuses(429, 503, 200);
-        assertEquals("ok", newClient(server.url(), "k", 3).simpleComplete("s", "u", 16));
+        assertEquals("ok", newClient(server.url(), "k", 3).simpleComplete(null, "s", "u", 16));
         assertEquals(3, server.calls());
     }
 
     @Test
     void givesUpAfterMaxRetries() {
         server.statuses(500);
-        assertThrows(ModelException.class, () -> newClient(server.url(), "k", 2).simpleComplete("s", "u", 16));
+        assertThrows(ModelException.class, () -> newClient(server.url(), "k", 2).simpleComplete(null, "s", "u", 16));
         assertEquals(3, server.calls());
     }
 
     @Test
     void doesNotRetryOn400() {
         server.statuses(400);
-        assertThrows(ModelException.class, () -> newClient(server.url(), "k", 5).simpleComplete("s", "u", 16));
+        assertThrows(ModelException.class, () -> newClient(server.url(), "k", 5).simpleComplete(null, "s", "u", 16));
         assertEquals(1, server.calls());
     }
 }

@@ -175,7 +175,7 @@ public class ContextManager {
         boolean ownDone = room > 0;
         if (room > 0) {
             try {
-                changed = force ? compactOverflow(own, room, usageSink).changed()
+                changed = force ? compactOverflow(chatId, own, room, usageSink).changed()
                         : compactTo(chatId, own, null, sink, () -> false, usageSink, false, room, null, 1.0);
             } catch (RuntimeException e) { // boundary: a failing summary call degrades compaction, the run goes on
                 log.warn("Compaction of the agent's own messages failed: {}", e.getMessage());
@@ -185,7 +185,7 @@ public class ContextManager {
         if (TokenEstimator.estimateTokens(copy, null) + TokenEstimator.estimateTokens(own, null) + fixed > ceiling
                 || (force && !changed && !copyIsSummary)) {
             try {
-                String summary = summarizeSpan(copy, copy.size(), null, usageSink, null, originalCopy);
+                String summary = summarizeSpan(chatId, copy, copy.size(), null, usageSink, null, originalCopy);
                 if (summary == null) throw new IllegalStateException("Nothing to compact yet");
                 copy = mapper.createArrayNode();
                 copy.addObject().put("role", "user").putArray("content").addObject().put("type", "text")
@@ -204,7 +204,7 @@ public class ContextManager {
         long left = ceiling - fixed - TokenEstimator.estimateTokens(copy, null);
         if (!ownDone && left > 0 && TokenEstimator.estimateTokens(own, null) > left) {
             try {
-                changed |= force ? compactOverflow(own, left, usageSink).changed()
+                changed |= force ? compactOverflow(chatId, own, left, usageSink).changed()
                         : compactTo(chatId, own, null, sink, () -> false, usageSink, false, left, null, 1.0);
             } catch (RuntimeException e) { // boundary: a failing summary call degrades compaction, the run goes on
                 log.warn("Compaction of the agent's own messages failed: {}", e.getMessage());
@@ -249,7 +249,7 @@ public class ContextManager {
         // tier 2
         boolean summarized = false;
         try {
-            if (summarize(messages, config.keepRecentTurns(), usageSink, prefix, original)) {
+            if (summarize(chatId, messages, config.keepRecentTurns(), usageSink, prefix, original)) {
                 changed = true;
                 summarized = true;
                 metrics.compaction(2);
@@ -262,7 +262,7 @@ public class ContextManager {
         long size = TokenEstimator.estimateTokens(messages, null);
         // still too large (one long turn has no turn boundary to cut at): summarize its older tool rounds
         if (size > room || (measuredOver && !changed)) {
-            if (cutInsideTurn(messages, room, usageSink, SummaryBuilder.SUMMARY_TOKENS)) {
+            if (cutInsideTurn(chatId, messages, room, usageSink, SummaryBuilder.SUMMARY_TOKENS)) {
                 changed = true;
                 metrics.compaction(2);
                 size = TokenEstimator.estimateTokens(messages, null);
@@ -283,7 +283,7 @@ public class ContextManager {
                 && size - TokenEstimate.tokens(messages.get(0).toString().length()) > room) return changed;
         try {
             // without a tier-2 rewrite the indexes still match the uncleared log
-            String proposed = summarizeSpan(messages, cut, null, usageSink, null, summarized ? null : original);
+            String proposed = summarizeSpan(chatId, messages, cut, null, usageSink, null, summarized ? null : original);
             if (proposed == null) return changed;
             ArrayNode preview = slice(messages, 0, cut);
             ApprovalService.ApprovalDecision d = approvals.await(chatId, "context",
@@ -311,21 +311,21 @@ public class ContextManager {
      * Manual /compact: clears old tool results, then summarizes everything except the latest turn, regardless of the
      * token budget. No tier-3 approval. @param focus optional instructions on what the summary must preserve
      */
-    public CompactResult compactNow(ArrayNode messages, String focus, java.util.function.Consumer<Usage> usageSink) {
-        return compactNow(messages, focus, usageSink, null);
+    public CompactResult compactNow(String chatId, ArrayNode messages, String focus, java.util.function.Consumer<Usage> usageSink) {
+        return compactNow(chatId, messages, focus, usageSink, null);
     }
 
     /** As above; with {@code prefix} the summary request reuses the normal request prefix (prompt cache). */
-    public CompactResult compactNow(ArrayNode messages, String focus, java.util.function.Consumer<Usage> usageSink,
+    public CompactResult compactNow(String chatId, ArrayNode messages, String focus, java.util.function.Consumer<Usage> usageSink,
                                     RequestPrefix prefix) {
-        return compactNow(messages, focus, usageSink, prefix, null);
+        return compactNow(chatId, messages, focus, usageSink, prefix, null);
     }
 
     /**
      * @param original the same messages before the caller cleared tool results in them (same indexes), so the summary
      *                 sees the results; null: {@code messages} as they are now
      */
-    public CompactResult compactNow(ArrayNode messages, String focus, java.util.function.Consumer<Usage> usageSink,
+    public CompactResult compactNow(String chatId, ArrayNode messages, String focus, java.util.function.Consumer<Usage> usageSink,
                                     RequestPrefix prefix, ArrayNode original) {
         long before = TokenEstimator.estimateTokens(messages, null);
         // summarized from the log as it was before the tool results are cleared (same indexes)
@@ -338,7 +338,7 @@ public class ContextManager {
         long spanTokens = cut > 0 ? TokenEstimator.estimateTokens(slice(original, 0, cut), null) : 0;
         boolean tooSmall = cut > 0 && spanTokens < MIN_SUMMARY_SOURCE_TOKENS;
         if (cut > 0 && !tooSmall && !CutPlanner.onlySummary(messages, cut)) {
-            String summary = summarizeSpan(messages, cut, focus, usageSink, prefix, original);
+            String summary = summarizeSpan(chatId, messages, cut, focus, usageSink, prefix, original);
             if (summary != null) { // null: even the shortest form was rejected, nothing to compact yet
                 replaceSpan(messages, cut, summary);
                 summarized = true;
@@ -359,7 +359,7 @@ public class ContextManager {
      *
      * @param room tokens the messages may take
      */
-    public CompactResult compactOverflow(ArrayNode messages, long room, java.util.function.Consumer<Usage> usageSink) {
+    public CompactResult compactOverflow(String chatId, ArrayNode messages, long room, java.util.function.Consumer<Usage> usageSink) {
         long before = TokenEstimator.estimateTokens(messages, null);
         ArrayNode original = messages.deepCopy();
         int cleared = microcompact(messages, 1);
@@ -367,7 +367,7 @@ public class ContextManager {
         int cut = CutPlanner.cutIndex(messages, 1);
         if (cut > 0 && !CutPlanner.onlySummary(messages, cut)) {
             try {
-                String summary = summarizeSpan(messages, cut, null, usageSink, null, original);
+                String summary = summarizeSpan(chatId, messages, cut, null, usageSink, null, original);
                 if (summary != null) {
                     replaceSpan(messages, cut, summary);
                     summarized = true;
@@ -378,7 +378,7 @@ public class ContextManager {
             }
         }
         if (!summarized || TokenEstimator.estimateTokens(messages, null) > room) {
-            if (cutInsideTurn(messages, room, usageSink)) {
+            if (cutInsideTurn(chatId, messages, room, usageSink)) {
                 summarized = true;
                 metrics.compaction(2);
             }
@@ -395,12 +395,12 @@ public class ContextManager {
      *
      * @return true if the log was rewritten
      */
-    public boolean cutInsideTurn(ArrayNode messages, long room, java.util.function.Consumer<Usage> usageSink) {
-        return cutInsideTurn(messages, room, usageSink, 0);
+    public boolean cutInsideTurn(String chatId, ArrayNode messages, long room, java.util.function.Consumer<Usage> usageSink) {
+        return cutInsideTurn(chatId, messages, room, usageSink, 0);
     }
 
     /** @param minFreed nothing is done unless the summarized rounds hold at least this many tokens */
-    public boolean cutInsideTurn(ArrayNode messages, long room, java.util.function.Consumer<Usage> usageSink, long minFreed) {
+    public boolean cutInsideTurn(String chatId, ArrayNode messages, long room, java.util.function.Consumer<Usage> usageSink, long minFreed) {
         CutPlanner.InTurnCut plan = CutPlanner.inTurnCut(messages, room, config.compaction().keepTokens(),
                 SummaryBuilder.SUMMARY_TOKENS, minFreed);
         if (plan == null) return false;
@@ -409,7 +409,7 @@ public class ContextManager {
         ArrayNode span = slice(messages, p, k); // the prompt gives the rounds their context
         String summary;
         try {
-            summary = summarizeSpan(span, span.size(), "the steps already taken for the request in progress, their "
+            summary = summarizeSpan(chatId, span, span.size(), "the steps already taken for the request in progress, their "
                     + "findings and what is left to do; the request itself stays verbatim", usageSink, null, null);
         } catch (RuntimeException e) { // boundary: a failing summary call degrades compaction, the run goes on
             log.warn("Summary of the current turn failed: {}", e.getMessage());
@@ -448,11 +448,11 @@ public class ContextManager {
     }
 
 
-    private boolean summarize(ArrayNode messages, int keepTurns, java.util.function.Consumer<Usage> usageSink,
+    private boolean summarize(String chatId, ArrayNode messages, int keepTurns, java.util.function.Consumer<Usage> usageSink,
                               RequestPrefix prefix, ArrayNode original) {
         int cut = Math.max(CutPlanner.cutIndex(messages, keepTurns), CutPlanner.tokenCutIndex(messages, config.compaction().keepTokens()));
         if (cut <= 0 || CutPlanner.onlySummary(messages, cut)) return false;
-        String summary = summarizeSpan(messages, cut, null, usageSink, prefix, original);
+        String summary = summarizeSpan(chatId, messages, cut, null, usageSink, prefix, original);
         if (summary == null) return false;
         replaceSpan(messages, cut, summary);
         return true;
@@ -470,7 +470,7 @@ public class ContextManager {
      * @param original when not null, the log the span is taken from (same indexes as {@code messages}): the log
      *                 before tool results were cleared, also what the provider has cached
      */
-    private String summarizeSpan(ArrayNode messages, int cut, String focus, java.util.function.Consumer<Usage> usageSink,
+    private String summarizeSpan(String chatId, ArrayNode messages, int cut, String focus, java.util.function.Consumer<Usage> usageSink,
                                  RequestPrefix prefix, ArrayNode original) {
         ArrayNode span = slice(original != null ? original : messages, 0, cut);
         String instruction = SummaryBuilder.startsWithSummary(span) ? CompactionPrompt.update(focus) : CompactionPrompt.create(focus);
@@ -478,7 +478,7 @@ public class ContextManager {
         int first = 0;
         if (usable(prefix) && original != null) {
             try {
-                String s = summaryOnPrefix(prefix, span, instruction, usageSink);
+                String s = summaryOnPrefix(chatId, prefix, span, instruction, usageSink);
                 if (s != null) return SummaryBuilder.withKeptSections(s, span);
             } catch (ModelException e) {
                 if (!ModelException.isContextOverflow(e)) throw e;
@@ -501,7 +501,7 @@ public class ContextManager {
             }
             String user = instruction + "\n\n<conversation>\n" + body + "</conversation>";
             try {
-                String s = model.simpleComplete(CompactionPrompt.SYSTEM, user, SummaryBuilder.SUMMARY_TOKENS, usageSink);
+                String s = model.simpleComplete(chatId, CompactionPrompt.SYSTEM, user, SummaryBuilder.SUMMARY_TOKENS, usageSink);
                 return s == null ? null : SummaryBuilder.withKeptSections(s, span);
             } catch (ModelException e) {
                 if (!ModelException.isContextOverflow(e)) throw e;
@@ -513,7 +513,7 @@ public class ContextManager {
 
 
     /** The agent's own request with the summary instruction as one more user turn; null if no text came back. */
-    private String summaryOnPrefix(RequestPrefix prefix, ArrayNode span, String instruction,
+    private String summaryOnPrefix(String chatId, RequestPrefix prefix, ArrayNode span, String instruction,
                                    java.util.function.Consumer<Usage> usageSink) {
         ArrayNode req = mapper.createArrayNode();
         int n = span.size();
@@ -533,7 +533,7 @@ public class ContextManager {
             last.putArray("content");
         }
         ((ArrayNode) last.get("content")).addObject().put("type", "text").put("text", ask);
-        org.kendar.llm.harness.llm.ModelResponse resp = model.complete(new org.kendar.llm.harness.llm.ModelRequest(
+        org.kendar.llm.harness.llm.ModelResponse resp = model.complete(new org.kendar.llm.harness.llm.ModelRequest(chatId,
                 prefix.pinned(), prefix.extra(), req, prefix.tools(), SummaryBuilder.SUMMARY_TOKENS, null,
                 prefix.disableParallelToolUse(), null, null));
         if (usageSink != null && resp.usage() != null) usageSink.accept(resp.usage());

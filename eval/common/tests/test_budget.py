@@ -30,3 +30,19 @@ def test_no_run_cap_never_exhausts():
     b = RunBudget(Limits(max_turns=10, timeout_sec=60))
     b.record("a", JllmResult(outcome="completed", cost_usd=1000))
     assert not b.exhausted
+
+
+def test_run_budget_is_thread_safe():
+    import threading
+
+    b = RunBudget(Limits(max_turns=10, timeout_sec=60, max_run_cost_usd=1e9))
+
+    def work():
+        for i in range(500):
+            b.record(f"t{i}", JllmResult(outcome="completed", cost_usd=1.0))
+            _ = b.exhausted
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert b.tasks == 4000 and b.spent_usd == 4000.0

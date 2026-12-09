@@ -37,6 +37,6 @@ public final class ModelClients {
 
     /** Local server: no key, long timeout (a model may need to load first), few retries. */
     public static LlmSettings ollamaSettings(String baseUrl, String model) {
-        return new LlmSettings("ollama", baseUrl, "", model, 8192, 2, 1800, false, false, false);
+        return new LlmSettings("ollama", baseUrl, "", model, 8192, 2, 1800, false, false, false, 0);
     }
 }

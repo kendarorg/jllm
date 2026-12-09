@@ -83,7 +83,7 @@ Tick each item with evidence (link, date, owner). Unticked means not allowed to 
 | 8 | Rootless Docker; `hardened` profile and `none` network for untrusted roles | operator check |
 | 9 | `JLLM_TOKEN_KEY` set and backed up; web node not started with clear-text tokens | operator check |
 | 10 | `AUDIT` hook sink configured and tested; log retention agreed | operator check |
-| 11 | Backup and restore of settings and workspaces tested ([roadmap](roadmap-and-limits.md): no built-in backup of web settings) | open |
+| 11 | Backup and restore of settings and workspaces tested | built in ([Backup and restore](backup-and-restore.md)); automated round trip on the file and SQLite stores; **open until the manual restore exercise of that page is done on the pilot store and recorded** |
 | 12 | Disaster recovery exercise done | **open** |
 | 13 | Multi-instance failure test done (node loss with in-flight runs) | **open** |
 | 14 | External penetration test done, findings fixed or accepted in writing | **open** |

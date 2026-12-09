@@ -83,6 +83,16 @@
         </dependency>
         <dependency>
             <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-llm-fake</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-harness-llm-litellm</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-harness-sandbox</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -229,7 +239,7 @@
                             <goal>shade</goal>
                         </goals>
                         <configuration>
-                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <createDependencyReducedPom>true</createDependencyReducedPom>
                             <shadedArtifactAttached>false</shadedArtifactAttached>
                             <createSourcesJar>true</createSourcesJar>
                             <artifactSet>
@@ -242,6 +252,8 @@
                                     <include>org.kendar.llm:jllm-harness-llm-openai</include>
                                     <include>org.kendar.llm:jllm-harness-llm-openai-responses</include>
                                     <include>org.kendar.llm:jllm-harness-llm-google</include>
+                                    <include>org.kendar.llm:jllm-harness-llm-fake</include>
+                                    <include>org.kendar.llm:jllm-harness-llm-litellm</include>
                                     <include>org.kendar.llm:jllm-harness-sandbox</include>
                                     <include>org.kendar.llm:jllm-harness-sandbox-local</include>
                                     <include>org.kendar.llm:jllm-harness-sandbox-docker</include>

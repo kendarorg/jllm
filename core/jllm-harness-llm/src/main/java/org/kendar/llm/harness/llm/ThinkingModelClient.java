@@ -35,20 +35,20 @@ public final class ThinkingModelClient implements ModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return simpleComplete(system, user, maxTokens, null, null);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return simpleComplete(chatId, system, user, maxTokens, null, null);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                  java.util.function.Consumer<Usage> usageSink) {
         // helper calls set their own level (off): the default here applies to the agent's requests only
-        return SimpleCompletion.run(this, system, user, maxTokens, temperature, usageSink);
+        return SimpleCompletion.run(this, chatId, system, user, maxTokens, temperature, usageSink);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens,
                                  java.util.function.Consumer<Usage> usageSink) {
-        return simpleComplete(system, user, maxTokens, null, usageSink);
+        return simpleComplete(chatId, system, user, maxTokens, null, usageSink);
     }
 }

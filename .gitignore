@@ -51,6 +51,8 @@ node_modules/
 !/NOTICE*
 !/CHANGELOG.md
 !/CONTRIBUTING.md
+!/RELEASE-NOTES.md
+!/SECURITY.md
 .flattened-pom.xml
 
 ### Python ###
@@ -58,7 +60,7 @@ __pycache__/
 *.pyc
 
 
-# SQL drivers fetched by scripts/fetch-sql-driver
+# SQL drivers fetched by scripts/setup/fetch-sql-driver
 .downloaded-libs/
 
 ### eval ###
@@ -72,11 +74,12 @@ eval/**/.pytest_cache/
 
 ### jllm runtime state ###
 /.lock
-runConfigs/*/tmp/*
-!runConfigs/*/tmp/.gitignore
-!runConfigs/*/tmp/.gitkeep
+samples/runConfigs/*/tmp/*
+!samples/runConfigs/*/tmp/.gitignore
+!samples/runConfigs/*/tmp/.gitkeep
 **/.jllm/plugin-data/
 
 ### Crash dumps ###
 grep.exe.stackdump
 *.stackdump
+dependency-reduced-pom.xml

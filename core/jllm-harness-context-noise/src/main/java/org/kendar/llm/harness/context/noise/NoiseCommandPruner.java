@@ -110,7 +110,7 @@ public final class NoiseCommandPruner implements ToolResultPruner {
                 seen.add(id);
                 String command = b.path("input").path("command").asText("");
                 if (!qualifies(command, result)) continue;
-                var decision = qualifier.decide(command, u -> sessions.addQualifierUsage(chatId, u));
+                var decision = qualifier.decide(chatId, command, u -> sessions.addQualifierUsage(chatId, u));
                 if (decision == NoiseQualifier.Decision.DROP) {
                     batch.put(id, savedTokens(command, result));
                 }

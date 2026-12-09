@@ -6,6 +6,10 @@ import ToolPicker from './ToolPicker.js';
  * servers / REST APIs. The admin role's tools are fixed.
  */
 const MODES = ['default', 'plan', 'edit', 'auto'];
+// the keys of the role setting 'limits' and their labels (0 = no limit)
+const RATE_LIMITS = [['requestsPerMinute', 'Requests / minute'], ['runsPerHour', 'Runs / hour'],
+  ['concurrentRuns', 'Runs at once'], ['toolCallsPerDay', 'Tool calls / day'],
+  ['sandboxMinutesPerDay', 'Sandbox minutes / day'], ['uploadBytesPerDay', 'Upload bytes / day'], ['chats', 'Chats (total)']];
 /** Tools that ask the user a question: an unattended role cannot grant them (the server enforces it too). */
 const QUESTION_TOOLS = ['ask_user', 'ask_user_question'];
 
@@ -23,7 +27,10 @@ export default {
       sandbox: {kind: 'none', scope: '', scopes: [], downloadBackups: false, network: '', localFallback: false, images: [], defaultImage: '',
         memory: '', cpus: '', pidsLimit: '', idleMinutes: '', action: '', retentionDays: '', maxWorkspaceMb: '', maxImageMb: ''},
       idpGroups: '', idpPriority: 100,
-      modes: [...MODES], unattended: false, scopedInstructions: false, ownProviderKeys: true});
+      modes: [...MODES], unattended: false, scopedInstructions: false, ownProviderKeys: true, runCommands: false,
+      budget: {limit: '', period: 'month', warn: 80, action: 'block', unpriced: 0},
+      llm: {maxBudget: '', budgetDuration: '', rpm: '', tpm: '', models: '', teamId: ''},
+      rawSettings: '', rawEdited: false});
     watch(() => props.role, r => {
       form.tools = [...r.tools];
       form.readOnly = r.readOnly;
@@ -47,6 +54,20 @@ export default {
       form.unattended = !!r.unattended;
       form.scopedInstructions = !!(r.settings || {})['scoped-instructions'];
       form.ownProviderKeys = (r.settings || {})['own-provider-keys'] !== false;
+      form.runCommands = (r.settings || {})['run-commands'] === true;
+      const cb = (r.settings || {})['cost-budget'];
+      form.budget = cb ? {limit: cb.limitUsd, period: cb.period || 'month', warn: cb.warnAtPercent ?? 80, action: cb.action || 'block',
+          unpriced: cb.unpricedTurnUsd ?? 0}
+        : {limit: '', period: 'month', warn: 80, action: 'block', unpriced: 0};
+      const ll = (r.settings || {}).litellm || {};
+      const t = v => v === undefined || v === null ? '' : v;
+      form.llm = {maxBudget: t(ll.max_budget), budgetDuration: t(ll.budget_duration), rpm: t(ll.rpm_limit), tpm: t(ll.tpm_limit),
+        models: (ll.models || []).join(', '), teamId: t(ll.team_id)};
+      const rl = (r.settings || {}).limits || {};
+      form.limits = {};
+      for (const [key] of RATE_LIMITS) form.limits[key] = rl[key] ? rl[key] : '';
+      form.rawSettings = JSON.stringify(r.settings || {}, null, 2);
+      form.rawEdited = false;
       form.dirty = false;
     }, {immediate: true});
     const touch = () => { form.dirty = true; };
@@ -57,12 +78,13 @@ export default {
     // an unattended role must be a whitelist: leaving the whitelist clears the flag, the server refuses the rest
     const onApproval = () => { if (form.approval !== 'whitelist') form.unattended = false; touch(); };
     const globMatch = (pattern, name) => new RegExp('^' + pattern.split('*')
-      .map(s => s.replace(/[.+?^${}()|[\]\]/g, '\$&')).join('.*') + '$').test(name);
+      .map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(name);
     const asksQuestions = () => form.tools.some(t => QUESTION_TOOLS.some(q => globMatch(t, q)));
     const onTools = v => { form.tools = v; touch(); };
     const addPerm = () => { form.perms.push({pattern: '', decision: 'allow'}); touch(); };
     const removePerm = i => { form.perms.splice(i, 1); touch(); };
     const idpSettings = () => {
+      if (form.rawEdited) return JSON.parse(form.rawSettings); // the raw editor wins; the server validates every feature
       const settings = {...(props.role.settings || {})};
       const groups = form.idpGroups.split(/[\n,]+/).map(g => g.trim()).filter(g => g);
       if (groups.length) settings.idp = {groups, priority: Number.isInteger(form.idpPriority) ? form.idpPriority : 100};
@@ -72,6 +94,27 @@ export default {
       else delete settings['allowed-modes'];
       if (form.scopedInstructions) settings['scoped-instructions'] = true; else delete settings['scoped-instructions'];
       if (!form.ownProviderKeys) settings['own-provider-keys'] = false; else delete settings['own-provider-keys'];
+      if (form.runCommands) settings['run-commands'] = true; else delete settings['run-commands'];
+      // an empty limit = no budget (the server validates the rest: limit > 0, whole warn share 1..100)
+      if (form.budget.limit === '' || form.budget.limit === null) delete settings['cost-budget'];
+      else settings['cost-budget'] = {limitUsd: Number(form.budget.limit), period: form.budget.period,
+        warnAtPercent: Number(form.budget.warn), action: form.budget.action,
+        unpricedTurnUsd: form.budget.unpriced === '' || form.budget.unpriced === null ? 0 : Number(form.budget.unpriced)};
+      // Model limits enforced by the LiteLLM proxy; all empty = the configured defaults apply
+      const l = form.llm, n = v => v === '' || v === null || v === undefined ? null : Number(v);
+      const limits = {};
+      if (n(l.maxBudget) !== null) limits.max_budget = n(l.maxBudget);
+      if (String(l.budgetDuration).trim()) limits.budget_duration = String(l.budgetDuration).trim();
+      if (n(l.rpm) !== null) limits.rpm_limit = n(l.rpm);
+      if (n(l.tpm) !== null) limits.tpm_limit = n(l.tpm);
+      const models = String(l.models).split(',').map(m => m.trim()).filter(m => m);
+      if (models.length) limits.models = models;
+      if (String(l.teamId).trim()) limits.team_id = String(l.teamId).trim();
+      if (Object.keys(limits).length) settings.litellm = limits; else delete settings.litellm;
+      // Limits per user (counted by this server); empty or 0 = no limit
+      const rate = {};
+      for (const [key] of RATE_LIMITS) if (n(form.limits[key]) > 0) rate[key] = n(form.limits[key]);
+      if (Object.keys(rate).length) settings.limits = rate; else delete settings.limits;
       return settings;
     };
     // empty = the server default; numbers are sent as numbers, sizes as MB converted to bytes
@@ -107,6 +150,7 @@ export default {
       return (old.scope || '') !== (body.scope || '') || ((old.scopes || []).length > 1) !== ((body.scopes || []).length > 1);
     };
     const save = () => {
+      try { idpSettings(); } catch (e) { window.alert('The settings JSON is not valid: ' + e.message); return; }
       const sandbox = sandboxBody();
       if (scopeWarning()) {
         const ok = window.confirm('Changing the container scope drops the containers of the ' + props.role.users
@@ -125,7 +169,7 @@ export default {
       sandbox,
       toolPermissions: Object.fromEntries(form.perms.filter(p => p.pattern.trim()).map(p => [p.pattern.trim(), p.decision])),
     });
-    return {MODES, onScopes, kindImages, onKind, unpinned, form, touch, onApproval, asksQuestions, onTools, addPerm, removePerm, save, emit};
+    return {MODES, RATE_LIMITS, onScopes, kindImages, onKind, unpinned, form, touch, onApproval, asksQuestions, onTools, addPerm, removePerm, save, emit};
   },
   template: `
   <div class="role-editor">
@@ -274,6 +318,99 @@ export default {
       <label class="tp-check"><input type="checkbox" v-model="form.ownProviderKeys" @change="touch" /> Users may enter
         their own provider key</label>
     </fieldset>
+    <fieldset class="role-run-commands">
+      <legend>Shell commands in flows</legend>
+      <p class="muted">Off by default: only administrators may save or run a flow with a run-command step, checklist
+        checks or a commit command (these run on the server). Turn on only for roles you trust with a shell.</p>
+      <label class="tp-check"><input type="checkbox" v-model="form.runCommands" @change="touch" /> Users may run shell
+        commands from flows</label>
+    </fieldset>
+    <fieldset class="role-cost-budget">
+      <legend>Cost budget</legend>
+      <p class="muted">Applies to each member of this role separately: every user has their own allowance per period (UTC),
+        never a shared pool. The cost is an estimate from the provider prices; unpriced providers count as 0. A turn that
+        starts under the limit can end over it. Calls made with the user's own provider key are not charged. Leave the
+        limit empty for no budget.</p>
+      <div class="form-row">
+        <div class="field-sm">
+          <label for="role-budget-limit">Limit (USD)</label>
+          <input id="role-budget-limit" type="number" min="0.000001" step="any" v-model="form.budget.limit" placeholder="no budget" @input="touch" />
+        </div>
+        <div class="field-sm">
+          <label for="role-budget-period">Per</label>
+          <select id="role-budget-period" v-model="form.budget.period" @change="touch">
+            <option value="day">day</option><option value="week">week</option>
+            <option value="month">month</option><option value="total">total (no reset)</option>
+          </select>
+        </div>
+        <div class="field-sm">
+          <label for="role-budget-warn">Warn at (%)</label>
+          <input id="role-budget-warn" type="number" min="1" max="100" step="1" v-model="form.budget.warn" @input="touch" />
+        </div>
+        <div class="field-sm">
+          <label for="role-budget-action">When used up</label>
+          <select id="role-budget-action" v-model="form.budget.action" @change="touch">
+            <option value="block">block the runs</option><option value="warn">only warn</option>
+          </select>
+        </div>
+        <div class="field-sm">
+          <label for="role-budget-unpriced">Cost charged per turn of a model without pricing (USD)</label>
+          <input id="role-budget-unpriced" type="number" min="0" step="any" v-model="form.budget.unpriced" placeholder="0" @input="touch" />
+        </div>
+        <button type="button" class="btn-sm" :disabled="form.budget.limit === ''" @click="form.budget.limit = ''; touch()">No budget</button>
+      </div>
+    </fieldset>
+    <fieldset class="role-rate-limits">
+      <legend>Limits</legend>
+      <p class="muted">Counted for each member of this role separately (never a shared pool), per server node. Empty or 0
+        means no limit. A change applies at the next request of each user.</p>
+      <div class="form-row">
+        <div class="field-sm" v-for="[key, label] in RATE_LIMITS" :key="key">
+          <label :for="'role-limit-' + key">{{ label }}</label>
+          <input :id="'role-limit-' + key" type="number" min="0" step="1" v-model="form.limits[key]" placeholder="no limit" @input="touch" />
+        </div>
+      </div>
+    </fieldset>
+    <fieldset class="role-model-limits">
+      <legend>Model limits</legend>
+      <p class="muted">Enforced by the LiteLLM proxy on the key of each member of this role (every user has their own
+        allowance). Leave everything empty to use the server defaults. The budget period needs a budget.</p>
+      <div class="form-row">
+        <div class="field-sm">
+          <label for="role-llm-budget">Budget (USD)</label>
+          <input id="role-llm-budget" type="number" min="0" step="any" v-model="form.llm.maxBudget" placeholder="none" @input="touch" />
+        </div>
+        <div class="field-sm">
+          <label for="role-llm-duration">Resets every</label>
+          <input id="role-llm-duration" type="text" v-model="form.llm.budgetDuration" placeholder="30d" @input="touch" />
+        </div>
+        <div class="field-sm">
+          <label for="role-llm-rpm">Requests / minute</label>
+          <input id="role-llm-rpm" type="number" min="1" step="1" v-model="form.llm.rpm" placeholder="none" @input="touch" />
+        </div>
+        <div class="field-sm">
+          <label for="role-llm-tpm">Tokens / minute</label>
+          <input id="role-llm-tpm" type="number" min="1" step="1" v-model="form.llm.tpm" placeholder="none" @input="touch" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="role-llm-models">Models (comma separated; empty = all)</label>
+          <input id="role-llm-models" type="text" v-model="form.llm.models" @input="touch" />
+        </div>
+        <div class="field-sm">
+          <label for="role-llm-team">Team</label>
+          <input id="role-llm-team" type="text" v-model="form.llm.teamId" placeholder="none" @input="touch" />
+        </div>
+      </div>
+    </fieldset>
+    <details class="role-raw-settings">
+      <summary>Raw settings (JSON)</summary>
+      <p class="muted">All the settings of the role as stored. When edited here, this text is saved as it is and the fields
+        above (sign-in mapping, model limits, budget) are not applied. The server checks every feature.</p>
+      <textarea rows="10" v-model="form.rawSettings" aria-label="Role settings JSON" spellcheck="false"
+                @input="form.rawEdited = true; touch()"></textarea>
+    </details>
     <fieldset class="role-idp">
       <legend>Sign-in mapping</legend>
       <p class="muted">Identity provider groups that give this role at sign-in, one per line (<code>*</code> = any

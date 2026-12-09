@@ -1,0 +1,82 @@
+# Alerting recipe
+
+What to alert on for a pilot, and where each signal comes from. Every name below was taken from the code. Where jllm
+emits no signal for a condition it is marked **gap**: do not pretend to alert on it.
+
+Three kinds of source exist:
+
+| Source | Always there | How to read it |
+|---|---|---|
+| Application log (SLF4J, the logger is the class name) | yes | your log shipper; alert on a text match and the level |
+| Audit events (`jllm.audit.store` `file` or `sql`) | yes, unless `jllm.audit.store=none` | `GET /api/admin/audit?action=<prefix>` (admin), or the JSON lines `audit-YYYY-MM-DD.jsonl` (fields `at`, `actor`, `action`, `target`, `detail`, `node`, `chatId`), or the SQL table `audit_events` |
+| Metrics (Micrometer or OpenTelemetry) | **no**: the `jllm-web` jar does not include the `jllm-micrometer` or `jllm-otel` plugins | add the plugin and a registry ([Observability](observability.md)); then the names below exist |
+| Health probe | yes | `GET /api/health/ready` ([Deployment](deployment.md#health-probes)) |
+
+## Signal map
+
+| Condition | Signal | Name and where | Status |
+|---|---|---|---|
+| Tool-argument validator failures | log, WARN | `Input validator failed for tool '<name>', the call goes on unvalidated: ...` (`ToolExecutor`). The call runs unvalidated, so treat any occurrence as a defect in a tool schema or an attack attempt | log only, no metric or event |
+| Sandbox create errors | log, WARN | `Sandbox container creation failed for <placement key> (user <id>): <reason>` (`ContainerRegistry`; the reason is cut at 300 characters). The tool call itself still returns its error to the model | log |
+| | audit event | `sandbox.create.failed` (actor `system`, target the placement key, detail the reason): `GET /api/admin/audit?action=sandbox.create.failed` | event |
+| | metrics | `jllm.sandbox.events{action=create.failed}` (Micrometer sandbox adapter) and `jllm.audit.events{action=sandbox.create.failed}` (Micrometer plugin); also `jllm.tool.errors{tool=...}` for the failing tool call | needs the metrics plugins |
+| Provider 429 or 5xx | log, WARN, per retry | `<provider> API error <status> - retry <n> in <ms> ms` (`StreamingCall`; Anthropic prefix `Anthropic API error <status>`); after the retries are used: `Model call failed: <provider> API error <status>: ...` | log; the status is in the text |
+| | metric | `jllm.llm.errors{agent}` counter and `jllm.llm.duration{outcome=error}` timer (all model errors, any cause) | **gap**: no metric per status code, so a 429 cannot be told from a timeout by metric. Retried attempts that then succeed leave only the log line |
+| Budget hits, LiteLLM (provider side) | log, WARN, and `jllm.llm.errors` | `Model call failed: budget used up[, resets <date>]` (the proxy's budget error, not retried) | log text only, no dedicated metric or event |
+| Budget hits, `cost-budget` (jllm's own estimate) | log, WARN | `User <id> blocked by the cost budget: Budget of $<n> <period> used`, once per user and period (kept in memory: a restart may repeat it) | log |
+| | audit event | `budget.blocked` (actor `system`, target the user, detail the message), same once per user and period | event |
+| | chat | the run ends with an `error` event to the chat client carrying `budget: true`, message `Budget of $<n> <period> used`; there is no model call, so `jllm.llm.errors` is not incremented | the user sees it |
+| | metric | `jllm.audit.events{action=budget.blocked}` (Micrometer plugin) | needs the plugin |
+| Limit hits (role `limits`) | audit event | `limit.hit` (actor `anonymous` for the sign-in endpoints, else the user; target the user; detail the key and the limit), raised once per user, key and window, not per request. `GET /api/admin/audit?action=limit.hit` | event |
+| | metric | `jllm.limit.hits{limit=<key>}` counter (Micrometer plugin, from the same audit event, so once per user, key and window) | needs the plugin. The HTTP 429 itself is visible in the proxy access log. Per user: `limitHits` in `GET /api/admin/active-users` counts every refusal |
+| Audit write failures | log, WARN | `Audit write to <dir> failed (<n> records): ...` (file store), `Audit write failed (<n> records): ...` (SQL store), `Audit writer failed: ...`, `Audit queue full (<n> records): <m> records dropped so far` (only with `jllm.audit.onFull=drop`) | log |
+| | counter | `failures` in the answer of `GET /api/admin/audit/verify` (records lost since the process started) | poll it; per process |
+| | metric | `jllm.audit.failures` counter (Micrometer plugin; the audit plugin publishes its store, the counter reads its `failures()` at each scrape; absent when the audit store is off) | needs the plugin. Dropped records (`jllm.audit.onFull=drop`) are only the log line |
+| Readiness down | probe | `GET /api/health/ready` answers 503 `{"status":"not-ready"}`; per check detail only for admins in `GET /api/admin/health`. Maintenance mode also makes it not ready | probe; no metric |
+
+Related signals worth the same alert path: audit `auth.signin.failed` (spikes), `auth.provision.refused` (the user cap of
+an open instance is reached), `runs.disable` and `user.disable` (someone pulled a switch: check who and why),
+`litellm.sync.failed` (a user's key could not be updated), `user.delete.data` with a failed step, `backup.create` missing
+for longer than the schedule.
+
+## Recipes
+
+Probe and log alerts need no jllm change. The examples are generic: adapt them to your tools.
+
+```yaml
+# Prometheus blackbox exporter: readiness down for 2 minutes
+- alert: JllmNotReady
+  expr: probe_success{job="jllm-ready"} == 0
+  for: 2m
+```
+
+```
+# Log shipper (any): alert when one of these appears
+Input validator failed for tool
+Audit write .*failed
+Audit queue full
+Model call failed: .*API error (429|5\d\d)
+Model call failed: .*budget used up
+Sandbox container creation failed
+blocked by the cost budget
+```
+
+```sh
+# Cron: limit hits and audit failures every 5 minutes (an admin session cookie; there is no API token)
+curl -fsS -b jllm.cookie "$JLLM/api/admin/audit?action=limit.hit&from=$(date -u -d '-5 min' +%FT%TZ)"
+curl -fsS -b jllm.cookie "$JLLM/api/admin/audit/verify"   # alert on .ok == false or .failures > 0
+```
+
+With the Micrometer plugin (and an exporter such as Prometheus on your registry) the counters are `jllm.llm.errors`,
+`jllm.tool.errors`, `jllm.agent.errors`, `jllm.llm.cost`, `jllm.limit.hits` (tag `limit`), `jllm.audit.events` (tag
+`action`: every audit event, for example `budget.blocked` and `sandbox.create.failed`), `jllm.audit.failures`,
+`jllm.sandbox.events` (tag `action`, including `create.failed`), `jllm.sandbox.containers` (gauge); an alert on the rate of
+`jllm.llm.errors` covers provider trouble in general.
+
+## Gaps to close before the open test
+
+Status page and alerts for spend and abuse (`E29`) now have a signal for every item the first version of this page listed
+as a gap, except: a per-status model error metric (a 429 cannot be told from a timeout by metric; the log line has the
+status), and the `jllm-web` jar still has no metrics module (add `jllm-micrometer` and a registry, see
+[Observability](observability.md)). The counters of `limit.hit`, `budget.blocked` and `sandbox.create.failed` come from
+audit events, so with `jllm.audit.store=none` the log lines are the only signal.

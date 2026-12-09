@@ -6,7 +6,7 @@ import java.util.Optional;
 
 /**
  * Sign-in sessions: a random token (the cookie value) names a user id until it expires (sliding, {@link #TTL}), passes
- * its hard limit ({@code notAfter}, when it has one) or is revoked. The reference application keeps them in memory, so a restart signs everybody out.
+ * its hard limit ({@code notAfter}, when it has one) or is revoked. jllm-web keeps them in memory, so a restart signs everybody out.
  */
 public interface LoginSessionRepository {
 

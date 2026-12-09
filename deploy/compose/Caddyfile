@@ -1,0 +1,22 @@
+# TLS terminates here. {$JLLM_HOST}: the public host name; {$JLLM_TLS}: "internal" or the ACME contact e-mail.
+{$JLLM_HOST:localhost} {
+	tls {$JLLM_TLS:internal}
+
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Keycloak (profile keycloak): never expose the admin console or the master realm to the internet
+	@kcadmin path /auth/admin /auth/admin/* /auth/realms/master /auth/realms/master/*
+	handle @kcadmin {
+		respond 404
+	}
+	handle /auth/* {
+		reverse_proxy keycloak:8080
+	}
+
+	# the event streams (SSE) must not be buffered; Caddy has no response timeout by default
+	handle {
+		reverse_proxy jllm-web:8080 {
+			flush_interval -1
+		}
+	}
+}

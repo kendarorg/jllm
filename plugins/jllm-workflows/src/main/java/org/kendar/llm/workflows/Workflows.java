@@ -38,6 +38,7 @@ public final class Workflows {
     private final Function<String, Set<String>> rolesOf;
     private final String adminRole;
     private final java.util.function.Predicate<Set<String>> mayRunUnattended;
+    private final java.util.function.Predicate<Set<String>> commandRoles;
     private final FlowLibrary library = new StoreLibrary();
 
     /**
@@ -49,17 +50,50 @@ public final class Workflows {
     public Workflows(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks,
                      Function<String, Set<String>> rolesOf,
                      String adminRole, java.util.function.Predicate<Set<String>> mayRunUnattended) {
+        this(registry, runs, flows, tasks, rolesOf, adminRole, mayRunUnattended, null);
+    }
+
+    /**
+     * @param commandRoles whether a user holding these roles may run shell commands (run-command, checklist checks);
+     *                  administrators always may; null: administrators only
+     */
+    public Workflows(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks,
+                     Function<String, Set<String>> rolesOf,
+                     String adminRole, java.util.function.Predicate<Set<String>> mayRunUnattended,
+                     java.util.function.Predicate<Set<String>> commandRoles) {
         this.mayRunUnattended = mayRunUnattended;
+        this.commandRoles = commandRoles;
         this.registry = registry;
         this.flows = flows;
         this.tasks = tasks;
         this.rolesOf = rolesOf;
         this.adminRole = adminRole;
         this.engine = new FlowEngine(registry, runs, library);
+        registry.commandUsers(this::mayRunCommands);
     }
 
-    public FlowEngine engine() {
-        return engine;
+    /** Whether the user may run shell commands: an administrator, or a role an administrator granted it. */
+    public boolean mayRunCommands(String user) {
+        return isAdmin(user) || (commandRoles != null && commandRoles.test(rolesOf.apply(user)));
+    }
+
+    /** Whether the flow runs shell commands: a run-command step, a checklist with checks, or a commit command. */
+    static boolean usesCommands(JsonNode n) {
+        if (n == null) return false;
+        if (n.isObject()) {
+            String type = n.path("type").asText();
+            if ("action".equals(type) && BuiltinActions.RUN_COMMAND.equals(n.path("action").asText())) return true;
+            if ("checklist".equals(type) && (n.path("commit").path("enabled").asBoolean(false) || hasChecks(n))) return true;
+        }
+        for (JsonNode c : n) if (usesCommands(c)) return true;
+        return false;
+    }
+
+    /** A non-empty {@code checks} list anywhere under the checklist step (its own or an item's). */
+    private static boolean hasChecks(JsonNode n) {
+        if (n.path("checks").isArray() && !n.get("checks").isEmpty()) return true;
+        for (JsonNode c : n) if (hasChecks(c)) return true;
+        return false;
     }
 
     /** Library over the store; applies scope separation and role restrictions. */
@@ -197,6 +231,7 @@ public final class Workflows {
         List<String> problems = new ArrayList<>(FlowValidator.check(f, registry));
         if (FlowLibrary.GLOBAL.equals(scope)) problems.addAll(checkActionRoles(f));
         else if (f.doc().has("roles")) problems.add("'roles' is only for global flows");
+        if (usesCommands(f.doc()) && !mayRunCommands(user)) problems.add(Registry.COMMANDS_DENIED);
         problems.addAll(FlowLibrary.checkChildren(f, library, user));
         return problems;
     }
@@ -516,6 +551,21 @@ public final class Workflows {
     public void cancel(String user, String runId) {
         run(user, runId);
         engine.cancel(runId);
+    }
+
+    /**
+     * A deleted user: cancels every run of theirs that has not ended (children go with their parent), then removes all
+     * their runs. Idempotent, so a failed delete of the user can be retried.
+     */
+    public void dropUser(String user) {
+        if (user == null || user.isBlank()) throw new IllegalArgumentException("no user");
+        for (RunRecord r : engine.store().list(user)) {
+            if (r.status.equals(RunRecord.PENDING) || r.status.equals(RunRecord.RUNNING)
+                    || r.status.equals(RunRecord.WAITING)) {
+                engine.cancel(r.runId);
+            }
+        }
+        for (RunRecord r : engine.store().list(user)) engine.store().delete(r.runId);
     }
 
     /** The history of a run, as stored. */

@@ -1,5 +1,7 @@
 package org.kendar.llm.workflows;
 
+import org.kendar.llm.harness.error.HarnessException;
+
 import org.kendar.llm.harness.run.RunRequest;
 import org.kendar.llm.harness.run.RunResult;
 import org.kendar.llm.harness.run.RunStatus;
@@ -31,7 +33,7 @@ final class StepRunner {
     }
 
     /** A step that failed after its own retries; carries what the handler gets to see. */
-    static final class StepFailure extends RuntimeException {
+    static final class StepFailure extends HarnessException {
         final FlowException error;
         final String step;
         final int attempts;
@@ -45,7 +47,7 @@ final class StepRunner {
     }
 
     /** Thrown to stop the walk at a question nobody has answered yet. No stack trace: it is control flow. */
-    static final class WaitSignal extends RuntimeException {
+    static final class WaitSignal extends HarnessException {
         final Question question;
         final long deadline;
         final String childRunId;

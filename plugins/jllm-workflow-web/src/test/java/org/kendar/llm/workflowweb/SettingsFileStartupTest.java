@@ -42,7 +42,7 @@ class SettingsFileStartupTest {
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             return "";
         }
     };

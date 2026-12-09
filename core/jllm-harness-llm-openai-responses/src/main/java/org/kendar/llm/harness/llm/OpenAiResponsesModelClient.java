@@ -109,7 +109,7 @@ public class OpenAiResponsesModelClient implements ConfigurableModelClient {
                 return parseResponse(StreamingCall.run(http, () -> request(payload, auth), auth, cancel, listener,
                         cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500,
                         s -> cfg.name() + " API error " + s, cfg.name() + " API call failed: ",
-                        () -> this::assemble));
+                        ResponseHooks.NONE, () -> this::assemble));
             } catch (ModelException e) {
                 if (e instanceof StreamingCall.AfterFirstDelta) throw e;
                 if (attempt < 3 && adaptToRejection(body, e)) continue;
@@ -119,13 +119,13 @@ public class OpenAiResponsesModelClient implements ConfigurableModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return simpleComplete(system, user, maxTokens, null);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return simpleComplete(chatId, system, user, maxTokens, null);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, java.util.function.Consumer<Usage> usageSink) {
-        return SimpleCompletion.run(this, system, user, maxTokens, null, usageSink);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, java.util.function.Consumer<Usage> usageSink) {
+        return SimpleCompletion.run(this, chatId, system, user, maxTokens, null, usageSink);
     }
 
     private void checkKey(org.kendar.llm.harness.auth.AuthProvider auth) {
@@ -362,7 +362,9 @@ public class OpenAiResponsesModelClient implements ConfigurableModelClient {
         if (u == null || !u.isObject()) return Usage.ZERO;
         long input = u.path("input_tokens").asLong(0);
         long cached = Math.min(u.path("input_tokens_details").path("cached_tokens").asLong(0), input);
-        return new Usage(input - cached, u.path("output_tokens").asLong(0), cached, 0);
+        long output = u.path("output_tokens").asLong(0);
+        long reasoning = Math.min(output, u.path("output_tokens_details").path("reasoning_tokens").asLong(0));
+        return new Usage(input - cached, output, cached, 0, reasoning, 0, 0);
     }
 
     /**
@@ -456,7 +458,8 @@ public class OpenAiResponsesModelClient implements ConfigurableModelClient {
     private JsonNode send(ObjectNode body, CancelToken cancel, org.kendar.llm.harness.auth.AuthProvider auth) {
         String payload = serialize(body);
         return readJson(StreamingCall.send(http, () -> request(payload, auth), auth, cancel, cfg.maxRetries(), backoffBaseMs,
-                st -> st == 429 || st >= 500, st -> cfg.name() + " API error " + st, cfg.name() + " API call failed: "));
+                st -> st == 429 || st >= 500, st -> cfg.name() + " API error " + st, cfg.name() + " API call failed: ",
+                ResponseHooks.NONE));
     }
 
     private JsonNode readJson(String body) {

@@ -2,7 +2,6 @@ package org.kendar.llm.cli;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.checkerframework.checker.nullness.qual.NonNull;
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
 import org.kendar.llm.harness.HarnessConfig;
@@ -38,7 +37,7 @@ import java.util.concurrent.TimeUnit;
  * Command line front end: an interactive chat (or a single {@code --prompt}) over the standard tools.
  *
  * <pre>
- * java -cp ... org.kendar.llm.harness.Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] [--model M]
+ * java -cp ... org.kendar.llm.harness.Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama|fake] [--model M]
  *     [--base-url U] [--api-key K] [--mode plan|edit|auto] [--workdir DIR] [--prompt TEXT]
  *     [--settings FILE] [--system-prompt TEXT] [--system-prompt-file FILE] [--system-prompt-replace FILE] [--max-turns N] [--context-tokens TOKENS]
  *     [--search-api-key BRAVE_KEY] [--context-strategy compaction|mnemonic|scope] [--max-tokens TOKENS] [--small-model]
@@ -126,7 +125,7 @@ public final class Main {
             RunReport report = new RunReport(new ObjectMapper(), start, 0);
             report.fail(message);
             try {
-                report.write(Path.of(file), Usage.ZERO, 0);
+                report.write(Path.of(file), Usage.ZERO);
             } catch (IOException | RuntimeException e) { // boundary: the exit code still tells the failure
                 System.err.println("error: cannot write " + file + ": " + e.getMessage());
             }
@@ -217,7 +216,8 @@ public final class Main {
                 .onWarning(w -> System.err.println("warning: " + w))
                 .confinePaths(!unconfined)
                 .create(settings, config, cwdSandbox, org.kendar.llm.harness.sandbox.RemoteExecSandboxExecutor.Kind.CLI);
-        ProviderChooser.ProviderChoice choice = ProviderChooser.choose(a, settings, mapper, config.maxTokens());
+        ProviderChooser.ProviderChoice choice = ProviderChooser.choose(a, settings, mapper, config.maxTokens(),
+                canAsk && System.console() != null ? Main::askLine : null); // only a real terminal is asked for prices
         AgentHarnessBuilder builder = new AgentHarnessBuilder();
         if (a.containsKey("plugin-dir")) builder.pluginDir(Path.of(a.get("plugin-dir")));
         else if (java.nio.file.Files.isDirectory(Path.of("plugins"))) builder.pluginDir(Path.of("plugins"));
@@ -234,9 +234,6 @@ public final class Main {
                 .stateStore(new org.kendar.llm.harness.state.FileStateStore(cwdSandbox.historyRoot()))
                 .settings(settings)
                 .verificationSource(provider.settings())
-                .pricing(new org.kendar.llm.harness.HarnessPricing(CliArgs.num(a, "pricing.input-per-million"),
-                        CliArgs.num(a, "pricing.output-per-million"), CliArgs.num(a, "pricing.cache-read-per-million"),
-                        CliArgs.num(a, "pricing.cache-write-per-million")))
                 .objectMapper(mapper)
                 .contentWarnings(contentWarnings)
                 .discoverPlugins()
@@ -249,9 +246,25 @@ public final class Main {
                     + "is answered yes, including writes to .jllm, .git and instruction files, and shell commands. "
                     + "Explicit deny rules still deny." + Renderer.RESET);
         }
+        // /price writes the user's settings file; the change reloads the providers of the running session
+        var settingsSink = new org.kendar.llm.harness.settings.FileSettingsSink(HarnessSettingsLoader.globalFile());
+        price = new PriceCommand(harness, settingsSink);
+        providersCommand = new ProvidersCommand(harness, settings.defaultProvider());
+        settingsSink.onChange(sections -> {
+            try {
+                var reloaded = SettingsOverrides.applyToSettings(a, HarnessSettingsLoader.loadLayered(
+                        provider.settings(), projectDir, System::getenv, (dir, server, cmd) -> null, trust,
+                        w -> { }, new org.kendar.llm.harness.safety.ContentWarnings()));
+                harness.reloadProviders(reloaded.providers(), reloaded.defaultProvider());
+            } catch (RuntimeException e) { // boundary: the file is saved; the running session keeps its providers
+                sayErr("warning: saved, but the providers were not reloaded: " + e.getMessage());
+            }
+        });
         Map<String, String> names = new java.util.TreeMap<>();
         harness.commands().list().forEach(i -> names.put(i.name(), i.description()));
         names.put("/expand", "show a tool call in full");
+        names.put("/providers", "list the providers, the default, the fallback order and whether each has a key");
+        names.put("/price", "prices of the providers, USD per 1M tokens: /price [provider [in out cacheRead cacheWrite reasoning | clear]]");
         term = a.containsKey("prompt") ? null : terminal.apply(names, cwdSandbox.historyRoot().resolve("cli-history"));
         renderer = new Renderer(Main::say, Main::sayErr, term != null);
         say("project dir: " + harness.sandbox().location() + (settings.dockerSandbox()
@@ -343,6 +356,14 @@ public final class Main {
                 renderer.expand(LineCommands.expandArg(line));
                 continue;
             }
+            if (PriceCommand.is(line)) {
+                say(price.run(line));
+                continue;
+            }
+            if (ProvidersCommand.is(line)) {
+                say(providersCommand.run(chat.id));
+                continue;
+            }
             // nothing to steer or follow up while idle: the text is a normal prompt, and the run is followed here
             String queued = LineCommands.idleQueuedText(line);
             if (queued != null) {
@@ -375,11 +396,18 @@ public final class Main {
             // the chat's totals before and after: sub-agent tokens are included, a resumed chat's earlier turns are not
             Usage used = new Usage(after.inputTokens() - before.inputTokens(),
                     after.outputTokens() - before.outputTokens(), after.cacheReadTokens() - before.cacheReadTokens(),
-                    after.cacheCreationTokens() - before.cacheCreationTokens());
-            report.write(Path.of(a.get("json-result")), used, harness.cost(after) - harness.cost(before));
+                    after.cacheCreationTokens() - before.cacheCreationTokens(), 0, after.costUsd() - before.costUsd(),
+                    after.unpricedTurns() - before.unpricedTurns());
+            report.write(Path.of(a.get("json-result")), used);
         }
         return report.exitCode();
     }
+
+    /** The {@code /price} command of the running session. */
+    private static PriceCommand price;
+
+    /** The {@code /providers} command of the running session. */
+    private static ProvidersCommand providersCommand;
 
     /** Chat and id of the approval the CLI is asking about now, or null. */
     private static volatile String[] pendingApproval;
@@ -413,7 +441,7 @@ public final class Main {
         bar.start();
     }
 
-    private static @NonNull Thread getThread(AgentHarness harness, Chat chat, BlockingQueue<String> in) {
+    private static Thread getThread(AgentHarness harness, Chat chat, BlockingQueue<String> in) {
         Thread reader = new Thread(() -> {
             while (true) {
                 String l = term.readLine(Term.PROMPT, () -> {
@@ -501,6 +529,21 @@ public final class Main {
         System.out.flush();
         String line = LineCommands.readPlainLine(System.in);
         return line == null ? "" : line.strip();
+    }
+
+    /**
+     * Asks a question before the chat starts and returns the line (null when stdin ended); read as {@link #askYesNo}.
+     */
+    static String askLine(String question) {
+        try {
+            java.io.Console console = System.console();
+            if (console != null) return console.readLine("%s", question);
+            System.out.print(question);
+            System.out.flush();
+            return LineCommands.readPlainLine(System.in);
+        } catch (IOException | RuntimeException e) { // boundary: a terminal that cannot ask means no answer
+            return null;
+        }
     }
 
     /**
@@ -609,6 +652,8 @@ public final class Main {
                 }
                 if (typed.strip().equals("/cancel")) requestStop(harness, chatId);
                 else if (typed.strip().startsWith("/expand")) renderer.expand(LineCommands.expandArg(typed));
+                else if (PriceCommand.is(typed)) say(price.run(typed));
+                else if (ProvidersCommand.is(typed)) say(providersCommand.run(chatId));
                 else if (harness.commands().handles(typed.strip())) menu(harness.commands().execute(chatId, typed.strip()));
                 else if (typed.strip().startsWith("@")) menu(harness.commands().execute(chatId, "/steer " + typed.strip()));
                 else {

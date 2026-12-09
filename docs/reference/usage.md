@@ -97,7 +97,7 @@ a missing explicit file is an error. Objects are merged key by key; arrays (`mcp
 `${ENV_VAR}` is expanded after merging. `permissions.deny` is the exception: the union of every layer. The project file cannot set `tokenStore` nor name a literal client secret. Embedding: `HarnessSettingsLoader.loadLayered(source, projectDir, env, prompt, trust, warn, contentWarnings)` with a `SettingsSource` (`FileSettingsSource`).
 
 **Stored settings (web).** The settings an administrator edits at runtime (global options such as the role mapping,
-later the providers and the docker host) are kept by a `SettingsSink`, one JSON value per top-level section:
+the providers with `defaultProvider`, and the docker host) are kept by a `SettingsSink`, one JSON value per top-level section:
 `webauth/stored-settings.json` with `jllm.store=file`, table `settings_section` with SQL. A write replaces one section
 whole and is atomic (files: temporary file then move; SQL: one transaction); a section the server does not know is kept
 as it is. Precedence: a stored value wins over the initial value from the settings files and the properties. In the
@@ -283,12 +283,21 @@ own login (the reply is a link to open); other logins are reserved to the admini
 ### Providers and temperature
 
 `providers` is a list of named model definitions (`name`, `type` = `anthropic` | `openai` | `openaiGpt62` | `gemini` | `grok` | `qwen` | `llamacpp` |
-`ollama`, `baseUrl`, `apiKey`, `model`, `maxTokens`, `maxRetries`, `timeoutSeconds`, `requireApiKey`,
-`useMaxCompletionTokens`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`, `fast`, `grounding` (gemini only), and for per-user credentials `userAuth`, `oauth`, `allowGlobalFallback`, `headers`: see [Provider authentication](../guides/provider-auth.md)). The old names `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`,
-`llamacpp`, `ollama` stay valid without a definition. `gemini` uses the native Gemini API
+`ollama` | `fake`, `baseUrl`, `apiKey`, `model`, `maxTokens`, `maxRetries`, `timeoutSeconds`, `requireApiKey`,
+`useMaxCompletionTokens`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`, `fast`, `pricing`, `grounding` (gemini only), `latencyMs` (fake only), and for per-user credentials `userAuth`, `oauth`, `allowGlobalFallback`, `headers`: see [Provider authentication](../guides/provider-auth.md)). The old names `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`,
+`llamacpp`, `ollama`, `fake` stay valid without a definition. `gemini` uses the native Gemini API
 (`https://generativelanguage.googleapis.com/v1beta`, `generateContent` and `streamGenerateContent` with server-sent
 events; default model `gemini-2.5-pro`, key from `GEMINI_API_KEY`). Image input and Vertex are not supported. See
 [Google Gemini](#google-gemini-native-client) below.
+`fake` is an offline model (default model `echo`) that needs no key and no URL: it echoes the input and is meant to
+drive the harness by hand or from tests. `latencyMs` (default 0) delays each reply and each stream chunk. It is
+selectable like any provider, as the main provider (`--provider fake`, `provider: fake`) and per role or mode.
+`pricing` is optional: `{"input_cost_per_token", "output_cost_per_token", "cache_read_input_token_cost",
+"cache_creation_input_token_cost", "output_cost_per_reasoning_token"}`, the LiteLLM model price keys, USD **per
+token** (`0.000003` is $3 per million). Input tokens exclude cache tokens. Reasoning tokens are part of the output
+tokens and are priced as output unless `output_cost_per_reasoning_token` is set. An absent key is unpriced, `0` is free; unknown keys and negative or non-finite
+numbers are rejected. Turns answered by an unpriced provider are counted and the cost is shown as partial
+(`$1.23+ (2 turns unpriced)`). The CLI sets it with `/price`, the web admin in the Providers tab.
 `grok` uses xAI's OpenAI-compatible endpoint (`https://api.x.ai/v1`, default model `grok-4`, key from `GROK_API_KEY`).
 
 #### Google Gemini (native client)
@@ -662,13 +671,13 @@ only holds the default SQLite file).
 | `jllm.store` | `sql` or `file` (anything else stops the start); default: `sql` with the starter, else `file` |
 | `jllm.sql.url` | JDBC url; its scheme alone picks the database: `jdbc:sqlite:`, `jdbc:mysql:` or `jdbc:postgresql:` (others rejected). Default: SQLite `<jllm.webauth-dir>/jllm.db`, else `data/jllm.db` |
 | `jllm.sql.user`, `jllm.sql.password`, `jllm.sql.pool` | credentials (use `${ENV}`), pool size (SQLite 1, others 10) |
-| `jllm.sql.seed` | default true: a new database gets the users admin, poweru, guest (as `release/template/webauth`) |
+| `jllm.sql.seed` | default true: a new database gets the users admin, poweru, guest (as `scripts/release/template/webauth`) |
 | `jllm.sql.driver-dir` | folder of the MySQL/PostgreSQL driver jar; default `lib-ext`, then `.downloaded-libs/<db>/<version>` |
 | `JLLM_TOKEN_KEY` (environment) | encrypts stored OAuth tokens; unset = in clear |
 
 MySQL and PostgreSQL drivers are not bundled: run
-`scripts/setup` (checkout) or `setup` / `fetch-sql-driver` (release); see the
-[starter README](../../web/jllm-sql-spring-starter/README.md). Plain JDBC: no JPA, Hibernate or Spring Data.
+`scripts/setup/setup` (checkout) or `setup` / `fetch-sql-driver` (release); see the
+[starter README](../../frameworks/jllm-sql-spring-starter/README.md). Plain JDBC: no JPA, Hibernate or Spring Data.
 
 ### Front-end contract
 
@@ -745,7 +754,7 @@ user's edited text as `edited`.
 | `commands()` | slash commands for a custom front end |
 | `compact(chatId, focus)` | manual compaction |
 | `contextTokens(chatId)`, `contextBudget()`, `contextStrategy()` | context state |
-| `cost(session)` | estimated USD with `builder.pricing(new HarnessPricing(in, out, cacheRead, cacheWrite))` (per million tokens) |
+| `cost(session)` | estimated USD: the chat's stored `costUsd`, each turn priced with the `pricing` of the provider that answered (unpriced turns are counted in `unpricedTurns`) |
 | `tools()`, `sources()`, `skills()` | runtime toggles of tools, MCP/REST sources, skills |
 | `contentWarnings()` | files loaded at startup with suspicious content, to show the user ([Suspicious content](#suspicious-content-in-loaded-files)) |
 | `workDir(chatId)`, `scratchDir(chatId)`, `sandbox()` | directories |

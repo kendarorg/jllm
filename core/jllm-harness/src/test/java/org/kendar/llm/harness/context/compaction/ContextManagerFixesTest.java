@@ -86,7 +86,7 @@ class ContextManagerFixesTest {
         String lastRound = m.get(m.size() - 2).toString() + m.get(m.size() - 1);
         model.simpleReplies.add("TURN-SUMMARY");
 
-        CompactResult r = manager(small()).compactOverflow(m, 900, u -> { });
+        CompactResult r = manager(small()).compactOverflow(null, m, 900, u -> { });
 
         assertTrue(r.changed());
         assertEquals(1, model.simpleUserPrompts.size());
@@ -111,7 +111,7 @@ class ContextManagerFixesTest {
         model.simpleReplies.add("S");
 
         // room for the summary reserve and about two rounds
-        manager(small()).compactOverflow(m, 3000 + 600, u -> { });
+        manager(small()).compactOverflow(null, m, 3000 + 600, u -> { });
 
         assertToolPairsIntact(m);
         assertTrue(m.size() > 3 && m.size() < 13, "some rounds kept, some summarized: " + m.size());
@@ -126,7 +126,7 @@ class ContextManagerFixesTest {
         toolRound(m, "t1", "x".repeat(800));
         String before = m.toString();
 
-        assertFalse(manager(small()).compactOverflow(m, 10, u -> { }).changed());
+        assertFalse(manager(small()).compactOverflow(null, m, 10, u -> { }).changed());
         assertEquals(before, m.toString());
         assertTrue(model.simpleUserPrompts.isEmpty());
     }
@@ -211,7 +211,7 @@ class ContextManagerFixesTest {
         toolRound(m, "t2", "r");
         model.simpleReplies.add("S");
 
-        CompactResult r = manager(small()).compactNow(m, null, u -> { });
+        CompactResult r = manager(small()).compactNow(null, m, null, u -> { });
 
         assertTrue(r.changed());
         assertEquals(1, r.clearedToolResults());
@@ -259,7 +259,7 @@ class ContextManagerFixesTest {
             return "NEW";
         };
 
-        CompactResult r = manager(small()).compactNow(m, null, u -> { });
+        CompactResult r = manager(small()).compactNow(null, m, null, u -> { });
 
         assertTrue(r.changed());
         assertEquals(2, prompts.size());
@@ -284,7 +284,7 @@ class ContextManagerFixesTest {
             throw new ModelException("prompt is too long");
         };
 
-        CompactResult r = manager(small()).compactNow(m, null, u -> { });
+        CompactResult r = manager(small()).compactNow(null, m, null, u -> { });
 
         assertFalse(r.changed());
         assertEquals(before, m.toString());
@@ -459,7 +459,7 @@ class ContextManagerFixesTest {
             assistant(m, "done " + i);
         }
 
-        CompactResult r = manager(small()).compactNow(m, null, u -> { });
+        CompactResult r = manager(small()).compactNow(null, m, null, u -> { });
 
         assertTrue(r.changed(), r.toString());
         String summary = m.get(0).path("content").get(0).path("text").asText();

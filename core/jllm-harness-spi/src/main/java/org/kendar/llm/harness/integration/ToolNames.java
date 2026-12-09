@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.integration;
 
+import org.kendar.llm.harness.error.HarnessFailure;
+
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -20,7 +22,7 @@ public final class ToolNames {
     }
 
     /** Two tools ended up with the same name; the message names both. */
-    public static final class CollisionException extends IllegalStateException {
+    public static final class CollisionException extends IllegalStateException implements HarnessFailure {
         private final String toolName;
         private final String first;
         private final String second;

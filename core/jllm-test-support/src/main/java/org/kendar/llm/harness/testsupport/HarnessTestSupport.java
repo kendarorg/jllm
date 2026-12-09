@@ -42,7 +42,7 @@ public final class HarnessTestSupport {
     public static ModelResponse text(String t) {
         ArrayNode c = MAPPER.createArrayNode();
         c.addObject().put("type", "text").put("text", t);
-        return new ModelResponse(c, "end_turn", new Usage(10, 5, 0, 0));
+        return new ModelResponse(c, "end_turn", new Usage(10, 5, 0, 0, 0, 0, 0));
     }
 
     public record Recorded(String pinned, String extra, ArrayNode messages, List<String> toolNames, int maxTokens) {
@@ -77,7 +77,7 @@ public final class HarnessTestSupport {
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             simpleUserPrompts.add(user);
             if (simpleHandler != null) return simpleHandler.apply(user);
             String s = simpleReplies.poll();

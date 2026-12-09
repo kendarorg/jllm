@@ -46,6 +46,8 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
     public static final String SANDBOX = "sandbox";
     /** Setting key: the permission modes the role's users may select, an array of mode names (default: all). */
     public static final String ALLOWED_MODES = "allowed-modes";
+    /** Setting key: the cost budget of every user of the role ({@link CostBudget}); absent = none. */
+    public static final String COST_BUDGET = "cost-budget";
     /** The approval values. */
     public static final String APPROVAL_ASK = "ask";
     public static final String APPROVAL_ALWAYS = "always";
@@ -55,6 +57,8 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
     public static final Set<String> QUESTION_TOOLS = Set.of("ask_user", "ask_user_question");
     /** Setting key: {@code false} stops the role's users from entering their own LLM provider key (default: allowed). */
     public static final String OWN_PROVIDER_KEYS = "own-provider-keys";
+    /** Setting key: {@code true} lets the role's users run shell commands from workflows (default: no; admins always may). */
+    public static final String RUN_COMMANDS = "run-commands";
 
     private static final Pattern KEY = Pattern.compile("[a-z0-9_-]{1,64}");
     /** The role's own fields: a file store keeps settings beside them, so a setting cannot take their name. */
@@ -205,6 +209,25 @@ public record Role(String name, List<String> tools, boolean readOnly, String app
             if (modes.contains(m)) a.add(m.name().toLowerCase(java.util.Locale.ROOT));
         }
         return a;
+    }
+
+    /**
+     * The role's cost budget; null when absent. The value is validated on save ({@link CostBudget#parse}); a stored
+     * value that is not valid is ignored rather than half applied.
+     */
+    public CostBudget costBudget() {
+        JsonNode n = settings.get(COST_BUDGET);
+        if (n == null || n.isNull()) return null;
+        try {
+            return CostBudget.parse(n);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Whether the role's users may run shell commands from workflows ({@link #RUN_COMMANDS}); off unless set to true. */
+    public boolean mayRunCommands() {
+        return settings.containsKey(RUN_COMMANDS) && settings.get(RUN_COMMANDS).asBoolean(false);
     }
 
     /** Whether the role's users may enter their own key for a provider with {@code userAuth: token} ({@link #OWN_PROVIDER_KEYS}). */

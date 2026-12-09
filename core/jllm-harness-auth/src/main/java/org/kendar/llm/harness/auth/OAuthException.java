@@ -1,7 +1,9 @@
 package org.kendar.llm.harness.auth;
 
+import org.kendar.llm.harness.error.HarnessException;
+
 /** An OAuth error response ({@code error}, {@code error_description}) or a transport failure (code {@code io}). */
-public class OAuthException extends RuntimeException {
+public class OAuthException extends HarnessException {
 
     private final String code;
 

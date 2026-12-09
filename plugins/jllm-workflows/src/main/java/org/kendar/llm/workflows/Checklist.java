@@ -239,6 +239,7 @@ final class Checklist {
 
     /** Runs the checks in order and stops at the first one that fails; passing means exit code 0 within the time. */
     private ObjectNode runChecks(String id, JsonNode checks) {
+        registry.requireCommands(ctx.user());
         ObjectNode out = Json.M.createObjectNode();
         ArrayNode ran = out.putArray("checks");
         for (JsonNode c : checks) {
@@ -270,6 +271,7 @@ final class Checklist {
 
     /** Runs the configured commit command; a failing one stops the step (the item stays unticked and is not redone). */
     private JsonNode commit(String id, JsonNode commit) {
+        registry.requireCommands(ctx.user());
         JsonNode with = StepRunner.render(ctx, commit);
         try {
             JsonNode r = BuiltinActions.runCommand(with);

@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Set up GraalJS libraries
-        run: scripts/setup.sh --accept-license --no-build
+        run: scripts/setup/setup.sh --accept-license --no-build
       - name: Build and test
         run: mvn -B -ntp verify
       - name: Sandbox agent tests
@@ -38,7 +38,7 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Set up GraalJS libraries
-        run: scripts/setup.sh --accept-license --no-build
+        run: scripts/setup/setup.sh --accept-license --no-build
       - name: Week number
         id: week
         run: echo "value=$(date -u +%Y-W%V)" >> "$GITHUB_OUTPUT"

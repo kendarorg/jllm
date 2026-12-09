@@ -32,7 +32,7 @@ only for the Docker sandbox.
       it starts with a WARN. Pass secrets by `env:` or `${VAR}`.
 - [ ] Add `permissions.deny` rules for what must never run, and visibility lists on every MCP server and REST API.
 - [ ] Mark read-only sources `readOnly` and give your own tools the honest `ToolKind`.
-- [ ] Set `maxTurns`, `maxTokens` and `contextTokens`; set pricing to see cost.
+- [ ] Set `maxTurns`, `maxTokens` and `contextTokens`; set provider `pricing` to see cost and role `cost-budget` to limit it.
 - [ ] Decide where chat history lives and who can read it (`.jllm/history` files in the library and CLI; the SQL database in the `jllm-web` release).
 - [ ] Wire metrics ([Observability](observability.md)) and an audit hook ([Governance](governance-and-audit.md)).
 
@@ -44,7 +44,7 @@ files and sessions in memory, so a restart signs everyone out). That fits one in
 
 - Chat, sub-agent and state stores are ports (`ChatSessionStore`, `SubAgentRunLog`, `StateStore`).
 - Users, roles, skills and login sessions have repository interfaces in `jllm-harness`. `jllm-sql-spring-starter`
-  ([README](../../web/jllm-sql-spring-starter/README.md)) implements them, and the chat, state, settings, trust and token
+  ([README](../../frameworks/jllm-sql-spring-starter/README.md)) implements them, and the chat, state, settings, trust and token
   stores, in SQL: SQLite (default, bundled), MySQL or PostgreSQL,
   chosen by the scheme of `jllm.sql.url` alone; plain JDBC, no JPA/Hibernate/Spring Data. The release ships it in
   `lib-ext/sql` (SQL by default; `jllm.store=file` keeps the files). The MySQL (GPL) and PostgreSQL drivers are not
@@ -56,6 +56,181 @@ files and sessions in memory, so a restart signs everyone out). That fits one in
   its node is lost, and cancel, steer, approvals and stream reconnects sent to another node do not reach it (an
   approval waits until its timeout). The user retries; stored history is unaffected.
 - Flows survive restarts: a waiting run resumes without repeating finished steps.
+
+## Health probes
+
+- `GET /api/health/live`: 200 `{"status":"up"}` while the process answers.
+- `GET /api/health/ready`: 200 `{"status":"ready"}` or 503 `{"status":"not-ready"}`. No detail (no versions, hosts or
+  errors). Checks: the store (SQL `SELECT 1`, or the data directory writable), the default provider configured and
+  known (no call to the provider), the main Docker host (only when a role uses a docker sandbox) and, when present, the
+  maintenance mode of the backup procedure.
+- Both are anonymous and exempt from the default-password gate; each check has a timeout (`jllm.health.timeout`, seconds,
+  default 2) and results are cached for 5 s, so probes cannot load the store or the Docker host.
+- `GET /api/admin/health`: the same checks with status, duration and error text, for administrators only.
+
+Reverse proxy (nginx): `proxy_pass` the paths as any other and use `/api/health/ready` for the upstream check
+(for example `health_check uri=/api/health/ready;` in NGINX Plus, or an external monitor).
+
+Compose (the example in `deploy/compose` has it):
+
+```yaml
+services:
+  jllm-web:
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+```
+
+Kubernetes:
+
+```yaml
+livenessProbe:
+  httpGet: { path: /api/health/live, port: 8080 }
+  periodSeconds: 10
+readinessProbe:
+  httpGet: { path: /api/health/ready, port: 8080 }
+  periodSeconds: 10
+  failureThreshold: 3
+startupProbe:
+  httpGet: { path: /api/health/live, port: 8080 }
+  failureThreshold: 30
+  periodSeconds: 2
+```
+
+Do not use the readiness URL as liveness: a store outage should stop traffic, not restart the process.
+
+## Upgrades
+
+Releases have no compatibility layer: every breaking change is written in the release notes, so read them first. The SQL
+schema upgrades itself at start (versioned `Schema` steps; a database newer than the server is refused); the file store has no schema.
+
+1. **Pre-upgrade backup.** Administration, Backup and maintenance, or `POST /api/admin/backup`: take a backup with
+   everything the pilot relies on (`includeChats`, `includeFiles`, and `includeSecrets` with a passphrase kept apart) and
+   copy it off the host, together with a database backup of your own for SQL stores (a restore needs the same store kind
+   and a compatible format; the archive format is versioned and an archive of another format version is refused).
+   Check the `backup.create` audit record and the size.
+2. Put the node in **maintenance** (`PUT /api/admin/maintenance {"mode":"on"}`): readiness goes to not ready, users get 503
+   with `Retry-After`, running turns are drained.
+3. Stop, replace the image or jar, start. The schema migrates at start. The node comes back **still in maintenance**
+   (the flag is stored); check `GET /api/admin/health`, sign in as an admin, then leave maintenance.
+4. **Rollback**: stop, start the previous image against a restored database backup (SQL schema steps are not reversed),
+   then restore the pre-upgrade archive of that version if data of the section tables changed. Keep the pre-upgrade backup
+   until the new version has run a day.
+
+### Schema migration between releases
+
+- The SQL schema has a version (table `schema_version`, one row). `schema.sql` creates a new database at the current
+  version; an older database is brought up by the migration steps above its version, in order, under the schema lock, so
+  several nodes may start together. Each step is idempotent: one interrupted half way runs again at the next start. The
+  steps are listed in `Schema.STEPS` (`core/jllm-sql`); each release's notes say the version range.
+- Steps only go forward. A server refuses a database newer than itself (`The database schema is version N, newer than
+  this server`): that is how a rollback without a database restore shows up.
+- Tested: `AbstractSqlStoresTest` sets a database back to versions 6, 7 and 9 and checks that the start reaches the
+  current version and that a second start changes nothing. It runs on SQLite in the normal build; the MySQL and
+  PostgreSQL container tests extend the same class and need Docker (not run for these notes). Not tested: a migration
+  between two real released artifacts. Rehearse the upgrade on a copy first: restore the pre-upgrade backup into a spare
+  instance of the same store kind and start the new version on it.
+- The file store (`jllm.store=file`) has no schema; the release notes say when a file layout changes.
+
+### Release notes
+
+[RELEASE-NOTES.md](../../RELEASE-NOTES.md) will list every breaking change per release once releases are used by others
+(there are no compatibility shims); until then see `git log` and the tags. Read the history between your version and the
+target before step 1.
+
+### Rollback checklist
+
+1. Maintenance mode on, stop the new version.
+2. SQL: restore the database backup taken before the upgrade (the old server refuses the migrated schema); file store: restore the data directory.
+3. Start the previous image or jar. Restore the pre-upgrade archive only when sections held by the backup procedure (settings, users, roles, plugin storage) changed after the upgrade and you want them back as of the backup.
+4. Check `GET /api/admin/health`, leave maintenance, tell users that work since the upgrade is lost.
+5. Record why in the incident log; keep the failed version's logs.
+
+## Container image and compose
+
+`docker/web/Dockerfile` builds the `jllm-web` image; `scripts/tools/build-web-image.sh [tag] [--skip-maven]` packages the
+jar, stages it with the SQL store jars and the PostgreSQL driver manifest, and runs `docker build` (tag `jllm-web:<version>`).
+
+| Property | How |
+|---|---|
+| Base | `eclipse-temurin:21.0.9_10-jre-noble` pinned by digest in the `BASE` build argument (change tag and digest together; the weekly [supply-chain](../../.github/workflows/supply-chain.yml) job scans the image) |
+| Non-root | uid/gid 10001, no login shell; the application files in `/opt/jllm` are read-only for it |
+| Read-only root file system | run with `read_only: true` / `--read-only`; writable: the volume `/data` (`webauth`, `chats` and the sandbox work directories) and a tmpfs `/tmp` |
+| Secrets | none in the image. `JLLM_TOKEN_KEY`, the database password and model keys come from the environment at run time; the server listens on `0.0.0.0` and so refuses to start without `JLLM_TOKEN_KEY` |
+| Database | the SQL store (`jllm.sql.*`; PostgreSQL driver downloaded at build time and checked against its SHA-256 manifest). Properties can be given as environment variables (`JLLM_SQL_URL`, `JLLM_WEB_PUBLIC_URL`, ...) |
+| Health check | `HEALTHCHECK` on `/api/health/ready` (see [Health probes](#health-probes)). Ready needs a provider: the default provider chosen in admin or `JLLM_PROVIDER`; until then it answers 503 and the container is `unhealthy` |
+| Not in the image | GraalJS (`run_js`: mount a `lib-ext` folder and extend `-Dloader.path`) and the Docker CLI: the Docker sandbox needs a Docker host reachable by the CLI, which this image does not carry, so roles with `docker-isolated` or `docker-open` are not usable in it. Build a derived image with the Docker CLI and `DOCKER_HOST` (TLS, [SANDBOX](../guides/sandbox.md)) for that |
+
+Compose example: `deploy/compose/` (`compose.yaml`, `Caddyfile`, `.env.example`, `postgres-init/`, `litellm-config.yaml`).
+
+```sh
+scripts/tools/build-web-image.sh
+cd deploy/compose
+cp .env.example .env          # set JLLM_TOKEN_KEY and POSTGRES_PASSWORD (openssl rand -base64 32), JLLM_HOST, JLLM_PUBLIC_URL
+docker compose up -d          # jllm-web + postgres + caddy
+docker compose logs jllm-web | grep "Generated password"   # the admin password, logged once
+```
+
+- Only the proxy publishes ports (80 and 443 by default; `JLLM_HTTP_PORT` and `JLLM_HTTPS_PORT` change them). The web
+  and the database sit on networks the proxy alone reaches; the `internal` network has no route out. Every container
+  drops all capabilities and has `no-new-privileges`; the root file system is read-only except for the `litellm` and
+  `keycloak` profiles (Prisma and the Quarkus build write at start; use a pre-built Keycloak image to make it read-only).
+- `jllm-web` has the health check of the image; the proxy waits for it to start, not to be healthy, so the administrator
+  can reach the UI to choose the default provider.
+- The proxy address is fixed (`172.29.0.10` in the `edge` subnet) and the subnet is in `JLLM_WEB_TRUSTED_PROXIES`, so the
+  sign-in throttle reads `X-Forwarded-For` from Caddy.
+- Profile `litellm`: LiteLLM proxy with its own database in the same PostgreSQL ([LiteLLM](../guides/litellm.md)). Set
+  `LITELLM_MASTER_KEY`, `LITELLM_DB_PASSWORD`, `JLLM_LITELLM_URL=http://litellm:4000` and `JLLM_LITELLM_MASTER_KEY=$${LITELLM_MASTER_KEY}`
+  (a reference, never the key); edit `litellm-config.yaml`. It is not published; only `jllm-web` reaches it.
+- Profile `keycloak`: Keycloak as OIDC broker under `/auth` of the same host (Caddy blocks `/auth/admin` and the master realm from
+  outside: administer it through a tunnel to the container, or with a temporary port mapping). Set `KEYCLOAK_DB_PASSWORD`,
+  `KEYCLOAK_ADMIN_PASSWORD`, create a realm and a client, then `JLLM_AUTH_MODE=oidc`, `JLLM_AUTH_OIDC_ISSUER`, `JLLM_AUTH_OIDC_CLIENT_ID`, `JLLM_AUTH_OIDC_CLIENT_SECRET`
+  ([Identity and access](identity-and-access.md), [role mapping](idp-role-mapping.md)). The extra databases are created
+  only when the PostgreSQL volume is empty (`postgres-init/`): to add a profile later create its role and database by hand.
+- The compose file is an example for one node: see [State and scaling](#state-and-scaling) before running two.
+
+## TLS termination
+
+The web app speaks HTTP and expects a proxy that terminates TLS ([hardening checklist](#hardening-checklist)). The compose
+example uses Caddy. Recipe for any proxy:
+
+1. Public host name `jllm.example.com`, `jllm.web.public-url=https://jllm.example.com` (OAuth redirects and the CSRF `Origin` check use it).
+2. Certificates: on a public name Caddy gets and renews them from an ACME CA by itself (`JLLM_TLS=<contact e-mail>`; ports 80 and
+   443 must reach the proxy). Internally, use your own CA's certificate files with `tls /certs/chain.pem /certs/key.pem`
+   in the `Caddyfile` (mount them read-only), or `JLLM_TLS=internal` (Caddy's own CA, for tests only: browsers do not trust it).
+3. Streams: the event streams (SSE) must not be buffered nor time out. Caddy needs `flush_interval -1` (set) and has no response
+   timeout. nginx: `proxy_buffering off; proxy_read_timeout 1h; proxy_http_version 1.1; proxy_set_header Connection "";`.
+4. Headers: pass `Host` and `X-Forwarded-For`/`X-Forwarded-Proto` (Caddy does), add `Strict-Transport-Security` (set), and do not
+   strip the `Content-Security-Policy`, `X-Content-Type-Options` and `Referrer-Policy` the app sends.
+5. `jllm.web.trusted-proxies` = the proxy's address or subnet; without it the sign-in throttle sees every user as the proxy.
+6. Publish only the proxy; the app's port 8080 stays on the private network. Use `/api/health/ready` as the upstream check.
+7. Verify: `curl -v https://jllm.example.com/api/health/ready` returns 200 over TLS, `http://` redirects to `https://`.
+
+nginx equivalent of the Caddyfile:
+
+```nginx
+server {
+  listen 443 ssl http2;
+  server_name jllm.example.com;
+  ssl_certificate     /etc/nginx/certs/chain.pem;
+  ssl_certificate_key /etc/nginx/certs/key.pem;
+  add_header Strict-Transport-Security "max-age=31536000" always;
+  location / {
+    proxy_pass http://jllm-web:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+  }
+}
+server { listen 80; server_name jllm.example.com; return 301 https://$host$request_uri; }
+```
 
 ## Docker sandbox
 

@@ -51,12 +51,12 @@ class UserRunLimitsTest {
     }
 
     private static UserLimits timeout(int seconds) {
-        return new UserLimits(seconds, null, null, null, null);
+        return new UserLimits(seconds, null, null, null, null, null);
     }
 
     @Test
     void resolutionOrderIsUserOverrideThenGlobal() {
-        RunLimits r = new UserLimits(5, null, false, null, 7).over(GLOBAL);
+        RunLimits r = new UserLimits(5, null, false, null, 7, null).over(GLOBAL);
         assertEquals(Duration.ofSeconds(5), r.subAgentTimeout());
         assertEquals(Duration.ofSeconds(60), r.subAgentBatchTimeout(), "unset field: the global value");
         assertFalse(r.turnExtensionEnabled(), "an explicit false beats a global true");
@@ -68,21 +68,21 @@ class UserRunLimitsTest {
 
     @Test
     void userLimitsAreValidatedWithTheGlobalRanges() {
-        assertDoesNotThrow(() -> new UserLimits(1, 86_400, true, 1, 1));
-        assertDoesNotThrow(() -> new UserLimits(null, null, null, 100, 1000));
+        assertDoesNotThrow(() -> new UserLimits(1, 86_400, true, 1, 1, null));
+        assertDoesNotThrow(() -> new UserLimits(null, null, null, 100, 1000, null));
         for (int bad : new int[]{0, -1, 86_401}) {
-            assertThrows(IllegalArgumentException.class, () -> new UserLimits(bad, null, null, null, null));
-            assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, bad, null, null, null));
+            assertThrows(IllegalArgumentException.class, () -> new UserLimits(bad, null, null, null, null, null));
+            assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, bad, null, null, null, null));
         }
-        assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, null, null, 101, null));
-        assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, null, null, 0, null));
-        assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, null, null, null, 1001));
-        assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, null, null, null, 0));
+        assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, null, null, 101, null, null));
+        assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, null, null, 0, null, null));
+        assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, null, null, null, 1001, null));
+        assertThrows(IllegalArgumentException.class, () -> new UserLimits(null, null, null, null, 0, null));
     }
 
     @Test
     void jsonRoundTripKeepsOnlyTheSetKeys() throws Exception {
-        UserLimits l = new UserLimits(10, null, true, null, 40);
+        UserLimits l = new UserLimits(10, null, true, null, 40, null);
         JsonNode j = l.toJson();
         assertEquals(3, j.size());
         assertEquals(l, UserLimits.fromJson(j));
@@ -176,8 +176,8 @@ class UserRunLimitsTest {
 
     @Test
     void turnExtensionIsOfferedPerUser() {
-        Identity who = identity(Map.of("yes", new UserLimits(null, null, true, null, null),
-                "no", new UserLimits(null, null, false, null, null)));
+        Identity who = identity(Map.of("yes", new UserLimits(null, null, true, null, null, null),
+                "no", new UserLimits(null, null, false, null, null, null)));
         Rig off = rig(false, who);
         off.model.enqueue(text("hi"));
         off.loop.run(chatOf(off, "yes"), "go", new Events(), () -> false, null);
@@ -193,7 +193,7 @@ class UserRunLimitsTest {
 
     @Test
     void turnExtensionCapsAreTheUsers() {
-        Identity who = identity(Map.of("cap", new UserLimits(null, null, null, null, 4)));
+        Identity who = identity(Map.of("cap", new UserLimits(null, null, null, null, 4, null)));
         Rig rig = rig(true, who);
         rig.model.enqueue(toolUse("t1", "request_more_turns", "{\"turns\":1000,\"reason\":\"x\"}"), text("done"));
         Events ev = new Events();

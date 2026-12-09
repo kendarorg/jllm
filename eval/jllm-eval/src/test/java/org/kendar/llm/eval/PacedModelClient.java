@@ -54,19 +54,19 @@ final class PacedModelClient implements ModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return call(null, () -> inner.simpleComplete(system, user, maxTokens));
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return call(null, () -> inner.simpleComplete(chatId, system, user, maxTokens));
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Consumer<Usage> usageSink) {
-        return call(null, () -> inner.simpleComplete(system, user, maxTokens, usageSink));
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Consumer<Usage> usageSink) {
+        return call(null, () -> inner.simpleComplete(chatId, system, user, maxTokens, usageSink));
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                  Consumer<Usage> usageSink) {
-        return call(null, () -> inner.simpleComplete(system, user, maxTokens, temperature, usageSink));
+        return call(null, () -> inner.simpleComplete(chatId, system, user, maxTokens, temperature, usageSink));
     }
 
     /**

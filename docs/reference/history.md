@@ -493,6 +493,82 @@ evidence for the TLS boundary) and the open limits of issue 31 became a hardenin
   remote Docker host, gVisor and Kata. Open: audit store, quotas, least-privilege Docker credentials, Kubernetes, a
   penetration test.
 
+## 27. LiteLLM, spend control, audit and enterprise readiness
+Branch `15-litellm-integration` (squashed into one commit). No backward compatibility was kept.
+- **LiteLLM provider:** new module `jllm-harness-llm-litellm` (provider type `litellm`), an OpenAI-compatible client that
+  sends attribution fields and reads the cost the proxy reports. JLLM provisions one virtual key per user
+  (`LiteLlmAdminClient`, `LiteLlmKeyProvisioner`) with the limits of the user's role (`LiteLlmLimits`: budget, requests
+  and tokens per minute, allowed models); the proxy enforces them. The master key is only an `${ENV_VAR}` reference.
+  Guide: `guides/litellm.md`.
+- **Pricing and budgets:** `ModelPricing` and `PricingModelClient` price calls; `CostBudget`, `BudgetGuard`,
+  `RoleBudgetGuard` and `UserBudgets` stop a user at the limit; spend is kept per user (`UserSpendRepository`, file and
+  SQL). The web has a Spend panel and `SpendApi`. Per-role rate limits are described in `enterprise/role-limits.md`.
+- **Audit log:** `AuditStore`, `AuditRecord` and a hash-chained `AuditChain` with `AuditVerification`; file store
+  (`jllm-audit` plugin) and `SqlAuditStore`; `AuditApi` for administrators.
+- **Backup and restore:** new module `jllm-web-backup`: one zip with a manifest and SHA-256 per entry, sections for
+  configuration and data, encrypted secrets, a scheduler, restore, and a maintenance mode; admin-only, with a Backup
+  panel (`enterprise/backup-and-restore.md`).
+- **Health:** `HealthApi` and `HealthChecks` with a `HealthController` in the Spring starter. An alerting recipe lists
+  the log and endpoint signals and marks the gaps (`enterprise/alerting.md`).
+- **Fake provider:** `jllm-harness-llm-fake` (provider `fake`, model `echo`): offline and deterministic, scripted
+  replies, tool calls and latency. Used for permission-matrix, robustness and safety tests and for the `samples/fakeLlm`
+  Docker demo (with a fake OpenAI server). The chat id is now passed through to the calls that need it.
+- **Errors:** a `HarnessException` / `HarnessFailure` hierarchy replaces ad-hoc exceptions
+  (`LoginRequiredException`, `TokenCipher` and others); `CONTRIBUTING.md` states the rule.
+- **Deployment:** `deploy/compose` (compose file, Caddy reverse proxy, LiteLLM config, Postgres init), release and
+  setup scripts under `scripts/`, and a settings hierarchy reference (`reference/settings-hierarchy.md`).
+- **Docs:** enterprise pages for authn/authz, a pilot admin guide and template, least-privilege Docker API, open test
+  recipes, and legal templates (terms, privacy, cookies, acceptable use).
+- **Rate-limit counters behind an interface:** the token buckets of `RateLimits` sit behind the `RateLimiter` interface;
+  `InMemoryRateLimiter` (per node, cleared by a restart) is the only implementation and is passed to `RateLimits` at
+  construction. A shared Redis implementation is an open evolution on the TODO (together with the other per-node abuse
+  state and the kill-switch propagation).
+- **Plans:** the `backup-restore`, `litellm` and `saml` plans are finished and removed, and the plans now list only open
+  work (backup and pilot leftovers, hardening 6 leftovers, the enterprise and secdoc tracks, the eval runners).
+
+## 28. SWE-bench runner made safe (`eval/jllm-swe`)
+Review of the first runner (it had not been run yet) found that a real model would have worked on the host: the clone
+carried the fix commit, the user's `~/.jllm` leaked in, and the agent had no repo environment. Changed, without
+backward compatibility:
+- **Container backend:** the agent runs in the official SWE-bench instance container (Docker SDK, `put_archive` /
+  `get_archive`, no bind mounts, memory 4 GB, 2 CPUs, JVM `-Xmx1g`) with a pinned Temurin 21 JRE and the jar copied in
+  under `/jllm`. Exec output and exit status are read through files, so a daemon behind `wslrelay` cannot lose them.
+  Real runs need an `--internal` Docker network (the model endpoint attached); fake runs use `network_mode=none`.
+  Removing the container is the hard-timeout kill. The host path stays for fake runs on a local fixture only.
+- **History:** the instance image already ends with a `SWE-bench` setup commit on top of `base_commit`; the runner
+  strips remotes and refs, expires the reflog, prunes, and fails the instance as `setup_failed` unless
+  `git rev-list --all` equals `git rev-list HEAD`. The patch is taken against that commit, also after a crash or a
+  timeout.
+- **Fixed profile:** `eval/jllm-swe/settings.json` (no fast provider, web tools, sub-agents, MCP and REST denied, file
+  tools limited to `/testbed` and `/tmp`) with an empty `jllm.home`; the hashes of settings, jar, JRE and system prompt
+  are recorded. Any denied call is a `setup_error`.
+- **Fake modes:** `gold` (replays the gold patch, scored and expected 100%), `noop`, `edits` (offline fixture).
+- **Runs:** `--trials`, `--workers`, `--resume`, questions and a confirmation before a run (default 3 instances, 1
+  trial), an estimate, no cost caps by default (opt-in caps mark a run "capped"), a clean stop with exit code 75 on a
+  provider usage limit. Scoring reads the harness report into `resolved` / `unresolved` / `error`; fake runs stay out
+  of the benchmark index. Default dataset: SWE-bench Lite.
+
+## 29. First full SWE-bench run and the eval index
+The runner was run on the whole of SWE-bench Verified mini (50 tasks) against Claude Haiku 5.5, next to the
+mini-swe-agent reference on the same instances, limits and scorer. Both resolved 36/50 (72%); jllm used 116k tokens per
+task (5.8M, $0.24 for the 50) against 187k for mini-swe-agent (9.4M, cost not recorded), mostly cache reads. With 50
+tasks one task is 2 points (about ±12 points at 95%), so the result is a tie on score and a difference only in tokens.
+- **Batches:** `run-jllm` runs the instances in batches of 5 (`--batch-size`, `0` = one run). Each batch is its own
+  run, scored and pruned before the next, so the Docker disk holds one batch of instance images. A failed batch is
+  retried once, then listed with its resume command; a total (`<stamp>-total.md`) is written at the end.
+  `run-jllm` and `run-mini` replace `run`, and `run-mini.sh|.ps1` runs the reference with the same options.
+- **Defaults:** dataset SWE-bench Verified mini (was Lite); `--workers` 2 and `--score-workers` at most 2, because 3
+  workers made a remote daemon (6 CPUs, 16 GB) stop answering.
+- **Disk and network:** `--prune-images` removes the instance images no longer needed (after scoring when scored);
+  `--net closed|open` chooses the internal network or the internet, and an open run is recorded `"isolated": false`.
+- **Resume:** `setup_failed` runs end incomplete (exit code 3) with the resume command; the environment variables are
+  not stored in `run.json` and must be set again.
+- **Prompt:** the system prompt tells the agent to run the existing tests covering the code it changed before
+  finishing, to fix failures its change causes, and to change the code (or the test, if the test is wrong) instead of
+  forcing a pass.
+- **Eval index:** `eval/index.md` holds one row per full run of every harness (date, harness, model, status, passed,
+  cost, tokens per task, commit), built by `mainindex.py` from the run reports; the root README quotes the result.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share.
@@ -503,6 +579,9 @@ evidence for the TLS boundary) and the open limits of issue 31 became a hardenin
   permissions, then per-user roles narrowed by each user's own settings, then a sandbox kind per role.
 - **Hardening:** a full review pass closing jail escapes, races and unbounded reads before adding features, then a
   second one for shared deployments (address guard, fail-closed gate, token key, SQL storage), then one for remote Docker (TLS refused-by-default, certificate rotation, shared sandbox leases).
+- **Operations:** none, then a LiteLLM proxy with per-user keys, spend budgets, a hash-chained audit log, backup and
+  restore, and health endpoints.
 - **Verification:** scripted fake models, then a live eval suite against real models with a recorded history and
-  baselines, whose failures drive the wording of what the model is told.
+  baselines, whose failures drive the wording of what the model is told, then a SWE-bench run in containers scored
+  by the official harness and compared with mini-swe-agent.
 - **Unchanged throughout:** the prompt-cache prefix must stay byte-stable.

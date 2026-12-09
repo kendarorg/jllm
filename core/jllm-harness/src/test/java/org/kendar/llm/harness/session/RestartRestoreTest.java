@@ -41,7 +41,7 @@ class RestartRestoreTest {
         String id = first.newChat();
         first.sessions.setMode(id, PermissionMode.PLAN);
         first.sessions.setToolGroups(id, Set.of("Misc"));
-        first.sessions.addUsage(id, new Usage(10, 20, 30, 40));
+        first.sessions.addUsage(id, new Usage(10, 20, 30, 40, 0, 0, 0));
         first.model.enqueue(toolUse("t1", "echo", "{}"), text("a1"));
         first.loop.run(id, "q1", new Events(), () -> false, null);
 

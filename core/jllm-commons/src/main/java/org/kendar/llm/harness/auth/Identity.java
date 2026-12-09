@@ -31,6 +31,7 @@ public final class Identity {
     private final UserPolicyResolver policies;
     private final Function<String, HarnessPrincipal> directory;
     private final Function<String, String> principalIdOfChat;
+    private final BudgetGuard budget;
 
     /**
      * @param credentials     per-call headers; null = none
@@ -40,10 +41,27 @@ public final class Identity {
      */
     public Identity(CredentialResolver credentials, UserPolicyResolver policies,
                     Function<String, HarnessPrincipal> directory, Function<String, String> principalIdOfChat) {
+        this(credentials, policies, directory, principalIdOfChat, BudgetGuard.NONE);
+    }
+
+    private Identity(CredentialResolver credentials, UserPolicyResolver policies,
+                     Function<String, HarnessPrincipal> directory, Function<String, String> principalIdOfChat,
+                     BudgetGuard budget) {
+        this.budget = budget == null ? BudgetGuard.NONE : budget;
         this.credentials = credentials == null ? CredentialResolver.NONE : credentials;
         this.policies = policies;
         this.directory = directory;
         this.principalIdOfChat = principalIdOfChat;
+    }
+
+    /** The same identity with the cost budget guard of its users (default: no budget). */
+    public Identity withBudget(BudgetGuard guard) {
+        return new Identity(credentials, policies, directory, principalIdOfChat, guard);
+    }
+
+    /** The cost budget guard; {@link BudgetGuard#NONE} when no host supplies one. */
+    public BudgetGuard budget() {
+        return budget;
     }
 
     /** The principal of a chat, or null. */

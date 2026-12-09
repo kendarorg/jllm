@@ -38,8 +38,8 @@ class ScopeStrategyTest {
     private ScopeStrategy strategy(int window) {
         HarnessConfig cfg = HarnessConfig.defaults().withContextBudgetTokens(window).withMaxTokens(100);
         ModelClient model = mock(ModelClient.class);
-        when(model.simpleComplete(any(), any(), anyInt(), any())).thenReturn("SUMMARY");
-        when(model.simpleComplete(any(), any(), anyInt())).thenReturn("SUMMARY");
+        when(model.simpleComplete(any(), any(), any(), anyInt(), any())).thenReturn("SUMMARY");
+        when(model.simpleComplete(any(), any(), any(), anyInt())).thenReturn("SUMMARY");
         ContextManager cm = new ContextManager(cfg, model, new ApprovalService(5), MAPPER);
         return new ScopeStrategy(cfg, cm, MAPPER, todos, new ScopeStrategy.Options(1000, 200, 100, 2, 100),
                 (chat, agent) -> dir, Path::toString);

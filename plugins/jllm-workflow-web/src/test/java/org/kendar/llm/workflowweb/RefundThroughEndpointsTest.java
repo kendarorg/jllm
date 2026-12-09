@@ -216,6 +216,7 @@ class RefundThroughEndpointsTest {
 
     @Test
     void checklistFlowIsValidatedAndSavedThroughEndpoints() throws Exception {
+        // run-command checks are admin-only by default: the author is an administrator
         Rec rec = new Rec();
         MemoryPluginStorage mem = new MemoryPluginStorage();
         rec.services.publish(PluginStorages.class, id -> mem);
@@ -228,16 +229,16 @@ class RefundThroughEndpointsTest {
                 + "'steps':{'w':{'type':'checklist','task':'t','items':['a'],'checks':[{'command':'exit 0'}],"
                 + "'onFailure':'skip','tick':'journal','freshContext':true,'commit':{'enabled':false},'next':'e'},"
                 + "'e':{'type':'finish'}}}";
-        JsonNode good = call(h, "POST", "/flows/validate", "ann", false, "{'scope':'personal','flow':" + ok + "}").body();
+        JsonNode good = call(h, "POST", "/flows/validate", "root", true, "{'scope':'personal','flow':" + ok + "}").body();
         assertEquals(0, good.path("errors").size(), good.toString());
-        assertEquals(200, call(h, "PUT", "/flows/personal", "ann", false, ok).status());
-        assertEquals("checklist", call(h, "GET", "/flows/personal/ralph", "ann", false, null).body()
+        assertEquals(200, call(h, "PUT", "/flows/personal", "root", true, ok).status());
+        assertEquals("checklist", call(h, "GET", "/flows/personal/ralph", "root", true, null).body()
                 .path("steps").path("w").path("type").asText());
 
         String bad = ok.replace("'checks':[{'command':'exit 0'}],", "").replace("'onFailure':'skip'", "'onFailure':'x'");
-        JsonNode errs = call(h, "POST", "/flows/validate", "ann", false, "{'scope':'personal','flow':" + bad + "}").body()
+        JsonNode errs = call(h, "POST", "/flows/validate", "root", true, "{'scope':'personal','flow':" + bad + "}").body()
                 .path("errors");
         assertTrue(errs.toString().contains("onFailure") && errs.toString().contains("checks"), errs.toString());
-        assertNotEquals(200, call(h, "PUT", "/flows/personal", "ann", false, bad).status());
+        assertNotEquals(200, call(h, "PUT", "/flows/personal", "root", true, bad).status());
     }
 }

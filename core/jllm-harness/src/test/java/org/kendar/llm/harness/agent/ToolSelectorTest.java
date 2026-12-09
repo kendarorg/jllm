@@ -60,7 +60,7 @@ class ToolSelectorTest {
     void atOrBelowThresholdNoModelCall() {
         List<HarnessTool> small = catalogue().subList(0, 12);
 
-        List<HarnessTool> out = selector.select("anything", small);
+        List<HarnessTool> out = selector.select(null, "anything", small);
 
         assertEquals(12, out.size());
         assertTrue(model.simpleUserPrompts.isEmpty(), "no selection call at or below the threshold");
@@ -71,7 +71,7 @@ class ToolSelectorTest {
     void overThresholdAsksModelAndKeepsChosenAndCoreGroups() {
         model.simpleReplies.add("Sure: [\"Cgc/Search\", \"Rag/Search\"]");
 
-        List<HarnessTool> out = selector.select("who calls foo?", catalogue());
+        List<HarnessTool> out = selector.select(null, "who calls foo?", catalogue());
 
         assertEquals(1, model.simpleUserPrompts.size());
         assertTrue(model.simpleUserPrompts.get(0).contains("who calls foo?"));
@@ -90,7 +90,7 @@ class ToolSelectorTest {
     void selectionKeepsTheRegistryOrder() {
         model.simpleReplies.add("[\"Web\"]");
 
-        List<String> n = names(selector.select("x", catalogue()));
+        List<String> n = names(selector.select(null, "x", catalogue()));
 
         assertEquals(names(catalogue().stream()
                 .filter(t -> List.of("Files", "Shell", "Web").contains(t.group())).toList()), n);
@@ -101,7 +101,7 @@ class ToolSelectorTest {
         selector = new ToolSelector(HarnessConfig.defaults().withCoreGroups(java.util.Set.of("Web")), model, MAPPER);
         model.simpleReplies.add("[\"Rag/Search\"]");
 
-        List<String> n = names(selector.select("x", catalogue()));
+        List<String> n = names(selector.select(null, "x", catalogue()));
 
         assertTrue(n.contains("web_fetch"));
         assertFalse(n.contains("bash"));
@@ -110,7 +110,7 @@ class ToolSelectorTest {
     @Test
     void modelFailureFallsBackToAllTools() {
         // empty simpleReplies -> scripted model throws
-        List<HarnessTool> out = selector.select("x", catalogue());
+        List<HarnessTool> out = selector.select(null, "x", catalogue());
 
         assertEquals(16, out.size());
     }
@@ -118,20 +118,20 @@ class ToolSelectorTest {
     @Test
     void unparseableOrHallucinatedGroupsFallBackToAllTools() {
         model.simpleReplies.add("I think you need everything");
-        assertEquals(16, selector.select("x", catalogue()).size());
+        assertEquals(16, selector.select(null, "x", catalogue()).size());
 
         model.simpleReplies.add("[\"NoSuchGroup\"]");
-        assertEquals(16, selector.select("x", catalogue()).size());
+        assertEquals(16, selector.select(null, "x", catalogue()).size());
 
         model.simpleReplies.add("[]");
-        assertEquals(16, selector.select("x", catalogue()).size());
+        assertEquals(16, selector.select(null, "x", catalogue()).size());
     }
 
     @Test
     void catalogueSentToModelListsEveryGroupAndTool() {
         model.simpleReplies.add("[\"Web\"]");
 
-        selector.select("x", catalogue());
+        selector.select(null, "x", catalogue());
 
         String prompt = model.simpleUserPrompts.get(0);
         for (String g : List.of("Shell", "Web", "Files", "Atlassian", "Cgc/Search", "Rag/Collections")) {

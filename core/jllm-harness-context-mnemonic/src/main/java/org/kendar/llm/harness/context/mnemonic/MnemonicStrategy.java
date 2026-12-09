@@ -396,7 +396,7 @@ public class MnemonicStrategy implements ContextStrategy {
         }
         String notes;
         try {
-            notes = switcher.notes(t.prefix(), notesView(a, view, t.prefix(), overflowed),
+            notes = switcher.notes(t.chatId(), t.prefix(), notesView(a, view, t.prefix(), overflowed),
                     config.mnemonic().notesMaxTokens(), t.usageSink());
         } catch (RuntimeException e) { // boundary: context strategy failure is reported as a warning
             log.warn("Handoff notes failed: {}", e.getMessage());

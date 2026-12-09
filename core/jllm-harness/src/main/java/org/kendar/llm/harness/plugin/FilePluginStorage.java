@@ -28,6 +28,80 @@ public final class FilePluginStorage implements PluginStorages {
         return new Area(root.resolve(enc(pluginId)));
     }
 
+    @Override
+    public List<Doc> documentsOf(String owner) {
+        List<Doc> out = new java.util.ArrayList<>();
+        for (Path ownerDir : ownerDirs(owner)) {
+            String plugin = dec(ownerDir.getParent().getFileName().toString());
+            try (Stream<Path> cols = Files.list(ownerDir)) {
+                for (Path col : cols.filter(Files::isDirectory).sorted().toList()) {
+                    try (Stream<Path> docs = Files.list(col)) {
+                        for (Path f : docs.filter(p -> p.getFileName().toString().endsWith(".json")).sorted().toList()) {
+                            String n = f.getFileName().toString();
+                            out.add(new Doc(plugin, dec(col.getFileName().toString()), dec(n.substring(0, n.length() - 5)),
+                                    mapper.readTree(Files.readString(f))));
+                        }
+                    }
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        return out;
+    }
+
+    @Override
+    public List<Entry> allDocuments() {
+        List<Entry> out = new java.util.ArrayList<>();
+        if (!Files.isDirectory(root)) return out;
+        try (Stream<Path> plugins = Files.list(root)) {
+            for (Path pluginDir : plugins.filter(Files::isDirectory).sorted().toList()) {
+                try (Stream<Path> owners = Files.list(pluginDir)) {
+                    for (Path ownerDir : owners.filter(Files::isDirectory).sorted().toList()) {
+                        try (Stream<Path> cols = Files.list(ownerDir)) {
+                            for (Path col : cols.filter(Files::isDirectory).sorted().toList()) {
+                                try (Stream<Path> docs = Files.list(col)) {
+                                    for (Path f : docs.filter(p -> p.getFileName().toString().endsWith(".json")).sorted().toList()) {
+                                        String n = f.getFileName().toString();
+                                        out.add(new Entry(dec(ownerDir.getFileName().toString()), dec(pluginDir.getFileName().toString()),
+                                                dec(col.getFileName().toString()), dec(n.substring(0, n.length() - 5)),
+                                                mapper.readTree(Files.readString(f))));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out;
+    }
+
+    @Override
+    public int deleteOwner(String owner) {
+        int n = documentsOf(owner).size();
+        for (Path ownerDir : ownerDirs(owner)) {
+            try (Stream<Path> s = Files.walk(ownerDir)) {
+                for (Path p : s.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        return n;
+    }
+
+    /** {@code root/<plugin>/<owner>} for every plugin that has a folder for the owner. */
+    private List<Path> ownerDirs(String owner) {
+        if (!Files.isDirectory(root)) return List.of();
+        try (Stream<Path> plugins = Files.list(root)) {
+            return plugins.filter(Files::isDirectory).map(p -> p.resolve(enc(owner))).filter(Files::isDirectory).sorted().toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     /** Reversible and filesystem-safe: anything outside [A-Za-z0-9-] becomes _xx (hex). */
     static String enc(String s) {
         StringBuilder b = new StringBuilder();

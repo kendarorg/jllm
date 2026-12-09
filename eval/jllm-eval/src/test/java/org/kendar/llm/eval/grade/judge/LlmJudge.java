@@ -113,7 +113,7 @@ public final class LlmJudge implements Judge {
         if (cached != null) return cached;
 
         String error;
-        String reply = client.simpleComplete(SYSTEM, user, 400, 0.0, null);
+        String reply = client.simpleComplete(null, SYSTEM, user, 400, 0.0, null);
         try {
             return store(file, parse(reply));
         } catch (IllegalArgumentException first) {
@@ -121,7 +121,7 @@ public final class LlmJudge implements Judge {
         }
         String retry = user + "\n\nYour previous reply was rejected: " + error
                 + ". Reply again with ONLY the JSON object.";
-        reply = client.simpleComplete(SYSTEM, retry, 400, 0.0, null);
+        reply = client.simpleComplete(null, SYSTEM, retry, 400, 0.0, null);
         try {
             return store(file, parse(reply));
         } catch (IllegalArgumentException second) {

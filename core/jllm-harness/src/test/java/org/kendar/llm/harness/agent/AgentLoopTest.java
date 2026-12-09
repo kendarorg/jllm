@@ -330,7 +330,7 @@ class AgentLoopTest {
         ArrayNode content = MAPPER.createArrayNode();
         content.addObject().put("type", "tool_use").put("id", "w1").put("name", "write_file").putObject("input")
                 .put(PartialToolCall.RAW, "{\"path\": \"src/A.kt\", \"content\": \"l1\\nl2\\npar");
-        rig.model.enqueue(new ModelResponse(content, "max_tokens", new Usage(10, 1024, 0, 0)), text("ok"));
+        rig.model.enqueue(new ModelResponse(content, "max_tokens", new Usage(10, 1024, 0, 0, 0, 0, 0)), text("ok"));
 
         run("go");
 
@@ -376,7 +376,7 @@ class AgentLoopTest {
 
     @Test
     void usageEventsCarryCacheCounters() {
-        rig.model.enqueue(resp("end_turn", "[{'type':'text','text':'x'}]", new Usage(1, 2, 300, 40)));
+        rig.model.enqueue(resp("end_turn", "[{'type':'text','text':'x'}]", new Usage(1, 2, 300, 40, 0, 0, 0)));
 
         Events ev = run("go");
 

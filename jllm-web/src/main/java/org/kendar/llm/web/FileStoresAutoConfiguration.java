@@ -5,6 +5,8 @@ import org.kendar.llm.harness.identity.LoginSessionRepository;
 import org.kendar.llm.harness.identity.RoleRepository;
 import org.kendar.llm.harness.identity.SkillRepository;
 import org.kendar.llm.harness.identity.UserRepository;
+import org.kendar.llm.harness.identity.UserSpendRepository;
+import org.kendar.llm.web.users.FileUserSpendRepository;
 import org.kendar.llm.web.auth.InMemoryLoginSessionRepository;
 import org.kendar.llm.web.users.FileRoleRepository;
 import org.kendar.llm.web.users.FileSkillRepository;
@@ -95,6 +97,14 @@ public class FileStoresAutoConfiguration {
     @ConditionalOnMissingBean(RoleRepository.class)
     public RoleRepository roleRepository(@Value("${jllm.webauth-dir:webauth}") String webauthDir, ObjectMapper mapper) {
         return new FileRoleRepository(root(webauthDir).resolve("permissions"), mapper);
+    }
+
+    /** {@code <webauth>/spend}: one file per user, the estimated cost per period (the role budgets). */
+    @Bean
+    @ConditionalOnMissingBean(UserSpendRepository.class)
+    public UserSpendRepository userSpendRepository(@Value("${jllm.webauth-dir:webauth}") String webauthDir,
+                                                   ObjectMapper mapper) {
+        return new FileUserSpendRepository(root(webauthDir).resolve("spend"), mapper);
     }
 
     /** {@code <webauth>/global-skills} and {@code <webauth>/user-skills}. */

@@ -1,0 +1,72 @@
+name: Pilot feedback
+description: Feedback from a user or administrator of an enterprise pilot
+title: "[pilot] "
+labels: ["pilot-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste secrets, tokens, personal data or confidential content. For a security problem use SECURITY.md instead.
+  - type: dropdown
+    id: role
+    attributes:
+      label: Who are you
+      options:
+        - Pilot user
+        - Pilot administrator
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of feedback
+      options:
+        - Bug
+        - Something confusing or hard to do
+        - Missing feature
+        - Documentation wrong or missing
+        - Performance
+        - Cost or limits
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what you needed
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce (if a bug)
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: input
+    id: version
+    attributes:
+      label: Version or image tag
+  - type: input
+    id: role-name
+    attributes:
+      label: Your role in the application (for example guest, poweru)
+  - type: input
+    id: when
+    attributes:
+      label: When it happened (date, time, time zone)
+    description: Lets the administrator find it in the audit store and logs.
+  - type: dropdown
+    id: impact
+    attributes:
+      label: Impact on your work
+      options:
+        - Blocked
+        - Slowed down
+        - Minor
+        - None, a suggestion
+  - type: textarea
+    id: pilot-criteria
+    attributes:
+      label: Related success criterion of the pilot (optional)

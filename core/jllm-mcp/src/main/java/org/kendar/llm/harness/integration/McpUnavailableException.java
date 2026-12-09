@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.integration;
 
+import org.kendar.llm.harness.error.HarnessFailure;
+
 import java.io.IOException;
 
 /**
@@ -7,7 +9,7 @@ import java.io.IOException;
  * re-initialized, a stdio server could not be restarted). The client refuses every later call: its source should be
  * disabled. Clients also report this once through their {@code onUnavailable} callback.
  */
-public final class McpUnavailableException extends IOException {
+public final class McpUnavailableException extends IOException implements HarnessFailure {
 
     public McpUnavailableException(String message) {
         super(message);

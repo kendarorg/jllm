@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.agent;
 
+import org.kendar.llm.harness.error.HarnessException;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.HarnessConfig;
@@ -36,7 +38,7 @@ public class AgentService {
     public static final java.util.Set<String> TRANSIENT_EVENTS = java.util.Set.of("text_delta", "thinking_delta",
             "text_reset", org.kendar.llm.harness.safety.ContentWarnings.EVENT);
 
-    public static class RunAlreadyActiveException extends RuntimeException {
+    public static class RunAlreadyActiveException extends HarnessException {
         public RunAlreadyActiveException(String chatId) {
             super("Chat " + chatId + " already has a run in progress");
         }

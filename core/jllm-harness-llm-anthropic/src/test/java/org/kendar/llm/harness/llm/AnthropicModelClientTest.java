@@ -88,7 +88,7 @@ class AnthropicModelClientTest {
     }
 
     private ModelRequest req(String toolChoice, boolean noParallel) throws Exception {
-        return new ModelRequest("pin", "extra", msgs("[{\"role\":\"user\",\"content\":\"q\"}]"),
+        return new ModelRequest(null, "pin", "extra", msgs("[{\"role\":\"user\",\"content\":\"q\"}]"),
                 List.of(tool("a"), tool("b")), 0, toolChoice, noParallel);
     }
 
@@ -117,17 +117,17 @@ class AnthropicModelClientTest {
                 + "{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"s\"},"
                 + "{\"type\":\"tool_use\",\"id\":\"1\",\"name\":\"x\",\"input\":{}}]},"
                 + "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"1\",\"content\":\"r\"}]}]");
-        c.complete(new ModelRequest("", "", inTurn, List.of(), 0));
+        c.complete(new ModelRequest(null, "", "", inTurn, List.of(), 0));
         assertEquals("adaptive", lastBody().at("/thinking/type").asText());
         assertEquals("drop_block", lastBody().at("/thinking/block_binding/prefix_mismatch_behavior").asText());
         assertEquals(AnthropicModelClient.BINDING_BETA, betas.get(betas.size() - 1));
 
-        c.complete(new ModelRequest("", "", msgs("[{\"role\":\"user\",\"content\":\"a\"}]"), List.of(), 0));
+        c.complete(new ModelRequest(null, "", "", msgs("[{\"role\":\"user\",\"content\":\"a\"}]"), List.of(), 0));
         assertTrue(lastBody().path("thinking").isMissingNode(), "no reasoning replayed: nothing to bind");
         assertEquals("null", betas.get(betas.size() - 1));
 
         ArrayNode unsigned = msgs(inTurn.toString().replace(",\"signature\":\"s\"", ""));
-        c.complete(new ModelRequest("", "", unsigned, List.of(), 0));
+        c.complete(new ModelRequest(null, "", "", unsigned, List.of(), 0));
         assertTrue(lastBody().path("thinking").isMissingNode(), "a server without signatures gets no beta field");
     }
 
@@ -178,16 +178,16 @@ class AnthropicModelClientTest {
     @Test
     void anEmptySystemIsLeftOutInsteadOfSentAsAnEmptyCachedBlock() throws Exception {
         // the API answers 400 "cache_control cannot be set for empty text blocks"
-        client(0, true, 0).simpleComplete("", "Reply with the single word OK.", 16);
+        client(0, true, 0).simpleComplete(null, "", "Reply with the single word OK.", 16);
         assertTrue(lastBody().path("system").isMissingNode(), lastBody().toString());
 
-        client(0, true, 0).simpleComplete("   ", "again", 16);
+        client(0, true, 0).simpleComplete(null, "   ", "again", 16);
         assertTrue(lastBody().path("system").isMissingNode(), lastBody().toString());
     }
 
     @Test
     void aBlankPinnedPartIsDroppedAndTheCacheBreakpointMovesToTheExtraPart() throws Exception {
-        client(0, true, 0).complete(new ModelRequest("", "EXTRA", msgs("[{\"role\":\"user\",\"content\":\"a\"}]"),
+        client(0, true, 0).complete(new ModelRequest(null, "", "EXTRA", msgs("[{\"role\":\"user\",\"content\":\"a\"}]"),
                 java.util.List.of(), 100));
         JsonNode sys = lastBody().get("system");
         assertEquals(1, sys.size());
@@ -283,7 +283,7 @@ class AnthropicModelClientTest {
                 + "{\"type\":\"tool_use\",\"id\":\"t2\",\"name\":\"read_file\",\"input\":{}}]},"
                 + "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":"
                 + mapper.writeValueAsString(chunks) + "},{\"type\":\"tool_result\",\"tool_use_id\":\"t2\",\"content\":\"[1]\"}]}]");
-        client(0, true, 0).complete(new ModelRequest("p", "", m, List.of(tool("a")), 0));
+        client(0, true, 0).complete(new ModelRequest(null, "p", "", m, List.of(tool("a")), 0));
         JsonNode sent = lastBody().at("/messages/2/content");
         JsonNode sr = sent.get(0).get("content").get(0);
         assertEquals("search_result", sr.get("type").asText());
@@ -294,7 +294,7 @@ class AnthropicModelClientTest {
         assertEquals("[1]", sent.get(1).get("content").asText(), "non-RAG results are untouched");
         assertTrue(m.get(2).get("content").get(0).get("content").isTextual(), "stored history is not mutated");
 
-        client(0, false, 0).complete(new ModelRequest("p", "", m, List.of(tool("a")), 0));
+        client(0, false, 0).complete(new ModelRequest(null, "p", "", m, List.of(tool("a")), 0));
         assertTrue(lastBody().at("/messages/2/content/0/content").isTextual());
     }
 
@@ -303,7 +303,7 @@ class AnthropicModelClientTest {
         ArrayNode m = (ArrayNode) mapper.readTree("[{\"role\":\"user\",\"content\":\"q\"},"
                 + "{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"search_local_knowledge\",\"input\":{}}]},"
                 + "{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t1\",\"content\":\"[]\"}]}]");
-        client(0, true, 0).complete(new ModelRequest("p", "", m, List.of(tool("a")), 0));
+        client(0, true, 0).complete(new ModelRequest(null, "p", "", m, List.of(tool("a")), 0));
         assertEquals("[]", lastBody().at("/messages/2/content/0/content").asText());
     }
 }

@@ -58,7 +58,7 @@ public class CompactionStrategy implements ContextStrategy {
                 r = compactInherited(t, ratio);
             } else {
                 long room = (long) (ceiling() / ratio) - TokenEstimator.fixedTokens(t.prefix());
-                r = manager.compactOverflow(t.log(), room, t.usageSink());
+                r = manager.compactOverflow(t.chatId(), t.log(), room, t.usageSink());
             }
             if (!r.changed()) return null;
             t.sink().emit("compaction", mapper.createObjectNode().put("tier", 2)
@@ -73,7 +73,7 @@ public class CompactionStrategy implements ContextStrategy {
     @Override
     public CompactResult compactNow(ContextTurn t, String focus) {
         if (inheritsCopy(t)) return compactInherited(t, tokens.ratio(t.chatId(), t.agentKey()));
-        return manager.compactNow(t.log(), focus, t.usageSink(), t.prefix());
+        return manager.compactNow(t.chatId(), t.log(), focus, t.usageSink(), t.prefix());
     }
 
     /** A sub-agent that started from a copy of its parent's context: compaction must keep the copy boundary. */

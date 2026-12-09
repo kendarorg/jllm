@@ -101,14 +101,15 @@ key and has none stops the start with a message naming the variable, never a val
 | `jllm.harness.settings-file` | none | harness settings JSON (MCP servers, REST APIs, permissions); secrets as `${ENV_VAR}` |
 | `jllm.harness.standard-tools` | `true` | built-in tools (files, shell, ...); `false` leaves only your `HarnessTool` beans |
 | `jllm.harness.unattended` | `false` | no human answers approvals: a call that would ask is denied, not waited for |
-| `jllm.harness.pricing.input`, `output`, `cache-read`, `cache-write` | `0` | USD per million tokens, for the cost estimate |
+
+Prices for the cost estimate are the `pricing` of each provider in the settings file ([Observability](../enterprise/observability.md#cost-control)).
 
 The auto-configuration (`JllmHarnessAutoConfiguration`, typed as `HarnessProperties`) registers a `ModelClient` and an
 `AgentHarness` (closed with the context, so sandbox containers are cleaned up). The harness picks up, when the context
 has them: every `HarnessTool` and `HarnessPlugin` bean, and one bean each of `HarnessMetrics`, `ToolApprovalPolicy`,
 `ChatSessionStore`, `SubAgentRunLog`, `StateStore`, `SandboxExecutor`, `CredentialResolver`, `TokenStore` and
 `UserPolicyResolver`; every `HarnessHookRegistration` bean is registered as a hook on its event, and a
-`HarnessPrincipalDirectory` bean maps a user id to its principal (roles, attributes). Declare your own `ModelClient`, `HarnessPricing` or `AgentHarness` bean and it replaces the default.
+`HarnessPrincipalDirectory` bean maps a user id to its principal (roles, attributes). Declare your own `ModelClient` or `AgentHarness` bean and it replaces the default.
 A `Hook` has no event of its own, so a hook is a registration: `new HarnessHookRegistration(HookEvent.PRE_TOOL, ctx -> ...)`
 (a bare `Hook` bean is ignored; `@Order` sets the order). The principal directory is its own type because a plain
 `Function<String, HarnessPrincipal>` bean would match every function of the context:

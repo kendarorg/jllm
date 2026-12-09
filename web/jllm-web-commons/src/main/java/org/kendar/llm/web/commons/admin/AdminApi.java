@@ -26,6 +26,7 @@ import org.kendar.llm.harness.identity.UnknownRoleException;
 import org.kendar.llm.harness.identity.SkillRepository;
 import org.kendar.llm.harness.identity.UserRepository;
 import org.kendar.llm.harness.identity.User;
+import org.kendar.llm.harness.llm.LiteLlmLimits;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
@@ -59,6 +60,7 @@ public class AdminApi {
     private final ImageSettings images;
     private final UserLifecycle lifecycle;
     private final ScopeMigration migration;
+    private final LiteLlmKeys liteLlm;
 
     /**
      * @param roleMapping the options of the identity provider role mapping
@@ -67,11 +69,14 @@ public class AdminApi {
      * @param images      the container images roles may use
      * @param lifecycle   the clean-up steps run when a user is deleted
      * @param sandbox     the container runner, for the workspace migration of a scope change
+     * @param liteLlm     the LiteLLM keys of the users ({@link LiteLlmKeys#disabled()} when not configured)
      */
     public AdminApi(UserRepository users, Permissions permissions, SkillRepository skills, LoginSessionRepository sessions,
                     AgentHarness harness, ToolCatalogView catalog, RoleMappingSettings roleMapping,
                     LoginThrottle throttle, DockerHostSettings dockerHosts, ImageSettings images,
-                    UserLifecycle lifecycle, SandboxBackend sandbox) {
+                    UserLifecycle lifecycle, SandboxBackend sandbox, LiteLlmKeys liteLlm) {
+        this.liteLlm = liteLlm;
+        UserDataSteps.register(lifecycle, harness, users, skills, permissions, sessions, throttle);
         this.migration = new ScopeMigration(users, harness, sandbox);
         this.throttle = throttle;
         this.images = images;
@@ -148,7 +153,9 @@ public class AdminApi {
             hash = PasswordHasher.hashTemporary(generated);
         }
         try {
-            Map<String, Object> out = row(users.create(id, Api.text(body, "name"), role, hash, email));
+            User created = users.create(id, Api.text(body, "name"), role, hash, email);
+            liteLlm.signedIn(created);
+            Map<String, Object> out = row(created);
             if (generated != null) out.put("temporaryPassword", generated);
             return Reply.status(201, out);
         } catch (UnknownRoleException e) {
@@ -185,6 +192,7 @@ public class AdminApi {
                 String before = updated.role();
                 updated = users.setRole(id, role);
                 audit("user.role", id, before + " -> " + role);
+                liteLlm.roleChanged(updated);
             } catch (UnknownRoleException e) {
                 throw new ApiException(400, e.getMessage());
             }
@@ -271,8 +279,8 @@ public class AdminApi {
         if (found.isEmpty()) throw new ApiException(404, "Unknown user " + id);
         if (me != null && me.id().equals(id)) throw new ApiException(409, "You cannot delete your own account");
         if (found.get().admin() && admins() <= 1) throw new ApiException(409, "The last admin cannot be deleted");
-        remove(id);
-        audit("user.delete", id, "user and sandbox data removed");
+        remove(id, "user.delete");
+        audit("user.delete", id, "user and all their data removed");
     }
 
     /**
@@ -292,8 +300,8 @@ public class AdminApi {
             }
             try {
                 log.info("User {} expired at {}: removing", u.id(), u.expiresAt());
-                remove(u.id());
-                audit("user.expire", u.id(), "expired at " + u.expiresAt() + ", user and sandbox data removed");
+                remove(u.id(), "user.expire");
+                audit("user.expire", u.id(), "expired at " + u.expiresAt() + ", user and all their data removed");
                 removed.add(u.id());
             } catch (ApiException e) { // clean-up failed: kept, the next sweep retries
                 log.warn("Expired user {} not removed: {}", u.id(), e.getMessage());
@@ -302,20 +310,33 @@ public class AdminApi {
         return removed;
     }
 
-    /** Drops the user's data then deletes them; shared by the admin delete and the expiry sweep. */
-    private void remove(String id) {
-        // containers, volumes, tarballs and backup records of the user, and the steps other parts registered; the user
-        // is kept when one fails, so the admin can retry (the steps are idempotent) and nothing is left unowned
+    /**
+     * Drops the user's data then deletes them; shared by the admin delete and the expiry sweep. The steps (sessions and
+     * runs, then chats, files, skills, plugin storage, tokens, sandbox on every host, spend, ...; the user row last)
+     * are the {@link UserLifecycle}'s; the outcome of each is raised as an AUDIT event. The user is kept when one fails,
+     * so the admin can retry (the steps are idempotent).
+     */
+    private void remove(String id, String action) {
         var dropped = lifecycle.drop(id);
+        audit(action + ".data", id, dropped.summary());
         if (!dropped.complete()) {
-            log.warn("Deleting user {}: clean-up steps failed: {}", id, dropped.failed());
-            throw new ApiException(500, "The user was not deleted, these clean-up steps failed (retry): " + dropped.failed());
+            log.warn("Deleting user {}: clean-up steps failed: {}", id, dropped.summary());
+            throw new ApiException(500, "The user was not deleted, these clean-up steps failed (retry): " + dropped.summary());
         }
-        users.delete(id);
-        skills.deleteAllOwn(id);
-        permissions.instructionRepository().deleteOwned(org.kendar.llm.harness.settings.InstructionRepository.Scope.USER, id);
-        sessions.revokeUser(id, null);
-        harness.auth().forgetUser(id); // the user's OAuth tokens and MCP sessions
+    }
+
+    /**
+     * {@code GET /api/admin/users/{id}/export}: a zip of the user's data, one folder per section (profile and settings,
+     * chats with history, uploaded files and workspaces, skills, instructions, plugin storage, connections, spend, sandbox
+     * records), for a data-subject request or before the delete. Audit records and settings backups are not in it.
+     */
+    public org.kendar.llm.web.commons.ByteStream exportUser(String id) {
+        users.find(id).orElseThrow(() -> new ApiException(404, "Unknown user " + id));
+        audit("user.export", id, "sections: " + String.join(", ", lifecycle.sections()));
+        return new org.kendar.llm.web.commons.ByteStream("application/zip", null, "user-" + id + ".zip", out -> {
+            var r = lifecycle.export(id, out);
+            if (!r.complete()) log.warn("Export of user {}: sections failed: {}", id, r.failed());
+        });
     }
 
     // ---- docker hosts
@@ -478,6 +499,7 @@ public class AdminApi {
         audit("role.save", saved.name(), "tools=" + saved.tools() + " readOnly=" + saved.readOnly() + " approval="
                 + saved.approval() + " toolPermissions=" + saved.toolPermissions() + " sandbox=" + saved.sandbox().toJson()
                 + (changes.isEmpty() ? "" : " scope change for " + changes.size() + " user(s)"));
+        liteLlm.roleSaved(saved.name());
         Map<String, Object> out = row(saved, users.all());
         if (!changes.isEmpty()) out.put("migration", ScopeMigration.view(migration.run(changes)));
         return out;
@@ -519,6 +541,21 @@ public class AdminApi {
         JsonNode ownKeys = settings.get(Role.OWN_PROVIDER_KEYS);
         if (ownKeys != null && !ownKeys.isNull() && !ownKeys.isBoolean()) {
             throw new IllegalArgumentException("'" + Role.OWN_PROVIDER_KEYS + "' must be true or false");
+        }
+        JsonNode runCommands = settings.get(Role.RUN_COMMANDS);
+        if (runCommands != null && !runCommands.isNull() && !runCommands.isBoolean()) {
+            throw new IllegalArgumentException("'" + Role.RUN_COMMANDS + "' must be true or false");
+        }
+        JsonNode budget = settings.get(Role.COST_BUDGET);
+        if (budget != null && !budget.isNull()) {
+            settings.put(Role.COST_BUDGET, org.kendar.llm.harness.identity.CostBudget.parse(budget).toJson());
+        }
+        JsonNode limits = settings.get(LiteLlmLimits.SETTING);
+        if (limits != null && !limits.isNull()) LiteLlmLimits.parse(limits);
+        JsonNode rate = settings.get(org.kendar.llm.web.commons.limits.RoleLimits.SETTING);
+        if (rate != null && !rate.isNull()) {
+            settings.put(org.kendar.llm.web.commons.limits.RoleLimits.SETTING,
+                    org.kendar.llm.web.commons.limits.RoleLimits.parse(rate).toJson());
         }
         JsonNode idp = settings.get(IdpSetting.KEY);
         if (idp != null && !idp.isNull()) settings.put(IdpSetting.KEY, IdpSetting.parse(idp).toJson());
@@ -562,6 +599,7 @@ public class AdminApi {
         if (role.setting(feature) == null) throw new ApiException(404, "Role " + name + " has no settings '" + feature + "'");
         Role saved = permissions.save(role.withSetting(feature, null));
         audit("role.setting.delete", name, feature);
+        liteLlm.roleSaved(name);
         return settingsView(saved);
     }
 

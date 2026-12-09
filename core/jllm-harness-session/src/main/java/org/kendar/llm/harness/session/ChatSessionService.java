@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.session;
 
+import org.kendar.llm.harness.error.HarnessFailure;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,7 +23,7 @@ public class ChatSessionService {
             id -> org.kendar.llm.harness.auth.UserPolicy.ALL;
 
     /** The mode a role may not select. */
-    public static final class ModeNotAllowedException extends IllegalArgumentException {
+    public static final class ModeNotAllowedException extends IllegalArgumentException implements HarnessFailure {
         public ModeNotAllowedException(PermissionMode mode, org.kendar.llm.harness.auth.UserPolicy policy) {
             super("Mode " + mode.name().toLowerCase(Locale.ROOT) + " is not allowed for this user's role (allowed: "
                     + java.util.Arrays.stream(PermissionMode.values()).filter(policy::allowsMode)
@@ -45,6 +47,11 @@ public class ChatSessionService {
     public ChatSessionData create(String title, String principal) {
         return store.save(ChatSessionData.create(Uuids.v7String(), agentId + "-" + Uuids.v7String(),
                 title == null || title.isBlank() ? "New chat" : title, principal));
+    }
+
+    /** Stores a chat as it was taken from a backup (log included), replacing a chat of the same id. */
+    public ChatSessionData restore(ChatSessionData chat) {
+        return store.save(chat);
     }
 
     /** The principal id the chat was created for, or null. */
@@ -213,8 +220,7 @@ public class ChatSessionService {
     }
 
     public synchronized void addUsage(String chatId, Usage u) {
-        store.save(get(chatId).withUsageAdded(u.inputTokens(), u.outputTokens(), u.cacheReadTokens(),
-                u.cacheCreationTokens()));
+        store.save(get(chatId).withUsageAdded(u));
     }
 
     /** Where {@link #setMode} asks which modes the chat's user may select. */

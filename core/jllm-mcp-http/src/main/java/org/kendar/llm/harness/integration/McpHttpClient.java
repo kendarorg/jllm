@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.integration;
 
+import org.kendar.llm.harness.error.HarnessFailure;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -64,7 +66,7 @@ public final class McpHttpClient implements McpClient {
     private volatile boolean connected;
 
     /** The connection was lost or the session expired: the request can be repeated after a new initialize. */
-    private static final class SessionLost extends IOException {
+    private static final class SessionLost extends IOException implements HarnessFailure {
         final String session;
 
         SessionLost(String message, String session, Throwable cause) {

@@ -32,19 +32,19 @@ public final class TemperatureModelClient implements ModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return delegate.simpleComplete(system, user, maxTokens);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return delegate.simpleComplete(chatId, system, user, maxTokens);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                  java.util.function.Consumer<Usage> usageSink) {
-        return delegate.simpleComplete(system, user, maxTokens, temperature, usageSink); // the explicit value wins
+        return delegate.simpleComplete(chatId, system, user, maxTokens, temperature, usageSink); // the explicit value wins
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens,
                                  java.util.function.Consumer<Usage> usageSink) {
-        return delegate.simpleComplete(system, user, maxTokens, usageSink);
+        return delegate.simpleComplete(chatId, system, user, maxTokens, usageSink);
     }
 }

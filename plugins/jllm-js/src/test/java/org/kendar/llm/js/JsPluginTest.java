@@ -38,7 +38,7 @@ class JsPluginTest {
         var use = content.addObject().put("type", "tool_use").put("id", id).put("name", "run_js");
         use.putObject("input").put("code", js);
         return new org.kendar.llm.harness.llm.ModelResponse(content, "tool_use",
-                new org.kendar.llm.harness.llm.Usage(10, 5, 0, 0));
+                new org.kendar.llm.harness.llm.Usage(10, 5, 0, 0, 0, 0, 0));
     }
 
     /** Runs one turn; answers every approval request with {@code approve}. */

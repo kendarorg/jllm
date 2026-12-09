@@ -29,9 +29,19 @@ public final class ClientAddress {
     }
 
     private final List<Cidr> trusted = new ArrayList<>();
+    private final boolean publicHttps;
 
     /** @param trustedProxies addresses or CIDRs ({@code 10.0.0.0/8}); null or empty = none */
     public ClientAddress(List<String> trustedProxies) {
+        this(trustedProxies, null);
+    }
+
+    /**
+     * @param trustedProxies addresses or CIDRs; null or empty = none
+     * @param publicUrl      {@code jllm.web.public-url}; when it is {@code https://...} every session cookie is Secure
+     */
+    public ClientAddress(List<String> trustedProxies, String publicUrl) {
+        this.publicHttps = publicUrl != null && publicUrl.strip().regionMatches(true, 0, "https://", 0, 8);
         for (String raw : trustedProxies == null ? List.<String>of() : trustedProxies) {
             if (raw == null || raw.isBlank()) continue;
             trusted.add(parse(raw.strip()));
@@ -58,6 +68,17 @@ public final class ClientAddress {
             if (!isTrusted(candidate)) return candidate;
         }
         return remoteAddr;
+    }
+
+    /**
+     * Whether cookies must carry {@code Secure}: the container says the request is HTTPS, or the public URL is https
+     * (the proxy terminates TLS), or the peer is a trusted proxy that sent {@code X-Forwarded-Proto: https}.
+     */
+    public boolean isSecure(boolean containerSecure, String remoteAddr, String forwardedProto) {
+        if (containerSecure || publicHttps) return true;
+        if (forwardedProto == null || trusted.isEmpty() || !isTrusted(remoteAddr)) return false;
+        String first = forwardedProto.split(",")[0].strip();
+        return first.equalsIgnoreCase("https");
     }
 
     private boolean isTrusted(String address) {

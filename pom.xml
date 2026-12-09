@@ -49,17 +49,18 @@
         <module>plugins</module>
         <module>jllm-cli</module>
         <module>web</module>
+        <module>frameworks</module>
         <module>jllm-web</module>
         <module>jacoco</module>
     </modules>
 
     <properties>
-        <revision>2.2.0-jllm</revision>
+        <revision>2.3.0-jllm</revision>
         <central-publish.skip>false</central-publish.skip>
         <graalvm.version>25.5.5.0.3</graalvm.version>
-        <!-- JDBC drivers (MySQL: GPLv2 + FOSS exception; PostgreSQL: BSD): pinned here, never bundled; fetched by scripts/setup (fetch-sql-driver) into .downloaded-libs/ and verified against web/jllm-sql/.../db/drivers/<db>.manifest. SQLite is bundled. -->
+        <!-- JDBC drivers (MySQL: GPLv2 + FOSS exception; PostgreSQL: BSD): pinned here, never bundled; fetched by scripts/setup/setup (fetch-sql-driver) into .downloaded-libs/ and verified against core/jllm-sql/.../db/drivers/<db>.manifest. SQLite is bundled. -->
         <mysql.version>9.2.0</mysql.version>
-        <postgresql.version>42.7.5</postgresql.version>
+        <postgresql.version>42.7.12</postgresql.version>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <maven.compiler.release>21</maven.compiler.release>
@@ -80,7 +81,7 @@
     </properties>
 
     <repositories>
-        <!-- GraalJS set downloaded by scripts/setup (git-ignored); the gate artifact org.kendar.llm.graal:jllm-graal-set lives here -->
+        <!-- GraalJS set downloaded by scripts/setup/setup (git-ignored); the gate artifact org.kendar.llm.graal:jllm-graal-set lives here -->
         <repository>
             <id>graal-local</id>
             <url>file://${maven.multiModuleProjectDirectory}/.downloaded-libs/graal/${graalvm.version}/repo</url>
@@ -145,6 +146,12 @@
                 <artifactId>httpcore5-h2</artifactId>
                 <version>${httpcore5.version}</version>
             </dependency>
+            <!-- Guava: -jre flavour for server JVMs (JDK 21), pinned ahead of the Spring Boot BOM and the -android versions declared by swagger-core/json-schema-validator. 33.8.0 fixes CVE-2026-102554 (CompactHashMap/CompactHashSet/MapMaker deserialization DoS) and the HashBiMap/LinkedHashMultimap hash-flooding advisory (GHSA-v5x9-67m3-7m56) -->
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>33.8.0-jre</version>
+            </dependency>
             <dependency>
                 <groupId>org.apache.logging.log4j</groupId>
                 <artifactId>log4j-bom</artifactId>
@@ -186,6 +193,20 @@
     </dependencyManagement>
 
     <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.11.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.3.1</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -215,7 +236,7 @@
                                     <files>
                                         <file>${maven.multiModuleProjectDirectory}/.downloaded-libs/graal/${graalvm.version}/repo/org/kendar/llm/graal/jllm-graal-set/${graalvm.version}/jllm-graal-set-${graalvm.version}.pom</file>
                                     </files>
-                                    <message>GraalJS ${graalvm.version} is not set up: run scripts/setup.sh (Windows: scripts\setup.ps1). Run it again after a graalvm.version change.</message>
+                                    <message>GraalJS ${graalvm.version} is not set up: run scripts/setup/setup.sh (Windows: scripts\setup\setup.ps1). Run it again after a graalvm.version change.</message>
                                 </requireFilesExist>
                             </rules>
                         </configuration>
@@ -311,7 +332,7 @@
                                     <executable>${java.home}/bin/java</executable>
                                     <workingDirectory>${maven.multiModuleProjectDirectory}</workingDirectory>
                                     <arguments>
-                                        <argument>scripts/OwaspReport.java</argument>
+                                        <argument>scripts/tools/OwaspReport.java</argument>
                                         <argument>${project.build.directory}/dependency-check-report.json</argument>
                                         <argument>docs/owasp_dc.md</argument>
                                     </arguments>

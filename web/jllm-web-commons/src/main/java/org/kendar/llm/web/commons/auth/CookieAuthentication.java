@@ -8,6 +8,7 @@ import org.kendar.llm.harness.identity.UserRepository;
 import org.kendar.llm.harness.session.ChatSessionData;
 import org.kendar.llm.harness.session.ChatVisibility;
 import org.kendar.llm.web.commons.Cookies;
+import org.kendar.llm.web.commons.DisabledUsers;
 import org.kendar.llm.web.commons.WebAuthentication;
 
 import java.util.Optional;
@@ -26,6 +27,13 @@ public class CookieAuthentication implements WebAuthentication, ChatAccess {
 
     private final UserRepository users;
     private final LoginSessionRepository sessions;
+    private volatile DisabledUsers disabled = DisabledUsers.none();
+
+    /** A disabled user has no live session: every request of theirs is "not signed in". */
+    public CookieAuthentication disabledUsers(DisabledUsers disabled) {
+        this.disabled = disabled == null ? DisabledUsers.none() : disabled;
+        return this;
+    }
 
     public CookieAuthentication(UserRepository users, LoginSessionRepository sessions) {
         this.users = users;
@@ -40,7 +48,7 @@ public class CookieAuthentication implements WebAuthentication, ChatAccess {
 
     /** The user of the request's live session, if it is a known user. */
     public Optional<User> signedIn(Cookies cookies) {
-        return token(cookies).flatMap(sessions::find).flatMap(users::find);
+        return token(cookies).flatMap(sessions::find).flatMap(users::find).filter(u -> !disabled.isDisabled(u.id()));
     }
 
     @Override

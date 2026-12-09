@@ -89,6 +89,6 @@ final class Traces {
     }
 
     static Usage usage(long in, long read, long create) {
-        return new Usage(in, 10, read, create);
+        return new Usage(in, 10, read, create, 0, 0, 0);
     }
 }

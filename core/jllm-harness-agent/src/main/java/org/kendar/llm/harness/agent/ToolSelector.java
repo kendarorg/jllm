@@ -28,15 +28,15 @@ public class ToolSelector {
         this.mapper = mapper;
     }
 
-    public List<HarnessTool> select(String userText, Collection<HarnessTool> all) {
-        return forGroups(selectGroups(userText, all), all);
+    public List<HarnessTool> select(String chatId, String userText, Collection<HarnessTool> all) {
+        return forGroups(selectGroups(chatId, userText, all), all);
     }
 
     /** Groups to enable for a new chat (always including the core ones), or null when every tool should be offered. */
-    public Set<String> selectGroups(String userText, Collection<HarnessTool> all) {
+    public Set<String> selectGroups(String chatId, String userText, Collection<HarnessTool> all) {
         List<HarnessTool> tools = new ArrayList<>(all);
         if (tools.size() <= config.toolBatchThreshold()) return null;
-        Set<String> chosen = chooseGroups(userText, tools);
+        Set<String> chosen = chooseGroups(chatId, userText, tools);
         if (chosen == null || chosen.isEmpty()) return null;
         Set<String> out = new TreeSet<>(chosen);
         out.addAll(config.coreGroups());
@@ -76,7 +76,7 @@ public class ToolSelector {
         return tools;
     }
 
-    private Set<String> chooseGroups(String userText, List<HarnessTool> tools) {
+    private Set<String> chooseGroups(String chatId, String userText, List<HarnessTool> tools) {
         Set<String> groups = new TreeSet<>();
         StringBuilder catalogue = new StringBuilder();
         for (HarnessTool t : tools) {
@@ -88,7 +88,7 @@ public class ToolSelector {
             catalogue.append('\n');
         }
         try {
-            String answer = model.simpleComplete(
+            String answer = model.simpleComplete(chatId, 
                     Prompts.load("tool-selector-system.md"),
                     "Request:\n" + userText + "\n\nCatalogue (group, then its tools):\n" + catalogue, 256);
             int s = answer.indexOf('[');

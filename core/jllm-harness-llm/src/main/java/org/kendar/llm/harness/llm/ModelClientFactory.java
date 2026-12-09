@@ -6,7 +6,7 @@ import java.util.Locale;
 
 /**
  * Builds the {@link ModelClient} for a provider name, shared by every front end (CLI, web).
- * Providers: anthropic, openai, openaiGpt62, gemini, grok, qwen, llamacpp, ollama. Null/blank arguments fall back to the provider defaults.
+ * Providers: anthropic, openai, openaiGpt62, gemini, grok, qwen, llamacpp, ollama, litellm, fake. Null/blank arguments fall back to the provider defaults.
  */
 public final class ModelClientFactory {
 
@@ -27,29 +27,33 @@ public final class ModelClientFactory {
         if (p.equals("anthropic")) {
             AnthropicSettings d = AnthropicSettings.defaults(key);
             return ModelClients.from(new LlmSettings("anthropic", blank(baseUrl) ? d.baseUrl() : baseUrl, key,
-                    blank(model) ? d.model() : model, maxTokens, d.maxRetries(), d.timeoutSeconds(), true, false, false),
+                    blank(model) ? d.model() : model, maxTokens, d.maxRetries(), d.timeoutSeconds(), true, false, false, 0),
                     mapper);
         }
         LlmSettings s = switch (p) {
             case "openai" -> new LlmSettings("openai", "https://api.openai.com/v1", key, "gpt-4.1", 8192, 5, 600,
-                    true, true, false);
+                    true, true, false, 0);
             case ProviderNames.OPENAI_RESPONSES -> new LlmSettings(ProviderNames.OPENAI_RESPONSES,
-                    "https://api.openai.com/v1", key, ProviderNames.OPENAI_RESPONSES_DEFAULT_MODEL, 8192, 5, 600, true, true, false);
+                    "https://api.openai.com/v1", key, ProviderNames.OPENAI_RESPONSES_DEFAULT_MODEL, 8192, 5, 600, true, true, false, 0);
             case "gemini" -> new LlmSettings("gemini", "https://generativelanguage.googleapis.com/v1beta", key,
-                    "gemini-2.5-pro", 8192, 5, 600, true, false, false);
+                    "gemini-2.5-pro", 8192, 5, 600, true, false, false, 0);
             case "grok" -> new LlmSettings("grok", "https://api.x.ai/v1", key,
-                    "grok-4", 8192, 5, 600, true, false, false);
+                    "grok-4", 8192, 5, 600, true, false, false, 0);
             case "qwen" -> new LlmSettings("qwen", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", key,
-                    "qwen3-coder-plus", 8192, 5, 600, true, false, false);
+                    "qwen3-coder-plus", 8192, 5, 600, true, false, false, 0);
             case "ollama" -> ModelClients.ollamaSettings(ProviderNames.OLLAMA_URL, ProviderNames.OLLAMA_DEFAULT_MODEL);
             case "llamacpp" -> new LlmSettings("llamacpp", "http://localhost:8080/v1", key == null ? "" : key,
-                    "local", 8192, 2, 1800, false, false, false);
+                    "local", 8192, 2, 1800, false, false, false, 0);
+            case ProviderNames.LITELLM -> new LlmSettings(ProviderNames.LITELLM, ProviderNames.LITELLM_URL, key,
+                    ProviderNames.LITELLM_DEFAULT_MODEL, 8192, 5, 600, true, false, false, 0);
+            case ProviderNames.FAKE -> new LlmSettings(ProviderNames.FAKE, "", "", ProviderNames.FAKE_DEFAULT_MODEL,
+                    8192, 0, 1800, false, false, false, 0);
             default -> throw new IllegalArgumentException("Unknown provider '" + p
-                    + "' (expected anthropic | openai | openaiGpt62 | gemini | grok | qwen | llamacpp | ollama)");
+                    + "' (expected anthropic | openai | openaiGpt62 | gemini | grok | qwen | llamacpp | ollama | litellm | fake)");
         };
         return ModelClients.from(new LlmSettings(s.name(), blank(baseUrl) ? s.baseUrl() : baseUrl, s.apiKey(),
                 blank(model) ? s.model() : model, maxTokens, s.maxRetries(), s.timeoutSeconds(),
-                s.requireApiKey(), s.useMaxCompletionTokens(), false), mapper);
+                s.requireApiKey(), s.useMaxCompletionTokens(), false, 0), mapper);
     }
 
     private static boolean blank(String s) {

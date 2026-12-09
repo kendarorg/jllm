@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 
 /**
  * Tries the providers of a chain in order: when one fails (after its own retries) with a {@link ModelException}, the
- * next is tried and {@link FallbackNotice} told. Cancellations and context overflows are never retried on another provider.
+ * next is tried and {@link FallbackNotice} told. Cancellations, context overflows and exhausted budgets are never retried on another provider.
  */
 public final class FallbackModelClient implements ModelClient {
 
@@ -57,7 +57,7 @@ public final class FallbackModelClient implements ModelClient {
             } catch (LoginRequiredException e) { // the credential was revoked meanwhile: the next provider may do
                 if (prompt == null) prompt = e;
             } catch (ModelException e) {
-                if (ModelException.isContextOverflow(e)) throw e;
+                if (ModelException.isContextOverflow(e) || e instanceof ModelException.BudgetExceeded) throw e;
                 last = e;
             } catch (IllegalArgumentException | IllegalStateException e) {
                 // a fallback that cannot be built (missing key...) is skipped
@@ -119,18 +119,18 @@ public final class FallbackModelClient implements ModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return run(c -> c.simpleComplete(system, user, maxTokens));
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return run(c -> c.simpleComplete(chatId, system, user, maxTokens));
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                  Consumer<Usage> usageSink) {
-        return run(c -> c.simpleComplete(system, user, maxTokens, temperature, usageSink));
+        return run(c -> c.simpleComplete(chatId, system, user, maxTokens, temperature, usageSink));
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Consumer<Usage> usageSink) {
-        return run(c -> c.simpleComplete(system, user, maxTokens, usageSink));
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Consumer<Usage> usageSink) {
+        return run(c -> c.simpleComplete(chatId, system, user, maxTokens, usageSink));
     }
 }

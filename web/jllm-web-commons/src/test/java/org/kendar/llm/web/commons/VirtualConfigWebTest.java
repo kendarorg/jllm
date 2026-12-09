@@ -7,7 +7,6 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.AgentHarness;
-import org.kendar.llm.harness.HarnessPricing;
 import org.kendar.llm.harness.identity.HarnessIdentity;
 import org.kendar.llm.harness.identity.SkillRepository;
 import org.kendar.llm.harness.llm.ModelClient;
@@ -161,22 +160,21 @@ class VirtualConfigWebTest {
             requests.add(request);
             ArrayNode content = MAPPER.createArrayNode();
             content.addObject().put("type", "text").put("text", "ok");
-            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0));
+            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
         }
 
         @Override
-        public String simpleComplete(String system, String user, int maxTokens) {
+        public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             return "";
         }
     }
 
     private JllmProperties props(Path chats, String pluginDir) {
-        return new JllmProperties("ollama", null, null, null, null, null, null, chats.toString(), null, null, null, null,
-                null, null, null, null, null, null, pluginDir, null, null);
+        return new JllmProperties("ollama", null, null, null, null, null, null, chats.toString(), null, null, null, null, null, null, null, null, null, pluginDir, null, null);
     }
 
     private AgentHarness build(JllmProperties p, ConfigProvider provider, ModelClient model) {
-        return HarnessFactory.harness(p, model, new HarnessPricing(0, 0, 0, 0), MAPPER, HarnessIdentity.NONE, provider,
+        return HarnessFactory.harness(p, model, MAPPER, HarnessIdentity.NONE, provider,
                 null, null, null, null, null, null, java.util.List.of(), new ServiceRegistry());
     }
 

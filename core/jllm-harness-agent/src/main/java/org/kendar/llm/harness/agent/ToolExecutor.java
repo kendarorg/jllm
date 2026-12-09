@@ -243,7 +243,7 @@ public final class ToolExecutor {
                 deps.classifier() != null, null, true, protectedWrite(tool, input, ctx), policy.whitelist());
         if (in.consultsClassifier()) {
             // auto mode: the fast model may wave the call through; anything else goes to the user
-            ToolClassifier.Verdict v = deps.classifier().classify(name, input, ctx.workDir(), intent);
+            ToolClassifier.Verdict v = deps.classifier().classify(ctx.chatId(), name, input, ctx.workDir(), intent);
             sink.emit("classifier", mapper.createObjectNode().put("tool", name).put("verdict", v.name()));
             in = in.withClassifier(v);
         }

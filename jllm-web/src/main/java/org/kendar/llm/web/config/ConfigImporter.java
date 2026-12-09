@@ -9,7 +9,9 @@ import org.kendar.llm.harness.identity.SkillRepository;
 import org.kendar.llm.harness.settings.AgentSettings;
 import org.kendar.llm.harness.settings.HarnessSettings;
 import org.kendar.llm.harness.settings.InstructionRepository;
+import org.kendar.llm.harness.settings.SettingsSink;
 import org.kendar.llm.harness.settings.VirtualConfigProvider;
+import org.kendar.llm.web.commons.admin.StoredProviders;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -32,6 +34,8 @@ import java.util.regex.Pattern;
  *     <li>the settings' {@code instructionFiles} and the default ones ({@code AGENTS.md}, {@code CLAUDE.md},
  *     {@code KENDAR.md}) found in the folder: stored as global instructions;</li>
  *     <li>{@code SYSTEM.md} and {@code APPEND_SYSTEM.md}: the system prompt instructions;</li>
+ *     <li>the settings' {@code providers} and {@code defaultProvider}: the settings sink, where the provider
+ *     administration keeps them;</li>
  *     <li>the rest of {@code settings.json}: the settings document.</li>
  * </ul>
  * Entries of the same name are replaced. A relative path in the settings is read from {@code <dir>}.
@@ -59,7 +63,7 @@ public final class ConfigImporter {
      * @throws IllegalArgumentException when {@code dir} is not a folder or a skill or agent is invalid
      * @throws UncheckedIOException     when a file cannot be read
      */
-    public static Result importDir(Path dir, VirtualConfigProvider provider, ObjectMapper mapper) {
+    public static Result importDir(Path dir, VirtualConfigProvider provider, SettingsSink sink, ObjectMapper mapper) {
         if (!Files.isDirectory(dir)) throw new IllegalArgumentException("Not a folder: " + dir);
         Path base = dir.toAbsolutePath().normalize();
         Path jllm = base.resolve(".jllm");
@@ -120,7 +124,16 @@ public final class ConfigImporter {
                     }
                 }
             }
-            provider.putSettings(doc);
+            boolean hasProviders = doc.has(StoredProviders.PROVIDERS) || doc.has(StoredProviders.DEFAULT_PROVIDER);
+            if (hasProviders) {
+                // the whole document is checked before anything is written
+                org.kendar.llm.harness.settings.EnvReferences.check(doc, provider.envAllow());
+            }
+            ObjectNode rest = doc.deepCopy();
+            rest.remove(StoredProviders.PROVIDERS);
+            rest.remove(StoredProviders.DEFAULT_PROVIDER);
+            provider.putSettings(rest);
+            if (hasProviders) new StoredProviders(provider, sink).putFrom(doc);
             settingsDone = true;
         }
         for (String name : HarnessSettings.DEFAULT_INSTRUCTION_FILES) {

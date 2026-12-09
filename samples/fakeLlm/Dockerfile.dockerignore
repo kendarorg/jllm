@@ -1,0 +1,8 @@
+.git
+.downloaded-libs
+**/target
+**/node_modules
+samples/runConfigs/*/tmp
+docs
+eval
+plans

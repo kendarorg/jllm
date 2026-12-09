@@ -32,7 +32,7 @@ public class PluginApi {
                                   Principal user) {
         if (user == null) throw new ApiException(401, "Sign in first");
         WebRequest req = new WebRequest(method, path, query, Map.of(), body, user.id(), user.admin(),
-                user.admin() ? Set.of("admin") : Set.of());
+                user.roles());
         WebResponse r = host.dispatch(id, req);
         return Reply.status(r.status(), r.body());
     }

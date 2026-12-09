@@ -69,6 +69,11 @@ public record User(String id, String name, String role, Map<String, Map<String, 
         return ADMIN_ROLE.equals(role);
     }
 
+    @Override
+    public Set<String> roles() {
+        return role == null || role.isBlank() ? Set.of() : Set.of(role);
+    }
+
     /** Whether the user is linked to an identity provider account. */
     public boolean external() {
         return externalId != null;

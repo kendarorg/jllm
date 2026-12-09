@@ -1,0 +1,61 @@
+# jllm sample: one web application (SQLite, five users with different roles) and one interactive CLI, both on the
+# offline `fake` model. No sandbox containers: the roles have no sandbox, so the only cage is the JavaScript one (run_js).
+#
+#   docker compose up -d --build          web on http://localhost:8080 and the seeded users
+#   docker compose run --rm cli           interactive terminal agent (tty)
+#   docker compose down [-v]              stop (and drop the data)
+#
+# Run from this folder. The first build compiles jllm (several minutes).
+name: jllm-sample
+
+x-image: &image
+  build:
+    context: ../..
+    dockerfile: samples/fakeLlm/Dockerfile
+  image: jllm-sample:latest
+
+services:
+  web:
+    <<: *image
+    entrypoint: ["/bin/sh", "/web-entrypoint.sh"]
+    environment:
+      # demo only: base64 of 32 bytes, encrypts stored OAuth tokens
+      JLLM_TOKEN_KEY: ${JLLM_TOKEN_KEY:-uKXw98soiEwtvhCJ1I0iGQD1LFCLt+7KiLUQXKYEvIk=}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./config:/config:ro
+      - ./web-entrypoint.sh:/web-entrypoint.sh:ro
+      - web-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/auth/config"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  # one-shot: changes the admin password, then creates the roles and users via the admin API (all passwords: password123)
+  seed:
+    image: alpine:3.20
+    depends_on:
+      web:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache curl >/dev/null && exec /bin/sh /seed.sh"]
+    volumes:
+      - ./seed.sh:/seed.sh:ro
+    restart: "no"
+
+  cli:
+    <<: *image
+    profiles: ["cli"]
+    entrypoint: ["/bin/sh", "/cli-entrypoint.sh"]
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./config:/config:ro
+      - ./cli-entrypoint.sh:/cli-entrypoint.sh:ro
+      - cli-workspace:/workspace
+
+volumes:
+  web-data:
+  cli-workspace:

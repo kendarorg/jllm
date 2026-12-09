@@ -22,10 +22,13 @@ class MicrometerPluginTest {
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final Map<HookEvent, Hook> hooks = new EnumMap<>(HookEvent.class);
 
+    private final org.kendar.llm.harness.plugin.ServiceRegistry services = new org.kendar.llm.harness.plugin.ServiceRegistry();
+
     private void install(MicrometerPlugin plugin) {
         PluginRegistrar r = (PluginRegistrar) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{PluginRegistrar.class}, (proxy, m, a) -> {
                     if (m.getName().equals("hook")) hooks.put((HookEvent) a[0], (Hook) a[1]);
+                    if (m.getName().equals("services")) return services;
                     return proxy;
                 });
         plugin.install(r);
@@ -38,7 +41,7 @@ class MicrometerPluginTest {
     @Test
     void recordsTimersAndCounters() throws Exception {
         install(new MicrometerPlugin(registry));
-        fire(HookContext.afterLlm("c", "main", "t", false, 250, new Usage(100, 20, 5, 0)));
+        fire(HookContext.afterLlm("c", "main", "t", false, 250, new Usage(100, 20, 5, 0, 0, 0, 0)));
         fire(HookContext.afterLlm("c", "main", "", true, 10, null));
         fire(HookContext.postTool("c", "shell", null, "o", false, 40));
         fire(HookContext.postTool("c", "shell", null, "o", true, 60));
@@ -58,6 +61,38 @@ class MicrometerPluginTest {
         assertEquals(1.0, registry.get("jllm.tool.errors").tags("tool", "shell").counter().count());
         assertEquals(1.0, registry.get("jllm.agent.runs").tags("outcome", "error").counter().count());
         assertEquals(1.0, registry.get("jllm.agent.errors").counter().count());
+    }
+
+    @Test
+    void recordsReasoningTokensCostAndUnpricedCalls() throws Exception {
+        install(new MicrometerPlugin(registry));
+        fire(HookContext.afterLlm("c", "main", "t", false, 1, new Usage(10, 20, 0, 0, 8, 0.5, 0)));
+        fire(HookContext.afterLlm("c", "main", "t", false, 1, new Usage(10, 20, 0, 0, 0, 0.25, 0)));
+        fire(HookContext.afterLlm("c", "main", "t", false, 1, new Usage(10, 20, 0, 0, 0, 0, 1)));
+        assertEquals(8.0, registry.get("jllm.llm.tokens").tags("type", "reasoning").counter().count());
+        assertEquals(0.75, registry.get("jllm.llm.cost").tags("agent", "main").counter().count(), 1e-12);
+        assertEquals(1.0, registry.get("jllm.llm.unpriced").tags("agent", "main").counter().count());
+    }
+
+    @Test
+    void countsLimitHitsAuditEventsAndAuditFailures() throws Exception {
+        install(new MicrometerPlugin(registry));
+        var n = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
+        fire(HookContext.audit(n.objectNode().put("action", "limit.hit").put("detail", "runsPerHour (limit 20)"), "x"));
+        fire(HookContext.audit(n.objectNode().put("action", "limit.hit").put("detail", "chats (limit 5)"), "x"));
+        fire(HookContext.audit(n.objectNode().put("action", "sandbox.create.failed"), "x"));
+        assertEquals(1.0, registry.get("jllm.limit.hits").tags("limit", "runsPerHour").counter().count());
+        assertEquals(1.0, registry.get("jllm.limit.hits").tags("limit", "chats").counter().count());
+        assertEquals(2.0, registry.get("jllm.audit.events").tags("action", "limit.hit").counter().count());
+        assertEquals(1.0, registry.get("jllm.audit.events").tags("action", "sandbox.create.failed").counter().count());
+
+        assertEquals(0.0, registry.get("jllm.audit.failures").functionCounter().count());
+        long[] failed = {0};
+        services.publish(org.kendar.llm.harness.audit.AuditStore.class, (org.kendar.llm.harness.audit.AuditStore)
+                Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{org.kendar.llm.harness.audit.AuditStore.class},
+                        (p, m, a) -> m.getName().equals("failures") ? (Object) failed[0] : null));
+        failed[0] = 3;
+        assertEquals(3.0, registry.get("jllm.audit.failures").functionCounter().count());
     }
 
     @Test

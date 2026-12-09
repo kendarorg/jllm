@@ -101,6 +101,7 @@ class JllmParams:
     max_tokens: int | None = None
     small_model: bool = False
     system_prompt_file: str | None = None  # path inside the container
+    settings_file: str | None = None  # --settings FILE (path inside the container)
     pricing: dict[str, float] = field(default_factory=dict)  # input/output/cache-read/cache-write per million
     extra_args: tuple[str, ...] = ()
 
@@ -121,6 +122,8 @@ class JllmParams:
             args.append("--small-model")
         if self.system_prompt_file:
             args += ["--system-prompt-file", self.system_prompt_file]
+        if self.settings_file:
+            args += ["--settings", self.settings_file]
         for key in ("input", "output", "cache-read", "cache-write"):
             if key in self.pricing:
                 args += [f"--pricing.{key}-per-million", repr(float(self.pricing[key]))]

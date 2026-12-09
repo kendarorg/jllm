@@ -1,5 +1,7 @@
 package org.kendar.llm.web.commons;
 
+import org.kendar.llm.web.commons.limits.RateLimits;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -42,13 +44,26 @@ class GateTest {
                 return Set.of("/api/login", "/api/me");
             }
         };
-        gate = new Gate(auth, Fixtures.OWNER_OR_ADMIN, harness.sessions());
+        gate = new Gate(auth, Fixtures.OWNER_OR_ADMIN, harness.sessions(), RateLimits.NONE, MaintenanceState.none());
     }
 
     private void expect(int status, String message, Gate.Decision d) {
         assertEquals(status, d.status());
         assertEquals(message, d.message());
         assertEquals(status == 0, d.allowed());
+    }
+
+    @Test
+    void theHealthProbesAreOpenButTheAdminDetailIsNot() {
+        assertTrue(gate.isOpen("/api/health/live"));
+        assertTrue(gate.isOpen("/api/health/ready"));
+        assertTrue(gate.decide("/api/health/ready", null).allowed());
+        assertFalse(gate.isOpen("/api/health/other"));
+        assertFalse(gate.isOpen("/api/health/ready/"));
+        assertFalse(gate.isOpen("/api/admin/health"));
+        expect(401, "Sign in first", gate.decideAdmin(null));
+        expect(403, "Admins only", gate.decideAdmin(ALICE));
+        assertTrue(gate.decideAdmin(ADMIN).allowed());
     }
 
     @Test

@@ -86,6 +86,7 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
             throw new ModelException("API key for LLM provider '" + cfg.name() + "' is not configured");
         }
         ObjectNode body = buildBody(req);
+        decorate(body, req, auth);
         for (int attempt = 0; ; attempt++) {
             try {
                 return parseResponse(send(body, cancel, auth));
@@ -104,6 +105,7 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
             throw new ModelException("API key for LLM provider '" + cfg.name() + "' is not configured");
         }
         ObjectNode body = buildBody(req);
+        decorate(body, req, auth);
         body.put("stream", true);
         body.putObject("stream_options").put("include_usage", true);
         for (int attempt = 0; ; attempt++) {
@@ -117,7 +119,7 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
                 return parseResponse(StreamingCall.run(http, () -> request(payload, auth), auth, cancel, listener,
                         cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500,
                         s -> cfg.name() + " API error " + s, cfg.name() + " API call failed: ",
-                        () -> this::assemble));
+                        hooks(), () -> this::assemble));
             } catch (ModelException e) {
                 if (e instanceof StreamingCall.AfterFirstDelta) throw e;
                 // a server that does not know stream_options gets a retry without it
@@ -155,6 +157,8 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
             }
             JsonNode error = chunk.path("error");
             if (!error.isMissingNode() && !error.isNull()) {
+                ModelException classified = hooks().classifyOk(data);
+                if (classified != null) throw classified;
                 throw new StreamingCall.StreamError(cfg.name() + " returned an error: " + StreamingCall.truncate(errorText(error)),
                         false);
             }
@@ -252,19 +256,19 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens) {
-        return simpleComplete(system, user, maxTokens, null);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens) {
+        return simpleComplete(chatId, system, user, maxTokens, null);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, java.util.function.Consumer<Usage> usageSink) {
-        return simpleComplete(system, user, maxTokens, null, usageSink);
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, java.util.function.Consumer<Usage> usageSink) {
+        return simpleComplete(chatId, system, user, maxTokens, null, usageSink);
     }
 
     @Override
-    public String simpleComplete(String system, String user, int maxTokens, Double temperature,
+    public String simpleComplete(String chatId, String system, String user, int maxTokens, Double temperature,
                                  java.util.function.Consumer<Usage> usageSink) {
-        return SimpleCompletion.run(this, system, user, maxTokens, temperature, usageSink);
+        return SimpleCompletion.run(this, chatId, system, user, maxTokens, temperature, usageSink);
     }
 
     // ---------------------------------------------------------------- request translation
@@ -406,6 +410,8 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
         // gateways (OpenRouter, LiteLLM...) report some failures as 200 with an error object or no choices
         JsonNode error = json.path("error");
         if (!error.isMissingNode() && !error.isNull()) {
+            ModelException classified = hooks().classifyOk(json.toString());
+            if (classified != null) throw classified;
             throw new ModelException(cfg.name() + " returned an error: " + StreamingCall.truncate(errorText(error)));
         }
         JsonNode choices = json.path("choices");
@@ -523,10 +529,24 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
         long completion = u.path("completion_tokens").asLong(0);
         long cached = u.path("prompt_tokens_details").path("cached_tokens").asLong(u.path("cached_tokens").asLong(0));
         cached = Math.min(cached, prompt);
-        return new Usage(prompt - cached, completion, cached, 0);
+        long reasoning = Math.min(completion,
+                u.path("completion_tokens_details").path("reasoning_tokens").asLong(0));
+        return new Usage(prompt - cached, completion, cached, 0, reasoning, 0, 0);
     }
 
     // ---------------------------------------------------------------- transport
+
+    /** Provider-specific reading of the responses; subclasses of gateway clients override it. */
+    protected ResponseHooks hooks() {
+        return ResponseHooks.NONE;
+    }
+
+    /**
+     * Last look at the request body of one call, after the standard translation; the caller's credentials are
+     * bound ({@code auth} is null with the static key). Gateway clients add their own fields here.
+     */
+    protected void decorate(ObjectNode body, ModelRequest req, org.kendar.llm.harness.auth.AuthProvider auth) {
+    }
 
     private HttpRequest request(String payload, org.kendar.llm.harness.auth.AuthProvider auth) {
         HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(cfg.baseUrl().replaceAll("/+$", "") + "/chat/completions"))
@@ -554,7 +574,8 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
             throw new ModelException("Cannot serialize request", e);
         }
         return readJson(StreamingCall.send(http, () -> request(payload, auth), auth, cancel, cfg.maxRetries(), backoffBaseMs,
-                st -> st == 429 || st >= 500, st -> cfg.name() + " API error " + st, cfg.name() + " API call failed: "));
+                st -> st == 429 || st >= 500, st -> cfg.name() + " API error " + st, cfg.name() + " API call failed: ",
+                hooks()));
     }
 
 
