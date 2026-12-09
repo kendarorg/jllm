@@ -31,6 +31,10 @@ $graal = Join-Path $root '.downloaded-libs/graal'
 $target = Join-Path $graal $version
 New-Item -ItemType Directory -Force $target | Out-Null
 & (Join-Path $root 'scripts\release\graaljs\resolve.ps1') -Edition $ed -Out $target -AcceptTerms -Repo (Join-Path $target 'repo') | Out-Host
+# Maven caches a "not found" for the gate artifact (a restored .m2, or a build run before this setup) and does not
+# retry until the update interval has elapsed: drop it so the repo just filled is read
+$m2graal = Join-Path $HOME '.m2\repository\org\kendar\llm\graal'
+if (Test-Path $m2graal) { Remove-Item -Recurse -Force $m2graal }
 # other versions (and the old .downloaded-libs\graal\<version>\<edition> layout) are obsolete
 Get-ChildItem $graal -Directory | Where-Object { $_.Name -ne $version } | ForEach-Object { Write-Host "removing old $($_.FullName)"; Remove-Item -Recurse -Force $_.FullName }
 Get-ChildItem $target -Directory | Where-Object { $_.Name -ne 'repo' } | ForEach-Object { Write-Host "removing old $($_.FullName)"; Remove-Item -Recurse -Force $_.FullName }

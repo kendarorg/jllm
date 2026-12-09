@@ -41,6 +41,9 @@ fi
 graal="$root/.downloaded-libs/graal"; target="$graal/$version"
 mkdir -p "$target"
 "$root/scripts/release/graaljs/resolve.sh" "$edition" "$target" --accept-terms --repo "$target/repo"
+# Maven caches a "not found" for the gate artifact (a restored ~/.m2, or a build run before this setup) and does not
+# retry until the update interval has elapsed: drop it so the repo just filled is read
+rm -rf "${HOME}/.m2/repository/org/kendar/llm/graal"
 # other versions (and the old .downloaded-libs/graal/<version>/<edition> layout) are obsolete
 for d in "$graal"/*/; do
   [ -d "$d" ] || continue
