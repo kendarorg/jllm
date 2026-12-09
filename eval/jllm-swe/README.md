@@ -62,9 +62,9 @@ out of the benchmark index and are marked `fake` in the summary.
   result. `--max-turns` (default 50) and `--timeout` (default 1800 s) are harness configuration and recorded.
 - `--trials N`: one `predictions.jsonl` per trial, each scored separately; the summary has the mean resolved rate,
   pass@k and pass^k.
-- `--workers N` (default 1; asked on a terminal, proposal `min(CPUs/2, memory GB/4)` read from `docker info`) runs N
+- `--workers N` (default 2; asked on a terminal, proposal `min(CPUs/2, memory GB/4)` read from `docker info`) runs N
   containers in parallel. Never next to a `jllm-eval` run. `--score-workers` sizes the official harness (default
-  `min(8, proposal)`); scoring uses `--cache_level env` and warns when the Docker root has under 150 GB free.
+  `min(2, proposal)`); scoring uses `--cache_level env` and warns when the Docker root has under 150 GB free.
 - `--resume RUN_ID` runs only the instances and trials without a final result and keeps the original parameters (a
   change is refused). A run with unfinished instances is **incomplete**: not scored, not reported as final. When the
   provider answers with a usage limit or quota error the run stops without retrying, leaves the interrupted and the
@@ -73,6 +73,13 @@ out of the benchmark index and are marked `fake` in the summary.
 - Scoring (`jllm_swe.score`) runs the official harness per trial and writes `resolved` / `unresolved` / `error` per
   instance into `run.json` and the summary ("Resolved: x/n"). Before it the column is "Patch" (a non-empty patch is not
   a pass). The default dataset is SWE-bench Verified Mini, 50 tasks (`MariusHobbhahn/swe-bench-verified-mini`; `--dataset` selects another, e.g. `princeton-nlp/SWE-bench_Verified` or `princeton-nlp/SWE-bench_Lite`).
+
+## Disk
+
+`--prune-images` (default on, `--no-prune-images` keeps them) removes the prebuilt instance images no longer needed: right
+after each instance when the run is not scored, otherwise after scoring (the harness needs them). An image still in use
+is skipped. A resume or a rerun pulls the removed images again. The base and environment images of the harness
+(`--cache_level env`) are not touched.
 
 ## Network
 

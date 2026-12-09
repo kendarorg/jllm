@@ -616,10 +616,10 @@ def test_ask_workers_sizes_from_the_daemon(monkeypatch, capsys):
 
     a = build_parser().parse_args([])
     assert cli.ask_workers(False, None, a, True) == (1, 1)  # no daemon (host backend)
-    assert cli.ask_workers(False, Client(), a, True) == (1, 8)  # non-interactive: 1 worker, scoring min(8, proposal 8)
+    assert cli.ask_workers(False, Client(), a, True) == (2, 2)  # non-interactive: 2 agent workers, 2 scoring workers
     answers = iter(["", ""])
     monkeypatch.setattr("builtins.input", lambda _="": next(answers))
-    assert cli.ask_workers(True, Client(), a, True) == (2, 8)  # the defaults of the questions
+    assert cli.ask_workers(True, Client(), a, True) == (2, 2)  # the defaults of the questions
     given = build_parser().parse_args(["--workers", "12"])
     assert cli.ask_workers(False, Client(), given, False)[0] == 12
     assert "WARNING" in capsys.readouterr().err  # 12 is above the 8 this daemon fits
@@ -702,3 +702,35 @@ def test_ask_net() -> None:
     answers = iter(["maybe", "open"])
     assert ask_net(lambda _: next(answers)) == "open"
     assert ask_net(lambda _: "") == "closed"
+
+
+def test_remove_image_is_best_effort() -> None:
+    from jllm_swe import container
+
+    class Images:
+        def __init__(self, fail): self.fail, self.removed = fail, []
+        def remove(self, key, force=False):
+            if self.fail: raise RuntimeError("in use")
+            self.removed.append((key, force))
+
+    ok = type("C", (), {"images": Images(False)})()
+    container.remove_image(ok, "django__django-11790")
+    assert ok.images.removed == [(container.instance_image_key("django__django-11790"), False)]
+    container.remove_image(type("C", (), {"images": Images(True)})(), "x")  # no exception
+
+
+def test_prune_images_defaults_on() -> None:
+    assert build_parser().parse_args([]).prune_images is True
+    assert build_parser().parse_args(["--no-prune-images"]).prune_images is False
+
+
+def test_priced_fills_a_zero_cost_from_tokens() -> None:
+    from jllm_eval_common.result import JllmResult, Usage
+
+    r = JllmResult(outcome="completed", usage=Usage(input=1_000_000, output=1_000_000, cache_read=1_000_000, cache_creation=1_000_000))
+    p = {"input": 0.1, "output": 0.5, "cache-read": 0.01, "cache-write": 0.125}
+    from jllm_swe import runner
+    assert abs(runner.priced(r, p).cost_usd - 0.735) < 1e-9
+    assert runner.priced(r, {}).cost_usd == 0.0
+    from dataclasses import replace
+    assert runner.priced(replace(r, cost_usd=1.5), p).cost_usd == 1.5  # a cost the CLI reported stays

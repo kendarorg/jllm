@@ -90,6 +90,7 @@ class Env:
     jre: container.Jre | None = None
     keys: dict[str, str] | None = None  # name -> value, from the environment of the runner; never written anywhere
     java: str | None = None  # host backend
+    prune_after_agent: bool = False  # remove the instance image once its agent run ended (not when scoring follows: it needs it)
 
 
 def model_name(spec: RunSpec) -> str:
@@ -118,7 +119,19 @@ def is_usage_limit(result: JllmResult, stderr: str) -> bool:
     return bool(USAGE_LIMIT.search(text)) or ("429" in text and bool(QUOTA_WORDS.search(text)))
 
 
-def _finish(result: JllmResult, rc: int | None) -> JllmResult:
+def priced(result: JllmResult, pricing: dict[str, float]) -> JllmResult:
+    """The CLI has no price option (prices live in its provider settings), so a cost of 0 with tokens used is computed
+    here from ``PRICE_*`` (USD per million tokens)."""
+    u = result.usage
+    if not pricing or result.cost_usd or not (u.input or u.output or u.cache_read or u.cache_creation):
+        return result
+    usd = (u.input * pricing.get("input", 0) + u.output * pricing.get("output", 0)
+           + u.cache_read * pricing.get("cache-read", 0) + u.cache_creation * pricing.get("cache-write", 0)) / 1e6
+    return replace(result, cost_usd=usd)
+
+
+def _finish(result: JllmResult, rc: int | None, pricing: dict[str, float] | None = None) -> JllmResult:
+    result = priced(result, pricing or {})
     if rc is None:
         return replace(result, outcome="timeout", error="hard timeout") if result.outcome == "missing" else result
     if not result.completed and result.error is None:
@@ -199,8 +212,10 @@ def run_in_container(inst: Instance, spec: RunSpec, params: JllmParams, env: Env
         with ACTIVE_LOCK:
             ACTIVE.discard(c)
         c.remove()
+        if env.prune_after_agent:
+            container.remove_image(env.client, inst.instance_id)
     _write_outputs(inst_dir, result_json, ran.out, ran.err, patch)
-    result = _finish(read_result(inst_dir / "jllm-result.json"), ran.rc)
+    result = _finish(read_result(inst_dir / "jllm-result.json"), ran.rc, params.pricing)
     size, files = workspace.patch_stats(patch)
     return Attempt(Prediction(inst.instance_id, model_name(spec), patch), result, ran.err, size, files)
 
@@ -222,7 +237,7 @@ def run_on_host(inst: Instance, spec: RunSpec, params: JllmParams, env: Env, ins
         rc, out, err = None, (e.stdout or b"").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or ""), ""
     patch = workspace.diff(git, anchor)
     _write_outputs(inst_dir, None, out, err, patch)
-    result = _finish(read_result(inst_dir / "jllm-result.json"), rc)
+    result = _finish(read_result(inst_dir / "jllm-result.json"), rc, params.pricing)
     size, files = workspace.patch_stats(patch)
     return Attempt(Prediction(inst.instance_id, model_name(spec), patch), result, err, size, files)
 

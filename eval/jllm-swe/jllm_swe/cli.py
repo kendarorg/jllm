@@ -47,10 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--timeout", type=int, help=f"seconds per instance, default {DEFAULT_TIMEOUT}")
     ap.add_argument("--max-task-cost", type=float, help="opt-in cap; the run is then marked capped, never a benchmark result")
     ap.add_argument("--max-run-cost", type=float, help="opt-in cap; the run is then marked capped, never a benchmark result")
-    ap.add_argument("--workers", type=int, help="containers in parallel (default 1; asked on a terminal)")
+    ap.add_argument("--workers", type=int, help="containers in parallel (default 2; asked on a terminal)")
     ap.add_argument("--score-workers", type=int, help="parallel evaluations of the official harness")
     ap.add_argument("--net", choices=("closed", "open"), help="network of the agent containers: closed (internal network, model endpoint only; needs --network; default) or open (internet reachable; the run is not isolated)")
     ap.add_argument("--network", help="docker network: with --net closed an internal one where only the model endpoint is reachable; with --net open optional (default bridge)")
+    ap.add_argument("--prune-images", action=argparse.BooleanOptionalAction, default=True, help="remove the instance images no longer needed: after each instance without scoring, else after scoring (default on; --no-prune-images keeps them)")
     ap.add_argument("--memory", help="container memory limit, default 4g")
     ap.add_argument("--cpus", type=float, help="container CPUs, default 2")
     ap.add_argument("--xmx", help="JVM heap, default 1g")
@@ -139,7 +140,7 @@ def ask_workers(is_interactive: bool, client, a: argparse.Namespace, will_score:
             workers = plan._ask_int(input, "Workers for agent runs", plan.DEFAULT_AGENT_WORKERS)
         if score_workers is None and will_score:
             score_workers = plan._ask_int(input, "Workers for scoring", plan.DEFAULT_SCORE_WORKERS)
-    workers = workers or 1
+    workers = workers or min(plan.DEFAULT_AGENT_WORKERS, proposal)
     score_workers = score_workers or min(plan.DEFAULT_SCORE_WORKERS, proposal)
     if workers > proposal:
         print(f"WARNING: {workers} workers is above the {proposal} this daemon fits (CPU and memory).", file=sys.stderr)
@@ -229,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
 
     jar = find_jar()
     jre = container.ensure_jre(results / "_cache") if spec.backend == "container" else None
-    env = runner.Env(jar=jar, client=client, jre=jre, keys=keys)
+    env = runner.Env(jar=jar, client=client, jre=jre, keys=keys, prune_after_agent=a.prune_images and not will_score)
     if state is None:
         state = runner.start_state(run_dir, spec, env, workers)
         write_rows([i.raw for i in instances], run_dir / "instances.jsonl")
@@ -244,7 +245,11 @@ def main(argv: list[str] | None = None) -> int:
         return code
     if will_score:
         print("scoring (official harness)")
-        if not score_run(state, run_dir, results, score_workers):
+        scored = score_run(state, run_dir, results, score_workers)
+        if a.prune_images and client is not None:
+            for i in spec.instance_ids:
+                container.remove_image(client, i)
+        if not scored:
             return 1
     print(f"run folder: {run_dir}")
     return 0

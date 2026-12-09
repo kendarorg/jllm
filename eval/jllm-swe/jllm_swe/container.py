@@ -220,6 +220,15 @@ def check_network(client, name: str) -> None:
         )
 
 
+def remove_image(client, instance_id: str) -> None:
+    """Removes the instance image to free disk. Never fails: an image still in use (another trial, another worker) or
+    already gone stays or is skipped."""
+    try:
+        client.images.remove(instance_image_key(instance_id), force=False)
+    except Exception:  # boundary: in use, not found, daemon error; cleaning up is best effort
+        pass
+
+
 def ensure_image(client, instance_id: str) -> str:
     """The prebuilt instance image, pulled when missing."""
     import docker
