@@ -76,6 +76,8 @@ public final class FilePluginStorage implements PluginStorages {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        out.sort(java.util.Comparator.comparing(Entry::plugin).thenComparing(Entry::owner)
+                .thenComparing(Entry::collection).thenComparing(Entry::id));
         return out;
     }
 

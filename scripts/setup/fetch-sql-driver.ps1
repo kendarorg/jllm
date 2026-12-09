@@ -5,7 +5,7 @@
 # MySQL (mysql-connector-j) is GPLv2 with the Universal FOSS Exception, never bundled: whoever fetches it accepts those
 # terms (asked y/N; -AcceptLicense accepts silently; without a terminal and without the flag it fails).
 # PostgreSQL (BSD-2-Clause) needs no acceptance.
-# Version and SHA-256 come from the manifests (web\jllm-sql\src\main\resources\db\drivers\<db>.manifest; in a release zip
+# Version and SHA-256 come from the manifests (core\jllm-sql\src\main\resources\db\drivers\<db>.manifest; in a release zip
 # lib-ext\manifests\<db>.manifest, copied to lib-ext\). A download whose SHA-256 differs is deleted and the script fails.
 param(
   [Parameter(Position = 0)][ValidateSet('mysql', 'postgres', 'all')][string]$Which = 'all',
@@ -24,7 +24,7 @@ function Get-SqlDriver([string]$db) {
     $manifest = $releaseManifest; $out = Join-Path $here 'lib-ext'
   } else {
     $root = Split-Path -Parent (Split-Path -Parent $here)
-    $manifest = Join-Path $root "web\jllm-sql\src\main\resources\db\drivers\$db.manifest"
+    $manifest = Join-Path $root "core\jllm-sql\src\main\resources\db\drivers\$db.manifest"
     if (-not (Test-Path $manifest)) { throw "manifest not found: $manifest" }
     $prop = if ($db -eq 'postgres') { 'postgresql.version' } else { 'mysql.version' }
     $pv = ([regex]::Match((Get-Content (Join-Path $root 'pom.xml') -Raw), "<$prop>(.*?)</$prop>")).Groups[1].Value

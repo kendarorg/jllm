@@ -183,7 +183,11 @@ class UserDeleteAllDataTest {
             for (Path p : s.toList()) {
                 String rel = home.relativize(p).toString().replace('\\', '/');
                 if (rel.contains("audit") || rel.endsWith(".db") || rel.endsWith(".db-wal") || rel.endsWith(".db-shm")
-                        || rel.endsWith(".db-journal")) continue; // the audit trail stays; the database has its own check
+                        || rel.endsWith(".db-journal")) continue;
+                if (rel.endsWith(".lock")) { // lock files hold no data and are mandatory-locked on Windows
+                    if (rel.contains(ID)) found.add("name " + rel);
+                    continue;
+                } // the audit trail stays; the database has its own check
                 if (rel.contains(ID)) found.add("name " + rel);
                 if (Files.isRegularFile(p) && indexOf(Files.readAllBytes(p), needle) >= 0) found.add("content " + rel);
             }
