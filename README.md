@@ -13,7 +13,7 @@ Qwen, Grok, Ollama, llama.cpp, vLLM, plus a LiteLLM proxy with per-user keys and
 [![Maven Central](https://img.shields.io/maven-central/v/org.kendar.llm/jllm-harness)](https://central.sonatype.com/namespace/org.kendar.llm)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Quickstart](#quickstart) | [Features](#features-by-capability) | [Comparison](#how-it-compares) | [Status](#status-implemented-experimental-planned) | [Docs](docs/index.md) | [Securing a deployment](docs/enterprise/securing-and-enterprise-setup.md) | [Flows](docs/guides/workflow.md) | [Embed in Java](docs/getting-started/embed-in-java.md) | [Why JLLM](docs/why-jllm.md)
+[Benchmark](#benchmark-72-on-swe-bench-verified-mini-for-024) | [Quickstart](#quickstart) | [Features](#features-by-capability) | [Comparison](#how-it-compares) | [Status](#status-implemented-experimental-planned) | [Docs](docs/index.md) | [Securing a deployment](docs/enterprise/securing-and-enterprise-setup.md) | [Flows](docs/guides/workflow.md) | [Embed in Java](docs/getting-started/embed-in-java.md) | [Why JLLM](docs/why-jllm.md)
 
 <a href="docs/images/flows_web.png"><img src="docs/images/flows_web.png" alt="JLLM web platform: flow editor with plan, implement, review, gate, test and rework steps" width="720"></a>
 
@@ -23,6 +23,18 @@ JLLM is an agent runtime and platform. An *agent runtime* is the loop (model cal
 control over what the agent may touch. A *platform* is what an organization needs around it: shared server, sign-in,
 roles, approvals, isolation, cost limits and audit. It ships as a Java 21 library (`jllm-harness`), a multi-user server
 (`jllm-web`), a workflow engine (`jllm-workflows`) and a terminal agent (`jllm-cli`), all on one governed core.
+
+## Benchmark: 72% on SWE-bench Verified mini, for $0.24
+
+The JLLM agent with the small, cheap Claude Haiku 5.5 resolved **36 of 50** real GitHub issues (SWE-bench Verified mini,
+scored by the official harness), the same score as mini-swe-agent on the same tasks, with **38% fewer tokens**.
+
+| Agent | Model | Resolved | Tokens per task | Cost, 50 tasks |
+|---|---|---|---|---|
+| **JLLM** (`jllm-cli`) | Claude Haiku 5.5 | **36/50 (72%)** | **116k** | **$0.24** |
+| mini-swe-agent | Claude Haiku 5.5 | 36/50 (72%) | 187k | not recorded |
+
+Every run, with tokens and cost: [eval/index.md](eval/index.md).
 
 ## The problems it solves
 

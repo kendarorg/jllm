@@ -71,3 +71,46 @@ def test_trial_stats():
     assert s["k"] == 2 and s["mean"] == 0.5 and abs(s["pass_at_k"] - 2 / 3) < 1e-9 and abs(s["pass_pow_k"] - 1 / 3) < 1e-9
     assert trial_stats(rows()) is None
     assert "pass@2" in render_summary(info(), rs) and "a#2" in render_summary(info(), rs)
+
+
+def test_index_collapses_batches_into_one_row(tmp_path):
+    write_summary(tmp_path, info("20261120-100000-b01"), rows()[:2])  # 1/2 (one over cap)
+    write_summary(tmp_path, info("20261120-100000-b02"), rows()[2:3])  # 0/1
+    write_summary(tmp_path, info("other", "2026-11-19T10:00:00"), rows()[:1])
+    data = [line for line in (tmp_path / "swe" / "index.md").read_text(encoding="utf-8").splitlines() if "](" in line]
+    assert len(data) == 2
+    assert "[20261120-100000](20261120-100000-b01/summary.md) (2 batches)" in data[0] and "| 1/3 |" in data[0]
+    assert "[other](other/summary.md)" in data[1]
+
+
+def test_tokens_in_summary_and_index(tmp_path):
+    rs = [TaskRow("a", True, "completed", tokens_in=10, tokens_out=500, cache_read=20_000, cache_write=1_000),
+          TaskRow("b", False, "completed", tokens_in=10, tokens_out=300, cache_read=30_000)]
+    write_summary(tmp_path, info("20261120-100000-b01"), rs)
+    assert "- Tokens: 51820 total, 25910 per task (input 20, output 800, cache read 50000, cache write 1000)" in render_summary(info(), rs)
+    row = [x for x in (tmp_path / "swe" / "index.md").read_text(encoding="utf-8").splitlines() if "](" in x][0]
+    assert "| 51.8k | 25.9k |" in row
+
+
+def test_main_index_collapses_harnesses(tmp_path):
+    from jllm_eval_common.mainindex import write_main_index
+
+    write_summary(tmp_path, info("20261120-100000-b01"), [TaskRow("a", True, "completed", tokens_out=1000)])
+    b = tmp_path / "mini" / "20261121-090000" / "batch-01"
+    b.mkdir(parents=True)
+    (b / "summary.md").write_text("# x\n\n- Model: m\n- Resolved: 3/5 (60.0%)\n- Tokens: 5000 total, 1000 per instance ({})\n", encoding="utf-8")
+    text = write_main_index(tmp_path, tmp_path / "main.md").read_text(encoding="utf-8")
+    data = [x for x in text.splitlines() if x.startswith("| 2")]
+    assert len(data) == 2
+    assert "| mini-swe-agent | [20261121-090000](results/mini/20261121-090000/batch-01/summary.md) (1 batches) | m | final | 3/5 | 60.0% | - | - | 5.0k | 1.0k |" in data[0]
+    assert "| jllm | [20261120-100000](results/swe/" in data[1]
+
+
+def test_main_index_keeps_notes(tmp_path):
+    from jllm_eval_common.mainindex import write_main_index
+
+    write_summary(tmp_path, info("r1"), rows()[:1])
+    out = tmp_path / "main.md"
+    write_main_index(tmp_path, out)
+    out.write_text(out.read_text(encoding="utf-8") + "\n## Notes\n\n- kept\n", encoding="utf-8")
+    assert write_main_index(tmp_path, out).read_text(encoding="utf-8").rstrip().endswith("- kept")

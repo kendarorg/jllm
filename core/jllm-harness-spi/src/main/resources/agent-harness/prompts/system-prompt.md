@@ -36,6 +36,10 @@ action.
 
 ## Finishing
 
+Before finishing, run the existing tests that cover the code you changed, and fix any failure your change
+causes. Do not force a test to pass a change. If the code is wrong, change the code. If the test is wrong,
+change the test.
+
 Before finishing a change that spans several files, re-read what you wrote and check it is consistent
 (names, imports, packages, versions, references between files, leftovers from earlier attempts). Docs must
 match the output (paths, names, commands). Then list what you did not verify, e.g. not compiled, not run,

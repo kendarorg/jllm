@@ -8,17 +8,48 @@ SWE-bench runner for the unchanged jllm harness. Per instance and trial: a conta
 [`../common`](../common).
 
 ```
-scripts/run.sh --fake                      # gold replay, 3 instances, scored: checks the plumbing (no model)
-scripts/run.sh --fake noop --limit 5       # empty patches: 0 resolved
-scripts/run.sh --provider anthropic --model <id> --network jllm-eval --limit 3     # real run
-scripts/run.sh --resume <run-id>           # finish an interrupted or quota-stopped run
+scripts/run-jllm.sh --fake                      # gold replay, 3 instances, scored: checks the plumbing (no model)
+scripts/run-jllm.sh --fake noop --limit 5       # empty patches: 0 resolved
+scripts/run-jllm.sh --provider anthropic --model <id> --network jllm-eval --limit 3     # real run
+scripts/run-jllm.sh --resume <run-id>           # finish an interrupted or quota-stopped run
 uv run pytest                              # offline; e2e tests need the jar and Java 21+; the docker test needs a daemon
 ```
 
-`run.ps1` takes the same options. On a terminal without `--limit` / `--id` it asks how many instances (default 3,
+Built for small machines: `run-jllm` runs the instances in batches of 5 (`--batch-size N`, `--batch-size 0` = one single run).
+Each batch is its own run (`<timestamp>-bNN`), scored and pruned before the next starts, so the Docker disk holds only one
+batch of instance images; the total is printed at the end. `--limit N` takes the first N instances sorted by id. `--fake`,
+`--id`, `--instances` and `--resume` run as one single run: resume a batch with `--resume <timestamp>-bNN`.
+`scripts/run-mini.sh|.ps1` does the same for the mini-SWE-agent reference run (same instances, same limits, same scorer;
+see the header of the script).
+
+`run-jllm.ps1` takes the same options. On a terminal without `--limit` / `--id` it asks how many instances (default 3,
 without `--yes` at most 20), how many trials (default 1; fake runs always 1) and the worker counts, prints the plan with
 a cost **estimate** and asks `Continue? [y/N]` (default No). Without a terminal, in CI or with `--yes` there are no
 questions and `--limit` or `--id` is required: a run never takes the whole dataset by default.
+
+## Full run on a remote Docker host (PowerShell)
+
+All 50 instances of the default dataset, jllm first, then the mini-SWE-agent reference, one after the other (never in
+parallel, and never next to a `jllm-eval` run). Tested on a remote daemon with 6 CPUs and 16 GB: 3 workers made the daemon
+stop answering (setup timeouts, a stuck container); **2 workers** ran without hangs.
+
+```powershell
+$env:DOCKER_HOST = "tcp://192.168.1.45:2375"      # the remote daemon
+$env:ANTHROPIC_API_KEY = "<key>"
+$env:PRICE_INPUT = "0.10"; $env:PRICE_OUTPUT = "0.50"; $env:PRICE_CACHE_READ = "0.01"; $env:PRICE_CACHE_WRITE = "0.125"  # USD per 1M tokens, for the cost figures
+
+.\scripts\run-jllm.ps1 --provider anthropic --model claude-haiku-5-5 --net open --workers 2 --score-workers 1 --trials 1 --limit 50 --batch-size 5 --yes
+.\scripts\run-mini.ps1 --model anthropic/claude-haiku-5-5 --workers 2 --score-workers 1 --limit 50 --batch-size 5 --max-turns 50 --memory 2g --cpus 2
+
+Remove-Item Env:ANTHROPIC_API_KEY, Env:DOCKER_HOST, Env:PRICE_INPUT, Env:PRICE_OUTPUT, Env:PRICE_CACHE_READ, Env:PRICE_CACHE_WRITE
+```
+
+- Sizing: `min(CPUs / 2, memory GB / 4)` workers (each jllm container 4 GB / 2 CPUs, mini 2 GB / 2 CPUs).
+- A batch that fails is retried once (jllm: `--resume`; mini: agent and scoring step). A batch that still fails is listed
+  with the command to resume it; the totals (`<stamp>-total.md`, mini: `total.md`) are written at the end.
+- Scoring lists every container on the daemon. A stuck `jllm-swe-*` container makes it time out; the error line names the
+  cause and the traceback goes to `trial-N/harness-error.log`. Remove the container
+  (`docker rm -f <name>`), then `--resume <run-id>`.
 
 ## Safety and fixed profile
 
@@ -69,6 +100,13 @@ out of the benchmark index and are marked `fake` in the summary.
   change is refused). A run with unfinished instances is **incomplete**: not scored, not reported as final. When the
   provider answers with a usage limit or quota error the run stops without retrying, leaves the interrupted and the
   remaining instances unfinished, prints the resume command and exits with code 75.
+- Partial run (`setup_failed`, e.g. a Docker host read timeout; the run ends **incomplete**, exit code 3, with the
+  resume command in the summary): check the Docker host answers (`docker ps`), remove the orphan containers of the
+  failed instances (`docker rm -f jllm-swe-<run-id>-t<trial>-<instance>`), then run
+  `.\.venv\Scripts\jllm-swe.exe --resume <run-id>` from `eval/jllm-swe`. Only the unfinished instances rerun; finished
+  ones are kept, and scoring runs once all are final. Do not pass the original options again (a change is refused),
+  but set the same environment variables as the original run (API key, `DOCKER_HOST`, proxy / base URL settings): they
+  are not stored in `run.json`.
 - Exit codes: 0 ok, 1 failed, 2 bad options, 3 unfinished instances, 75 usage limit, 130 interrupted.
 - Scoring (`jllm_swe.score`) runs the official harness per trial and writes `resolved` / `unresolved` / `error` per
   instance into `run.json` and the summary ("Resolved: x/n"). Before it the column is "Patch" (a non-empty patch is not

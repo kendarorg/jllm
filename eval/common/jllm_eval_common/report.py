@@ -2,19 +2,21 @@
 
 Layout under ``eval/results/``::
 
-    <benchmark>/index.md              one row per run, newest first (upserted by run id)
+    <benchmark>/index.md              one row per run, newest first (upserted by run id; the batches <stamp>-bNN of one run are one row)
     <benchmark>/<run_id>/summary.md   parameters, totals and one row per task
 """
 
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 INDEX_HEADER = (
-    "| Date | Run | Model | Status | Passed | Pass rate | Cost USD | Cost/task | jllm commit |\n"
-    "|---|---|---|---|---|---|---|---|---|\n"
+    "| Date | Run | Model | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | jllm commit |\n"
+    "|---|---|---|---|---|---|---|---|---|---|---|\n"
 )
 
 # Headline label of the result column -> the words of a pass and of a fail in the task table.
@@ -39,6 +41,14 @@ class TaskRow:
     denied: int = 0
     patch_bytes: int | None = None
     patch_files: int | None = None
+    tokens_in: int = 0  # uncached input
+    tokens_out: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+
+    @property
+    def tokens(self) -> int:
+        return self.tokens_in + self.tokens_out + self.cache_read + self.cache_write
 
     @property
     def counted_pass(self) -> bool:
@@ -75,6 +85,18 @@ class Totals:
     cost_usd: float
     over_cap: int
     errors: int
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+
+    @property
+    def tokens(self) -> int:
+        return self.tokens_in + self.tokens_out + self.cache_read + self.cache_write
+
+    @property
+    def tokens_per_task(self) -> int:
+        return self.tokens // self.tasks if self.tasks else 0
 
     @property
     def pass_rate(self) -> float:
@@ -92,6 +114,10 @@ def totals(rows: list[TaskRow]) -> Totals:
         cost_usd=sum(r.cost_usd for r in rows),
         over_cap=sum(1 for r in rows if r.over_cap),
         errors=sum(1 for r in rows if r.passed is None),
+        tokens_in=sum(r.tokens_in for r in rows),
+        tokens_out=sum(r.tokens_out for r in rows),
+        cache_read=sum(r.cache_read for r in rows),
+        cache_write=sum(r.cache_write for r in rows),
     )
 
 
@@ -114,6 +140,11 @@ def trial_stats(rows: list[TaskRow]) -> dict[str, float] | None:
         "pass_at_k": sum(1 for v in per.values() if any(v)) / n,
         "pass_pow_k": sum(1 for v in per.values() if all(v) and len(v) == k) / n,
     }
+
+
+def human(n: int) -> str:
+    """Token counts as 1.2k / 3.4M."""
+    return f"{n / 1e6:.1f}M" if n >= 1_000_000 else f"{n / 1e3:.1f}k" if n >= 1000 else str(n)
 
 
 def _cell(v: Any) -> str:
@@ -161,6 +192,7 @@ def render_summary(info: RunInfo, rows: list[TaskRow]) -> str:
             else []
         ),
         f"- Cost: {t.cost_usd:.4f} USD ({t.cost_per_task:.4f} per task)",
+        f"- Tokens: {t.tokens} total, {t.tokens_per_task} per task (input {t.tokens_in}, output {t.tokens_out}, cache read {t.cache_read}, cache write {t.cache_write})",
         f"- Over a cap (scored as failed): {t.over_cap}",
         f"- Not scored (errors): {t.errors}",
         *_setup_errors(rows),
@@ -196,19 +228,111 @@ def index_row(info: RunInfo, rows: list[TaskRow]) -> str:
     t = totals(rows)
     return (
         f"| {info.date[:10]} | [{_cell(info.run_id)}]({info.run_id}/summary.md) | {_cell(info.model)} "
-        f"| {_cell(info.status)} | {t.passed}/{t.tasks} | {t.pass_rate:.1%} | {t.cost_usd:.2f} | {t.cost_per_task:.4f} | {_cell(info.commit[:12])} |"
+        f"| {_cell(info.status)} | {t.passed}/{t.tasks} | {t.pass_rate:.1%} | {t.cost_usd:.2f} | {t.cost_per_task:.4f} | {human(t.tokens)} | {human(t.tokens_per_task)} | {_cell(info.commit[:12])} |"
     )
 
 
+_BATCH_ID = re.compile(r"^(.+)-b\d+$")  # a batch run id: <stamp>-bNN
+_ROW_ID = re.compile(r"^\| [^|]*\| \[([^\]]+)\]\(")
+
+
+def _field(text: str, pattern: str) -> re.Match[str] | None:
+    return re.search(pattern, text, re.MULTILINE)
+
+
+def _row_id(line: str) -> str | None:
+    m = _ROW_ID.match(line)
+    return m[1] if m else None
+
+
+def _usage_tokens(run: Path) -> int | None:
+    """Tokens of a run folder summed from the ``usage`` of its ``jllm-result.json`` files; None without any."""
+    total, found = 0, False
+    for f in run.glob("trial-*/instances/*/jllm-result.json"):
+        try:
+            u = json.loads(f.read_text(encoding="utf-8")).get("usage") or {}
+        except (OSError, ValueError):
+            continue
+        total += sum(int(u.get(k) or 0) for k in ("input", "output", "cacheRead", "cacheCreation"))
+        found = True
+    return total if found else None
+
+
+def _collapsed_row(bench: Path, stamp: str) -> str | None:
+    """One index row for all the batches ``<stamp>-bNN`` found on disk (read from their summary.md), or None."""
+    batches = sorted(bench.glob(f"{stamp}-b[0-9]*/summary.md"))
+    passed = tasks = 0
+    has_tokens = False
+    cost = 0.0
+    tok = 0
+    dates: list[str] = []
+    models: dict[str, None] = {}
+    commits: dict[str, None] = {}
+    not_final: dict[str, None] = {}
+    for p in batches:
+        t = p.read_text(encoding="utf-8")
+        m = _field(t, r"^- (?:Passed|Resolved|Patch): (\d+)/(\d+)")
+        if not m:
+            not_final["running"] = None
+            continue
+        passed, tasks = passed + int(m[1]), tasks + int(m[2])
+        if c := _field(t, r"^- Cost: ([\d.]+) USD"):
+            cost += float(c[1])
+        if k := _field(t, r"^- Tokens: (\d+) total"):
+            tok += int(k[1])
+            has_tokens = True
+        elif (n := _usage_tokens(p.parent)) is not None:  # a summary from before the Tokens line
+            tok += n
+            has_tokens = True
+        if d := _field(t, r"^- Date: (\S+)"):
+            dates.append(d[1][:10])
+        if mo := _field(t, r"^- Model: (.+)$"):
+            models[mo[1].strip()] = None
+        if co := _field(t, r"^- jllm commit: (\S+)"):
+            commits[co[1][:12]] = None
+        if (s := _field(t, r"^- Status: (.+)$")) and not s[1].startswith("final"):
+            not_final[s[1].strip()] = None
+    if not tasks:
+        return None
+    status = "final" if not not_final else "incomplete (" + "; ".join(not_final) + ")"
+    total = bench / f"{stamp}-total.md"
+    link = total.name if total.is_file() else f"{batches[0].parent.name}/summary.md"
+    return (
+        f"| {min(dates) if dates else ''} | [{_cell(stamp)}]({link}) ({len(batches)} batches) | {_cell(', '.join(models))} "
+        f"| {_cell(status)} | {passed}/{tasks} | {passed / tasks:.1%} | {cost:.2f} | {cost / tasks:.4f} | {human(tok) if has_tokens else '-'} | {human(tok // tasks) if has_tokens else '-'} | {_cell(', '.join(commits))} |"
+    )
+
+
+def _with_token_cells(line: str) -> str:
+    """A row of an index written before the Tokens columns: add empty cells before the commit."""
+    cells = line.split(" | ")
+    return line if len(cells) != 9 else " | ".join(cells[:8] + ["-", "-", cells[8]])
+
+
 def update_index(index: Path, info: RunInfo, rows: list[TaskRow]) -> None:
-    """Inserts or replaces the row of ``info.run_id``; rows stay sorted newest first."""
+    """Inserts or replaces the row of ``info.run_id``; rows stay sorted newest first.
+
+    The batches of one run (``<stamp>-bNN``) are collapsed into one row, ``<stamp>``, holding the final result of all
+    the batches whose summary.md is on disk: the per-batch rows are not kept in the index.
+    """
     marker = f"[{info.run_id}]("
-    existing: list[str] = []
+    own = _BATCH_ID.match(info.run_id)
+    stamps: dict[str, None] = {own[1]: None} if own else {}
+    kept: list[str] = []
     if index.is_file():
         for line in index.read_text(encoding="utf-8").splitlines():
             if line.startswith("| ") and "](" in line and marker not in line:
-                existing.append(line)
-    existing.append(index_row(info, rows))
+                rid = _row_id(line)
+                if rid and (b := _BATCH_ID.match(rid)):
+                    stamps[b[1]] = None  # legacy per-batch row: collapsed below
+                else:
+                    kept.append(_with_token_cells(line))
+    existing = [line for line in kept if _row_id(line) not in stamps]
+    for stamp in stamps:
+        if row := _collapsed_row(index.parent, stamp):
+            existing.append(row)
+    if not own:
+        existing.append(index_row(info, rows))
     existing.sort(key=lambda line: (line.split("|")[1].strip(), line), reverse=True)
     index.parent.mkdir(parents=True, exist_ok=True)
     index.write_text(
@@ -224,4 +348,7 @@ def write_summary(results: Path, info: RunInfo, rows: list[TaskRow]) -> Path:
     summary.write_text(render_summary(info, rows), encoding="utf-8", newline="\n")
     if not info.fake:
         update_index(bench / "index.md", info, rows)
+        from .mainindex import write_main_index  # the collapsed result of every harness, under eval/
+
+        write_main_index(results)
     return summary

@@ -548,6 +548,27 @@ backward compatibility:
   provider usage limit. Scoring reads the harness report into `resolved` / `unresolved` / `error`; fake runs stay out
   of the benchmark index. Default dataset: SWE-bench Lite.
 
+## 29. First full SWE-bench run and the eval index
+The runner was run on the whole of SWE-bench Verified mini (50 tasks) against Claude Haiku 5.5, next to the
+mini-swe-agent reference on the same instances, limits and scorer. Both resolved 36/50 (72%); jllm used 116k tokens per
+task (5.8M, $0.24 for the 50) against 187k for mini-swe-agent (9.4M, cost not recorded), mostly cache reads. With 50
+tasks one task is 2 points (about ±12 points at 95%), so the result is a tie on score and a difference only in tokens.
+- **Batches:** `run-jllm` runs the instances in batches of 5 (`--batch-size`, `0` = one run). Each batch is its own
+  run, scored and pruned before the next, so the Docker disk holds one batch of instance images. A failed batch is
+  retried once, then listed with its resume command; a total (`<stamp>-total.md`) is written at the end.
+  `run-jllm` and `run-mini` replace `run`, and `run-mini.sh|.ps1` runs the reference with the same options.
+- **Defaults:** dataset SWE-bench Verified mini (was Lite); `--workers` 2 and `--score-workers` at most 2, because 3
+  workers made a remote daemon (6 CPUs, 16 GB) stop answering.
+- **Disk and network:** `--prune-images` removes the instance images no longer needed (after scoring when scored);
+  `--net closed|open` chooses the internal network or the internet, and an open run is recorded `"isolated": false`.
+- **Resume:** `setup_failed` runs end incomplete (exit code 3) with the resume command; the environment variables are
+  not stored in `run.json` and must be set again.
+- **Prompt:** the system prompt tells the agent to run the existing tests covering the code it changed before
+  finishing, to fix failures its change causes, and to change the code (or the test, if the test is wrong) instead of
+  forcing a pass.
+- **Eval index:** `eval/index.md` holds one row per full run of every harness (date, harness, model, status, passed,
+  cost, tokens per task, commit), built by `mainindex.py` from the run reports; the root README quotes the result.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share.
@@ -561,5 +582,6 @@ backward compatibility:
 - **Operations:** none, then a LiteLLM proxy with per-user keys, spend budgets, a hash-chained audit log, backup and
   restore, and health endpoints.
 - **Verification:** scripted fake models, then a live eval suite against real models with a recorded history and
-  baselines, whose failures drive the wording of what the model is told.
+  baselines, whose failures drive the wording of what the model is told, then a SWE-bench run in containers scored
+  by the official harness and compared with mini-swe-agent.
 - **Unchanged throughout:** the prompt-cache prefix must stay byte-stable.

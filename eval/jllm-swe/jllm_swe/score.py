@@ -19,6 +19,7 @@ from .runspec import DEFAULT_DATASET, DEFAULT_SPLIT
 
 # Free disk the Docker root should have for the prebuilt images with --cache_level env.
 MIN_FREE_GB = 150
+ERROR_LOG = "harness-error.log"  # the harness's traceback, written next to the trial when it crashes
 
 
 def score_command(
@@ -50,7 +51,29 @@ def harness_env() -> dict[str, str]:
 
 def run_harness(predictions: Path, run_id: str, cwd: Path, **kw) -> int:
     """Runs the official harness against the selected daemon. The daemon may be remote: nothing is bind-mounted here."""
-    return subprocess.run(score_command(predictions, run_id, **kw), env=harness_env(), cwd=cwd).returncode
+    log = cwd / ERROR_LOG
+    log.unlink(missing_ok=True)
+    proc = subprocess.Popen(score_command(predictions, run_id, **kw), env=harness_env(), cwd=cwd, stderr=subprocess.PIPE)
+    buf, hide = b"", False
+    while chunk := proc.stderr.read1(4096):  # relay progress live, but keep a Python traceback out of the console
+        buf += chunk
+        hide = hide or b"Traceback (most recent call last)" in chunk
+        if not hide:
+            sys.stderr.buffer.write(chunk)
+            sys.stderr.buffer.flush()
+    code = proc.wait()
+    if code and hide:
+        log.write_bytes(buf)
+    return code
+
+
+def harness_error(cwd: Path) -> str | None:
+    """The last line of the harness traceback (the exception), or None when it left none."""
+    log = cwd / ERROR_LOG
+    if not log.is_file():
+        return None
+    lines = [x.strip() for x in log.read_text(encoding="utf-8", errors="replace").splitlines() if x.strip()]
+    return lines[-1] if lines else None
 
 
 def outcomes_from_report(report: dict, submitted: list[str]) -> dict[str, str]:
@@ -98,7 +121,13 @@ def score_run(state: RunState, run_dir: Path, results: Path, workers: int, harne
             code = harness(pred.resolve(), run_id, tdir, dataset=spec.dataset, split=spec.split, workers=workers, ids=tuple(submitted))
             report = find_report(tdir, run_id)
             if report is None:
-                print(f"trial {t}: the harness wrote no report (exit {code})")
+                print(f"ERROR: trial {t}: the scoring harness wrote no report (exit {code})", file=sys.stderr)
+                err = harness_error(tdir)
+                if err:
+                    print(f"  cause: {err}\n  traceback: {tdir / ERROR_LOG}", file=sys.stderr)
+                    if "timed out" in err.lower() or "ConnectionError" in err:
+                        print("  the Docker daemon did not answer: check `docker ps -a` for a stuck container, "
+                              "remove it, then rerun with --resume", file=sys.stderr)
                 ok = False
                 continue
             outcomes = outcomes_from_report(report, submitted)

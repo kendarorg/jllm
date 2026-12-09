@@ -316,6 +316,7 @@ class RunState:
                 TaskRow(
                     r["task_id"], passed, r["outcome"], r["turns"], r["cost_usd"], r["duration_ms"], tuple(r["over_cap"]),
                     r["error"], r["trial"], r["denied"], r["patch_bytes"], r["patch_files"],
+                    r.get("tokens_in", 0), r.get("tokens_out", 0), r.get("cache_read", 0), r.get("cache_write", 0),
                 )
             )
         return out
@@ -337,6 +338,10 @@ def make_row(inst: Instance, trial: int, a: Attempt, over: list[str]) -> dict[st
         "passed": None if res.outcome in SETUP_OUTCOMES else bool(a.prediction.model_patch.strip()),
         "patch_bytes": a.patch_bytes,
         "patch_files": a.patch_files,
+        "tokens_in": res.usage.input,
+        "tokens_out": res.usage.output,
+        "cache_read": res.usage.cache_read,
+        "cache_write": res.usage.cache_creation,
         "resolution": None,
     }
 
