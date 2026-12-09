@@ -14,11 +14,11 @@ Fixed per run and recorded: model, `--system-prompt*`, `--small-model`, max turn
 
 1. SWE-bench runner (`eval/jllm-swe/`): implemented and made safe (container backend with the instance image, history
    strip, fixed settings profile, fake modes `gold`/`noop`/`edits`, diff collection, trials, workers, resume,
-   questions before a run, scoring merge; default dataset SWE-bench Lite, `--dataset` selects Verified).
+   questions before a run, scoring merge; default dataset SWE-bench Verified Mini, 50 tasks, `--dataset` selects another).
    Offline tests and the marked Docker e2e (`--fake gold`, one Lite instance) are green. Acceptance, run by the user,
    in this order:
    1. official harness alone on gold: `python -m swebench.harness.run_evaluation --predictions_path gold --max_workers 1
-      --instance_ids <5 Lite ids> --run_id validate-gold` -> 5/5 resolved (checks the daemon and images);
+      --instance_ids <5 Verified Mini ids> --run_id validate-gold` -> 5/5 resolved (checks the daemon and images);
    2. `run.sh --fake --id ...` on the same 5 (two from one repo) -> 5/5 resolved, `deniedCount` 0, no host file
       touched outside the results folder;
    3. `run.sh --fake noop` -> 0/5 resolved, empty patches handled;
@@ -28,7 +28,7 @@ Fixed per run and recorded: model, `--system-prompt*`, `--small-model`, max turn
       one the user has: a Teams subscription is not API credit;
    6. resume: kill a fake run after the first instance, `--resume` it: every instance once in `predictions.jsonl`, same
       score as an uninterrupted run;
-   then a Lite/Verified subset (~20), then the full set.
+   then a Verified Mini subset (~20), then all 50.
 2. Harbor adapter (`eval/jllm-harbor/`): `JllmAgent(BaseInstalledAgent)`; `run()` executes
    `java -jar jllm.jar --mode auto --workdir <cwd> --prompt <instruction> --max-turns N --timeout T --json-result /logs/jllm-result.json`;
    key via env only; parse result into Harbor token/cost fields; smoke 3-5 tasks, then full set. Record model, commit,

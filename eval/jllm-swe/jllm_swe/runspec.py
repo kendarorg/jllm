@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
-DEFAULT_DATASET = "princeton-nlp/SWE-bench_Lite"
+DEFAULT_DATASET = "MariusHobbhahn/swe-bench-verified-mini"  # SWE-bench Verified Mini: 50 tasks
 DEFAULT_SPLIT = "test"
 DEFAULT_MAX_TURNS = 50
 DEFAULT_TIMEOUT = 1800

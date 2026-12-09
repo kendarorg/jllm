@@ -72,7 +72,7 @@ out of the benchmark index and are marked `fake` in the summary.
 - Exit codes: 0 ok, 1 failed, 2 bad options, 3 unfinished instances, 75 usage limit, 130 interrupted.
 - Scoring (`jllm_swe.score`) runs the official harness per trial and writes `resolved` / `unresolved` / `error` per
   instance into `run.json` and the summary ("Resolved: x/n"). Before it the column is "Patch" (a non-empty patch is not
-  a pass). The default dataset is `princeton-nlp/SWE-bench_Lite` (`--dataset` selects another, e.g. Verified).
+  a pass). The default dataset is SWE-bench Verified Mini, 50 tasks (`MariusHobbhahn/swe-bench-verified-mini`; `--dataset` selects another, e.g. `princeton-nlp/SWE-bench_Verified` or `princeton-nlp/SWE-bench_Lite`).
 
 ## Account
 
