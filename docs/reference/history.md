@@ -544,6 +544,15 @@ Branch `15-litellm-integration` (two commits, `eb0b7e8a` and `9b8b7d94`). No bac
 - **Atomic budget admission:** `SpendingManager` replaces `UserSpendRepository` (`FileSpendingManager`, `SqlSpendingManager`): a turn is
   begun before the model call (admitted while the spend, turns in flight included, is below the limit; one turn more is
   allowed), then settled with its cost or released; `BudgetGuard` is `begin`/`settle`/`release`/`add`.
+- **Backup completed:** opt-in whole-archive encryption (AES-256-GCM in 64 KiB chunks, `ArchiveCrypto`; an encrypted
+  archive always needs the passphrase to restore or validate); the `chat-state` section (sub-agent run logs and state
+  documents); after a restore, the per-user LiteLLM keys are synced best effort; the jar's `backup`, `restore` and
+  `maintenance` subcommands (`BackupCli`, passphrase only from an environment variable or stdin); round-trip tests on real
+  PostgreSQL and MySQL in Testcontainers. The CLI gets `/settings export|import` for its settings file.
+- **Failures shown to the model and the user:** every module that ships jllm classes is checked by a
+  `HarnessFailureHierarchyTest`; boundaries (run loop, tool dispatch, workflow steps, REST, health) show a failure's
+  message only when it is a `HarnessFailure`, any other throwable is logged and shown as its type. Tools refuse on
+  purpose with `ToolInputException` and `ToolRefusedException`; a failing health check throws `CheckFailed`.
 - **Plans:** the `backup-restore`, `litellm` and `saml` plans are finished and removed, and the plans now list only open
   work (backup and pilot leftovers, hardening 6 leftovers, the enterprise and secdoc tracks, the eval runners).
 

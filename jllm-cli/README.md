@@ -201,6 +201,7 @@ included.
 | `/back` | one level up in a menu (also Esc or `b`) |
 | `/cost` | tokens (input, output, cache read, cache write) and estimated cost; partial when turns were unpriced (`$1.23+ (2 turns unpriced)`) |
 | `/price [provider [input output cacheRead cacheWrite reasoning \| clear]]` | USD per 1M tokens: no argument lists the providers' prices, a provider shows its price, numbers set and save it in `~/.jllm/settings.json` (`-` leaves one unset, `clear` removes them); `custom` changes the session entry only; a provider defined in the project or `--settings` file is changed there. The custom-provider chooser asks for the prices on a terminal (skippable) |
+| `/settings export <file>` \| `/settings import <file>` | writes the sections of `~/.jllm/settings.json` to a JSON file, or puts each section of such a file into it (a section is replaced whole, the others stay) and reloads the providers; secrets are `env:NAME` references, never values |
 | `/where` | working and scratch directory |
 | `/sandbox clean|backup` | remove the sandbox container (project files stay) or copy the container workspace back |
 | `/status` | context strategy, estimated context size against the window, usage, chat count, sandbox (runner, profile, scope, container, work dir, whether `run_js` uses the container storage) |
