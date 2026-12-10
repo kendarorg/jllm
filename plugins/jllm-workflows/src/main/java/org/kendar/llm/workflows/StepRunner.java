@@ -1,6 +1,7 @@
 package org.kendar.llm.workflows;
 
 import org.kendar.llm.harness.error.HarnessException;
+import org.kendar.llm.harness.error.HarnessFailure;
 
 import org.kendar.llm.harness.run.RunRequest;
 import org.kendar.llm.harness.run.RunResult;
@@ -197,7 +198,7 @@ final class StepRunner {
         } catch (FlowException | WaitSignal e) {
             throw e;
         } catch (Exception e) { // boundary: action boundary: any failure is a FlowException
-            throw new FlowException(FlowException.Kind.ACTION, "Action '" + name + "' failed: " + e.getMessage(), e);
+            throw new FlowException(FlowException.Kind.ACTION, "Action '" + name + "' failed: " + HarnessFailure.publicMessage(e), e);
         }
     }
 
@@ -395,7 +396,7 @@ final class StepRunner {
                 // the user of the run has no credential: retrying cannot help, the user connects and resumes
                 throw new FlowException(FlowException.Kind.PERMISSION, e.getMessage(), e);
             } catch (Exception e) { // boundary: model boundary: any failure is a FlowException
-                throw new FlowException(FlowException.Kind.ACTION, "Model call failed: " + e.getMessage(), e);
+                throw new FlowException(FlowException.Kind.ACTION, "Model call failed: " + HarnessFailure.publicMessage(e), e);
             }
             if (unattended()) { // each denied call is counted in the journal, the run recovered or not
                 run.toolCalls().stream().filter(c -> c.outcome() == RunResult.Outcome.DENIED)
@@ -534,7 +535,7 @@ final class StepRunner {
         } catch (FlowException | WaitSignal e) {
             throw e;
         } catch (Exception e) { // boundary: chooser boundary: any failure is a FlowException
-            throw new FlowException(FlowException.Kind.CHOOSER, "Chooser failed: " + e.getMessage(), e);
+            throw new FlowException(FlowException.Kind.CHOOSER, "Chooser failed: " + HarnessFailure.publicMessage(e), e);
         }
     }
 
@@ -556,7 +557,7 @@ final class StepRunner {
         } catch (FlowException e) {
             throw e;
         } catch (Exception e) { // boundary: chooser boundary: any failure is a FlowException
-            throw new FlowException(FlowException.Kind.CHOOSER, "Model chooser failed: " + e.getMessage(), e);
+            throw new FlowException(FlowException.Kind.CHOOSER, "Model chooser failed: " + HarnessFailure.publicMessage(e), e);
         }
     }
 

@@ -202,7 +202,7 @@ final class Schema {
         }
     }
 
-    /** Version 13: {@code user_spend} ({@link SqlUserSpendRepository}); its statement is the one of {@code schema.sql}. */
+    /** Version 13: {@code user_spend} ({@link SqlSpendingManager}); its statement is the one of {@code schema.sql}. */
     private static void userSpend(Database db) {
         if (columnExists(db, "user_spend", "user_id")) return;
         String create = statements(read(db.dialect())).stream()

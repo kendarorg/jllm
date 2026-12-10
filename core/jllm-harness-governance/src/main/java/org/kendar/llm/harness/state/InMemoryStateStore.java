@@ -10,6 +10,12 @@ public class InMemoryStateStore implements StateStore {
     private final Map<String, Map<String, JsonNode>> data = new ConcurrentHashMap<>();
 
     @Override
+    public java.util.List<String> names(String chatId) {
+        Map<String, JsonNode> m = data.get(chatId);
+        return m == null ? java.util.List.of() : m.keySet().stream().sorted().toList();
+    }
+
+    @Override
     public JsonNode load(String chatId, String name) {
         Map<String, JsonNode> m = data.get(chatId);
         return m == null ? null : m.get(name);

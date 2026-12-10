@@ -1040,7 +1040,7 @@ abstract class AbstractSqlStoresTest {
 
     @Test
     void theSpendTableIsAddedToAnOlderDatabase() throws Exception {
-        s.userSpend().add("ann", "2026-12", 1.5, 1);
+        s.spending().add("ann", 1.5, 1);
         s.database().run(tx -> {
             tx.update("DROP TABLE user_spend");
             tx.update("DELETE FROM schema_version");
@@ -1049,9 +1049,9 @@ abstract class AbstractSqlStoresTest {
         s.close();
         s = SqlStores.open(config(), null);
         assertEquals(Schema.VERSION, Schema.version(s.database()));
-        assertEquals(org.kendar.llm.harness.identity.UserSpendRepository.Spend.ZERO, s.userSpend().get("ann", "2026-12"));
-        s.userSpend().add("ann", "2026-12", 2, 0);
-        assertEquals(2, s.userSpend().get("ann", "2026-12").costUsd(), 1e-9);
+        assertEquals(org.kendar.llm.harness.identity.SpendingManager.Spend.ZERO, s.spending().get("ann", "total"));
+        s.spending().add("ann", 2, 0);
+        assertEquals(2, s.spending().get("ann", "total").costUsd(), 1e-9);
     }
 
     /** The audit store on this database: chain, LIKE prefix with literal '_' and '%', tamper detection. */

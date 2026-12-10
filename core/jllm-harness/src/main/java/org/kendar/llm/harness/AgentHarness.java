@@ -59,6 +59,7 @@ public final class AgentHarness {
     private final PermissionRules permissionRules;
     private final ContentWarnings contentWarnings;
     private final SubAgentRunLog subAgentRuns;
+    private final org.kendar.llm.harness.state.StateStore stateStore;
     private final ContextStrategy context;
     private final HarnessConfig config;
     private final ProviderCatalog providers;
@@ -86,6 +87,7 @@ public final class AgentHarness {
         this.permissionRules = parts.permissionRules();
         this.contentWarnings = parts.contentWarnings();
         this.subAgentRuns = parts.subAgentRuns();
+        this.stateStore = parts.stateStore();
         this.context = parts.context();
         this.config = parts.config();
         this.providers = parts.providers();
@@ -501,6 +503,11 @@ public final class AgentHarness {
     /** Scratch directory of the main agent of a chat. */
     public Path scratchDir(String chatId) {
         return sandbox.scratchDir(chatId, SubAgentRunner.scratchId(sessions.get(chatId).agentId()));
+    }
+
+    /** The per-chat state documents (tool grants, todo lists). */
+    public org.kendar.llm.harness.state.StateStore stateStore() {
+        return stateStore;
     }
 
     public SubAgentRunLog subAgentRuns() {

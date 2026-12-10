@@ -272,7 +272,17 @@ class DockerWslIntegrationTest {
         assertEquals(2, countCreates());
         assertEquals(List.of(name), RemoteExecSandboxExecutor.cleanStartupDir(config, wslDocker, project));
         assertTrue(inspectMissing(name));
-        assertEquals(List.of(), RemoteExecSandboxExecutor.cleanAllCli(config, wslDocker));
+
+        // --sandbox-clean-all removes every CLI container of the daemon: never run it over containers that are not
+        // this test's (a developer's real ones), so it is exercised only when ours is the single one
+        // a fresh executor: `again` still holds the container removed behind its back by the startup clean
+        ok(cli(project), "true");
+        String others = docker("ps", "-a", "--filter", "label=jllm.kind=cli", "--format", "{{.Names}}");
+        List<String> existing = others == null ? List.of() : others.lines().map(String::strip).filter(s -> !s.isEmpty()).toList();
+        if (existing.equals(List.of(name))) {
+            assertEquals(List.of(name), RemoteExecSandboxExecutor.cleanAllCli(config, wslDocker));
+            assertTrue(inspectMissing(name));
+        }
     }
 
     @Test

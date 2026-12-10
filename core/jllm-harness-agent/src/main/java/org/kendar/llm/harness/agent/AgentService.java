@@ -1,6 +1,7 @@
 package org.kendar.llm.harness.agent;
 
 import org.kendar.llm.harness.error.HarnessException;
+import org.kendar.llm.harness.error.HarnessFailure;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -220,7 +221,7 @@ public class AgentService {
         } catch (Throwable t) { // boundary: run thread top level: any failure ends the run as FAILED
             log.error("Agent run failed for chat {}", chatId, t);
             outcome = AgentLoop.Outcome.FAILED;
-            sink.emit("error", mapper.createObjectNode().put("message", String.valueOf(t.getMessage())));
+            sink.emit("error", mapper.createObjectNode().put("message", HarnessFailure.publicMessage(t)));
         } finally {
             if (locked) runSlot.release();
             // not running any more before anyone hears run_finished (a client may start the next run at once); under

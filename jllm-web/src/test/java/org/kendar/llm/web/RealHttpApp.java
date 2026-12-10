@@ -39,7 +39,8 @@ final class RealHttpApp {
     static ConfigurableApplicationContext start(Path home, String work, Function<String, String> env, String... extra) {
         List<String> args = new ArrayList<>(List.of("--server.port=0", "--server.address=127.0.0.1", "--jllm.provider=ollama",
                 "--jllm.chats-dir=" + slashes(home.resolve(work)),
-                "--jllm.sql.url=jdbc:sqlite:" + slashes(home.resolve("jllm.db")), "--spring.main.banner-mode=off"));
+                "--spring.main.banner-mode=off"));
+        if (java.util.Arrays.stream(extra).noneMatch(a -> a.startsWith("--jllm.sql.url="))) args.add("--jllm.sql.url=jdbc:sqlite:" + slashes(home.resolve("jllm.db"))); // a repeated flag would be a list
         args.addAll(List.of(extra));
         if (args.stream().noneMatch(a -> a.startsWith("--jllm.store="))) args.add("--jllm.store=sql"); // a repeated flag would be a list
         SpringApplicationBuilder b = new SpringApplicationBuilder(JllmWebApplication.class).web(WebApplicationType.SERVLET);

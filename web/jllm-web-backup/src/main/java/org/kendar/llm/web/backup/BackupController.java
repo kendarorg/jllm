@@ -35,7 +35,7 @@ import java.util.Set;
  * The backup API. {@code GET /api/maintenance} is public (the sign-in page and the banner show the message); everything
  * under {@code /api/admin} is behind the admin gate:
  * <ul>
- *   <li>{@code POST /api/admin/backup}: {@code {sections, includeChats, includeFiles, includeSecrets, passphrase}};
+ *   <li>{@code POST /api/admin/backup}: {@code {sections, includeChats, includeFiles, includeSecrets, encryptArchive, passphrase}};
  *   streams the zip. {@code POST /api/admin/backups}: the same body, writes it to the backup directory (201).</li>
  *   <li>{@code GET /api/admin/backups}, {@code GET|DELETE /api/admin/backups/{id}}: the backups kept on the server.</li>
  *   <li>{@code POST /api/admin/restore/validate}: the dry run of a server backup ({@code ?source=<id>}) or of an
@@ -99,11 +99,14 @@ public class BackupController {
         JsonNode b = body == null ? com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode() : body;
         boolean secrets = b.path("includeSecrets").asBoolean(false);
         String pass = b.hasNonNull("passphrase") ? b.get("passphrase").asText() : null;
-        if (secrets && (pass == null || pass.length() < 8)) throw new ApiException(400, "includeSecrets needs a passphrase of at least 8 characters");
+        boolean wholeArchive = b.path("encryptArchive").asBoolean(false);
+        if ((secrets || wholeArchive) && (pass == null || pass.length() < 8)) {
+            throw new ApiException(400, "includeSecrets and encryptArchive need a passphrase of at least 8 characters");
+        }
         Set<String> sections = new LinkedHashSet<>();
         b.path("sections").forEach(s -> sections.add(s.asText()));
         for (String s : sections) if (!BackupRequest.CONFIG.contains(s)) throw new ApiException(400, "Unknown section " + s);
-        return new BackupRequest(secrets, pass == null ? null : pass.toCharArray(), b.path("includeChats").asBoolean(false),
+        return new BackupRequest(secrets, pass == null ? null : pass.toCharArray(), wholeArchive, b.path("includeChats").asBoolean(false),
                 b.path("includeFiles").asBoolean(false), sections);
     }
 
@@ -114,7 +117,7 @@ public class BackupController {
         String actor = actor(request);
         StreamingResponseBody stream = out -> service.backup(out, req, actor);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip"))
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("jllm-backup.zip", StandardCharsets.UTF_8).build().toString())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(req.encryptArchive() ? "jllm-backup.zip.enc" : "jllm-backup.zip", StandardCharsets.UTF_8).build().toString())
                 .body(stream);
     }
 

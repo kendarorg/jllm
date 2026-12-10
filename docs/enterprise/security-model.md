@@ -133,6 +133,12 @@ isolate (no silent fallback).
   disk or database encryption, or your own `ChatSessionStore`.
 - IdP role mapping is off by default and evaluated at sign-in only: a group removed at the identity provider applies at the
   next sign-in, bounded by `role-mapping.max-age` ([IdP role mapping](idp-role-mapping.md)).
+- **The LiteLLM master key reaches the web node (accepted).** jllm-web creates, updates and deletes one LiteLLM key per
+  user and reads their spend, and it does so with `LITELLM_MASTER_KEY` (`compose.yaml` passes it to the `jllm-web`
+  service; the `${ENV_VAR}` reference only keeps it out of the settings files). A compromised web node can therefore mint
+  keys with any budget and bypass every LiteLLM limit. This is accepted for the pilot. Mitigate by restricting network
+  access to the LiteLLM admin routes and by rotating the master key after any suspected compromise of the web node. See
+  [LiteLLM](../guides/litellm.md).
 - There has been no external security audit.
 
 Step-by-step hardening and enterprise setup: [Securing a jllm-web deployment](securing-and-enterprise-setup.md).

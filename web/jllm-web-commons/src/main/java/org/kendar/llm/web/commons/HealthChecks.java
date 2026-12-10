@@ -5,7 +5,6 @@ import org.kendar.llm.harness.HarnessConfig;
 import org.kendar.llm.harness.sandbox.DockerCommandRunner;
 
 import javax.sql.DataSource;
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -26,7 +25,7 @@ public final class HealthChecks {
         return new HealthApi.Check("store", () -> {
             try (Connection c = ds.getConnection(); Statement s = c.createStatement();
                  ResultSet r = s.executeQuery("SELECT 1")) {
-                if (!r.next()) throw new IOException("SELECT 1 returned nothing");
+                if (!r.next()) throw new HealthApi.CheckFailed("SELECT 1 returned nothing");
             }
             return "sql";
         });
@@ -35,7 +34,7 @@ public final class HealthChecks {
     /** File store: the data directory exists and a file can be created in it. */
     public static HealthApi.Check files(Path dir) {
         return new HealthApi.Check("store", () -> {
-            if (!Files.isDirectory(dir)) throw new IOException("The data directory does not exist");
+            if (!Files.isDirectory(dir)) throw new HealthApi.CheckFailed("The data directory does not exist");
             Path probe = Files.createTempFile(dir, ".health", ".tmp");
             Files.deleteIfExists(probe);
             return "file";
@@ -45,7 +44,7 @@ public final class HealthChecks {
     /** Not ready while the maintenance mode is entering or on. */
     public static HealthApi.Check maintenance(MaintenanceState state) {
         return new HealthApi.Check("maintenance", () -> {
-            if (state.active()) throw new IllegalStateException("maintenance mode " + state.mode());
+            if (state.active()) throw new HealthApi.CheckFailed("maintenance mode " + state.mode());
             return null;
         });
     }
@@ -58,9 +57,9 @@ public final class HealthChecks {
         return new HealthApi.Check("provider", () -> {
             String name = harness.defaultProvider();
             if (name == null || name.isBlank()) name = harness.currentProvider();
-            if (name == null || name.isBlank()) throw new IllegalStateException("No default provider is configured");
+            if (name == null || name.isBlank()) throw new HealthApi.CheckFailed("No default provider is configured");
             if (harness.providers().find(name) == null && !org.kendar.llm.harness.llm.ProviderCatalog.isBuiltIn(name)) {
-                throw new IllegalStateException("The provider " + name + " is not known");
+                throw new HealthApi.CheckFailed("The provider " + name + " is not known");
             }
             return null;
         });
@@ -76,8 +75,8 @@ public final class HealthChecks {
             if (!used.getAsBoolean()) return "not used by any role";
             DockerCommandRunner.Result r = runner.run(
                     List.of(binary, "version", "--format", "{{.Server.Version}}"), timeout);
-            if (r.timedOut()) throw new IOException("The Docker host did not answer");
-            if (r.exitCode() != 0) throw new IOException("The Docker host is not reachable: " + r.stderr().strip());
+            if (r.timedOut()) throw new HealthApi.CheckFailed("The Docker host did not answer");
+            if (r.exitCode() != 0) throw new HealthApi.CheckFailed("The Docker host is not reachable: " + r.stderr().strip());
             return null;
         });
     }

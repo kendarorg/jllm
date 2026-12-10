@@ -241,7 +241,7 @@ Example settings fragment (rule syntax: [usage](../reference/usage.md#5-settings
   `?after=<seq>` to replay from the buffer. Text deltas are live only.
 - Limits: `jllm.max-turns` (40), `jllm.max-tokens` (32000), `jllm.context-tokens` (100000), uploads, 50 own skills of
   64 KB per user, approval wait 600 s.
-- Cost: provider `pricing` gives an estimate; role `cost-budget` limits it per user (checked before each turn, one turn can overshoot, estimate only). Provider-side limits stay with the provider or LiteLLM ([Observability](observability.md#cost-control)).
+- Cost: provider `pricing` gives an estimate; role `cost-budget` limits it per user (admitted before each turn, one turn more than the limit is allowed, estimate only). Provider-side limits stay with the provider or LiteLLM ([Observability](observability.md#cost-control)).
 - Updates: dependencies are pinned in the poms, SQL drivers and GraalJS by SHA-256 manifests; CI runs OWASP dependency-check
   and Trivy. The SQL schema upgrades itself at start (versioned steps); a database newer than the server is refused.
 - Metrics and tracing: recipes in [Observability](observability.md).

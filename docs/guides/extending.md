@@ -499,6 +499,18 @@ public interface ChatSessionStore {
 cheap or write behind. The `FileHistory*` stores are decorators: they wrap another store and mirror to
 `<root>/<chatId>/<agentId>/messages.jsonl`, so a database store can be wrapped the same way.
 
+### Spend ledger
+
+`org.kendar.llm.harness.identity.SpendingManager` (jllm-harness) keeps the estimated cost per user and period key (day,
+week, month, `total`, UTC) and admits turns against a limit: `begin(userId, limitPeriodKey, limitUsd, provisionalUsd)`
+atomically admits while the spend, provisional amounts included, is below the limit (one turn more is allowed) and
+reserves the provisional amount in every key; `settle` replaces it with the real cost, `release` removes it, `add` records
+a cost outside a turn; `get`, `list`, `reset`, `deleteUser` read and clear. `RoleBudgetGuard` (web-commons) is the
+`BudgetGuard` on top of it. Shipped: `FileSpendingManager` (`webauth/spend/<id>.json`, one process, one lock) and
+`SqlSpendingManager` (table `user_spend`; one transaction with a conditional `UPDATE ... WHERE cost_usd < ?`, so several
+nodes agree). A reservation left by a crash stays counted until the spend is reset or the period ends. Another store
+supplies its own `SpendingManager` bean; `begin` must stay atomic across the callers it serves.
+
 ### Token stores
 
 OAuth tokens (REST APIs, MCP servers, provider logins) go through `org.kendar.llm.harness.auth.TokenStore`. Shipped:
@@ -825,6 +837,6 @@ mapping, token table with optional encryption, per-dialect schema script).
 
 Extend `org.kendar.llm.harness.error.HarnessException`, never `RuntimeException`. If the exception must keep a JDK
 parent (`IOException`, `IllegalArgumentException`, `IllegalStateException`, checked `Exception`) because callers catch
-it by that type, keep the parent and add `implements HarnessFailure`. A test in `jllm-harness`, `jllm-web-commons`,
-`jllm-web` and `jllm-workflow-web` fails on a direct `RuntimeException` subclass or an unmarked direct `Exception`
-subclass. Use `IllegalArgumentException`/`IllegalStateException` for programming errors.
+it by that type, keep the parent and add `implements HarnessFailure`. A test in every module that ships jllm classes (`jllm-harness`, `jllm-web-commons`,
+`jllm-web`, the plugins, the Spring starters, `jllm-cli`, ...) fails on a direct `RuntimeException` subclass or an unmarked direct `Exception`
+subclass. Boundaries (run loop, tool dispatch, workflow steps, REST) show a failure's message only when it is a `HarnessFailure` (`HarnessFailure.publicMessage`); any other throwable is logged and shown as its type. Use `IllegalArgumentException`/`IllegalStateException` for programming errors.

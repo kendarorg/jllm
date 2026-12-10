@@ -9,7 +9,7 @@ import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.auth.OAuthToken;
 import org.kendar.llm.harness.identity.SkillRepository;
 import org.kendar.llm.harness.identity.UserRepository;
-import org.kendar.llm.harness.identity.UserSpendRepository;
+import org.kendar.llm.harness.identity.SpendingManager;
 import org.kendar.llm.harness.plugin.PluginStorages;
 import org.kendar.llm.harness.session.ChatSessionData;
 import org.kendar.llm.harness.settings.InstructionRepository;
@@ -73,7 +73,7 @@ class UserDeleteAllDataTest {
         AgentHarness harness = c.getBean(AgentHarness.class);
         UserRepository users = c.getBean(UserRepository.class);
         SkillRepository skills = c.getBean(SkillRepository.class);
-        UserSpendRepository spend = c.getBean(UserSpendRepository.class);
+        SpendingManager spend = c.getBean(SpendingManager.class);
         Permissions permissions = c.getBean(Permissions.class);
 
         Client admin = new Client(c);
@@ -104,7 +104,7 @@ class UserDeleteAllDataTest {
         storage.put("admin", "docs", "d1", RealHttpApp.JSON.createObjectNode().put("keep", true));
         harness.auth().tokenStore().put(ID, "api:svc", new OAuthToken("access-" + ID, "refresh", 0, Map.of()));
         users.setSettings(ID, "{\"theme\":\"dark\"}");
-        spend.add(ID, "total", 1.5, 0);
+        spend.add(ID, 1.5, 0);
         assertFalse(harness.auth().tokenStore().names(ID).isEmpty());
 
         // the export has every section

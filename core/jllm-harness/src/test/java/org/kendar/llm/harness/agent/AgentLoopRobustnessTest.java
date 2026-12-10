@@ -110,7 +110,9 @@ class AgentLoopRobustnessTest {
         assertEquals(1, ev.ofType("tool_call").size());
         assertEquals(1, ev.ofType("tool_result").size());
         assertTrue(ev.ofType("tool_result").get(0).get("isError").asBoolean());
-        assertTrue(ev.ofType("tool_result").get(0).get("output").asText().contains("policy crashed"));
+        String shown = ev.ofType("tool_result").get(0).get("output").asText();
+        assertTrue(shown.contains("Unexpected IllegalStateException"), shown); // not a HarnessFailure: its message stays in the log
+        assertFalse(shown.contains("policy crashed"), shown);
     }
 
     @Test

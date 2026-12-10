@@ -328,7 +328,7 @@ public class SubAgentRunner {
         String agentName = agentType == null ? AgentCatalog.DEFAULT : agentType.name();
         String label = agentName + " #" + seq.incrementAndGet();
         HookResult entering = deps.hooks().run(HookContext.before(HookEvent.PRE_AGENT, chatId, agentName, prompt));
-        if (entering.denied()) throw new IllegalStateException("Sub-agent blocked by a hook: " + entering.denyReason());
+        if (entering.denied()) throw new org.kendar.llm.harness.error.ToolRefusedException("Sub-agent blocked by a hook: " + entering.denyReason());
         agentLabel[0] = label;
         var queue = new java.util.concurrent.ConcurrentLinkedQueue<String>();
         AgentLoop.Inbox inbox = new AgentLoop.Inbox() {

@@ -4,7 +4,10 @@ import org.kendar.llm.harness.auth.CallerScope;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.error.HarnessFailure;
 import org.kendar.llm.harness.tools.HarnessTool;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +20,7 @@ import java.util.concurrent.Future;
 
 /** The tool calls of one model response: run in parallel, cancelled together, answered in one user message. */
 final class ToolRound {
+    private static final Logger log = LoggerFactory.getLogger(ToolRound.class);
     private final AgentLoop.Deps deps;
     private final ToolExecutor executor;
     private final RunGuards guards;
@@ -65,7 +69,8 @@ final class ToolRound {
                     futures.forEach(f -> f.cancel(true));
                     results.add(ToolResults.of(mapper, id, "Cancelled by user", true));
                 } catch (Exception e) { // boundary: tool boundary: any failure becomes the error result of the call
-                    results.add(ToolResults.of(mapper, id, "Tool execution failed: " + e.getMessage(), true));
+                    if (!(e instanceof HarnessFailure)) log.warn("Tool call {} failed unexpectedly", id, e);
+                    results.add(ToolResults.of(mapper, id, "Tool execution failed: " + HarnessFailure.publicMessage(e), true));
                 }
             }
         } finally {

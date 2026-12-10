@@ -3,6 +3,7 @@ package org.kendar.llm.web.commons;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.AgentHarness;
+import org.kendar.llm.harness.error.HarnessFailure;
 import org.kendar.llm.harness.agent.AgentService;
 import org.kendar.llm.harness.commands.SlashCommands;
 import org.kendar.llm.harness.identity.ChatAccess;
@@ -178,7 +179,7 @@ public class ChatApi {
             throw new ApiException(409, "A run is in progress");
         } catch (RuntimeException e) { // boundary: handler boundary: mapped to 502
             log.warn("Compaction of chat {} failed", id, e);
-            throw new ApiException(502, String.valueOf(e.getMessage()));
+            throw new ApiException(502, HarnessFailure.publicMessage(e));
         }
     }
 
@@ -199,7 +200,8 @@ public class ChatApi {
             } catch (org.kendar.llm.harness.workflows.RunsDisabledException e) { // a flow started by a slash command
                 throw new ApiException(503, e.getMessage());
             } catch (RuntimeException e) { // boundary: handler boundary: mapped to 400
-                throw new ApiException(400, String.valueOf(e.getMessage()));
+                if (!(e instanceof HarnessFailure || e instanceof IllegalArgumentException)) log.error("Slash command failed unexpectedly", e);
+                throw new ApiException(400, e instanceof IllegalArgumentException ? String.valueOf(e.getMessage()) : HarnessFailure.publicMessage(e));
             }
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("command", true);

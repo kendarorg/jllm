@@ -77,7 +77,7 @@ final class WebauthFixture {
     final org.kendar.llm.web.commons.DisabledUsers disabledUsers = org.kendar.llm.web.commons.DisabledUsers.none();
     final org.kendar.llm.web.commons.UserActivity activity = new org.kendar.llm.web.commons.UserActivity();
     /** The spend ledger of the fixture. */
-    final org.kendar.llm.harness.identity.UserSpendRepository spend;
+    final org.kendar.llm.harness.identity.SpendingManager spend;
     /** The container runner stand-in: backups and scope migrations are recorded here. */
     final FakeSandboxBackend sandbox = new FakeSandboxBackend();
     /** The AUDIT events the hooks received: {@code action actor target}. */
@@ -141,7 +141,7 @@ final class WebauthFixture {
 
     WebauthFixture(Path root) throws Exception {
         this.root = root;
-        this.spend = new org.kendar.llm.web.users.FileUserSpendRepository(root.resolve("spend"), MAPPER);
+        this.spend = new org.kendar.llm.web.users.FileSpendingManager(root.resolve("spend"), MAPPER, java.time.Clock.systemUTC());
         Files.createDirectories(root.resolve("users"));
         Files.createDirectories(root.resolve("permissions"));
         Files.writeString(root.resolve("permissions/reader.json"),

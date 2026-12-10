@@ -9,6 +9,7 @@ import org.kendar.llm.harness.settings.FolderTrust;
 import org.kendar.llm.harness.settings.HarnessSettings;
 import org.kendar.llm.harness.settings.HarnessSettingsLoader;
 import org.kendar.llm.web.commons.ApiException;
+import org.kendar.llm.web.commons.admin.LiteLlmKeys;
 import org.kendar.llm.web.commons.MaintenanceState;
 import org.kendar.llm.web.commons.admin.AdminAudit;
 import org.slf4j.Logger;
@@ -64,6 +65,7 @@ public final class BackupService {
     private final int keep;
     private final int drainSeconds;
     private final String appVersion;
+    private final LiteLlmKeys liteLlm;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "jllm-backup");
         t.setDaemon(true);
@@ -76,14 +78,17 @@ public final class BackupService {
      * @param dir          {@code jllm.backup.dir}: where server backups, uploads and rollback points live
      * @param keep         {@code jllm.backup.keep}: backups of each kind kept (0 = all)
      * @param drainSeconds {@code jllm.maintenance.drain-seconds}: running turns get this long before they are cancelled
+     * @param liteLlm      the per-user LiteLLM keys, synced after a restore ({@link LiteLlmKeys#disabled()} when not configured)
      */
-    public BackupService(Stores stores, MaintenanceState maintenance, Path dir, int keep, int drainSeconds, String appVersion) {
+    public BackupService(Stores stores, MaintenanceState maintenance, Path dir, int keep, int drainSeconds, String appVersion,
+                         LiteLlmKeys liteLlm) {
         this.stores = stores;
         this.maintenance = maintenance;
         this.dir = dir.toAbsolutePath().normalize();
         this.keep = Math.max(0, keep);
         this.drainSeconds = Math.max(0, drainSeconds);
         this.appVersion = appVersion == null ? "dev" : appVersion;
+        this.liteLlm = liteLlm == null ? LiteLlmKeys.disabled() : liteLlm;
     }
 
     public Path dir() {
@@ -104,7 +109,8 @@ public final class BackupService {
         return List.of(new ConfigSections.SettingsSection(stores), new ConfigSections.RolesSection(stores),
                 new ConfigSections.UsersSection(stores), new ConfigSections.SkillsSection(stores),
                 new ConfigSections.PluginStorageSection(stores), new DataSections.SecretsSection(stores, writePassphrase),
-                new DataSections.ChatsSection(stores), new DataSections.FilesSection(stores));
+                new DataSections.ChatsSection(stores), new DataSections.ChatStateSection(stores),
+                new DataSections.FilesSection(stores));
     }
 
     // ============================================================================================ backup
@@ -121,17 +127,17 @@ public final class BackupService {
     }
 
     private Summary write(OutputStream out, BackupRequest req, String actor) throws IOException {
-        if (req.includeSecrets() && (req.passphrase() == null || req.passphrase().length == 0)) {
-            throw new ApiException(400, "includeSecrets needs a passphrase");
+        if ((req.includeSecrets() || req.encryptArchive()) && (req.passphrase() == null || req.passphrase().length == 0)) {
+            throw new ApiException(400, "includeSecrets and encryptArchive need a passphrase");
         }
         List<String> done = new ArrayList<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
-        Archive.Writer w = new Archive.Writer(out);
+        Archive.Writer w = new Archive.Writer(req.encryptArchive() ? ArchiveCrypto.encrypt(out, req.passphrase()) : out);
         try {
             for (Section s : sections(req.passphrase())) {
                 boolean wanted = switch (s.name()) {
                     case "secrets" -> req.includeSecrets();
-                    case "chats" -> req.includeChats();
+                    case "chats", "chat-state" -> req.includeChats();
                     case "files" -> req.includeFiles();
                     default -> req.wants(s.name());
                 };
@@ -148,7 +154,7 @@ public final class BackupService {
 
     /** One backup kept in the backup directory. */
     public record Info(String id, long bytes, String createdAt, String createdBy, String storeKind, List<String> sections,
-                       long filesBytes, String error) {
+                       long filesBytes, String error, boolean encrypted) {
     }
 
     /** Writes a backup into {@code jllm.backup.dir} (the schedule, the admin button, the rollback point of a restore). */
@@ -206,12 +212,15 @@ public final class BackupService {
         long bytes = 0;
         try {
             bytes = Files.size(p);
-            try (Archive.Reader r = Archive.Reader.open(p)) {
-                BackupManifest m = r.manifest();
-                return new Info(id, bytes, m.createdAt(), m.createdBy(), m.storeKind(), m.sections(), m.filesBytes(), null);
+            if (ArchiveCrypto.isEncrypted(p)) { // the manifest is inside the encryption: nothing to show without the passphrase
+                    return new Info(id, bytes, null, null, null, List.of(), 0, null, true);
+                }
+                try (Archive.Reader r = Archive.Reader.open(p)) {
+                    BackupManifest m = r.manifest();
+                return new Info(id, bytes, m.createdAt(), m.createdBy(), m.storeKind(), m.sections(), m.filesBytes(), null, false);
             }
         } catch (IOException e) {
-            return new Info(id, bytes, null, null, null, List.of(), 0, e.getMessage());
+            return new Info(id, bytes, null, null, null, List.of(), 0, e.getMessage(), false);
         }
     }
 
@@ -276,17 +285,59 @@ public final class BackupService {
     /** The dry run: what a restore would do and why it would be refused. Nothing is written. */
     public record Report(boolean ok, List<String> errors, List<String> warnings, String storeKind, String archiveStoreKind,
                          String createdAt, String createdBy, String appVersion, String sha256, long archiveBytes,
-                         long filesBytes, List<Section.Diff> sections) {
+                         long filesBytes, List<Section.Diff> sections, boolean encrypted) {
     }
 
     public Report validate(Path file, RestoreRequest req, String actor) {
+        Path plain = null;
+        boolean encrypted = false;
+        try {
+            encrypted = ArchiveCrypto.isEncrypted(file);
+            if (!encrypted) return validate(file, file, false, req, actor);
+            plain = unlock(file, req.passphrase());
+            return validate(file, plain, true, req, actor);
+        } catch (IOException | RuntimeException e) { // no passphrase, wrong passphrase, damaged: nothing was read
+            return new Report(false, List.of(String.valueOf(e.getMessage())), List.of(), stores.storeKind(), null, null, null, null,
+                    sha256Quiet(file), 0, 0, List.of(), encrypted);
+        } finally {
+            deleteQuiet(plain, file);
+        }
+    }
+
+    /** A readable plain zip for {@code file}: itself, or its decrypted copy (to delete after use, see {@link #deleteQuiet}). */
+    private Path unlock(Path file, char[] passphrase) throws IOException {
+        if (!ArchiveCrypto.isEncrypted(file)) return file;
+        Path plain = Files.createTempFile(dir, ".unlocked-", ".tmp");
+        ArchiveCrypto.decrypt(file, plain, passphrase);
+        return plain;
+    }
+
+    /** Deletes the decrypted copy; never the archive itself (when unlock returned it, {@code plain == file}). */
+    private static void deleteQuiet(Path plain, Path file) {
+        try {
+            if (plain != null && !plain.equals(file)) Files.deleteIfExists(plain);
+        } catch (IOException e) {
+            log.warn("Cannot delete {}: {}", plain, e.toString());
+        }
+    }
+
+    private static String sha256Quiet(Path file) {
+        try {
+            return sha256(file);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** The dry run on {@code readable} (the zip: {@code file} itself, or its decrypted copy). */
+    private Report validate(Path file, Path readable, boolean encrypted, RestoreRequest req, String actor) {
         List<String> errors = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         List<Section.Diff> diffs = new ArrayList<>();
         BackupManifest m = null;
         String sha = null;
         long bytes = 0;
-        try (Archive.Reader r = Archive.Reader.open(file)) {
+        try (Archive.Reader r = Archive.Reader.open(readable)) {
             bytes = Files.size(file);
             sha = sha256(file);
             m = r.manifest();
@@ -294,7 +345,7 @@ public final class BackupService {
                 r.verify();
             } catch (IOException e) {
                 errors.add(e.getMessage());
-                return report(errors, warnings, m, sha, bytes, diffs);
+                return report(errors, warnings, m, sha, bytes, diffs, encrypted);
             }
             if (!stores.storeKind().equals(m.storeKind())) {
                 errors.add("The archive was taken from a " + m.storeKind() + " store and this instance uses a " + stores.storeKind()
@@ -324,13 +375,14 @@ public final class BackupService {
         } catch (IOException | RuntimeException e) {
             errors.add(String.valueOf(e.getMessage()));
         }
-        return report(errors, warnings, m, sha, bytes, diffs);
+        return report(errors, warnings, m, sha, bytes, diffs, encrypted);
     }
 
-    private Report report(List<String> errors, List<String> warnings, BackupManifest m, String sha, long bytes, List<Section.Diff> diffs) {
+    private Report report(List<String> errors, List<String> warnings, BackupManifest m, String sha, long bytes, List<Section.Diff> diffs,
+                          boolean encrypted) {
         return new Report(errors.isEmpty(), List.copyOf(errors), List.copyOf(warnings), stores.storeKind(),
                 m == null ? null : m.storeKind(), m == null ? null : m.createdAt(), m == null ? null : m.createdBy(),
-                m == null ? null : m.appVersion(), sha, bytes, m == null ? 0 : m.filesBytes(), List.copyOf(diffs));
+                m == null ? null : m.appVersion(), sha, bytes, m == null ? 0 : m.filesBytes(), List.copyOf(diffs), encrypted);
     }
 
     /** The state the restore would leave must be usable: an admin role and user, known roles, valid providers. */
@@ -434,6 +486,7 @@ public final class BackupService {
         private volatile String message;
         private volatile Report report;
         private volatile String rollbackPoint;
+        private volatile Map<String, Object> litellm;
 
         Task(String id) {
             this.id = id;
@@ -446,6 +499,7 @@ public final class BackupService {
             m.put("step", step);
             if (message != null) m.put("message", message);
             if (rollbackPoint != null) m.put("rollbackPoint", rollbackPoint);
+            if (litellm != null) m.put("litellm", litellm);
             if (report != null) m.put("report", report);
             return m;
         }
@@ -495,14 +549,28 @@ public final class BackupService {
         Report report = t.report;
         AdminAudit.emit(stores.harness(), actor, "restore.start", file.getFileName().toString(),
                 "mode " + req.mode() + ", sha256 " + report.sha256());
+        Path plain = null;
+        try {
+            plain = unlock(file, req.passphrase());
+            run(t, file, plain, !plain.equals(file), req, actor);
+        } catch (IOException | RuntimeException e) {
+            fail(t, "FAILED", String.valueOf(e.getMessage()), actor, report);
+        } finally {
+            deleteQuiet(plain, file);
+        }
+    }
+
+    /** The restore proper; {@code readable} is the zip (the archive, or its decrypted copy). */
+    private void run(Task t, Path file, Path readable, boolean encrypted, RestoreRequest req, String actor) {
+        Report report = t.report;
         Info pre = null;
-        try (Archive.Reader r = Archive.Reader.open(file)) {
+        try (Archive.Reader r = Archive.Reader.open(readable)) {
             t.step = "entering maintenance";
             enterMaintenance(actor, "Restore in progress");
             t.step = "pre-restore backup";
             Set<String> have = new LinkedHashSet<>(r.manifest().sections());
             have.removeAll(req.skip() == null ? Set.of() : req.skip());
-            pre = backupToServer(new BackupRequest(have.contains("secrets"), req.passphrase(), have.contains("chats"),
+            pre = backupToServer(new BackupRequest(have.contains("secrets"), req.passphrase(), encrypted, have.contains("chats"),
                     have.contains("files"), have.isEmpty() ? null : new LinkedHashSet<>(have)), actor, PRE_RESTORE);
             t.rollbackPoint = pre.id();
             Section.Ctx ctx = new Section.Ctx(req.sectionMode(), req.passphrase());
@@ -524,6 +592,8 @@ public final class BackupService {
             t.state = "DONE";
             t.step = "done";
             t.message = "Restored from " + file.getFileName();
+            t.step = "syncing LiteLLM keys";
+            t.litellm = syncLiteLlm(actor);
             AdminAudit.emit(stores.harness(), actor, "restore.done", file.getFileName().toString(),
                     "sha256 " + report.sha256() + ", rollback point " + pre.id());
             if (req.leaveMaintenance()) leaveMaintenance(actor);
@@ -532,10 +602,39 @@ public final class BackupService {
         }
     }
 
+    /**
+     * After a restore: brings the per-user LiteLLM keys to the restored users and roles, best effort. Null when LiteLLM
+     * is not configured; else the result of the sync (users, created, updated, failed per user), or why it was skipped.
+     * Never throws: a failing proxy does not fail the restore.
+     */
+    private Map<String, Object> syncLiteLlm(String actor) {
+        if (!liteLlm.enabled()) return null;
+        try {
+            AdminAudit.actor(actor);
+            return liteLlm.syncNow(null);
+        } catch (ApiException e) { // no provisioned provider: nothing to sync
+            return Map.of("skipped", String.valueOf(e.getMessage()));
+        } catch (RuntimeException e) { // boundary: the data is restored; the keys follow the next sign-in or the admin sync
+            log.warn("The LiteLLM keys were not synced after the restore: {}", e.toString());
+            return Map.of("error", String.valueOf(e.getMessage()));
+        } finally {
+            AdminAudit.actor(null);
+        }
+    }
+
     private void rollback(Task t, Info pre, RestoreRequest req, String actor, Exception cause) {
         t.step = "rolling back";
         log.error("Restore failed, applying the rollback point {}", pre.id(), cause);
-        try (Archive.Reader r = Archive.Reader.open(path(pre.id()))) {
+        Path plain = null;
+        try {
+            plain = unlock(path(pre.id()), req.passphrase());
+        } catch (IOException | RuntimeException e) {
+            log.error("Rollback failed", e);
+            fail(t, "ROLLBACK_FAILED", "Restore failed (" + cause.getMessage() + ") and the rollback point cannot be opened ("
+                    + e.getMessage() + "): restore " + pre.id() + ".zip by hand", actor, t.report);
+            return;
+        }
+        try (Archive.Reader r = Archive.Reader.open(plain)) {
             Section.Ctx ctx = new Section.Ctx(Section.Mode.REPLACE, req.passphrase());
             List<Section> todo = sections(null).stream().filter(s -> s.in(r)).toList();
             for (Section s : todo) s.apply(r, ctx);
@@ -546,6 +645,8 @@ public final class BackupService {
             log.error("Rollback failed", e);
             fail(t, "ROLLBACK_FAILED", "Restore failed (" + cause.getMessage() + ") and the rollback failed too ("
                     + e.getMessage() + "): restore " + pre.id() + ".zip by hand", actor, t.report);
+        } finally {
+            deleteQuiet(plain, path(pre.id()));
         }
     }
 

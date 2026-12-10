@@ -99,7 +99,7 @@ services:
     <<: *hardening
     read_only: false              # prisma writes its client and migrations under /app and /root at start
     profiles: [litellm]
-    image: ghcr.io/berriai/litellm:${LITELLM_TAG:-main-v1.80.0-stable}
+    image: ghcr.io/berriai/litellm:main-v1.80.0-stable@sha256:0924d5820ce51b3be5f08b1b74a8869dd87f7bbc271ec06c00a42d8d76123175
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }
@@ -117,7 +117,7 @@ services:
     <<: *hardening
     read_only: false              # `start` rebuilds the Quarkus runner jar at boot; a pre-built (optimized) image can be read-only
     profiles: [keycloak]
-    image: quay.io/keycloak/keycloak:${KEYCLOAK_TAG:-26.4.0}
+    image: quay.io/keycloak/keycloak:26.4.0@sha256:5f3fb534cde6bf006d79f5912473e5d2c828c707cdfc52e16972803aca9d43dd
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }

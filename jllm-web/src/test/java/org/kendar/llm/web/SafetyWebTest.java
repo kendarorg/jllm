@@ -102,9 +102,7 @@ class SafetyWebTest {
         Cookie rita = f.signIn("rita");
         f.send(admin, "PUT", "/api/admin/roles/reader/settings/limits", Map.of("requestsPerMinute", 3)).andExpect(status().isOk());
         for (int i = 0; i < 5; i++) f.get(rita, "/api/me/limits");
-        var now = java.time.Instant.now();
-        f.spend.add("rita", org.kendar.llm.harness.identity.CostBudget.Period.DAY.key(now), 1.25, 0);
-        f.spend.add("rita", org.kendar.llm.harness.identity.CostBudget.Period.MONTH.key(now), 1.25, 0);
+        f.spend.add("rita", 1.25, 0);
 
         JsonNode list = json(f.get(admin, "/api/admin/active-users"));
         JsonNode rita1 = null;

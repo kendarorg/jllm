@@ -503,7 +503,7 @@ public final class AgentHarnessBuilder {
                     sources, tools.skills(), box, subAgentRunLog, wired.context(), cfg,
                     tools.permissionRules(), contentWarnings, plugins.services, models.providers(),
                     models.modelSwitch(), models.fastSwitch(), models.maxParallel(), tools.checkpoints(), tools.quota(), facade,
-                    plugins.hooks, wired.runs(), metrics, settings.defaultProvider()));
+                    plugins.hooks, wired.runs(), metrics, settings.defaultProvider(), stateStore));
             plugins.commands.forEach(c -> harness.commands().register(c.name(), c.description(), c.command()));
             return harness;
         } catch (RuntimeException | Error e) { // boundary: close the MCP processes, rethrown unchanged

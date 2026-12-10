@@ -152,7 +152,7 @@ public class WebAuthConfiguration {
     /** The clean-up steps of a deleted or expired user: the one the harness built, with the sandbox step registered. */
     @Bean
     public org.kendar.llm.harness.identity.UserLifecycle userLifecycle(AgentHarness harness,
-            org.kendar.llm.harness.identity.UserSpendRepository spend,
+            org.kendar.llm.harness.identity.SpendingManager spend,
             org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm,
             org.kendar.llm.web.commons.limits.RateLimits rateLimits) {
         var lifecycle = harness.services().lookup(org.kendar.llm.harness.identity.UserLifecycle.class).orElseThrow();
@@ -214,7 +214,7 @@ public class WebAuthConfiguration {
     @Bean
     public org.kendar.llm.web.commons.admin.SpendApi spendApi(UserRepository users,
             org.kendar.llm.web.commons.users.UserBudgets budgets,
-            org.kendar.llm.harness.identity.UserSpendRepository spend, AgentHarness harness) {
+            org.kendar.llm.harness.identity.SpendingManager spend, AgentHarness harness) {
         return new org.kendar.llm.web.commons.admin.SpendApi(users, budgets, spend, harness,
                 java.time.Clock.systemUTC());
     }
@@ -222,7 +222,7 @@ public class WebAuthConfiguration {
     /** Usage per user for administrators: {@code /api/admin/usage} and its CSV. */
     @Bean
     public org.kendar.llm.web.commons.admin.UsageApi usageApi(UserRepository users,
-            org.kendar.llm.harness.identity.UserSpendRepository spend, org.kendar.llm.web.commons.limits.RateLimits limits,
+            org.kendar.llm.harness.identity.SpendingManager spend, org.kendar.llm.web.commons.limits.RateLimits limits,
             org.kendar.llm.web.commons.UserActivity activity, AgentHarness harness) {
         return new org.kendar.llm.web.commons.admin.UsageApi(users, spend, limits, activity, harness,
                 java.time.Clock.systemUTC());
@@ -315,7 +315,7 @@ public class WebAuthConfiguration {
             org.kendar.llm.harness.identity.UserLifecycle lifecycle, AgentHarness harness,
             org.kendar.llm.web.commons.RunsSwitch runs, org.kendar.llm.web.commons.DisabledUsers disabled,
             org.kendar.llm.web.commons.UserActivity activity, org.kendar.llm.web.commons.limits.RateLimits limits,
-            org.kendar.llm.harness.identity.UserSpendRepository spend) {
+            org.kendar.llm.harness.identity.SpendingManager spend) {
         return new org.kendar.llm.web.commons.admin.AbuseControlApi(users, lifecycle, harness, runs, disabled,
                 activity, limits, spend, java.time.Clock.systemUTC());
     }
@@ -397,7 +397,7 @@ public class WebAuthConfiguration {
                                            org.kendar.llm.web.commons.admin.DockerHostSettings dockerHosts,
                                            org.kendar.llm.web.commons.admin.ImageSettings images,
                                            org.kendar.llm.web.commons.users.UserBudgets budgets,
-                                           org.kendar.llm.harness.identity.UserSpendRepository spend,
+                                           org.kendar.llm.harness.identity.SpendingManager spend,
                                            ObjectProvider<AgentHarness> harnessLate,
                                            @Value("${jllm.webauth-dir:webauth}") String webauthDir) {
         // the harness is built from this identity: looked up when a user is blocked, not now

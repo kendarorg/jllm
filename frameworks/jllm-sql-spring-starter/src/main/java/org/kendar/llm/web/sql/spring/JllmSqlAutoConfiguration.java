@@ -143,8 +143,8 @@ public class JllmSqlAutoConfiguration {
 
     /** The estimated spend per user and period, for the role budgets: table {@code user_spend}. */
     @Bean
-    public org.kendar.llm.harness.identity.UserSpendRepository sqlUserSpendRepository(SqlStores s) {
-        return s.userSpend();
+    public org.kendar.llm.harness.identity.SpendingManager sqlSpendingManager(SqlStores s) {
+        return s.spending();
     }
 
     /**

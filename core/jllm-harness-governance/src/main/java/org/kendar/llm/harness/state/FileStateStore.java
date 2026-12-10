@@ -31,6 +31,18 @@ public class FileStateStore implements StateStore {
     }
 
     @Override
+    public java.util.List<String> names(String chatId) {
+        Path dir = chatRoot.apply(chatId).resolve("state");
+        if (!Files.isDirectory(dir)) return java.util.List.of();
+        try (Stream<Path> s = Files.list(dir)) {
+            return s.map(p -> p.getFileName().toString()).filter(n -> n.endsWith(".json"))
+                    .map(n -> n.substring(0, n.length() - ".json".length())).sorted().toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot list the state of chat " + chatId, e);
+        }
+    }
+
+    @Override
     public JsonNode load(String chatId, String name) {
         Path f = file(chatId, name);
         ReentrantLock lock = lockOf(f);

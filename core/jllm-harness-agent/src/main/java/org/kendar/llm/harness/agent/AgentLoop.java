@@ -395,7 +395,7 @@ public class AgentLoop {
 
     /** Adds the cost of a call made outside a model turn (summaries, compaction) to the current user's spend. */
     private void chargeBudget(Usage u) {
-        deps.identity().budget().charge(currentUser(), u.costUsd(), u.unpricedTurns());
+        deps.identity().budget().add(currentUser(), u.costUsd(), u.unpricedTurns());
     }
 
     /** The id of the user the current thread's scope runs for, or null. */

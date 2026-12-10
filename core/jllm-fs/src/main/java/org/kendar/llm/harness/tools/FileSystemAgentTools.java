@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.tools;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import org.kendar.llm.harness.tools.PathResolver.JailedPath;
@@ -108,13 +109,13 @@ public class FileSystemAgentTools implements HarnessToolSet {
         } else {
             Path scratch = scratchRoot(ctx);
             if (Path.of(path).isAbsolute() && !Path.of(path).normalize().startsWith(scratch)) {
-                throw new IllegalArgumentException("Plan mode: the working directory is read-only; write under "
+                throw new ToolInputException("Plan mode: the working directory is read-only; write under "
                         + scratch + " instead");
             }
             p = PathResolver.resolve(scratch, path, ctx.links(), true);
         }
         if (Checkpoints.isCheckpointPath(ctx.workDir(), p)) {
-            throw new IllegalArgumentException("Checkpoint data cannot be written: " + path);
+            throw new ToolInputException("Checkpoint data cannot be written: " + path);
         }
         return p;
     }
@@ -139,21 +140,21 @@ public class FileSystemAgentTools implements HarnessToolSet {
      * same read through the shell.
      */
     public static IllegalArgumentException escapes(String path) {
-        return new IllegalArgumentException("Path escapes the work dir: " + path + ". Files outside the work dir are "
+        return new ToolInputException("Path escapes the work dir: " + path + ". Files outside the work dir are "
                 + "off-limits for every tool, the shell included: tell the user you cannot access it, do not try "
                 + "another way.");
     }
 
     /** The refusal of a link that leaves the work dir when {@code files.externalLinks} is {@code none}. */
     public static IllegalArgumentException leavesWorkDir(String path) {
-        return new IllegalArgumentException(path + " is a link that leaves the work dir. Files outside the work dir "
+        return new ToolInputException(path + " is a link that leaves the work dir. Files outside the work dir "
                 + "are off-limits for every tool, the shell included: tell the user you cannot access it, do not try "
                 + "another way.");
     }
 
     /** The refusal of a write through a link that leaves the work dir when {@code files.externalLinks} is {@code read}. */
     public static IllegalArgumentException linkWriteRefused(String path) {
-        return new IllegalArgumentException(path + " is a link that leaves the work dir: it can be read but not "
+        return new ToolInputException(path + " is a link that leaves the work dir: it can be read but not "
                 + "written, because the setting files.externalLinks is read (readwrite allows writes through such "
                 + "links). Tell the user; do not try another way to change it.");
     }
@@ -182,12 +183,12 @@ public class FileSystemAgentTools implements HarnessToolSet {
             JailedPath p = jail(ctx, in.path("path").asText());
             BasicFileAttributes st = PathJail.stat(p);
             if (st == null) throw new NoSuchFileException(p.lexical().toString());
-            if (st.isDirectory()) throw new IllegalArgumentException("Not a file: " + in.path("path").asText());
+            if (st.isDirectory()) throw new ToolInputException("Not a file: " + in.path("path").asText());
             String ext = extension(p.fileName());
             DocumentReader reader = readers == null ? null : readers.get(ext);
             if (reader != null) {
                 if (st.size() > DocumentReaders.MAX_DOCUMENT_BYTES) {
-                    throw new IllegalArgumentException("File too large (" + st.size() + " bytes)");
+                    throw new ToolInputException("File too large (" + st.size() + " bytes)");
                 }
                 return formatRead(DocumentReaders.extractLines(reader, PathJail.newInputStream(p), p.fileName()), in,
                         maxReadBytes);
@@ -200,7 +201,7 @@ public class FileSystemAgentTools implements HarnessToolSet {
     /** A binary format with no registered reader is refused, not decoded as garbage. */
     static void checkNotBinary(String ext) {
         if (BINARY_EXTENSIONS.contains(ext)) {
-            throw new IllegalArgumentException("No reader for ." + ext + "; add the "
+            throw new ToolInputException("No reader for ." + ext + "; add the "
                     + (ext.equals("pdf") ? "jllm-pdf" : ext.startsWith("doc") ? "jllm-docs" : "matching reader")
                     + " module");
         }
@@ -270,7 +271,7 @@ public class FileSystemAgentTools implements HarnessToolSet {
             String content = in.path("content").asText();
             try (PathLocks.Held ignored = PathLocks.lock(p)) {
                 BasicFileAttributes st = PathJail.stat(p);
-                if (st != null && st.isDirectory()) throw new IllegalArgumentException("Is a directory: " + shown);
+                if (st != null && st.isDirectory()) throw new ToolInputException("Is a directory: " + shown);
                 if (in.path("append").asBoolean(false)) {
                     boolean exists = st != null;
                     byte[] part = exists
@@ -348,7 +349,7 @@ public class FileSystemAgentTools implements HarnessToolSet {
             try (PathLocks.Held ignored = PathLocks.lock(p)) { // read, change and write as one step
                 BasicFileAttributes st = PathJail.stat(p);
                 if (st == null) throw new NoSuchFileException(p.lexical().toString());
-                if (st.isDirectory()) throw new IllegalArgumentException("Is a directory: " + shown);
+                if (st.isDirectory()) throw new ToolInputException("Is a directory: " + shown);
                 long size = st.size();
                 checkEditSize(shown, size, maxReadBytes);
                 TextEdits.TextFile file = TextEdits.TextFile.decode(PathJail.readAllBytes(p, maxReadBytes));
@@ -393,7 +394,7 @@ public class FileSystemAgentTools implements HarnessToolSet {
     /** Edits load the whole file: above {@code files.maxReadBytes} they are refused. */
     static void checkEditSize(String shown, long size, long maxReadBytes) {
         if (size > maxReadBytes) {
-            throw new IllegalArgumentException("File too large to edit (" + size + " bytes, the limit is " + maxReadBytes
+            throw new ToolInputException("File too large to edit (" + size + " bytes, the limit is " + maxReadBytes
                     + ", files.maxReadBytes): " + shown + "; change it with a shell command (e.g. sed) instead");
         }
     }
@@ -402,7 +403,7 @@ public class FileSystemAgentTools implements HarnessToolSet {
         List<TextEdits.Edit> edits = new ArrayList<>();
         if (in.hasNonNull("old_string")) {
             if (!in.hasNonNull("new_string")) {
-                throw new IllegalArgumentException("new_string is missing (use \"\" to delete the text)");
+                throw new ToolInputException("new_string is missing (use \"\" to delete the text)");
             }
             edits.add(new TextEdits.Edit(in.path("old_string").asText(), in.path("new_string").asText(),
                     in.path("replace_all").asBoolean(false)));
@@ -412,13 +413,13 @@ public class FileSystemAgentTools implements HarnessToolSet {
             for (JsonNode e : in.get("edits")) {
                 i++;
                 if (!e.hasNonNull("new_string")) {
-                    throw new IllegalArgumentException("edit " + i + ": new_string is missing (use \"\" to delete the text)");
+                    throw new ToolInputException("edit " + i + ": new_string is missing (use \"\" to delete the text)");
                 }
                 edits.add(new TextEdits.Edit(e.path("old_string").asText(""), e.path("new_string").asText(),
                         e.path("replace_all").asBoolean(false)));
             }
         }
-        if (edits.isEmpty()) throw new IllegalArgumentException("Give old_string and new_string, or edits");
+        if (edits.isEmpty()) throw new ToolInputException("Give old_string and new_string, or edits");
         return edits;
     }
 

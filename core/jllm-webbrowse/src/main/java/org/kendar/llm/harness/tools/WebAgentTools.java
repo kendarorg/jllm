@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.tools;
 
+import org.kendar.llm.harness.error.ToolRefusedException;
+import org.kendar.llm.harness.error.ToolInputException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jsoup.Jsoup;
@@ -111,7 +113,7 @@ public class WebAgentTools implements HarnessToolSet {
                         if (why == null) throw e;
                         HostApprover approver = ctx == null ? null : ctx.hosts();
                         if (approver == null || !approver.approveInsecure(current.getHost(), current.toString(), why)) {
-                            throw new IllegalStateException("The certificate of '" + current.getHost() + "' is not valid ("
+                            throw new ToolRefusedException("The certificate of '" + current.getHost() + "' is not valid ("
                                     + why + ") and the call was not allowed to go on without checking it");
                         }
                         insecure.add(host);
@@ -126,13 +128,13 @@ public class WebAgentTools implements HarnessToolSet {
             String location = resp.headers().firstValue("Location").orElse(null);
             if (location == null || !(sc == 301 || sc == 302 || sc == 303 || sc == 307 || sc == 308)) return resp;
             if (resp.body() instanceof java.io.Closeable c) c.close();
-            if (hop >= MAX_REDIRECTS) throw new IllegalStateException("Too many redirects from " + uri);
+            if (hop >= MAX_REDIRECTS) throw new ToolRefusedException("Too many redirects from " + uri);
             URI next = current.resolve(location);
             if (!"http".equalsIgnoreCase(next.getScheme()) && !"https".equalsIgnoreCase(next.getScheme())) {
-                throw new IllegalStateException("Redirect to an unsupported URL: " + next);
+                throw new ToolRefusedException("Redirect to an unsupported URL: " + next);
             }
             if ("https".equalsIgnoreCase(current.getScheme()) && "http".equalsIgnoreCase(next.getScheme())) {
-                throw new IllegalStateException("Redirect from https to http refused: " + next);
+                throw new ToolRefusedException("Redirect from https to http refused: " + next);
             }
             current = next;
         }
@@ -210,9 +212,9 @@ public class WebAgentTools implements HarnessToolSet {
         HostApprover approver = ctx == null ? null : ctx.hosts();
         if (approver == null) return;
         String host = uri.getHost();
-        if (host == null) throw new IllegalArgumentException("URL has no host: " + uri);
+        if (host == null) throw new ToolInputException("URL has no host: " + uri);
         if (!approver.approve(host, uri.toString())) {
-            throw new IllegalStateException("Access to host '" + host + "' was denied by the user"
+            throw new ToolRefusedException("Access to host '" + host + "' was denied by the user"
                     + (origin == null ? "" : " (redirect target of " + origin + ")"));
         }
     }
@@ -237,7 +239,7 @@ public class WebAgentTools implements HarnessToolSet {
                     .GET().build();
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() / 100 != 2) {
-                throw new IllegalStateException("search failed: HTTP " + resp.statusCode());
+                throw new ToolRefusedException("search failed: HTTP " + resp.statusCode());
             }
             JsonNode results = mapper.readTree(resp.body()).path("web").path("results");
             StringBuilder sb = new StringBuilder();
@@ -259,7 +261,7 @@ public class WebAgentTools implements HarnessToolSet {
                         "count:integer?", "Number of results (default 5, max 20)"),
                 GROUP, ToolKind.READ_ONLY, (ctx, in) -> {
             String lang = in.path("lang").asText("en");
-            if (!lang.matches("[a-z]{2,12}(-[a-z]{2,12})?")) throw new IllegalArgumentException("Invalid lang " + lang);
+            if (!lang.matches("[a-z]{2,12}(-[a-z]{2,12})?")) throw new ToolInputException("Invalid lang " + lang);
             int count = Math.clamp(in.path("count").asInt(5), 1, 20);
             String host = "https://" + lang + ".wikipedia.org";
             HttpRequest req = HttpRequest.newBuilder(URI.create(host + "/w/api.php?action=query&list=search&format=json"
@@ -270,7 +272,7 @@ public class WebAgentTools implements HarnessToolSet {
                     .GET().build();
             HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() / 100 != 2) {
-                throw new IllegalStateException("wikipedia search failed: HTTP " + resp.statusCode());
+                throw new ToolRefusedException("wikipedia search failed: HTTP " + resp.statusCode());
             }
             StringBuilder sb = new StringBuilder();
             for (JsonNode r : mapper.readTree(resp.body()).path("query").path("search")) {
@@ -293,7 +295,7 @@ public class WebAgentTools implements HarnessToolSet {
                 .GET().build();
         HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
         if (resp.statusCode() / 100 != 2) {
-            throw new IllegalStateException("search failed: HTTP " + resp.statusCode());
+            throw new ToolRefusedException("search failed: HTTP " + resp.statusCode());
         }
         StringBuilder sb = new StringBuilder();
         int n = 0;
@@ -345,11 +347,11 @@ public class WebAgentTools implements HarnessToolSet {
             host = s; // a bare IPv6 address
         }
         host = host.strip();
-        if (host.isEmpty()) throw new IllegalArgumentException("No host in '" + raw + "'");
+        if (host.isEmpty()) throw new ToolInputException("No host in '" + raw + "'");
         try {
             return new URI("http://" + (host.indexOf(':') >= 0 ? "[" + host + "]" : host) + "/");
         } catch (java.net.URISyntaxException e) {
-            throw new IllegalArgumentException("Not a valid host: '" + host + "'");
+            throw new ToolInputException("Not a valid host: '" + host + "'");
         }
     }
 
@@ -384,7 +386,7 @@ public class WebAgentTools implements HarnessToolSet {
                 GROUP, ToolKind.READ_ONLY, (ctx, in) -> {
             URI uri = URI.create(in.path("url").asText());
             if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
-                throw new IllegalArgumentException("Only http/https URLs are supported");
+                throw new ToolInputException("Only http/https URLs are supported");
             }
             HttpResponse<java.io.InputStream> resp = get(ctx, uri, HttpResponse.BodyHandlers.ofInputStream());
             String prefix = "HTTP " + resp.statusCode() + "\n";
@@ -395,7 +397,7 @@ public class WebAgentTools implements HarnessToolSet {
             try (java.io.InputStream stream = resp.body()) {
                 if (!mime.isEmpty() && !isTextType(mime)) {
                     if (resp.statusCode() / 100 != 2) return prefix + "[" + mime + " body not shown]";
-                    throw new IllegalStateException("web_fetch only returns text, and " + uri + " is " + mime
+                    throw new ToolRefusedException("web_fetch only returns text, and " + uri + " is " + mime
                             + (declared >= 0 ? " (" + declared + " bytes)" : "")
                             + ": use web_download to save it to a file");
                 }
@@ -404,7 +406,7 @@ public class WebAgentTools implements HarnessToolSet {
             boolean cut = bytes.length > fetchMaxBytes;
             if (cut) bytes = java.util.Arrays.copyOf(bytes, (int) fetchMaxBytes);
             if (mime.isEmpty() && looksBinary(bytes)) {
-                throw new IllegalStateException("web_fetch only returns text, and " + uri
+                throw new ToolRefusedException("web_fetch only returns text, and " + uri
                         + " looks binary: use web_download to save it to a file");
             }
             java.nio.charset.Charset charset = charset(type);
@@ -475,22 +477,22 @@ public class WebAgentTools implements HarnessToolSet {
                 GROUP, ToolKind.FILE_EDIT, (ctx, in) -> {
             URI uri = URI.create(in.path("url").asText());
             if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
-                throw new IllegalArgumentException("Only http/https URLs are supported");
+                throw new ToolInputException("Only http/https URLs are supported");
             }
             String shown = in.path("path").asText();
             long max = config.web().downloadMaxBytes();
             PathResolver.JailedPath target = ctx.files() != null ? null : FileSystemAgentTools.jailWrite(ctx, shown);
             HttpResponse<java.io.InputStream> resp = get(ctx, uri, HttpResponse.BodyHandlers.ofInputStream());
             try (java.io.InputStream body = resp.body()) {
-                if (resp.statusCode() / 100 != 2) throw new IllegalStateException("download failed: HTTP " + resp.statusCode());
+                if (resp.statusCode() / 100 != 2) throw new ToolRefusedException("download failed: HTTP " + resp.statusCode());
                 String type = resp.headers().firstValue("Content-Type").orElse("unknown");
                 long declared = resp.headers().firstValueAsLong("Content-Length").orElse(-1);
-                if (declared > max) throw new IllegalStateException("File too large: " + declared + " bytes, the limit is "
+                if (declared > max) throw new ToolRefusedException("File too large: " + declared + " bytes, the limit is "
                         + max + " (web.downloadMaxBytes)");
                 long size;
                 if (target == null) {
                     byte[] bytes = body.readNBytes((int) Math.min(max + 1, Integer.MAX_VALUE - 8));
-                    if (bytes.length > max) throw new IllegalStateException("File too large: more than " + max
+                    if (bytes.length > max) throw new ToolRefusedException("File too large: more than " + max
                             + " bytes (web.downloadMaxBytes)");
                     var fb = ctx.files();
                     var t = fb.writeTarget(shown, ctx.readOnlyWork());
@@ -501,13 +503,13 @@ public class WebAgentTools implements HarnessToolSet {
                 } else {
                     PathJail.createParentDirectories(target);
                     java.nio.file.attribute.BasicFileAttributes old = PathJail.stat(target);
-                    if (old != null && old.isDirectory()) throw new IllegalArgumentException("Is a directory: " + shown);
+                    if (old != null && old.isDirectory()) throw new ToolInputException("Is a directory: " + shown);
                     long oldSize = old != null ? old.size() : 0;
                     long[] n = {0};
                     java.io.InputStream limited = new java.io.FilterInputStream(body) {
                         private void count(long r) {
                             if (r > 0 && (n[0] += r) > max) {
-                                throw new IllegalStateException("File too large: more than " + max
+                                throw new ToolRefusedException("File too large: more than " + max
                                         + " bytes (web.downloadMaxBytes)");
                             }
                         }

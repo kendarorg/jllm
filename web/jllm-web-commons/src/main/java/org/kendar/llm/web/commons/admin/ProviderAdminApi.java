@@ -269,6 +269,8 @@ public class ProviderAdminApi {
             out.put("ok", true);
         } catch (RuntimeException e) { // boundary: any failure of the call is the answer of the test
             out.put("ok", false);
+            if (!(e instanceof org.kendar.llm.harness.error.HarnessFailure))
+                org.slf4j.LoggerFactory.getLogger(ProviderAdminApi.class).warn("Test call to provider {} failed", name, e);
             out.put("error", redact(e, p));
         }
         out.put("latencyMs", (System.nanoTime() - start) / 1_000_000);
@@ -279,7 +281,9 @@ public class ProviderAdminApi {
 
     /** The message of the failure without the key, the header values or anything that looks like a token. */
     private static String redact(Throwable e, ProviderSettings p) {
-        String m = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        // only a deliberate failure shows its message; anything else shows its type (it was logged by the caller)
+        String m = e.getClass().getSimpleName()
+                + (!(e instanceof org.kendar.llm.harness.error.HarnessFailure) || e.getMessage() == null ? "" : ": " + e.getMessage());
         List<String> secrets = new ArrayList<>();
         secrets.add(p.apiKey());
         if (p.headers() != null) secrets.addAll(p.headers().values());

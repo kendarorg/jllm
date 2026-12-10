@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.tools;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import org.kendar.llm.harness.tools.PathResolver.JailedPath;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -205,7 +206,7 @@ public final class PathJail {
         if (jp.components().isEmpty()) throw new IOException("Cannot rename the root: " + jp.lexical());
         if (newName == null || newName.isEmpty() || newName.equals(".") || newName.equals("..")
                 || newName.indexOf('/') >= 0 || newName.indexOf('\\') >= 0) {
-            throw new IllegalArgumentException("Invalid name: " + newName);
+            throw new ToolInputException("Invalid name: " + newName);
         }
         try (Located l = locate(jp, false, false, true)) {
             if (l.dir().stat(l.name()) == null) throw new NoSuchFileException(jp.lexical().toString());
@@ -395,7 +396,7 @@ public final class PathJail {
                         }
                     }
                     if (last) {
-                        if (a == null && finalFromLink) throw new IllegalArgumentException(shown + " is a dangling link");
+                        if (a == null && finalFromLink) throw new ToolInputException(shown + " is a dangling link");
                         Located l = new Located(dir, name);
                         dir = null; // owned by the result
                         return l;

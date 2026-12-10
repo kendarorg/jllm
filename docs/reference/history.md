@@ -281,7 +281,7 @@ SQL, can be plugged in without touching controllers or the harness. File impleme
 - Docs: `guides/workflow.md`.
 
 ## 17. Distribution and documentation
-- **Release:** `release/release.sh` and `release.ps1` build a distribution from `release/template` (run scripts,
+- **Release:** `scripts/release/release.sh` and `release.ps1` build a distribution from `scripts/release/template` (run scripts,
   sample settings, users, roles and an example flow). Poms carry the metadata for Maven Central, and signing and
   publishing live in the `deploy` profile (`docs/sign_and_distribute.md`).
 - **Docs reorganized** into `getting-started/`, `guides/`, `reference/`, `enterprise/` and `comparisons/`, with
@@ -380,7 +380,8 @@ signatures changed and callers were fixed.
   in SQL, without it the file stores stay. Chat listing filters by principal in the query (`ChatVisibility`).
   `users.role` is a foreign key to `roles` (`ON DELETE RESTRICT`, `admin` is a seeded row); deleting a role still
   in use is a 409 naming the users, in both the file and the SQL store. The schema is one script per
-  dialect (`schema.sql`); changing it means deleting the database.
+  dialect (`schema.sql`) for a new database; an existing one is brought forward by versioned migration steps
+  (`Schema.STEPS`) applied under the schema lock.
   MySQL and PostgreSQL drivers are downloaded with SHA-256 manifests into `.downloaded-libs/` (checkout, replacing
   `.graal/`) or `lib-ext/` (release), never bundled.
 - **Tests and docs:** eval cases for the SSRF guard, taint across compaction, symlinks, admin approval and web
@@ -494,15 +495,18 @@ evidence for the TLS boundary) and the open limits of issue 31 became a hardenin
   penetration test.
 
 ## 27. LiteLLM, spend control, audit and enterprise readiness
-Branch `15-litellm-integration` (squashed into one commit). No backward compatibility was kept.
+Branch `15-litellm-integration` (two commits, `eb0b7e8a` and `9b8b7d94`). No backward compatibility was kept.
 - **LiteLLM provider:** new module `jllm-harness-llm-litellm` (provider type `litellm`), an OpenAI-compatible client that
   sends attribution fields and reads the cost the proxy reports. JLLM provisions one virtual key per user
   (`LiteLlmAdminClient`, `LiteLlmKeyProvisioner`) with the limits of the user's role (`LiteLlmLimits`: budget, requests
   and tokens per minute, allowed models); the proxy enforces them. The master key is only an `${ENV_VAR}` reference.
   Guide: `guides/litellm.md`.
 - **Pricing and budgets:** `ModelPricing` and `PricingModelClient` price calls; `CostBudget`, `BudgetGuard`,
-  `RoleBudgetGuard` and `UserBudgets` stop a user at the limit; spend is kept per user (`UserSpendRepository`, file and
-  SQL). The web has a Spend panel and `SpendApi`. Per-role rate limits are described in `enterprise/role-limits.md`.
+  `RoleBudgetGuard` and `UserBudgets` stop a user at the limit; spend is kept per user (`SpendingManager`, file and
+  SQL). The web has a Spend panel and `SpendApi`.
+- **Per-role rate limits:** `RoleLimits` and `LimitsPlugin` (web-commons) apply the limits of the user's role;
+  `AnonymousLimitInterceptor` (web-spring-starter) limits unauthenticated requests; `RateLimiter` is wired in
+  `WebAuthConfiguration` (`RateLimitHttpTest` covers it over real HTTP). Guide: `../enterprise/role-limits.md`.
 - **Audit log:** `AuditStore`, `AuditRecord` and a hash-chained `AuditChain` with `AuditVerification`; file store
   (`jllm-audit` plugin) and `SqlAuditStore`; `AuditApi` for administrators.
 - **Backup and restore:** new module `jllm-web-backup`: one zip with a manifest and SHA-256 per entry, sections for
@@ -523,6 +527,23 @@ Branch `15-litellm-integration` (squashed into one commit). No backward compatib
   `InMemoryRateLimiter` (per node, cleared by a restart) is the only implementation and is passed to `RateLimits` at
   construction. A shared Redis implementation is an open evolution on the TODO (together with the other per-node abuse
   state and the kill-switch propagation).
+- **User lifecycle and retention:** `UserLifecycle` and `UserDataSteps` delete a user and export their data;
+  `RetentionSweep` applies retention and removes users whose account has expired (`expires_at`, schema step 10).
+- **Abuse control and run switch:** `AbuseControlApi` and `DisabledUsers` disable users; `RunsSwitch` and
+  `RunStartGate` stop new runs from starting.
+- **Usage, legal, feedback, demo:** `UsageApi` (usage page, CSV); `LegalApi` serves the legal pages (terms, privacy,
+  cookies, acceptable use); `FeedbackApi` (in-app feedback, per user, part of the user's export); `DemoContent`
+  (demo skills, a flow and a getting-started chat).
+- **CLI:** `StoredProviders` (web-commons) with `ProvidersCommand` and `PriceCommand` in `jllm-cli`.
+- **Observability plugins:** `jllm-otel` (OpenTelemetry spans), `jllm-micrometer` (timers and counters) and
+  `jllm-trace` (per-run JSONL trace), with the Spring starters `jllm-otel-spring-starter` and
+  `jllm-micrometer-spring-starter`; `jllm-audit-siem` forwards the audit trail to a SIEM.
+- **Supply chain and tests:** `docker/web/Dockerfile` for the web image; Trivy scans of the sandbox and web images in
+  `.github/workflows/supply-chain.yml`; `scripts/test` (`zap_baseline.py`, `load_test.py`, `litellm_smoke.py`,
+  `stack.py`); issue template `.github/ISSUE_TEMPLATE/pilot-feedback.yml`.
+- **Atomic budget admission:** `SpendingManager` replaces `UserSpendRepository` (`FileSpendingManager`, `SqlSpendingManager`): a turn is
+  begun before the model call (admitted while the spend, turns in flight included, is below the limit; one turn more is
+  allowed), then settled with its cost or released; `BudgetGuard` is `begin`/`settle`/`release`/`add`.
 - **Plans:** the `backup-restore`, `litellm` and `saml` plans are finished and removed, and the plans now list only open
   work (backup and pilot leftovers, hardening 6 leftovers, the enterprise and secdoc tracks, the eval runners).
 
@@ -578,7 +599,7 @@ tasks one task is 2 points (about ±12 points at 95%), so the result is a tie on
 - **Permissions:** one approval flag, then a mode-by-tool-kind matrix, then sub-agents inheriting the parent's
   permissions, then per-user roles narrowed by each user's own settings, then a sandbox kind per role.
 - **Hardening:** a full review pass closing jail escapes, races and unbounded reads before adding features, then a
-  second one for shared deployments (address guard, fail-closed gate, token key, SQL storage), then one for remote Docker (TLS refused-by-default, certificate rotation, shared sandbox leases).
+  second one for shared deployments (address guard, fail-closed gate, token key, SQL storage), then one for remote Docker (TLS refused-by-default, certificate rotation, shared sandbox leases), then an enterprise pass (audit log, spend budgets, retention, abuse control, supply chain).
 - **Operations:** none, then a LiteLLM proxy with per-user keys, spend budgets, a hash-chained audit log, backup and
   restore, and health endpoints.
 - **Verification:** scripted fake models, then a live eval suite against real models with a recorded history and

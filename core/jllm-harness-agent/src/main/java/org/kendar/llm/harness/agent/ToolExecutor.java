@@ -23,6 +23,7 @@ import org.kendar.llm.harness.tools.ToolInputValidator;
 import org.kendar.llm.harness.tools.ToolKind;
 import org.kendar.llm.harness.tools.TruncationMode;
 import org.kendar.llm.harness.tools.ValidationMode;
+import org.kendar.llm.harness.error.HarnessFailure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -148,8 +149,9 @@ public final class ToolExecutor {
             }
         } catch (RuntimeException e) { // boundary: tool call boundary
             // a hook, the permission check or the sandbox fallback failed: the call still gets its result event
-            log.warn("Tool call {} ({}) failed outside the tool: {}", id, name, e.toString());
-            result = result(id, "Tool execution failed: " + e.getMessage(), true);
+            if (e instanceof HarnessFailure) log.warn("Tool call {} ({}) failed outside the tool: {}", id, name, e.toString());
+            else log.error("Tool call {} ({}) failed unexpectedly outside the tool", id, name, e);
+            result = result(id, "Tool execution failed: " + HarnessFailure.publicMessage(e), true);
         }
 
         boolean failed = result.path("is_error").asBoolean(false);
@@ -531,7 +533,8 @@ public final class ToolExecutor {
             loginRequired(ctx, e.source());
             return result(id, "Error: " + e.getMessage(), true);
         } catch (Exception e) { // boundary: tool boundary: any failure becomes the error result of the call
-            String m = e instanceof IOException ? e.getClass().getSimpleName() + ": " + e.getMessage() : e.getMessage();
+            if (!(e instanceof HarnessFailure) && !(e instanceof IOException)) log.warn("Tool {} failed unexpectedly", tool.name(), e);
+            String m = e instanceof IOException ? e.getClass().getSimpleName() + ": " + e.getMessage() : HarnessFailure.publicMessage(e);
             return result(id, "Error: " + m, true);
         }
     }

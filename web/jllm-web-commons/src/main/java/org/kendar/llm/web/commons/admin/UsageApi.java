@@ -4,7 +4,7 @@ import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.identity.CostBudget;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.identity.UserRepository;
-import org.kendar.llm.harness.identity.UserSpendRepository;
+import org.kendar.llm.harness.identity.SpendingManager;
 import org.kendar.llm.harness.session.ChatSessionData;
 import org.kendar.llm.web.commons.ApiException;
 import org.kendar.llm.web.commons.UserActivity;
@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  * The admin view of usage per user ({@code GET /api/admin/usage}, CSV export {@code /api/admin/usage.csv}; the admin gate
  * covers the paths). One row per user, from what the host already keeps:
  * <ul>
- *   <li>{@code estimatedCostUsd}, {@code unpricedTurns}: the spend ledger ({@link UserSpendRepository}) in the period;
+ *   <li>{@code estimatedCostUsd}, {@code unpricedTurns}: the spend ledger ({@link SpendingManager}) in the period;
  *       an estimate from the provider prices;</li>
  *   <li>{@code inputTokens}, {@code outputTokens}, {@code chats}: the counters of the chats the user owns now (a
  *       deleted chat takes its tokens with it);</li>
@@ -38,13 +38,13 @@ public class UsageApi {
     private static final Pattern KEY = Pattern.compile("total|[0-9]{4}-[0-9]{2}(-[0-9]{2})?|[0-9]{4}-W[0-9]{2}");
 
     private final UserRepository users;
-    private final UserSpendRepository spend;
+    private final SpendingManager spend;
     private final RateLimits limits;
     private final UserActivity activity;
     private final AgentHarness harness;
     private final Clock clock;
 
-    public UsageApi(UserRepository users, UserSpendRepository spend, RateLimits limits, UserActivity activity,
+    public UsageApi(UserRepository users, SpendingManager spend, RateLimits limits, UserActivity activity,
                     AgentHarness harness, Clock clock) {
         this.users = users;
         this.spend = spend;
@@ -69,7 +69,7 @@ public class UsageApi {
     public Map<String, Object> usage(String period) {
         Instant now = clock.instant();
         String key = keyOf(period, now);
-        Map<String, UserSpendRepository.Spend> spent = spend.list(key);
+        Map<String, SpendingManager.Spend> spent = spend.list(key);
         List<Map<String, Object>> rows = new ArrayList<>();
         double cost = 0;
         long runs = 0;
@@ -78,7 +78,7 @@ public class UsageApi {
         long sandboxMs = 0;
         long hits = 0;
         for (User u : users.all()) {
-            var s = spent.getOrDefault(u.id(), UserSpendRepository.Spend.ZERO);
+            var s = spent.getOrDefault(u.id(), SpendingManager.Spend.ZERO);
             Map<String, Long> used = limits.usedOf(u.id());
             long tokensIn = 0;
             long tokensOut = 0;

@@ -1,5 +1,6 @@
 package org.kendar.llm.js;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -103,7 +104,7 @@ final class RunJsTool implements HarnessTool {
             try {
                 args = MAPPER.readTree(argsJson);
             } catch (JsonProcessingException e) {
-                throw new IllegalArgumentException("Arguments of '" + name + "' are not valid JSON");
+                throw new ToolInputException("Arguments of '" + name + "' are not valid JSON");
             }
             ToolContext c = catalog.free(ctx, name) ? jailed : ctx;
             return catalog.invoke(c, name, args);

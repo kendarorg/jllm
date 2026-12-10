@@ -1,7 +1,7 @@
 # Backup, restore and maintenance mode
 
 The `jllm-web-backup` module (`web/jllm-web-backup`, in the web jar) backs up and restores a web installation and
-provides the maintenance mode. Admin only. Web only: the CLI has no admin store.
+provides the maintenance mode. Admin only. Web only: the CLI has no admin store (its settings file has `/settings export|import`, below).
 
 ## What is in a backup
 
@@ -17,16 +17,48 @@ every entry) written last, and fixed entry names.
 | `plugin-storage` (`plugin-storage.json`) | every plugin's documents (flows and runs of the workflows plugin included) | yes |
 | `secrets` (`secrets.enc`) | per-user and shared tokens (LiteLLM keys, OAuth), AES-256-GCM under a key derived from a **passphrase given at backup time**, never the instance key | opt-in `includeSecrets` |
 | `chats` (`chats/<id>/...`) | chats and their message logs | opt-in `includeChats` |
+| `chat-state` (`chat-state/<id>/runs.json`, `chat-state/<id>/state/<name>.json`) | the sub-agent run log of each chat and its state documents (tool grants, todo lists); restored onto the chats that exist | with `includeChats` |
 | `files` (`files/chats/<id>/...`, `files/sandbox/...`) | workspaces and uploaded files of every chat (streamed; never the internal `.jllm` folder, never a symbolic link), and the Docker sandbox workspaces: the existing tarball backup of each running container is triggered, then the stored tarballs are added | opt-in `includeFiles` |
 
+**Whole-archive encryption (opt-in `encryptArchive`, needs the passphrase).** The sections above stay as listed, but the
+whole `.zip` is wrapped in AES-256-GCM, so chats, files and the manifest are unreadable without the passphrase. It is the
+same PBKDF2-HMAC-SHA256 key derivation (210000 rounds, random 16-byte salt) as `secrets.enc`, applied to 64 KiB chunks
+(streamed, any size) with a versioned header (`JLA1`), a per-chunk nonce and the final-chunk flag authenticated, so a
+modified, reordered, dropped or truncated chunk is refused. An encrypted archive does not start with `PK`; restore
+detects it by its header and always needs the passphrase. A wrong passphrase or a modified archive is refused in the dry run,
+and the decrypted copy used for the check is deleted: nothing is restored. The default is unchanged (only `secrets.enc`
+is encrypted). Lost passphrase: the archive cannot be opened.
+
 Not included: sign-in sessions, the LiteLLM master key and provider keys (settings hold `${ENV_VAR}` names only),
-`JLLM_TOKEN_KEY`, audit records (they have their own retention and export), sub-agent run logs, committed Docker images,
+`JLLM_TOKEN_KEY`, audit records (they have their own retention and export), the mnemonic context decisions (a cache of the context strategy, not user data: the chat log is intact and the strategy starts over from the full history), committed Docker images,
 and the Docker volumes themselves (only what the tarball backup holds). Keep `JLLM_TOKEN_KEY` and the secrets
 passphrase apart from the backups.
 
 **No porting between store kinds.** The manifest records `file` or `sql`; an archive restores only into the same kind.
 A mismatch is refused in the dry run. (SQLite, PostgreSQL and MySQL are all `sql`; the restore goes through the
 repository interfaces, not SQL dumps.)
+
+## Command line
+
+The web jar has three subcommands, thin wrappers over the same service as the admin API. They open the stores named by the
+usual properties (`--jllm.store=sql`, `--jllm.sql.url=...`, `--jllm.webauth-dir=...`), without the public port or the
+backup schedule. For a file or SQLite store stop the server first; a PostgreSQL or MySQL store can be shared with a
+running node (use maintenance).
+
+```
+jllm-web backup FILE [--include-chats] [--include-files] [--include-secrets] [--encrypt-archive] [PASSPHRASE]
+jllm-web restore FILE [--mode replace|merge] [--skip SECTION[,SECTION]] [--leave-maintenance] [--validate-only] [PASSPHRASE]
+jllm-web maintenance on|off [--message TEXT]
+```
+
+`PASSPHRASE` is `--passphrase-env NAME` (an environment variable) or `--passphrase-stdin` (first line of stdin); a
+passphrase on the command line is refused. `restore` validates first (errors refuse it, warnings are printed). Exit code
+0 on success, 1 on failure (refused archive, failed or rolled back restore), 2 on a usage error. The maintenance flag is
+stored with the settings, so a running node follows it per `jllm.maintenance.poll-seconds`.
+
+The command line client (`jllm-cli`) has no admin store, so no backup or restore. It has `/settings export <file>` and
+`/settings import <file>`: the sections of the user's `~/.jllm/settings.json` to and from a JSON file (an import replaces
+the sections it holds and reloads the providers; secrets are `env:NAME` references, never values).
 
 ## Settings
 
@@ -37,24 +69,25 @@ repository interfaces, not SQL dumps.)
 | `jllm.backup.schedule` | empty (off) | Spring cron (second minute hour day-of-month month day-of-week, server time), e.g. `0 30 2 * * *` |
 | `jllm.backup.include-chats`, `include-files` | `false` | what the scheduled backups include |
 | `jllm.backup.include-secrets` + `jllm.backup.passphrase-env` | `false` | scheduled backups with secrets read the passphrase from that environment variable (8+ characters); the start fails if it is missing |
+| `jllm.backup.encrypt-archive` | `false` | scheduled backups encrypt the whole archive; the passphrase comes from `jllm.backup.passphrase-env` as above |
 | `jllm.backup.max-upload-bytes` | 4 GiB | cap of an uploaded archive |
 | `jllm.maintenance.drain-seconds` | `60` | running turns get this long before they are cancelled |
 | `jllm.maintenance.poll-seconds` | `0` | with several nodes on one SQL store, re-read the stored maintenance flag every N seconds |
 
 ## Admin API (all under `/api/admin`, admin only)
 
-- `POST /backup` `{sections?, includeChats, includeFiles, includeSecrets, passphrase}`: streams the zip.
+- `POST /backup` `{sections?, includeChats, includeFiles, includeSecrets, encryptArchive, passphrase}`: streams the zip (`jllm-backup.zip.enc` when `encryptArchive`; the passphrase is then 8+ characters, else 400).
   `POST /backups` (same body) writes it to `jllm.backup.dir` and answers its entry (201).
 - `GET /backups`, `GET /backups/{id}` (download), `DELETE /backups/{id}`.
 - `POST /restore/validate`: dry run of a server backup (`?source=<id>`) or of an uploaded zip (the request body);
-  `?mode=replace|merge&skip=chats&skip=files`; passphrase in the `X-Backup-Passphrase` header. Nothing is written. The
+  `?mode=replace|merge&skip=chats&skip=files`; passphrase in the `X-Backup-Passphrase` header. An encrypted archive answers `report.encrypted: true`; without or with a wrong passphrase `ok` is false with an error naming the passphrase. Nothing is written. The
   report lists errors (the restore would be refused), warnings, per section what would be added, replaced, removed, the
   size of the files, the archive SHA-256.
 - `POST /restore` `{source, mode, leaveMaintenance, passphrase, skip, confirm:"RESTORE"}`: 202 and a task;
   `GET /restore/{task}` polls it (`RUNNING`, `DONE`, `ROLLED_BACK`, `ROLLBACK_FAILED`, `FAILED`).
 - `GET|PUT /maintenance` `{mode:"on"|"off", message}`; `GET /api/maintenance` (public) shows the state and message.
 
-UI: Administration, **Backup and maintenance**: backup options, the server backups, upload and validate, restore with
+UI: Administration, **Backup and maintenance**: backup options, the whole-archive encryption checkbox (shares the passphrase field), a passphrase field for restore (also for encrypted archives), the server backups, upload and validate, restore with
 typed confirmation and progress, the maintenance switch. All users see a banner while maintenance is on.
 Every call raises an `AUDIT` event: `backup.create`, `backup.delete`, `restore.validate`, `restore.start`,
 `restore.done`, `restore.failed`, `maintenance.enter`, `maintenance.on`, `maintenance.off`, with who, when and the
@@ -83,7 +116,9 @@ restore does when asked. Several nodes: see `jllm.maintenance.poll-seconds`. Not
    `replace` (default): the archive is the truth for the sections it holds, what it does not hold is removed (users, roles,
    skills, documents, chats, and the files of the chats it holds). `merge`: add and overwrite, no deletes.
 5. Check the invariants on the instance; reload the provider catalog and default provider; sessions of removed users are
-   revoked. Per-user LiteLLM keys are not synced: they follow the next sign-in or the admin sync.
+   revoked. When LiteLLM is configured and a provider is flagged `provisioned`, the per-user keys are then synced as the admin
+   sync does (`POST /api/admin/litellm/sync`), best effort per user: the task carries `litellm` (users, created, updated,
+   `failed` per user, or `skipped` / `error`), and a failure never fails the restore (the key then follows the next sign-in or the admin sync).
 6. Leave maintenance (option). On any failure the rollback point is applied and the node **stays in maintenance**.
 
 The stores are written section by section, not in one transaction: the rollback point, not an atomic swap, is the
@@ -134,8 +169,10 @@ of `JLLM_TOKEN_KEY`, a database server failure (use the database's own backup fo
 
 `BackupRestoreTest` (file and SQLite): a populated instance is backed up through the API and restored into an empty one,
 compared item by item and by a second dry run; refusals (wrong passphrase, corrupted archive, store kind mismatch,
-missing confirmation) leave the target unchanged. `MaintenanceWebTest`: 503, administrators served, not ready, survives a
+missing confirmation) leave the target unchanged. `PostgresBackupRestoreTest` and `MysqlBackupRestoreTest` run the same
+round trip on a real PostgreSQL and MySQL in Testcontainers (a database each for source and target; skipped when no
+Docker daemon answers). `BackupLiteLlmSyncTest`: the key sync after a restore, including a failing proxy. `BackupCliTest`:
+the subcommands, passphrase sources, exit codes. `MaintenanceWebTest`: 503, administrators served, not ready, survives a
 restart, anonymous and non-admin access. `ArchiveTest`, `MaintenanceStateTest`: archive format, zip-slip, checksums,
-secrets encryption, the gate. Not covered by automated tests: PostgreSQL and MySQL (the code goes through the same
-repository interfaces; run the manual exercise on the pilot database), a real Docker daemon (the sandbox tarballs go
+secrets encryption, the gate. Not covered by automated tests: a real Docker daemon for the sandbox tarballs (they go
 through a stand-in in tests), a restore under load with running turns, several nodes.

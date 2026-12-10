@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.Prompts;
+import org.kendar.llm.harness.error.HarnessFailure;
 import org.kendar.llm.harness.context.ContextTurn;
 import org.kendar.llm.harness.context.ContextView;
 import org.kendar.llm.harness.context.RequestPrefix;
@@ -86,7 +87,9 @@ final class ModelTurn {
         org.kendar.llm.harness.auth.HarnessPrincipal caller = org.kendar.llm.harness.auth.CallerScope.current();
         String user = caller == null ? null : caller.id();
         // the user's cost budget, before anything is sent: a used-up budget ends the run with no model call
-        var budget = deps.identity().budget().check(user);
+        var guard = deps.identity().budget();
+        var admission = guard.begin(user);
+        var budget = admission.verdict();
         if (budget.blocked()) {
             sink.emit("error", mapper.createObjectNode().put("message", budget.message()).put("budget", true));
             return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.FAILED), false);
@@ -96,6 +99,7 @@ final class ModelTurn {
         }
         HookResult calling = deps.hooks().run(HookContext.before(HookEvent.PRE_LLM, req.chatId(), req.agent(), null));
         if (calling.denied()) {
+            guard.release(admission);
             // nothing was appended for this turn, so the message log stays consistent
             sink.emit("error", mapper.createObjectNode()
                     .put("message", "Model call blocked by a hook: " + calling.denyReason()));
@@ -125,6 +129,7 @@ final class ModelTurn {
             deps.hooks().run(HookContext.afterLlm(req.chatId(), req.agent(), responseText(resp), false,
                     (System.nanoTime() - modelStart) / 1_000_000L, resp.usage()));
         } catch (RuntimeException e) { // boundary: model call boundary: reported to the hooks, handled below
+            guard.release(admission); // the turn did not happen: a retry or the end of the run reserves again
             deps.hooks().run(HookContext.afterLlm(req.chatId(), req.agent(), String.valueOf(e.getMessage()), true,
                     (System.nanoTime() - modelStart) / 1_000_000L, null));
             if (e instanceof ModelCancelledException || cancelled.getAsBoolean()) {
@@ -155,14 +160,15 @@ final class ModelTurn {
                 }
             }
             metrics.modelCall(user, Duration.ofNanos(System.nanoTime() - modelStart), "error");
-            log.warn("Model call failed: {}", e.getMessage());
-            sink.emit("error", mapper.createObjectNode().put("message", String.valueOf(e.getMessage())));
+            if (e instanceof HarnessFailure) log.warn("Model call failed: {}", e.getMessage());
+            else log.error("Model call failed unexpectedly", e);
+            sink.emit("error", mapper.createObjectNode().put("message", HarnessFailure.publicMessage(e)));
             return new Reply(null, new AgentLoop.LoopResult(run.finalText, AgentLoop.Outcome.FAILED), false);
         }
         run.overflowRetried = false;
         run.last = resp.usage();
         metrics.tokens(user, resp.usage());
-        deps.identity().budget().charge(user, resp.usage().costUsd(), resp.usage().unpricedTurns());
+        guard.settle(admission, resp.usage().costUsd(), resp.usage().unpricedTurns());
         if (req.persist()) deps.sessions().addUsage(req.chatId(), resp.usage());
         sink.emit("usage", mapper.valueToTree(resp.usage()));
         return new Reply(resp, null, false);

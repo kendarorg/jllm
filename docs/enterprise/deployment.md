@@ -166,6 +166,12 @@ jar, stages it with the SQL store jars and the PostgreSQL driver manifest, and r
 
 Compose example: `deploy/compose/` (`compose.yaml`, `Caddyfile`, `.env.example`, `postgres-init/`, `litellm-config.yaml`).
 
+The compose images (PostgreSQL, Caddy, LiteLLM, Keycloak) are pinned by `tag@sha256:digest` (the multi-arch index digest). To
+update one, change tag and digest together: `docker buildx imagetools inspect <image:tag>` prints `Digest:`, or without Docker
+`curl -sI -H "Accept: application/vnd.oci.image.index.v1+json" https://<registry>/v2/<repo>/manifests/<tag>` and read
+`Docker-Content-Digest` (ghcr.io needs an anonymous token from `https://ghcr.io/token?scope=repository:<repo>:pull`). LiteLLM and
+Keycloak no longer take `LITELLM_TAG` / `KEYCLOAK_TAG`.
+
 ```sh
 scripts/tools/build-web-image.sh
 cd deploy/compose
