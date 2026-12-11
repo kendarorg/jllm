@@ -164,8 +164,8 @@ jllm.retention.idleWorkspaceDays=7    # empty the workspace of a chat not touche
 jllm.user-expiry-sweep-minutes=5      # the account expiry sweep (default 5)
 ```
 
-- **Daily sweep**, first run 10 minutes after the start, then every 24 hours, on a daemon thread of the node (a multi-node
-  deployment runs one per node; the delete is idempotent). A chat with a run in progress is never touched.
+- **Daily sweep**, first run 10 minutes after the start, then every 24 hours, on a daemon thread of the node; on a
+  shared cluster one node sweeps per day (leader lease). A chat with a run in progress, on any node, is never touched.
 - **Idle chat** (`idleChatDays`): last update of the chat older than the limit. The chat, its history, sub-agent runs,
   uploaded files and workspace go (`deleteWorkDir` then `deleteChat`, the same as the user's own delete). Audit
   `retention.chat.delete` (target: the chat id; detail: owner and idle since), actor `system`.
@@ -244,7 +244,7 @@ automatically at the first sign-in.
 - [ ] Daemon access: TLS (`allowInsecure=false`), `bindAddress` private, `allowedClients` as CIDRs, firewall on the port.
 - [ ] The web node holds no credentials for anything internal: no internal MCP tokens in the settings, no internal
   `env:` secrets, the model key is the only secret that matters, and it is spend-limited at the provider or LiteLLM.
-- [ ] A user delete or expiry removes the containers, volumes and tarballs on every allowlisted host
+- [ ] A user delete or expiry removes the containers, volumes and workspace snapshots on every allowlisted host
   ([Sandboxes, deleting a user](../guides/sandbox.md#deleting-a-user-userlifecycle)); a host that is down is skipped
   and named in the audit: repeat the delete.
 - [ ] Alerts: [Alerting](alerting.md) (failed sandbox creation is the WARN log and the audit event `sandbox.create.failed`).

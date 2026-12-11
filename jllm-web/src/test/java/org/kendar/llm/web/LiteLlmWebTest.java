@@ -106,7 +106,7 @@ class LiteLlmWebTest {
         prov = new FakeProvisioner();
         keys = new LiteLlmKeys(f.harness, f.users, f.permissions, prov,
                 u -> Optional.of(new LiteLlmAdminClient.SpendInfo(2.5, 10.0, null)),
-                new LiteLlmLimits(5.0, "30d", null, null, null, null), Clock.systemUTC(), Runnable::run);
+                new LiteLlmLimits(5.0, "30d", null, null, null, null), Clock.systemUTC(), Runnable::run, org.kendar.llm.cluster.Cluster.memory());
         f.useLiteLlm(keys);
         audit = (Logger) LoggerFactory.getLogger("jllm.audit");
         logs = new ListAppender<>();
@@ -163,7 +163,7 @@ class LiteLlmWebTest {
         var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
         try {
             var async = new LiteLlmKeys(f.harness, f.users, f.permissions, gated, u -> Optional.empty(),
-                    new LiteLlmLimits(5.0, "30d", null, null, null, null), Clock.systemUTC(), pool);
+                    new LiteLlmLimits(5.0, "30d", null, null, null, null), Clock.systemUTC(), pool, org.kendar.llm.cluster.Cluster.memory());
             f.useLiteLlm(async);
             f.signIn("rita"); // returns while the proxy call is still blocked
             assertNull(tokenOf("rita"), "the user has no key until the background call lands");
@@ -183,7 +183,7 @@ class LiteLlmWebTest {
             throw new java.util.concurrent.RejectedExecutionException("full");
         };
         var full = new LiteLlmKeys(f.harness, f.users, f.permissions, prov, u -> Optional.empty(), LiteLlmLimits.NONE,
-                Clock.systemUTC(), refusing);
+                Clock.systemUTC(), refusing, org.kendar.llm.cluster.Cluster.memory());
         f.useLiteLlm(full);
         f.signIn("rita");
         assertNull(tokenOf("rita"));
@@ -302,7 +302,7 @@ class LiteLlmWebTest {
     @Test
     void aProvisionedProviderRejectsAUserEnteredKeyAndHidesTheField() {
         var api = new OAuthApi(f.harness, new JllmProperties(null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null), id -> true, keys);
+                null, null, null, null, null, null, null, null, null, null), id -> true, keys, org.kendar.llm.cluster.Cluster.memory());
         var user = new Rita();
         ApiException e = assertThrows(ApiException.class, () -> api.setToken("provider:litellm", "sk-mine", user));
         assertEquals(403, e.status());

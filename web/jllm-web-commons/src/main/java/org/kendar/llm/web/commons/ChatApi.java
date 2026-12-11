@@ -95,20 +95,21 @@ public class ChatApi {
         }
         ChatSessionData s = sessions.create(body == null ? null : body.get("title"), user == null ? null : user.id());
         agentService.commands().captureChatTools(s.chatId()); // /tools, /mcp, ... toggle within this set
-        return summary(sessions.get(s.chatId()));
+        return summary(sessions.get(s.chatId()), false);
     }
 
     /** The chats the signed-in user may see. */
     public List<Map<String, Object>> list(Principal user) {
         if (user == null) return List.of();
+        java.util.Set<String> running = agentService.runningChats(); // one look over every node, not one per chat
         return sessions.list(access.visibility(user)).stream()
                 .filter(s -> access.canSee(user, s)) // defence in depth: the store already filtered
-                .map(this::summary).toList();
+                .map(s -> summary(s, running.contains(s.chatId()))).toList();
     }
 
     public Map<String, Object> get(String id) {
         return sessions.find(id).map(s -> {
-            Map<String, Object> m = summary(s);
+            Map<String, Object> m = summary(s, agentService.isRunning(id));
             m.put("messages", sessions.messages(s));
             m.put("pendingApprovals", agentService.pendingApprovals(id));
             m.put("lastSeq", agentService.lastSeq(id));
@@ -177,6 +178,8 @@ public class ChatApi {
                     "tokensAfter", r.tokensAfter(), "clearedToolResults", r.clearedToolResults());
         } catch (AgentService.RunAlreadyActiveException e) {
             throw new ApiException(409, "A run is in progress");
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            throw clusterDown();
         } catch (RuntimeException e) { // boundary: handler boundary: mapped to 502
             log.warn("Compaction of chat {} failed", id, e);
             throw new ApiException(502, HarnessFailure.publicMessage(e));
@@ -221,6 +224,8 @@ public class ChatApi {
             return Reply.status(202, Map.of("started", true));
         } catch (AgentService.RunAlreadyActiveException e) {
             throw new ApiException(409, e.getMessage());
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            throw clusterDown();
         }
     }
 
@@ -241,6 +246,8 @@ public class ChatApi {
             throw new ApiException(400, e.getMessage());
         } catch (AgentService.RunAlreadyActiveException e) {
             throw new ApiException(409, e.getMessage());
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            throw clusterDown();
         }
     }
 
@@ -335,9 +342,13 @@ public class ChatApi {
             throw new ApiException(400, "Invalid folder '" + edited
                     + "': give a folder inside the project, relative to it, without '..' and not inside .git");
         }
-        if (!agentService.resolveApproval(id, approvalId, approved, edited, remember, rememberDir)) {
-            throw new ApiException(404, "Approval no longer pending");
+        boolean resolved;
+        try {
+            resolved = agentService.resolveApproval(id, approvalId, approved, edited, remember, rememberDir);
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) { // fail closed: no answer is sent
+            throw clusterDown();
         }
+        if (!resolved) throw new ApiException(404, "Approval no longer pending");
         return Map.of("resolved", true);
     }
 
@@ -423,6 +434,15 @@ public class ChatApi {
 
     // ── helpers ───────────────────────────────────────────────────────────────
 
+    /**
+     * The cluster backend does not answer: no run starts and no answer reaches another node (they would not be
+     * coordinated with the other nodes).
+     */
+    private static ApiException clusterDown() {
+        log.warn("Chat request refused: the cluster backend is unavailable");
+        return new ApiException(503, "The cluster is unavailable; try again shortly");
+    }
+
     private void known(String id) {
         if (sessions.find(id).isEmpty()) throw unknown(id);
     }
@@ -431,12 +451,12 @@ public class ChatApi {
         return new ApiException(404, "Unknown chat " + id);
     }
 
-    private Map<String, Object> summary(ChatSessionData s) {
+    private Map<String, Object> summary(ChatSessionData s, boolean running) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("chatId", s.chatId());
         m.put("title", s.title());
         m.put("mode", s.mode());
-        m.put("running", agentService.isRunning(s.chatId()));
+        m.put("running", running);
         m.put("updatedAt", String.valueOf(s.updatedAt()));
         m.put("createdAt", String.valueOf(s.createdAt()));
         m.put("messageCount", s.messageCount());

@@ -487,6 +487,13 @@ public final class AgentHarnessBuilder {
                 .map(org.kendar.llm.harness.tools.HarnessTool::name).toList());
         AuthAssembler.Auth auth = AuthAssembler.assemble(authSources, credentials, userPolicies, principalDirectory,
                 sessions, budgetGuard);
+        if (plugins.services.lookup(org.kendar.llm.harness.auth.CallerRoles.class).isEmpty()) {
+            var identity = auth.identity();
+            plugins.services.publish(org.kendar.llm.harness.auth.CallerRoles.class, ctx -> {
+                var principal = ctx == null ? null : identity.principalOf(ctx.chatId());
+                return principal == null ? java.util.Set.of() : principal.roles();
+            });
+        }
         ExternalSources sources = new ExternalSources(tools.registry(), settings, auth.http(), mapper,
                 auth.identity(), auth.tokenStore(), auth.oauth()::specHeaders);
         try {

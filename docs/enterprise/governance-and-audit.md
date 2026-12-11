@@ -25,7 +25,7 @@ harness. A run that cannot ask is refused, never auto-approved.
 | `POST_TOOL` | add context, record the result, flag errors |
 | `POST_LLM` | audit trail of model output; `durationMs` and `usage` for tracing |
 | `STOP` | verify before the agent may finish (run tests, an LLM judge) |
-| `AUDIT` | audit trail of admin changes (role scope, tools and permissions, docker hosts, images, user role, expiry and deletion) and of sandbox lifecycle events (`sandbox.start`, `.stop`, `.backup`, `.remove`, `.drop`, `.sweep`) and of the LiteLLM keys (`litellm.key.create`, `litellm.key.update`, `litellm.key.delete`, `litellm.sync`, `litellm.sync.failed`; details never hold a key, [LiteLLM](../guides/litellm.md#audit)), of sign-in and sign-out (`auth.signin`, `auth.signin.failed`, `auth.signout`) and of approvals (`approval.granted`, `approval.denied`): `action`, `actor`, `target`, `detail`, `chatId` for an approval; kept by the [audit store](#audit-store), other hooks may forward it ([sandbox guide](../guides/sandbox.md#audit-and-metrics)) |
+| `AUDIT` | audit trail of admin changes (role scope, tools and permissions, docker hosts, images, user role, expiry and deletion) and of sandbox lifecycle events (`sandbox.start`, `.stop`, `.backup`, `.remove`, `.drop`, `.sweep`) and of the LiteLLM keys (`litellm.key.create`, `litellm.key.update`, `litellm.key.delete`, `litellm.sync`, `litellm.sync.failed`; details never hold a key, [LiteLLM](../guides/litellm.md#audit)), of sign-in and sign-out (`auth.signin`, `auth.signin.failed`, `auth.signout`) and of approvals (`approval.granted`, `approval.denied`) and of failovers (`run.failover`): `action`, `actor`, `target`, `detail`, `chatId` for an approval; kept by the [audit store](#audit-store), other hooks may forward it ([sandbox guide](../guides/sandbox.md#audit-and-metrics)) |
 | `ROLE_CHANGED` | audit trail of role changes made at sign-in by the [IdP role mapping](idp-role-mapping.md) (`user`, `from`, `to`, `group`) |
 
 ```java
@@ -52,6 +52,7 @@ and chooses the store with `jllm.audit.store`.
 | `auth.signin.failed` | refused sign-in (wrong password, lock, OIDC error) | `anonymous` | the login only when such a user exists, else empty | method, reason, client address |
 | `auth.signout` | sign-out | the user | the user | |
 | `approval.granted`, `approval.denied` | every approval dialog answered, timed out or cancelled | the chat's user | dialog type (`tool`, `host`, `sandbox`, `context`, ...) | dialog title (tool name, host), `user`, `timeout`, `cancelled` or `error`, and whether it was granted for the chat or folder |
+| `run.failover` | a node took over the run of a node that died | the chat's user | the chat | the dead node, `resumed`, `restarted` or `finished`, whether the workspace was put back to a step, the number of interrupted calls |
 | `role.changed` | `ROLE_CHANGED` (IdP role mapping) | `idp` | the user | from, to, group, reason |
 | `tool.call` | `POST_TOOL` | the chat's user | the tool | `ok` or `error`, duration, `from run_js` for script calls |
 | `run.start`, `run.end` | `PRE_AGENT`, `POST_AGENT` | the chat's user | `main` or the sub-agent | `ok` or `error` at the end |

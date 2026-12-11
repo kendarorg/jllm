@@ -68,6 +68,10 @@ done
 sqlstarter="frameworks/jllm-sql-spring-starter/target"
 mkdir -p "$stage/lib-ext/sql"
 cp "$sqlstarter/jllm-sql-spring-starter-$version.jar" "$sqlstarter"/lib-sql/*.jar "$stage/lib-ext/sql/"
+# cluster coordination (jllm.cluster=redis): the Redis starter, Lettuce and Netty go to lib-ext/cluster
+clusterstarter="frameworks/jllm-cluster-redis-spring-starter/target"
+mkdir -p "$stage/lib-ext/cluster"
+cp "$clusterstarter/jllm-cluster-redis-spring-starter-$version.jar" "$clusterstarter"/lib-cluster/*.jar "$stage/lib-ext/cluster/"
 cp scripts/setup/fetch-sql-driver.sh scripts/setup/fetch-sql-driver.ps1 scripts/setup/fetch-sql-driver.cmd "$stage/"
 chmod +x "$stage"/fetch-sql-driver.sh
 cp LICENSE NOTICE "$stage/"

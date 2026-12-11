@@ -27,6 +27,8 @@
 
     <modules>
         <module>jllm-commons</module>
+        <module>jllm-cluster</module>
+        <module>jllm-snapshot</module>
         <module>jllm-harness</module>
         <module>jllm-fs</module>
         <module>jllm-webbrowse</module>
@@ -58,6 +60,7 @@
         <module>jllm-harness-llm-test</module>
         <module>jllm-harness-sandbox-test</module>
         <module>jllm-mcp-test</module>
+        <module>jllm-test-docker</module>
         <module>jllm-test-support</module>
         <module>jllm-sql</module>
     </modules>

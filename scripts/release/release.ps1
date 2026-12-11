@@ -70,6 +70,10 @@ foreach ($c in 'webSafe', 'cliSafe') {
 New-Item -ItemType Directory -Force (Join-Path $stage 'lib-ext\sql') | Out-Null
 Copy-Item "frameworks\jllm-sql-spring-starter\target\jllm-sql-spring-starter-$version.jar" (Join-Path $stage 'lib-ext\sql')
 Copy-Item frameworks\jllm-sql-spring-starter\target\lib-sql\*.jar (Join-Path $stage 'lib-ext\sql')
+# cluster coordination (jllm.cluster=redis): the Redis starter, Lettuce and Netty go to lib-ext\cluster
+New-Item -ItemType Directory -Force (Join-Path $stage 'lib-ext\cluster') | Out-Null
+Copy-Item "frameworks\jllm-cluster-redis-spring-starter\target\jllm-cluster-redis-spring-starter-$version.jar" (Join-Path $stage 'lib-ext\cluster')
+Copy-Item frameworks\jllm-cluster-redis-spring-starter\target\lib-cluster\*.jar (Join-Path $stage 'lib-ext\cluster')
 Copy-Item scripts\setup\fetch-sql-driver.sh, scripts\setup\fetch-sql-driver.ps1, scripts\setup\fetch-sql-driver.cmd $stage
 Copy-Item LICENSE, NOTICE $stage
 # neither front end may carry GraalJS (it is provided through lib-ext)

@@ -50,6 +50,9 @@ repository; JDK 21).
 | `jllm-mcp`, `jllm-mcp-http`, `jllm-mcp-stdio`, `jllm-restapi` | MCP and REST API tool providers | only with the tools and no harness |
 | `jllm-test-support` | `HarnessTestSupport`: `ScriptedModel`, `text`, `json`, `tool`, `config` ([12](#12-testing)) | tests (scope `test`) |
 | `jllm-web-commons` | the web API handlers (chat, files, sign-in, users) and the `Gate`, no Spring; its storage interfaces are in jllm-harness ([13](#13-web-storage)) | mounting the API on another web framework |
+| `jllm-cluster` | the cluster ports (`ExpiringStore`, `SharedCounters`, `LeaseLock`, `ClusterEvents`, `ClusterSignals`), the `Cluster` facade, the in-memory implementation and the contract tests (test jar) | coordinating several web nodes, or writing another backend |
+| `jllm-snapshot` | the workspace snapshot store port (`WorkspaceSnapshotStore`: save, restore, list, delete, retention), encryption with the operator's key (`SnapshotKeys`), the local folder, S3-compatible and restic implementations, the step links port (`SnapshotLinks`) and the contract tests (test jar) | where container workspaces are kept, or writing another backend ([sandbox guide](sandbox.md#workspace-snapshot-store)) |
+| `jllm-cluster-redis`, `jllm-cluster-redis-spring-starter` | the Redis implementation (Lettuce) and its starter, selected by `jllm.cluster=redis` ([README](../../frameworks/jllm-cluster-redis-spring-starter/README.md)) | running several web nodes |
 | `jllm-web-spring-starter` | Spring Boot controllers, interceptors and auto-configuration over `jllm-web-commons` | building a web front end with its own sign-in and storage |
 | `jllm-web` | the web application (file stores, cookie sign-in, admin) | running it, or as a starting point for your own |
 
@@ -508,7 +511,12 @@ reserves the provisional amount in every key; `settle` replaces it with the real
 a cost outside a turn; `get`, `list`, `reset`, `deleteUser` read and clear. `RoleBudgetGuard` (web-commons) is the
 `BudgetGuard` on top of it. Shipped: `FileSpendingManager` (`webauth/spend/<id>.json`, one process, one lock) and
 `SqlSpendingManager` (table `user_spend`; one transaction with a conditional `UPDATE ... WHERE cost_usd < ?`, so several
-nodes agree). A reservation left by a crash stays counted until the spend is reset or the period ends. Another store
+nodes agree). The period keys come from the clock of the node that records the cost: with several nodes, a turn that
+ends within the clock skew of two nodes around midnight UTC (or a week or month boundary) may be counted in the period
+on either side of it. The tolerated skew is that of NTP-synchronised hosts (well under a second); the limit of the
+period still holds, only the boundary is that fuzzy. The sandbox leases do not depend on it: they use the database
+time. A reservation left by a crash stays counted until the spend is reset or the period ends, also when another node
+takes the run over: the interrupted turn is never settled, the taking node reserves its own turns. Another store
 supplies its own `SpendingManager` bean; `begin` must stay atomic across the callers it serves.
 
 ### Token stores
@@ -631,7 +639,7 @@ public interface SandboxExecutor extends Layout, Exec, SandboxFiles, Lifecycle {
 Do not call the constructors for the container runner: `new SandboxFactory().runner(new ProcessDockerCommandRunner())
 .create(settings, config, layout, Kind.CLI | Kind.WEB)` is the single place that turns settings into a runner (CLI and web
 both use it). It also takes `userOf` (chat id to user id, `user` scope), `policy` (a `SandboxPolicy`: per user and per
-chat profile, scope, limits, network, clean-up policy and `DockerHostSpec`, the docker host with its own truststore), `backupStore` (`BackupRecordStore`), `bigFiles` (`BigFilesStorage`, tarballs; default `LocalBigFilesStorage` on `<layout>/.backups`) and `onWarning`. The container runner also offers `migrateScope(userId, chatIds, from, to)` (a scope change: stop the commands, back up, rewrite the workspace into the new layout, drop the old containers; failures keep the backup) and `backupInfo` / `openBackup(ownerKey)` for a download; the web wraps them in `SandboxBackend` and decides who may call them. The per-command docker runner
+chat profile, scope, limits, network, clean-up policy and `DockerHostSpec`, the docker host with its own truststore), `backupStore` (`BackupRecordStore`), `snapshots` (`Snapshots`: the `WorkspaceSnapshotStore` of `core/jllm-snapshot`, its policy and the step links; default a `LocalSnapshotStore` on `<layout>/.snapshots`) and `onWarning`. The container runner also offers `migrateScope(userId, chatIds, from, to)` (a scope change: stop the commands, back up, rewrite the workspace into the new layout, drop the old containers; failures keep the backup) and `backupInfo` / `openBackup(ownerKey)` (the newest snapshot, as a temporary zip) for a download; the web wraps them in `SandboxBackend` and decides who may call them. The per-command docker runner
 and `docker.mode` are removed.
 
 Docker settings come from `HarnessConfig.Docker` (`binary`, `image` default `python:3.12-slim@sha256:...` (`DEFAULT_IMAGE`; on the web a role's allowed image goes in `SandboxPolicy.image`), `profile`, `scope`,

@@ -28,15 +28,20 @@ public final class RemoteFileBackend implements FileBackend {
     private final String scratchBase;
     private final String agentId;
     private final java.util.function.Supplier<String> writeBlock;
+    private final Runnable stale;
 
     /**
      * @param scratchBase container path of the scratchpad ({@code /workspace/.jllm/scratchpad})
      * @param agentId     the agent whose scratch directory {@link Root#SCRATCH} means; null: the whole scratchpad
      * @param writeBlock  the reason writes to the work dir are refused (a workspace over its quota), null when allowed
+     * @param stale       called when the daemon rejects the token (the container was restarted or recreated behind our
+     *                    back and its daemon has a new one): the next {@code client.get()} must connect again; the
+     *                    call is then repeated once
      */
     public RemoteFileBackend(ClientSupplier client, String workRoot, String scratchBase, String agentId,
-                             java.util.function.Supplier<String> writeBlock) {
+                             java.util.function.Supplier<String> writeBlock, Runnable stale) {
         this.writeBlock = writeBlock;
+        this.stale = stale;
         this.client = client;
         this.workRoot = workRoot;
         this.scratchBase = scratchBase;
@@ -113,8 +118,18 @@ public final class RemoteFileBackend implements FileBackend {
     private DaemonClient.Response send(String method, String path, Map<String, String> query, byte[] body,
                                        String contentType) throws IOException {
         try {
-            DaemonClient.Response r = client.get().call(method, path, query, body, contentType, TIMEOUT,
-                    DaemonClient.MAX_FILE_RESPONSE);
+            DaemonClient.Response r;
+            try {
+                r = client.get().call(method, path, query, body, contentType, TIMEOUT, DaemonClient.MAX_FILE_RESPONSE);
+            } catch (javax.net.ssl.SSLHandshakeException e) {
+                // the pinned certificate no longer matches (another node rotated it): nothing ran, connect again
+                stale.run();
+                r = client.get().call(method, path, query, body, contentType, TIMEOUT, DaemonClient.MAX_FILE_RESPONSE);
+            }
+            if (r.status() == 401) { // refused before it ran: safe to repeat once on a fresh connection
+                stale.run();
+                r = client.get().call(method, path, query, body, contentType, TIMEOUT, DaemonClient.MAX_FILE_RESPONSE);
+            }
             if (r.status() == 200) return r;
             String msg = errorOf(r);
             switch (r.status()) {

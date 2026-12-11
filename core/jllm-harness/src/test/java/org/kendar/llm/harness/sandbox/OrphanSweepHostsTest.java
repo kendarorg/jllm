@@ -122,7 +122,7 @@ class OrphanSweepHostsTest {
         docker.listings.put("tcp://a:2376", "jllm-web-a\n");
         docker.listings.put("ssh://u@b", "jllm-web-b\n");
         docker.unreachable = java.util.Set.of("ssh://u@b");
-        var removed = web(docker, RemoteExecSandboxExecutor.Kind.WEB).dropUser("alice",
+        var removed = web(docker, RemoteExecSandboxExecutor.Kind.WEB).dropUser("alice", List.of(),
                 List.of(spec("a", "tcp://a:2376"), spec("b", "ssh://u@b")));
         assertTrue(removed.contains("jllm-web-main") && removed.contains("jllm-web-a"), removed.toString());
         assertTrue(removed.stream().anyMatch(r -> r.contains("ssh://u@b") && r.contains("skipped")), "the dead host is reported");

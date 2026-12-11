@@ -100,6 +100,68 @@ public class JllmWebAutoConfiguration {
                 .orElse(RoleMappingProperties.NONE);
     }
 
+    // ── cluster ───────────────────────────────────────────────────────────────
+
+    /**
+     * The cluster of this node: {@code jllm.cluster=memory} (default) keeps every coordination state in this process.
+     * {@code redis} needs {@code jllm-cluster-redis-spring-starter} on the class path ({@code lib-ext/cluster}), whose
+     * bean replaces this one; without it the start fails.
+     */
+    @Bean(destroyMethod = "close")
+    @ConditionalOnMissingBean
+    public org.kendar.llm.cluster.Cluster jllmCluster(Environment env) {
+        String kind = env.getProperty("jllm.cluster", org.kendar.llm.cluster.Cluster.MEMORY).strip();
+        if ("redis".equals(kind)) {
+            throw new IllegalStateException("jllm.cluster=redis needs jllm-cluster-redis-spring-starter on the class path "
+                    + "(the release ships it in lib-ext/cluster: add it to -Dloader.path)");
+        }
+        if (!org.kendar.llm.cluster.Cluster.MEMORY.equals(kind)) {
+            throw new IllegalStateException("jllm.cluster must be memory or redis, not '" + kind + "'");
+        }
+        String node = env.getProperty("jllm.cluster.node-id");
+        return org.kendar.llm.cluster.Cluster.memory(node == null || node.isBlank()
+                ? org.kendar.llm.cluster.Cluster.defaultNodeId() : node.strip(), java.time.Clock.systemUTC());
+    }
+
+    /**
+     * Settings changes reach the other nodes ({@link org.kendar.llm.web.commons.ClusterSettings}). A shared cluster
+     * needs the SQL store: the file store is the disk of one node, so the start fails without it.
+     */
+    @Bean(destroyMethod = "close")
+    public org.kendar.llm.web.commons.ClusterSettings clusterSettings(org.kendar.llm.cluster.Cluster cluster,
+                                                                       ObjectProvider<SettingsSink> sink,
+                                                                       ObjectProvider<javax.sql.DataSource> dataSource) {
+        if (cluster.shared() && dataSource.getIfAvailable() == null) {
+            throw new IllegalStateException("jllm.cluster=" + cluster.backend() + " needs jllm.store=sql with "
+                    + "jllm-sql-spring-starter: the file store is the disk of one node and cannot be shared");
+        }
+        SettingsSink s = sink.getIfAvailable();
+        return s == null ? org.kendar.llm.web.commons.ClusterSettings.none() : org.kendar.llm.web.commons.ClusterSettings.bind(s, cluster);
+    }
+
+    /**
+     * The liveness lease of this node ({@code node:<id>}): renewed while the process lives, so the other nodes take
+     * over its sandbox containers once it is gone. Refuses the start when a live node already uses the same id.
+     */
+    @Bean(initMethod = "start", destroyMethod = "close")
+    public org.kendar.llm.cluster.NodeLiveness nodeLiveness(org.kendar.llm.cluster.Cluster cluster) {
+        return new org.kendar.llm.cluster.NodeLiveness(cluster);
+    }
+
+    /** Readiness covers the cluster backend when it is shared. */
+    @Bean
+    public org.kendar.llm.web.commons.HealthApi.Check clusterCheck(org.kendar.llm.cluster.Cluster cluster) {
+        return new org.kendar.llm.web.commons.HealthApi.Check("cluster", () -> {
+            if (!cluster.shared()) return "memory (single node)";
+            try {
+                cluster.ping();
+            } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+                throw new org.kendar.llm.web.commons.HealthApi.CheckFailed(e.getMessage());
+            }
+            return cluster.backend() + ", node " + cluster.nodeId() + ", fail-open " + cluster.failOpenCount();
+        });
+    }
+
     // ── harness ───────────────────────────────────────────────────────────────
 
     @Bean
@@ -144,16 +206,29 @@ public class JllmWebAutoConfiguration {
                                      ObjectProvider<MnemonicStore> mnemonicStore,
                                      ObjectProvider<StateStore> stateStore,
                                      ObjectProvider<org.kendar.llm.harness.sandbox.BackupRecordStore> backupRecords,
+                                     ObjectProvider<org.kendar.llm.snapshot.SnapshotLinks> snapshotLinks,
                                      ObjectProvider<org.kendar.llm.harness.plugin.HarnessPlugin> plugins,
                                      ObjectProvider<org.kendar.llm.harness.sandbox.SandboxLeaseStore> leases,
+                                     org.kendar.llm.cluster.Cluster cluster,
+                                     org.kendar.llm.cluster.NodeLiveness liveness,
                                      ServiceRegistry services) {
         leases.ifAvailable(l -> services.publish(org.kendar.llm.harness.sandbox.SandboxLeaseStore.class, l));
+        // the sandbox names this node, reads the other nodes' liveness and elects its sweep leaders with it
+        services.publish(org.kendar.llm.cluster.Cluster.class, cluster);
         return HarnessFactory.harness(p, modelClient.getIfAvailable(), mapper, identity,
                 configProvider.getIfAvailable(),
                 settingsSink.getIfAvailable(),
                 sessionStore.getIfAvailable(), subAgentRunLog.getIfAvailable(),
                 mnemonicStore.getIfAvailable(), stateStore.getIfAvailable(), backupRecords.getIfAvailable(),
-                plugins.orderedStream().toList(), services);
+                snapshotLinks.getIfAvailable(), plugins.orderedStream().toList(), services);
+    }
+
+    /** The workspace snapshot store in force (admin: Snapshots), built with the harness; closed with the context. */
+    @Bean(destroyMethod = "close")
+    public org.kendar.llm.web.commons.admin.SnapshotStoreSettings snapshotStoreSettings(AgentHarness harness,
+                                                                                         ServiceRegistry services) {
+        return services.lookup(org.kendar.llm.web.commons.admin.SnapshotStoreSettings.class)
+                .orElseThrow(() -> new IllegalStateException("The harness published no snapshot store"));
     }
 
     /** Loads the web plugins; after the harness, whose plugins they may need. */
@@ -162,9 +237,16 @@ public class JllmWebAutoConfiguration {
         return HarnessFactory.webPluginHost(harness, p);
     }
 
-    @Bean
-    SandboxSweep sandboxSweep(AgentHarness harness, HarnessIdentity identity) {
-        return new SandboxSweep(harness, identity);
+    /**
+     * The sweep of the docker hosts, at start and every {@code jllm.sandbox.sweep-minutes} (default 5, 0: at start
+     * only); each host by one leader node.
+     */
+    @Bean(destroyMethod = "close")
+    SandboxSweep sandboxSweep(AgentHarness harness, HarnessIdentity identity,
+                              ObjectProvider<org.kendar.llm.harness.identity.UserRepository> users, Environment env) {
+        var repo = users.getIfAvailable();
+        return new SandboxSweep(harness, identity, repo == null ? null : id -> repo.find(id).isPresent(),
+                env.getProperty("jllm.sandbox.sweep-minutes", Integer.class, 5));
     }
 
     // ── defaults the application replaces ─────────────────────────────────────
@@ -274,14 +356,15 @@ public class JllmWebAutoConfiguration {
     public OAuthApi oAuthApi(AgentHarness harness, JllmProperties p,
                              org.springframework.beans.factory.ObjectProvider<org.kendar.llm.web.commons.users.Permissions> permissions,
                              org.springframework.beans.factory.ObjectProvider<org.kendar.llm.harness.identity.UserRepository> users,
-                             org.springframework.beans.factory.ObjectProvider<org.kendar.llm.web.commons.admin.LiteLlmKeys> liteLlm) {
+                             org.springframework.beans.factory.ObjectProvider<org.kendar.llm.web.commons.admin.LiteLlmKeys> liteLlm,
+                             org.kendar.llm.cluster.Cluster cluster) {
         var perms = permissions.getIfAvailable();
         var repo = users.getIfAvailable();
         // without roles every signed-in user may enter their own key
         java.util.function.Predicate<String> may = perms == null || repo == null ? id -> true
                 : id -> repo.find(id).flatMap(u -> perms.role(u.role())).map(r -> r.mayOwnProviderKeys()).orElse(true);
         return new OAuthApi(harness, p, may,
-                liteLlm.getIfAvailable(org.kendar.llm.web.commons.admin.LiteLlmKeys::disabled))
+                liteLlm.getIfAvailable(org.kendar.llm.web.commons.admin.LiteLlmKeys::disabled), cluster)
                 .principals(repo == null ? org.kendar.llm.harness.auth.HarnessPrincipal::of
                         : id -> repo.find(id).map(org.kendar.llm.harness.identity.User::principal)
                         .orElseGet(() -> org.kendar.llm.harness.auth.HarnessPrincipal.of(id)));
@@ -412,6 +495,12 @@ public class JllmWebAutoConfiguration {
         @ConditionalOnBean(org.kendar.llm.web.commons.admin.LiteLlmKeys.class)
         LiteLlmAdminController liteLlmAdminController(org.kendar.llm.web.commons.admin.LiteLlmKeys keys) {
             return new LiteLlmAdminController(keys);
+        }
+
+        @Bean
+        SnapshotAdminController snapshotAdminController(org.kendar.llm.web.commons.admin.SnapshotStoreSettings store,
+                                                        AgentHarness harness) {
+            return new SnapshotAdminController(new org.kendar.llm.web.commons.admin.SnapshotAdminApi(store, harness));
         }
     }
 }

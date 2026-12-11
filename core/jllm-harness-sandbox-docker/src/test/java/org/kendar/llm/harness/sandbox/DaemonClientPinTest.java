@@ -131,7 +131,7 @@ class DaemonClientPinTest {
 
     @Test
     void aContainerWhoseCertificateLapsesSoonIsDueForRotation() {
-        ContainerRegistry.Container c = new ContainerRegistry.Container("n", null, null, null, null);
+        ContainerRegistry.Container c = new ContainerRegistry.Container("n", null, null, null, null, java.time.Clock.systemUTC());
         assertFalse(c.certExpiresWithin(ContainerRegistry.CERT_ROTATION_MARGIN), "no pinned certificate: never");
         c.certExpiry = java.time.Instant.now().plus(Duration.ofDays(1));
         assertFalse(c.certExpiresWithin(ContainerRegistry.CERT_ROTATION_MARGIN));

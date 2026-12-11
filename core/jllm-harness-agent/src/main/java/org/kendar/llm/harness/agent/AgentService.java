@@ -14,16 +14,33 @@ import org.kendar.llm.harness.session.ChatSessionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.kendar.llm.cluster.Cluster;
+import org.kendar.llm.cluster.ClusterUnavailableException;
+
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.*;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
-/** Owns one run per chat at a time, buffers its events (replayable by seq) and supports cancellation. */
-public class AgentService {
+/**
+ * Owns one run per chat at a time, buffers its events (replayable by seq) and supports cancellation.
+ * <p>
+ * On a shared cluster ({@link Cluster#shared}) a chat runs on one node at a time, the node that took its run lease, and
+ * every node serves it: its events are shared (any node streams them, a reconnecting client catches up on any node),
+ * and cancel, steer and approval answers reach the node that runs it (see {@link RunCluster}). When the cluster
+ * backend is down, a subscriber gets the events of this node's runs only, and no run starts. {@code serializeRuns}
+ * and {@code maxParallel} stay per node.
+ * <p>
+ * When the node that runs a chat dies, another node takes the run over once its lease expired (about
+ * {@link RunCluster#LEASE_TTL}) and continues it from the last finished step ({@link AgentLoop#resume}). Lost with the
+ * dead node: the messages queued for the run (steering, follow-ups), its open dialogs (their calls are answered as
+ * interrupted), its sub-agents, and what the run kept in memory beyond the stored log (see {@code AgentLoop.resume}).
+ */
+public class AgentService implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(AgentService.class);
     private static final int MAX_BUFFERED_EVENTS = 2000;
@@ -46,6 +63,7 @@ public class AgentService {
     }
 
     private static final class ChatRun {
+        final String chatId;
         final ArrayDeque<AgentEvent> events = new ArrayDeque<>();
         /** Guards {@link #events} and {@link #nextSeq}. */
         final ReentrantLock eventsLock = new ReentrantLock();
@@ -59,8 +77,18 @@ public class AgentService {
         /** The run has taken its last decision to finish; a new message must wait for it to end. */
         volatile boolean closing;
         volatile CancelToken token = new CancelToken();
+        /**
+         * The lease was lost to another node (or this node shut down): the run's events stay off the cluster until
+         * this node starts the chat again (a cancelled tool may still report after the run ended), and the log is not
+         * written until the run ends.
+         */
+        volatile boolean fenced;
         final java.util.concurrent.ConcurrentLinkedQueue<String> steering = new java.util.concurrent.ConcurrentLinkedQueue<>();
         final java.util.concurrent.ConcurrentLinkedQueue<String> followUp = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+        ChatRun(String chatId) {
+            this.chatId = chatId;
+        }
     }
 
     private final AgentLoop loop;
@@ -72,6 +100,8 @@ public class AgentService {
 
     private final boolean serializeRuns;
     private final Semaphore runSlot;
+    /** The runs over the nodes of a shared cluster; null on a single node. */
+    private final RunCluster shared;
     /** Called when a user message starts a turn (the first one of a run, a queued one, a steer or a follow-up). */
     private volatile Consumer<String> turnStart = chatId -> { };
 
@@ -82,28 +112,202 @@ public class AgentService {
 
     public AgentService(AgentLoop loop, ChatSessionService sessions, ApprovalService approvals, ObjectMapper mapper,
                         HarnessConfig config) {
-        this(loop, sessions, approvals, mapper, config, 1);
+        this(loop, sessions, approvals, mapper, config, 1, null);
     }
 
-    /** @param maxParallel chat runs allowed at once while {@code serializeRuns} is on ({@code -1} unlimited, 0 means 1) */
+    /**
+     * @param maxParallel chat runs allowed at once while {@code serializeRuns} is on ({@code -1} unlimited, 0 means 1)
+     * @param cluster     the nodes this one shares its runs with; null or a {@code memory} cluster: this node alone
+     */
     public AgentService(AgentLoop loop, ChatSessionService sessions, ApprovalService approvals, ObjectMapper mapper,
-                        HarnessConfig config, int maxParallel) {
+                        HarnessConfig config, int maxParallel, Cluster cluster) {
         this.runSlot = new Semaphore(maxParallel < 0 ? Integer.MAX_VALUE : Math.max(1, maxParallel), true);
         this.loop = loop;
         this.sessions = sessions;
         this.approvals = approvals;
         this.mapper = mapper;
         this.serializeRuns = config.serializeRuns();
+        this.shared = cluster != null && cluster.shared() ? new RunCluster(cluster, mapper, new Handlers()) : null;
+        if (shared != null) {
+            approvals.onShown(a -> shared.shown(a, approvals.timeoutSeconds()));
+            approvals.onDecided(d -> shared.decided(d.approval()));
+            loop.subAgents().onActiveChange(chatId -> shared.publishAgents(chatId,
+                    loop.subAgents().activeSubAgents(chatId)));
+            loop.guards().onWorkspace((chatId, step) -> {
+                ChatRun r = runs.get(chatId);
+                // a stale run's snapshot is not the state of a finished step
+                if (r == null || !r.fenced) shared.workspace(chatId, step);
+            });
+        }
+    }
+
+    /** What the other nodes ask of the runs of this node. */
+    private final class Handlers implements RunCluster.Handlers {
+        @Override
+        public void cancel(String chatId, boolean kill) {
+            ChatRun run = runs.get(chatId);
+            if (run != null && run.running) cancelLocal(chatId, run, kill);
+        }
+
+        @Override
+        public void steer(String chatId, String agentId, String text, boolean steering) {
+            try {
+                if (agentId == null) enqueue(chatId, text, steering);
+                else loop.subAgents().steer(chatId, agentId, text);
+            } catch (RuntimeException e) { // boundary: the sender has answered already: the chat is told
+                log.info("Steer of chat {} from another node not applied: {}", chatId, e.getMessage());
+                AgentService.this.notify(chatId, "warning", mapper.createObjectNode()
+                        .put("message", "Message not delivered: " + HarnessFailure.publicMessage(e)));
+            }
+        }
+
+        @Override
+        public void resolve(String chatId, String approvalId, boolean approved, String edited, boolean remember,
+                            boolean rememberDir) {
+            approvals.resolve(chatId, approvalId, approved, edited, remember, rememberDir);
+        }
+
+        @Override
+        public void leaseLost(String chatId, String holder) {
+            log.error("The run lease of chat {} is held by node {}: the run of this node is stopped", chatId, holder);
+            ChatRun run = runs.get(chatId);
+            if (run == null || !run.running) return;
+            // what the stale run would still save would overwrite the other node's log
+            run.fenced = true;
+            sessions.fence(chatId);
+            publish(run, "warning", mapper.createObjectNode()
+                    .put("message", "This chat is now run by another server; this run was stopped"));
+            cancelLocal(chatId, run, true);
+        }
+
+        @Override
+        public void takeOver(RunCluster.Orphan o) {
+            String chatId = o.chatId();
+            if (sessions.find(chatId).isEmpty()) {
+                shared.abandon(chatId);
+                return;
+            }
+            ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
+            run.lock.lock();
+            try {
+                if (run.running) return; // runs here already (its lease was lost and taken again): it goes on
+                run.running = true;
+                run.fenced = false;
+                run.closing = false;
+                run.cancelRequested = false;
+                run.token = new CancelToken();
+                run.steering.clear();
+                run.followUp.clear();
+            } finally {
+                run.lock.unlock();
+            }
+            run.eventsLock.lock();
+            try {
+                run.events.clear();
+            } finally {
+                run.eventsLock.unlock();
+            }
+            // the run goes on: no new base, a subscriber still replays it from its start on the dead node
+            continueSeqs(run);
+            loop.taint().forget(chatId);
+            approvals.reload(chatId);
+            try {
+                shared.recordRun(chatId, o.text(), o.start(), false);
+            } catch (ClusterUnavailableException e) { // boundary: this run cannot fail over again
+                log.warn("Run of chat {} not recorded: it cannot fail over again: {}", chatId, e.getMessage());
+            }
+            AgentLoop.Failover f = new AgentLoop.Failover(o.node(), o.start(), o.snapshotStep());
+            executor.submit(() -> loop.inChatScope(chatId, () -> {
+                execute(chatId, run, o.text(), f);
+                return null;
+            }));
+        }
+    }
+
+    /**
+     * Records a run that starts on a shared cluster, so another node can take it over when this one dies. Not
+     * recorded when the backend does not answer: the run cannot fail over.
+     */
+    private void recordRun(String chatId, String userText) {
+        if (shared == null) return;
+        try {
+            shared.recordRun(chatId, userText, sessions.messages(sessions.get(chatId)).size(), true);
+        } catch (ClusterUnavailableException e) { // boundary: the run goes on without failover
+            log.warn("Run of chat {} not recorded: it cannot fail over: {}", chatId, e.getMessage());
+        }
+    }
+
+    /** Takes the run lease on a shared cluster. @throws RunAlreadyActiveException when another node runs the chat */
+    private void takeLease(String chatId) {
+        if (shared != null && !shared.acquire(chatId)) throw new RunAlreadyActiveException(chatId);
+    }
+
+    private void releaseLease(String chatId) {
+        if (shared != null) shared.release(chatId);
+    }
+
+    /**
+     * On a shared cluster, before this node publishes to a chat: its seqs continue those of the cluster (the previous
+     * run may have been on another node). Backend down: this node's own seqs.
+     */
+    private void continueSeqs(ChatRun run) {
+        if (shared == null) return;
+        long last;
+        try {
+            last = shared.lastSeq(run.chatId);
+        } catch (ClusterUnavailableException e) {
+            log.debug("Seqs of chat {} continue locally: {}", run.chatId, e.getMessage());
+            return;
+        }
+        run.eventsLock.lock();
+        try {
+            run.nextSeq = Math.max(run.nextSeq, last + 1);
+        } finally {
+            run.eventsLock.unlock();
+        }
+    }
+
+    /**
+     * A run of a shared cluster starts on this node: the events after this point are the run's, and what this node
+     * keeps of the chat in memory (taint, grants) is read again, since the previous run may have been elsewhere.
+     */
+    private void joinRun(ChatRun run) {
+        if (shared == null) return;
+        continueSeqs(run);
+        shared.markBase(run.chatId);
+        loop.taint().forget(run.chatId);
+        approvals.reload(run.chatId);
+    }
+
+    /** True when this node runs the chat. */
+    private boolean runsHere(String chatId) {
+        ChatRun run = runs.get(chatId);
+        return run != null && run.running;
+    }
+
+    /**
+     * On a shared cluster: a message for a chat another node runs goes to that node.
+     *
+     * @return whether it was sent
+     */
+    private boolean forwardSteer(String chatId, String agentId, String text, boolean steering) {
+        if (shared == null || runsHere(chatId)) return false;
+        Optional<String> owner = shared.remoteOwner(chatId);
+        if (owner.isEmpty()) return false;
+        shared.sendSteer(owner.get(), chatId, agentId, text, steering);
+        return true;
     }
 
     /** Starts a user turn asynchronously. @throws RunAlreadyActiveException if the chat is busy */
     public void start(String chatId, String userText) {
         sessions.get(chatId); // fail fast on unknown chat
-        ChatRun run = runs.computeIfAbsent(chatId, k -> new ChatRun());
+        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
         run.lock.lock();
         try {
             if (run.running) throw new RunAlreadyActiveException(chatId);
+            takeLease(chatId);
             run.running = true;
+            run.fenced = false;
             run.closing = false;
             run.cancelRequested = false;
             run.token = new CancelToken();
@@ -119,8 +323,10 @@ public class AgentService {
         } finally {
             run.eventsLock.unlock();
         }
+        joinRun(run);
+        recordRun(chatId, userText);
         executor.submit(() -> loop.inChatScope(chatId, () -> {
-            execute(chatId, run, userText);
+            execute(chatId, run, userText, null);
             return null;
         }));
     }
@@ -131,7 +337,8 @@ public class AgentService {
      *
      * @param agentId a running sub-agent of the chat (see {@link SubAgentRunner#steer}) to steer instead of the main
      *                agent; null or blank = the main agent
-     * @throws IllegalArgumentException when {@code agentId} names no running sub-agent
+     * @throws IllegalArgumentException when {@code agentId} names no running sub-agent (on another node of a cluster:
+     *                                  when that node runs none; an ambiguous name is reported on the chat's stream)
      */
     public void steer(String chatId, String agentId, String text) {
         if (agentId == null || agentId.isBlank()) {
@@ -139,6 +346,11 @@ public class AgentService {
             return;
         }
         sessions.get(chatId);
+        if (shared != null && !runsHere(chatId) && shared.remoteOwner(chatId).isPresent()
+                && shared.agents(chatId).isEmpty()) {
+            throw new IllegalArgumentException("No running sub-agent '" + agentId + "' (none is running)");
+        }
+        if (forwardSteer(chatId, agentId, text, true)) return;
         loop.subAgents().steer(chatId, agentId, text);
     }
 
@@ -149,7 +361,8 @@ public class AgentService {
 
     private void enqueue(String chatId, String text, boolean steering) {
         sessions.get(chatId);
-        ChatRun run = runs.computeIfAbsent(chatId, k -> new ChatRun());
+        if (forwardSteer(chatId, null, text, steering)) return;
+        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
         long remaining = TimeUnit.SECONDS.toNanos(5);
         run.lock.lock();
         try {
@@ -177,15 +390,16 @@ public class AgentService {
         }
     }
 
-    private void execute(String chatId, ChatRun run, String userText) {
+    /** @param failover what is known of the run when it is taken over from a dead node; null for a new run */
+    private void execute(String chatId, ChatRun run, String userText, AgentLoop.Failover failover) {
         EventSink sink = (type, data) -> publish(run, type, data);
-        sink.emit("run_started", mapper.createObjectNode().put("text", userText));
+        if (failover == null) sink.emit("run_started", mapper.createObjectNode().put("text", userText));
         boolean locked = false;
         AgentLoop.Outcome outcome = AgentLoop.Outcome.FAILED;
         try {
             locked = acquireRunSlot(chatId, run, sink);
             if (run.token.isCancelled()) return;
-            maybeTitle(chatId, userText);
+            if (failover == null) maybeTitle(chatId, userText);
             AgentLoop.Inbox inbox = new AgentLoop.Inbox() {
                 @Override
                 public String pollSteering() {
@@ -198,7 +412,8 @@ public class AgentService {
                 }
             };
             turnStarted(chatId, sink, userText);
-            outcome = loop.run(chatId, userText, sink, run.token, inbox);
+            outcome = failover == null ? loop.run(chatId, userText, sink, run.token, inbox)
+                    : loop.resume(chatId, userText, failover, sink, run.token, inbox);
             // a message queued just as the loop finished starts the next turn instead of being lost
             while (!run.token.isCancelled()) {
                 String next;
@@ -233,6 +448,9 @@ public class AgentService {
                 publish(run, "run_finished", mapper.createObjectNode().put("cancelled", run.cancelRequested)
                         .put("outcome", (run.cancelRequested ? AgentLoop.Outcome.CANCELLED : outcome).name()
                                 .toLowerCase(java.util.Locale.ROOT)));
+                // a stale run has no lease to give up; a run stopped by close() keeps its record for the takeover
+                if (!run.fenced) releaseLease(chatId);
+                if (run.fenced) sessions.unfence(chatId); // the stale run is over: this node writes the chat again
                 run.changed.signalAll();
             } finally {
                 run.lock.unlock();
@@ -290,6 +508,7 @@ public class AgentService {
                     run.listeners.remove(l);
                 }
             }
+            if (shared != null && !run.fenced) shared.append(run.chatId, ev);
             return;
         }
         run.eventsLock.lock();
@@ -299,6 +518,9 @@ public class AgentService {
             if (run.events.size() > MAX_BUFFERED_EVENTS) run.events.removeFirst();
             // the listeners registered when the seq was assigned: a later subscriber gets this event by replay
             targets = List.copyOf(run.listeners);
+            // queued under the lock: the stream gets the events of the chat in seq order
+            // not by a run whose lease another node took: its events would mix with that node's
+            if (shared != null && !run.fenced) shared.append(run.chatId, ev);
         } finally {
             run.eventsLock.unlock();
         }
@@ -316,22 +538,41 @@ public class AgentService {
      * its turn is held until the ones before it arrived.
      */
     static final class OrderedListener implements Consumer<AgentEvent> {
+        /** {@link #start} not called yet: events are held, deltas dropped. */
+        static final long PENDING = -1;
+        /** The first event that arrives sets the order (nothing is known of the chat's seqs). */
+        static final long FIRST_SEEN = 0;
         private final Consumer<AgentEvent> target;
         private final java.util.TreeMap<Long, AgentEvent> held = new java.util.TreeMap<>();
         private final ReentrantLock lock = new ReentrantLock();
         private long next;
 
-        /** @param target must not block: it only hands the event over (see {@link Subscriber}) */
+        /**
+         * @param target must not block: it only hands the event over (see {@link Subscriber})
+         * @param next   the first seq to deliver, {@link #FIRST_SEEN} or {@link #PENDING}
+         */
         OrderedListener(Consumer<AgentEvent> target, long next) {
             this.target = target;
             this.next = next;
+        }
+
+        /** Ends {@link #PENDING}: delivers {@code replay} and the events held meanwhile, from {@code first} on. */
+        void start(long first, List<AgentEvent> replay) {
+            lock.lock();
+            try {
+                for (AgentEvent e : replay) held.putIfAbsent(e.seq(), e);
+                next = first == FIRST_SEEN && !held.isEmpty() ? held.firstKey() : first;
+                drain();
+            } finally {
+                lock.unlock();
+            }
         }
 
         /** A streaming delta (seq 0): delivered at once, outside the seq order. */
         void acceptTransient(AgentEvent ev) {
             lock.lock();
             try {
-                target.accept(ev);
+                if (next != PENDING) target.accept(ev);
             } finally {
                 lock.unlock();
             }
@@ -341,16 +582,27 @@ public class AgentService {
         public void accept(AgentEvent ev) {
             lock.lock();
             try {
+                if (next == PENDING) {
+                    held.putIfAbsent(ev.seq(), ev);
+                    return;
+                }
+                if (next == FIRST_SEEN) next = ev.seq();
                 if (ev.seq() < next) return; // already delivered
                 held.put(ev.seq(), ev);
-                // a seq that never arrives (should not happen) must not hold the stream forever
-                if (held.size() > MAX_BUFFERED_EVENTS) next = held.firstKey();
-                for (AgentEvent e = held.remove(next); e != null; e = held.remove(next)) {
-                    next++;
-                    target.accept(e);
-                }
+                drain();
             } finally {
                 lock.unlock();
+            }
+        }
+
+        private void drain() {
+            if (next <= FIRST_SEEN) return;
+            held.headMap(next).clear(); // delivered by the replay already, or before what the subscriber asked for
+            // a seq that never arrives (should not happen) must not hold the stream forever
+            if (held.size() > MAX_BUFFERED_EVENTS) next = held.firstKey();
+            for (AgentEvent e = held.remove(next); e != null; e = held.remove(next)) {
+                next++;
+                target.accept(e);
             }
         }
     }
@@ -416,21 +668,25 @@ public class AgentService {
      */
     public void notify(String chatId, String type, JsonNode data) {
         if (chatId == null || type == null || sessions.find(chatId).isEmpty()) return;
-        ChatRun run = runs.computeIfAbsent(chatId, k -> new ChatRun());
+        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
+        if (!run.running) continueSeqs(run);
         publish(run, type, data == null ? mapper.createObjectNode() : data);
     }
 
     /** Manual /compact. @throws RunAlreadyActiveException if a run is in progress */
     public CompactResult compact(String chatId, String focus) {
         sessions.get(chatId);
-        ChatRun run = runs.computeIfAbsent(chatId, k -> new ChatRun());
+        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
         run.lock.lock();
         try {
             if (run.running) throw new RunAlreadyActiveException(chatId);
+            takeLease(chatId);
             run.running = true;
+            run.fenced = false;
         } finally {
             run.lock.unlock();
         }
+        continueSeqs(run);
         try {
             CompactResult r = loop.compact(chatId, focus);
             if (r.changed()) {
@@ -442,6 +698,7 @@ public class AgentService {
             run.lock.lock();
             try {
                 run.running = false;
+                releaseLease(chatId);
                 run.changed.signalAll();
             } finally {
                 run.lock.unlock();
@@ -463,7 +720,19 @@ public class AgentService {
      */
     public void cancel(String chatId, boolean kill) {
         ChatRun run = runs.get(chatId);
-        if (run == null || !run.running) return;
+        if (run != null && run.running) {
+            cancelLocal(chatId, run, kill);
+            return;
+        }
+        if (shared == null || shared.remoteOwner(chatId).isEmpty()) return;
+        try {
+            shared.sendCancel(chatId, kill);
+        } catch (ClusterUnavailableException e) { // boundary: the run's node is out of reach; it ends by itself
+            log.warn("Cancel of chat {} not sent to the node that runs it: {}", chatId, e.getMessage());
+        }
+    }
+
+    private void cancelLocal(String chatId, ChatRun run, boolean kill) {
         run.cancelRequested = true;
         run.steering.clear();
         run.followUp.clear();
@@ -472,25 +741,80 @@ public class AgentService {
         approvals.cancelAll(chatId);
     }
 
+    /** The running sub-agents of the chat, on the node that runs it. */
     public List<ActiveSubAgent> activeSubAgents(String chatId) {
-        return loop.subAgents().activeSubAgents(chatId);
-    }
-
-    public boolean isRunning(String chatId) {
-        ChatRun run = runs.get(chatId);
-        return run != null && run.running;
-    }
-
-    /** Sequence number of the last event published for the chat (0 if none). */
-    public long lastSeq(String chatId) {
-        ChatRun run = runs.get(chatId);
-        if (run == null) return 0;
-        run.eventsLock.lock();
+        List<ActiveSubAgent> here = loop.subAgents().activeSubAgents(chatId);
+        if (!here.isEmpty() || shared == null || runsHere(chatId)) return here;
         try {
-            return run.nextSeq - 1;
-        } finally {
-            run.eventsLock.unlock();
+            return shared.remoteOwner(chatId).isPresent() ? shared.agents(chatId) : here;
+        } catch (ClusterUnavailableException e) {
+            return here;
         }
+    }
+
+    /** Whether a run (or a manual compaction) is in progress, on any node of a shared cluster. */
+    public boolean isRunning(String chatId) {
+        if (runsHere(chatId)) return true;
+        if (shared == null) return false;
+        try {
+            return shared.owner(chatId).isPresent();
+        } catch (ClusterUnavailableException e) {
+            log.debug("Run state of chat {} on other nodes unknown: {}", chatId, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Removes what the shared cluster keeps of a chat that is being deleted (run streams, run record, dialog and
+     * sub-agent copies); nothing on the single-node cluster.
+     *
+     * @throws IllegalStateException       when the chat is still running
+     * @throws ClusterUnavailableException when the cluster backend does not answer
+     */
+    public void forgetChat(String chatId) {
+        if (runsHere(chatId)) throw new IllegalStateException("chat " + chatId + " is still running on this node");
+        if (shared != null) shared.forget(chatId);
+    }
+
+    /**
+     * The chats with a run in progress: on this node, and on the other nodes of a shared cluster (those of this node
+     * only while its backend is down).
+     */
+    public java.util.Set<String> runningChats() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        runs.forEach((id, r) -> {
+            if (r.running) out.add(id);
+        });
+        if (shared != null) {
+            try {
+                out.addAll(shared.runningChats());
+            } catch (ClusterUnavailableException e) {
+                log.debug("Runs of other nodes unknown: {}", e.getMessage());
+            }
+        }
+        return out;
+    }
+
+    /** Sequence number of the last event published for the chat, on any node of a shared cluster (0 if none). */
+    public long lastSeq(String chatId) {
+        long last = 0;
+        ChatRun run = runs.get(chatId);
+        if (run != null) {
+            run.eventsLock.lock();
+            try {
+                last = run.nextSeq - 1;
+            } finally {
+                run.eventsLock.unlock();
+            }
+        }
+        if (shared != null) {
+            try {
+                last = Math.max(last, shared.lastSeq(chatId));
+            } catch (ClusterUnavailableException e) {
+                log.debug("Last seq of chat {} known on this node only: {}", chatId, e.getMessage());
+            }
+        }
+        return last;
     }
 
     /** Buffered events with seq greater than {@code afterSeq} (0 = everything buffered). */
@@ -510,7 +834,11 @@ public class AgentService {
      * @return a handle that unsubscribes
      */
     public Runnable subscribe(String chatId, long afterSeq, Consumer<AgentEvent> listener) {
-        ChatRun run = runs.computeIfAbsent(chatId, k -> new ChatRun());
+        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
+        if (shared != null) {
+            Runnable fromCluster = subscribeShared(run, afterSeq, listener);
+            if (fromCluster != null) return fromCluster;
+        }
         OrderedListener[] ordered = new OrderedListener[1];
         Subscriber sub = new Subscriber(listener, SUBSCRIBER_QUEUE,
                 mapper.createObjectNode().put("message", "subscriber too slow: reconnect and replay"),
@@ -535,15 +863,105 @@ public class AgentService {
         };
     }
 
+    /**
+     * On a shared cluster: the events of the chat from whichever node runs it. The subscriber joins the chat's feed
+     * first, then reads the replay, so nothing falls between the two (what comes twice is dropped by seq); the local
+     * listener also gets this node's own runs, which is all that is left when the backend goes down.
+     *
+     * @return null when the backend does not answer: the caller subscribes to this node only
+     */
+    private Runnable subscribeShared(ChatRun run, long afterSeq, Consumer<AgentEvent> listener) {
+        Runnable[] detach = {() -> { }};
+        Subscriber sub = new Subscriber(listener, SUBSCRIBER_QUEUE,
+                mapper.createObjectNode().put("message", "subscriber too slow: reconnect and replay"),
+                () -> detach[0].run());
+        OrderedListener ordered = new OrderedListener(sub::offer, OrderedListener.PENDING);
+        org.kendar.llm.cluster.Subscription feed;
+        try {
+            feed = shared.feed(run.chatId, new RunCluster.FeedListener() {
+                @Override
+                public void event(AgentEvent ev) {
+                    ordered.accept(ev);
+                }
+
+                @Override
+                public void delta(AgentEvent ev) {
+                    ordered.acceptTransient(ev);
+                }
+            });
+        } catch (ClusterUnavailableException e) {
+            log.debug("Events of chat {} from this node only: {}", run.chatId, e.getMessage());
+            sub.close();
+            return null;
+        }
+        run.listeners.add(ordered);
+        detach[0] = () -> {
+            run.listeners.remove(ordered);
+            feed.close();
+        };
+        RunCluster.Replay replay;
+        try {
+            replay = shared.replay(run.chatId, afterSeq);
+        } catch (ClusterUnavailableException e) {
+            log.debug("Events of chat {} from this node only: {}", run.chatId, e.getMessage());
+            detach[0].run();
+            sub.close();
+            return null;
+        }
+        long first;
+        if (!replay.events().isEmpty()) first = replay.events().get(0).seq();
+        else if (replay.lastSeq() > 0 && afterSeq <= replay.lastSeq()) first = replay.lastSeq() + 1;
+        else first = OrderedListener.FIRST_SEEN; // nothing known, or a seq from before the stream was emptied
+        ordered.start(first, replay.events());
+        return () -> {
+            detach[0].run();
+            sub.close();
+        };
+    }
+
+    /** The open approval dialogs of the chat, on the node that runs it. */
     public List<ApprovalService.PendingApproval> pendingApprovals(String chatId) {
-        return approvals.pending(chatId);
+        List<ApprovalService.PendingApproval> here = approvals.pending(chatId);
+        if (!here.isEmpty() || shared == null || runsHere(chatId)) return here;
+        try {
+            return shared.pending(chatId);
+        } catch (ClusterUnavailableException e) {
+            log.debug("Approvals of chat {} on other nodes unknown: {}", chatId, e.getMessage());
+            return here;
+        }
     }
 
     /**
+     * Answers an open dialog; on a shared cluster the answer goes to the node that shows it.
+     *
      * @param remember    allow the tool for the rest of the chat, sub-agents included
-     * @param rememberDir allow file writes in the call's directory and below, for this chat */
+     * @param rememberDir allow file writes in the call's directory and below, for this chat
+     * @return false when no such dialog is open
+     * @throws ClusterUnavailableException when the dialog is not on this node and the backend does not answer: no
+     *                                     answer is sent (fail closed)
+     */
     public boolean resolveApproval(String chatId, String approvalId, boolean approved, String edited,
                                    boolean remember, boolean rememberDir) {
-        return approvals.resolve(chatId, approvalId, approved, edited, remember, rememberDir);
+        if (approvals.resolve(chatId, approvalId, approved, edited, remember, rememberDir)) return true;
+        if (shared == null || !shared.approvalOpen(chatId, approvalId)) return false;
+        shared.sendApproval(chatId, approvalId, approved, edited, remember, rememberDir);
+        return true;
+    }
+
+    /**
+     * Stops sharing this node's runs with the cluster (the leases go once the queued events are out). The runs still
+     * going here are stopped without writing the chat any more: another node takes them over from their last stored
+     * step once this node is no longer alive.
+     */
+    @Override
+    public void close() {
+        if (shared == null) return;
+        runs.forEach((chatId, run) -> {
+            if (!run.running) return;
+            run.fenced = true;
+            sessions.fence(chatId);
+            cancelLocal(chatId, run, true);
+        });
+        shared.close();
     }
 }

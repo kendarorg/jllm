@@ -189,7 +189,7 @@ public record HarnessSettings(List<McpServerSettings> mcpServers, List<RestApiSe
         return LocalShell.of(sandbox == null ? null : sandbox.shell());
     }
 
-    /** {@code sandbox.backups.path}: the directory of the workspace tarballs; null when not set. */
+    /** {@code sandbox.backups.path}: the folder of the local workspace snapshot store; null when not set. */
     public String sandboxBackupsPath() {
         String p = sandbox == null || sandbox.backups() == null ? null : sandbox.backups().path();
         return p == null || p.isBlank() ? null : p.strip();

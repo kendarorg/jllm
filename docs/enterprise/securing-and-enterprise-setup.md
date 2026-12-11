@@ -166,8 +166,13 @@ and at load; a mismatch is refused. MySQL asks to accept the GPL terms. Only the
 
 Multi-instance:
 - Same database, same `JLLM_TOKEN_KEY` everywhere; the schema is created at startup when missing (race-safe across instances).
-- A running chat lives in one process (virtual thread plus event buffer): use sticky routing per chat.
-- Not on SQL: workspace files (chat directories, uploads). Share or pin them per instance. Plugin storage (workflows'
+- A running chat runs on one instance; with `jllm.cluster=redis` every instance streams it and passes cancel, steer
+  and approval answers to it, so no sticky routing is needed (see [Deployment](deployment.md)). With
+  `jllm.cluster=memory` use one instance, or sticky routing per chat.
+- Workspace files: with the docker sandboxes they are in the container (uploads included) and in the workspace snapshot
+  store, which every instance must reach: S3-compatible, restic, or a `local` folder every instance mounts (see the
+  [sandbox guide](../guides/sandbox.md#workspace-snapshot-store)); set the same `JLLM_SNAPSHOT_KEY` everywhere. The
+  `shared-local` sandbox keeps them in the chats directory of one instance: pin its chats. Plugin storage (workflows'
   flows and runs included) is in SQL; with `jllm.store=file` it is `.jllm/plugin-data`.
 - No importer from an existing `webauth/` folder.
 
@@ -261,7 +266,7 @@ Not available yet, from the other pages of this section:
 | Tool-argument validator failure | the call runs unvalidated, WARN logged (`Input validator failed for tool ...`); alert on it ([Alerting](alerting.md)) |
 | SAML, SCIM | no native SAML: reach a SAML IdP through a broker (Keycloak or similar) that speaks OIDC to jllm; one OIDC identity provider, IdP group to role mapping (off by default, role evaluated at sign-in only); no SCIM |
 | Per-user model credentials | available (per-user provider keys, role setting `own-provider-keys`); LiteLLM per-user keys ([provider auth](../guides/provider-auth.md)) |
-| Plugin storage, workspace files | on disk, not in SQL |
+| Workspace files | docker sandboxes: the container and the workspace snapshot store (local folder, S3-compatible, restic; encrypted with `JLLM_SNAPSHOT_KEY`), reachable from every instance; `shared-local` sandbox: the chats directory of one instance |
 | External security audit | none |
 
 ## Checklist
@@ -289,6 +294,6 @@ jllm.max-turns=40
 - [ ] `web.blockLocalHost=true` and `blockExtraAddresses` for internal hosts.
 - [ ] Docker sandboxes (daemon) for the roles that need them; remote daemon over the built-in TLS (`allowInsecure=false`, `bindAddress` / `allowedClients` set); JVM runs unprivileged.
 - [ ] `permissions.deny` rules; visibility lists on every MCP/REST source.
-- [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; sticky routing if several instances.
+- [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; `jllm.cluster=redis` if several instances.
 - [ ] Audit store on (`jllm.audit.store`) and its retention chosen; backup and restore of database, workspaces and key tested.
 - [ ] Known gaps above reviewed and accepted.

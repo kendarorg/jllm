@@ -241,7 +241,7 @@ Settings file (unset keys keep the defaults):
 | `sandbox.docker.seccompProfile` | empty (Docker default) | path of a seccomp profile JSON file passed as `--security-opt seccomp=<path>`; not validated beyond trimming (the file must exist wherever the container is created, which may be a remote Docker host); a change recreates the container |
 | `sandbox.docker.apparmorProfile` | empty (no profile) | name of an AppArmor profile already loaded on the Docker host's kernel (`apparmor_parser -r -W`), passed as `--security-opt apparmor=<name>`; letters, digits, `_`, `.`, `-` only; a change recreates the container |
 | `sandbox.docker.trustStore`, `trustStorePassword` | default JDK trust store | PKCS12/JKS file trusted for https daemon URLs |
-| `sandbox.backups.path` | `.backups` under the chats directory | directory of the workspace tarballs (`LocalBigFilesStorage`); web and library |
+| `sandbox.backups.path` | `.snapshots` under the chats directory | folder of the `local` workspace snapshot store when the stored snapshot settings name no path; web and library |
 | `sandbox.docker.cleanup` | none | idle clean-up: `idleMinutes`, `action` (`stop`, `backup-remove`, `remove`), `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`; see [Clean-up policy](#clean-up-policy-and-backups) |
 
 The plan names the scope key `sandbox.remote.scope`; it is `sandbox.docker.scope` because `sandbox.docker.remote` already
@@ -393,7 +393,7 @@ new AgentHarnessBuilder().sandbox(sandbox) …
 ```
 
 `SandboxFactory` also takes `userOf` (chat id to user id, for `user` scope), `policy` (the `SandboxPolicy`),
-`backupStore` (the `BackupRecordStore`), `bigFiles` (the `BigFilesStorage` of the tarballs) and `onWarning`. `settings.applyTo(config)` copies the `sandbox.docker.*` keys
+`backupStore` (the `BackupRecordStore`), `snapshots` (the `Snapshots`: workspace snapshot store, policy and step links) and `onWarning`. `settings.applyTo(config)` copies the `sandbox.docker.*` keys
 into `HarnessConfig.Docker`.
 
 ### Paths on Windows, WSL and macOS
@@ -403,8 +403,8 @@ takes: forward slashes (`C:\Data\p` becomes `C:/Data/p`, which Docker Desktop on
 Windows (`\\wsl$\Ubuntu\home\u\p`, `\\wsl.localhost\...`) into the Linux path the daemon of that distribution sees
 (`/home/u/p`), and on macOS the firmlink aliases `/tmp`, `/var`, `/etc` into `/private/...`, which Docker Desktop shares.
 Inside WSL with Docker Desktop's WSL integration `/mnt/c/...` is passed as is. A Windows path cannot be bind-mounted into
-the docker of a plain WSL distribution (a different machine to docker): use remote mode there. Workspace tarballs are
-stored under keys with `/` (`chat/<id>`, `user/<id>`) whatever the platform. The CLI `user`-scope container is named
+the docker of a plain WSL distribution (a different machine to docker): use remote mode there. Workspace snapshots are
+stored under owners with `/` (`chat/<id>`, `user/<id>`) whatever the platform. The CLI `user`-scope container is named
 `jllm-<os-user>-<first 12 hex of the sha256 of the canonical (symlink-resolved) project path>`, so one project has one
 container per OS user; the full path is the label `jllm.path` and `/status` shows it. The conversions are unit tested
 (`DockerHostsTest`); real-Docker tests (`DockerWslIntegrationTest`) stay opt-in and must run under a timeout.
@@ -445,8 +445,9 @@ container per OS user; the full path is the label `jllm.path` and `/status` show
 - **Fallback.** `localFallback` is a per-role flag, off by default and settable by admins only: when docker is down the
   chat may continue in a shared-local sandbox (never as a plain host shell), only on Linux with a working `bwrap` unless
   the testing flag is set. Leave it off for roles whose files must not be touched by a weaker confinement.
-- **Single node.** The registry, the idle sweep and DNS pins are per JVM: one server per set of containers (see
-  [Deployment](../enterprise/deployment.md)).
+- **Several nodes.** With the SQL store the containers are shared by the web nodes through their leases (see
+  [Several web nodes](#several-web-nodes)); a run executes on one node and is seen and answered from every node with
+  `jllm.cluster=redis` (see [Deployment](../enterprise/deployment.md)).
 
 ### Docker missing
 
@@ -479,7 +480,8 @@ What changes:
   the owner's last backup (see [Backup](#clean-up-policy-and-backups)) if there is one. Reusing a running container
   uploads nothing.
 - **Backup.** The container's workspace is downloaded into the project directory (CLI; files are overwritten, files
-  deleted in the container are not deleted locally) or into the owner's tarball in the backup storage (web). It happens when the session ends
+  deleted in the container are not deleted locally) or into a snapshot of the owner in the [workspace snapshot store](#workspace-snapshot-store) (web, which also takes
+  one after each step that may change files). It happens when the session ends
   (CLI exit, web shutdown), on `/sandbox backup`, and before `/sandbox clean`. Between backups the only copy is in the
   container: if the remote host loses it, those changes are lost. `--sandbox-clean` does not back up first. When the
   backup fails (e.g. the host has a symlink or junction where the archive has a directory: writing through it is
@@ -581,7 +583,19 @@ Containers are held by the `ContainerRegistry` (get-or-start per container key, 
 
 ### Several web nodes
 
-With the SQL store the web nodes share one lease table, `sandbox_leases` (one row per owner key: container, docker host, node, last use, lease end). Any node serves any container: it finds it by its Docker labels and reconnects with the token read from it; two nodes creating the same container are settled by Docker's unique name (the loser attaches). A node renews its lease (2 minutes) while it uses a container. The idle sweep reaps a container only when the lease is free, expired or its own, the last use of any node is older than `idleMinutes`, and no command runs in it on this node; the row is deleted on removal. Without the SQL store the table is in memory and nothing changes. Waits on the store or on a create race last at most 10 s, then the call fails with a clear error. Limits: the exec tunnel of a container without network is opened per node, the DNS pins are per node, and a container nobody uses after its lease holder died is reaped only once a node uses it again.
+With the SQL store the web nodes share one lease table, `sandbox_leases` (one row per owner key: container, docker host, node, last use, lease end). No sticky sessions are needed for the containers: any node reaches any user's container. It finds it by its Docker labels and reconnects with the token and certificate read from it, so a restarted node reattaches from the row and the labels alone.
+
+- **Lease first.** A node takes the lease (2 minutes, renewed while it uses the container) before it creates, recreates, starts over or stops a container. Two nodes creating the same container are settled by Docker's unique name (the loser attaches). A node that does not hold the lease of a live node uses the container as it is, even when it was made with other settings or by another build (a rolling upgrade: `agentHash()` is part of the config hash), and never removes it; when it is missing or does not answer, it waits up to 10 s for the holder.
+- **Clocks.** Every lease time and last use is the database's (read in the same transaction as the statement), never a node's clock: a node whose clock is off neither steals a live lease nor keeps a dead one. The idle sweep compares on the same clock.
+- **Node id and liveness.** The node id is `jllm.cluster.node-id`, by default the host name: stable across restarts, so a restarted node finds its leases again. Each node holds a liveness lease in the cluster (`node:<id>`, 5 s, renewed every 1.5 s); a second live process with the same id is refused at start. Two processes on one host need their own `jllm.cluster.node-id`.
+- **Dead holders** (`jllm.cluster=redis`). A node whose liveness lease expired is dead: another node that uses one of its containers takes the lease over at once, without waiting for it to run out. The leader sweep (below) stops a dead node's container nobody used for 2 minutes (data and volume stay; the next use starts it again). With `jllm.cluster=memory` the liveness of other nodes is unknown: a container is taken over only when its lease expired, and one nobody uses after its holder died is reaped once a node uses it again.
+- **Idle sweep.** Per node, over the containers this node uses: it reaps a container only when it can take the lease (free, expired, its own, or its holder dead), the last use of any node is older than `idleMinutes`, and no command runs in it on this node; the row is deleted on removal.
+- **Host sweep.** At start and every `jllm.sandbox.sweep-minutes` (default 5; 0: at start only), each docker host (the main one and the allowlist) is swept by one node, the holder of the cluster lease `leader:sandbox-sweep:<host>`: it removes the chat containers of deleted chats and the user containers of deleted users, never a container whose lease a live node holds, and stops the idle containers of dead nodes.
+- **Users.** Disabling or deleting a user stops or removes their containers on every docker host from the node that handles it; the other nodes are told through the cluster signals and drop their connections to them.
+- **What stays per node, and why.** The exec tunnel of a container without network is a `docker exec` process of the node that uses it: each node opens its own. The local fallback (`localFallback`) runs on the node's own disk, so a chat that fell back stays on that node. The operator-certificate expiry warning is given once per node. A workspace over its quota is flagged by the quota check of the node holding the container and, with `jllm.cluster=redis`, shared through the cluster (15 minutes, renewed by each check), so every node refuses the writes.
+- **Certificates.** When a node rotates the certificate of a container in place, another node whose pinned certificate no longer matches connects again (the failed handshake ran nothing) and pins the new one.
+
+Without the SQL store the table is in memory and nothing changes. Waits on the store or on a create race last at most 10 s, then the call fails with a clear error.
 
 ### Clean-up policy and backups
 
@@ -610,31 +624,94 @@ started. Admins edit it in Administration, Roles, Sandbox (limits and clean-up f
 A user with several roles selects the role in the UI; through the API (no selection) the first role in alphabetical
 order is used.
 
-Backup is both: a **workspace archive** (the daemon's `GET /backup` zip, small and portable, in
-a `BigFilesStorage`, keyed `chat/<id>` or `user/<id>`) and a
-**`docker commit` image** (keeps installed packages, tied to the docker host that made it). A `BackupRecord` (image,
-tarball storage key, docker host, timestamp, expiry) is stored per owner (the chat in `chat` scope, the user in `user`
-scope) in a `BackupRecordStore`: a JSON file by default, the table `sandbox_backups` on the web with SQL storage
-(`SqlBackupRecordStore`, schema version 9). The archive is written and read as a stream through `BigFilesStorage`
-(`put`, `open`, `exists`, `size`, `delete`; opaque keys, atomic write). `LocalBigFilesStorage` keeps one directory,
-`sandbox.backups.path` (default `.backups` under the chats directory); keys with `..`, an empty segment or characters
-outside `A-Za-z0-9._-` are refused. Another store (S3) plugs in with `SandboxFactory.bigFiles(...)`. The daemon's backup
-answer is still read into memory (capped by the workspace quota) before it is written.
+Backup is both: a **workspace snapshot** (the daemon's `GET /backup` zip, in the workspace snapshot store, owner
+`chat/<id>` or `user/<id>`) and a **`docker commit` image** (keeps installed packages, tied to the docker host that made
+it). A `BackupRecord` (image, snapshot id, docker host, timestamp, expiry) is stored per owner (the chat in `chat` scope,
+the user in `user` scope) in a `BackupRecordStore`: a JSON file by default, the table `sandbox_backups` on the web with SQL
+storage (`SqlBackupRecordStore`; the column `tarball` became `snapshot` in schema version 15). The daemon's backup answer
+is read into memory (capped by the workspace quota) before it is stored.
 
-- On next use the record is looked up and the image is recycled to start the container; the archive restores the
-  workspace (a volume is not part of the image) and is the fallback when the image is gone or the docker host changed.
-- When the retention expires both are deleted (archive removed, image removed from its docker host) and the record is
-  cleared.
-- When a user is dropped, all their data goes: containers, volumes, backups, archives and records. No backup outlives
-  the user.
+- On next use the record is looked up and the image is recycled to start the container; the **newest snapshot** of the
+  owner restores the workspace (a volume is not part of the image), on any node and any docker host.
+- When the retention of the record expires, the image and the record go; the owner's snapshots go too, unless the owner
+  was used since (a newer snapshot exists): those are left to the snapshot retention.
+- When a user is dropped, all their data goes: containers, volumes, snapshots, step links, images and records. No backup
+  outlives the user.
 - **Download.** The role setting `downloadBackups: true` (in the `sandbox` key; only an admin can edit roles, and it
-  defaults to false) lets its users download the zip with `GET /api/me/sandbox/backup?chat=<id>`, streamed from the
-  `BigFilesStorage`; `POST /api/me/sandbox/backup {chat}` backs the container up first. The server derives the archive from
-  the caller's own chat (`chat/<id>`, or `user/<userId>` in `user` scope, which holds all their chats) and checks that the
+  defaults to false) lets its users download the zip with `GET /api/me/sandbox/backup?chat=<id>`, the newest snapshot of
+  the owner; `POST /api/me/sandbox/backup {chat}` backs the container up first. The server derives the owner from the
+  caller's own chat (`chat/<id>`, or `user/<userId>` in `user` scope, which holds all their chats) and checks that the
   stored record belongs to the caller: another user's chat or archive answers 404, and an admin gets no one else's.
   A role without the permission answers 403.
 - When an admin (or the user) changes the scope, the workspace moves into the new layout, see
   [Changing the scope](#changing-the-scope-migration).
+
+### Workspace snapshot store
+
+Where the workspaces of the web containers are kept when no container holds them, shared by every node
+(`core/jllm-snapshot`, port `WorkspaceSnapshotStore`: `save`, `restore`, `list`, `latest`, `owners`, `delete`,
+`deleteOwner`, `applyRetention`, `ping`). It stores files only; which conversation step a snapshot belongs to is a row of
+`workspace_snapshots` in SQL (`SqlSnapshotLinks`: chat, step, reason, owner, snapshot id, backend, time, size, bytes
+added, duration; in memory with the file store).
+
+- **Backends.** `local` (a folder: tests, one machine, or a folder every node mounts), `s3` (any S3-compatible bucket:
+  AWS, MinIO, R2, Wasabi; REST with Signature V4, no SDK) and `restic` (the `restic` command on the node, any of its
+  repositories: folder, S3, SFTP, REST server, rclone). `local` and `s3` store each file of a workspace once per owner,
+  compressed and named by a keyed hash of its content, plus one manifest per snapshot: a snapshot after a small change adds
+  the changed files and a manifest. restic deduplicates by itself (the zip is given on its standard input, rewritten
+  without compression and without times so unchanged files deduplicate); its data goes at the next prune (retention).
+- **Encryption.** Inside the store, with a key the operator controls: `JLLM_SNAPSHOT_KEY` (32 random bytes in base64, e.g.
+  `openssl rand -base64 32`), and `JLLM_SNAPSHOT_KEY_OLD` (comma separated) for keys that only decrypt (rotation: set a new
+  key, list the old one until its snapshots are gone). `local` and `s3` use AES-256-GCM in 64 KiB chunks, each object
+  naming its key by an id, so a wrong or missing key fails clearly; names and sizes of files never appear in the store.
+  restic gets a password derived from the key. Without `JLLM_SNAPSHOT_KEY` a `local` store generates a key into
+  `.snapshot-key` next to the chats (fine for one machine; set the variable on a cluster); `s3` and `restic` refuse to
+  start without it. Losing the key loses the snapshots.
+- **Selection.** Like the providers and the docker hosts: Administration, Snapshots, or
+  `GET`/`PUT /api/admin/sandbox/snapshots` (admin only; stored as the host section `web.snapshots`):
+
+  ```json
+  {"settings": {"backend": "s3",
+    "s3": {"endpoint": "https://s3.eu-west-1.amazonaws.com", "region": "eu-west-1", "bucket": "jllm", "prefix": "ws/",
+           "accessKey": "env:SNAP_AK", "secretKey": "env:SNAP_SK", "pathStyle": false},
+    "retention": {"keepLast": 50, "maxAgeDays": 30}, "perStep": true},
+   "copyLatest": true}
+  ```
+
+  `restic` takes `{"repository": "s3:https://host/bucket/jllm", "command": ["restic"], "env": {"AWS_ACCESS_KEY_ID":
+  "env:RK", "AWS_SECRET_ACCESS_KEY": "env:RS"}}`. Secrets are `env:NAME` references (`s3.secretKey`, `s3.sessionToken`,
+  and every restic variable whose name says key, secret, token or password). A new store is opened and pinged before it is
+  saved (a wrong endpoint, credential or missing variable answers 400 and the store in force stays); `copyLatest` (default
+  true) copies the newest snapshot of every owner into it first. The change reaches every node through the settings
+  signal. Absent, the store is `local` in `sandbox.backups.path`, else `.snapshots` under the chats directory.
+  `GET /api/admin/sandbox/snapshots/chats/{chatId}` lists the snapshots of a chat's steps.
+- **Per-step snapshots.** Every tool is labelled read-only, file editing or other (`ToolKind`): the shell, scripts, MCP
+  and REST tools that are not read-only count as possibly changing. After a round of tool calls in which one that is not
+  read-only ran, and at the end of the run when a change is not stored yet, the harness asks the runner for a snapshot
+  (`Lifecycle.snapshot(chatId, step, reason)`, step = the number of messages of the chat). Only between tool calls, never
+  while one runs: a container with a command in flight (another chat of a `user`-scope container) answers busy and the
+  next boundary tries again. `perStep: false` keeps only the end of a run and the backups. A failed snapshot is a warning;
+  the run goes on. The cost is a download of the workspace from the container per changing step: keep large dependency
+  trees out of the workspace or turn `perStep` off.
+- **Restore.** A new container (another node, a restarted node, a killed container) starts from the owner's newest
+  snapshot, so it has the workspace of the last step that took one.
+- **Failover.** When a node dies in the middle of a step, the node that takes its run over
+  ([Deployment](../enterprise/deployment.md)) puts the workspace back to the snapshot of the run's last boundary
+  (`Lifecycle.restoreSnapshot(chatId, step)`), when the dead node took one there: in a `chat`-scope container the
+  running commands are stopped and the workspace replaced (files made since are removed); in a `user`-scope one only
+  `/workspace/<chatId>` is replaced and the other chats' commands go on. `.git` and `.jllm` are left as they are (snapshots
+  do not hold them). Without a snapshot of the last boundary (`perStep: false`, the container was busy, the snapshot
+  failed) the workspace is left as the dead node left it and the agent is told an interrupted edit may be half done.
+- **Retention.** Every hour on one node (cluster leader of `snapshot-retention`): per owner, snapshots beyond `keepLast` or
+  older than `maxAgeDays` go (0: no limit), never the newest. Content no snapshot uses is deleted a day after its last
+  write (a concurrent save may be reusing it).
+- **Readiness.** `/api/health/ready` includes the store (`snapshots`) when a role uses a docker sandbox.
+- **Upgrade.** The workspace tarballs of the former storage (`.backups/chat/<id>.bin`, `.backups/user/<id>.bin` under the
+  chats directory or in `sandbox.backups.path`) move into the snapshot store at start, one snapshot each, and are deleted.
+- **On a cluster** every node must reach the same store: a `local` folder only if every node mounts it (a warning at
+  start says so). With the docker sandboxes no node keeps workspace files: uploads are written into the container, the
+  workspace lives in its volume and in the store. The `shared-local` sandbox works in the chats directory of one node:
+  its chats need sticky routing (a warning at start when a role uses it on a shared cluster).
 
 ### Docker hosts: main and per user
 
@@ -656,10 +733,38 @@ Administration, Docker hosts, or `GET`/`PUT /api/admin/sandbox/docker-hosts`):
   user points at cannot be removed, and an override that no longer names an entry is ignored.
 - The registry resolves the host per user, then the container key. Changing a host does not move running containers. Backups
   record the host they were made on; a `docker commit` image is only reused on that host, the archive restores anywhere.
-- The orphan sweep at startup visits the main host and every host of the allowlist (each once, even if listed twice), removing
-  the chat-scope containers whose chat is gone. A host that cannot be reached is skipped with a log line and the others go
-  on. The sweep only runs `docker ps` and `rm` against each endpoint, so the per-host truststore is not used by it. Registry,
-  sweep and DNS pins are per JVM: the pilot is a single node (see [Deployment](../enterprise/deployment.md)).
+- `placement: least-loaded` spreads the users without an override over every entry instead of `main`: an owner goes to the
+  host with the fewest containers (lease rows) when its first container is made, and stays there (its lease row, or its
+  container or volume found on a host, keeps it); a running container never moves.
+- The host sweep (at start, then every `jllm.sandbox.sweep-minutes`) visits the main host and every host of the allowlist
+  (each once, even if listed twice), one leader node per host, removing the chat-scope containers whose chat is gone and the
+  user-scope ones whose user is gone, never one whose lease a live node holds (see [Several web nodes](#several-web-nodes)).
+  A host that cannot be reached is skipped with a log line and the others go on. The sweep only runs `docker ps`, `stop`
+  and `rm` against each endpoint, so the per-host truststore is not used by it.
+
+#### A lost docker host
+
+When a host of the allowlist is gone, an admin marks it **lost** (Administration, Docker hosts, "Host lost", or
+`POST /api/admin/sandbox/docker-hosts/{name}/lost`; also `"lost": true` on the entry in a `PUT`). Then:
+
+- The entry stays listed with `"lost": true`. Nobody is placed on it: it leaves the `least-loaded` pool, and an
+  override naming it is ignored (the user gets the main host or the pool). The main host cannot be marked lost (choose
+  another main first), nor the last host of a `least-loaded` pool.
+- Every lease row on the host is released and every node forgets its containers there (signal `sandbox.host-lost`). No
+  Docker call is made to the host.
+- The next use of each owner creates its container on another host and uploads the owner's newest
+  [snapshot](#workspace-snapshot-store); a `docker commit` image made on the lost host is not used. What changed after that
+  snapshot is lost (with per-step snapshots: at most the step that was running). The answer lists each owner moved with
+  the snapshot it starts from (`null`: none, it starts empty); audited as `docker-host.lost`.
+- Whenever the lost host answers again, its sweep leader removes the web sandbox containers, the `jllm-*` volumes and the
+  `jllm-backup/*` images left on it: their owners live elsewhere now, and a container or volume found there would draw
+  its owner back to stale files.
+- "Use again" (`DELETE .../{name}/lost`, or clearing `lost` in a `PUT`) is refused (409) until the host answers and holds
+  no web sandbox container nor `jllm-*` volume, that is after such a sweep. Audited as `docker-host.restored`.
+
+The mark is set by an admin, not by the application: a host that does not answer for a while may only be restarting,
+and recovering it costs the work since the last snapshot. A host that is not in the allowlist (the process's own
+`DOCKER_HOST`) cannot be marked lost.
 
 ### Status of the web features
 
@@ -668,10 +773,10 @@ Administration, Docker hosts, or `GET`/`PUT /api/admin/sandbox/docker-hosts`):
 | Layout/runner split, `SandboxFactory`, profiles, scope, `ContainerRegistry`, backups with `docker commit`, `BackupRecordStore`, clean-up sweep, `SandboxPolicy`, CLI flags and `/status` | implemented (core, CLI) |
 | Web wiring: `userOf`, `SandboxPolicy` seam, orphan sweep | implemented |
 | Sandbox per role (`none`, `local`, `docker-isolated`, `docker-open`, scope, network), stored in `roles.settings`; role editor with the local-runner warning | implemented |
-| Backup tarballs behind `BigFilesStorage` (`LocalBigFilesStorage`), streamed; SQL `BackupRecordStore` (`sandbox_backups`) wired in the web | implemented |
+| Workspace snapshot store (`local`, `s3`, `restic`; encrypted; incremental), per-step snapshots linked in SQL (`workspace_snapshots`), admin selection; SQL `BackupRecordStore` (`sandbox_backups`) wired in the web | implemented |
 | Role limits (memory, cpus, pids) and clean-up policy (idle time, action, retention, workspace quota, image cap), validated on save, with the sweep skipping busy containers; admin allowlist of docker hosts, main host and per-user override, with their admin UI | implemented |
-| `UserLifecycle` (cleanup steps run by the admin delete API and the expiry sweep; the sandbox step drops containers, volumes, tarballs and backup records of the user on every allowlisted docker host); allowed container images per role with their mode (isolated or exposed), digest pinning, admin UI | implemented |
-| Allowed scopes per role and the user's picker (Settings, Sandbox); tarball download endpoint and the `downloadBackups` role permission; scope-change warning, confirmation and migration of the workspaces (admin role editor and user picker) | implemented |
+| `UserLifecycle` (cleanup steps run by the admin delete API and the expiry sweep; the sandbox step drops containers, volumes, snapshots and backup records of the user on every allowlisted docker host); allowed container images per role with their mode (isolated or exposed), digest pinning, admin UI | implemented |
+| Allowed scopes per role and the user's picker (Settings, Sandbox); workspace download endpoint and the `downloadBackups` role permission; scope-change warning, confirmation and migration of the workspaces (admin role editor and user picker) | implemented |
 
 ### Allowed images per role
 
@@ -699,13 +804,25 @@ settings) last. A step that fails does not stop the others of its phase; later p
 their login stay and the admin can retry (500; every step is idempotent). The result lists each step ok, failed or
 skipped and is raised as the `AUDIT` event `user.delete.data` (`user.expire.data` for the sweep).
 
-The steps: `sessions`, `runs`; `chats` (chats and history, uploaded files, chat workspaces, sub-agent runs), `skills`,
-`instructions`, `plugin-storage` (every plugin and collection, the user's area), `tokens` (OAuth tokens, per-user
-provider keys, MCP sessions), `sign-in-locks`, `sandbox`, `spend`, `litellm-key` ([LiteLLM](litellm.md)),
-`flow-runs`, `rate-limits`; then `user`. The `sandbox` step
-(`RemoteExecSandboxExecutor.dropUser`) removes containers, the `jllm-<user>` volume, tarballs, image records and images on
-the main docker host and on every host of the `web.dockerHosts` allowlist (and the hosts already used); a host that cannot
-be reached is skipped and named in the `sandbox.drop` event, so check it and repeat the delete when the host is back.
+The steps: revoke `sessions`, `runs`, `oauth-logins`, `sandbox-stop`; data `sandbox`, `chats` (chats and history, uploaded files, chat
+workspaces, sub-agent runs, the run state kept in the cluster), `skills`, `instructions`, `plugin-storage` (every plugin
+and collection, the user's area), `tokens` (OAuth tokens, per-user provider keys, MCP sessions), `sign-in-locks`, `spend`,
+`litellm-key` ([LiteLLM](litellm.md)), `flow-runs`, `rate-limits`; then `user`.
+
+- `runs` cancels the user's runs on whichever node runs them and waits (up to 30 s) until none is left; a run still
+  ending after that fails the step, so nothing is deleted under a run that still writes, and the delete can be retried.
+- `oauth-logins` stops the user's logins in progress on every node (a token that arrives is not stored) and removes
+  their handshakes, running slots and test-call counter from the cluster.
+- `sandbox` (`RemoteExecSandboxExecutor.dropUser`) removes containers, the `jllm-<user>` volume, image records and images
+  on the main docker host and on every host of the `web.dockerHosts` allowlist (and the hosts already used); then every
+  snapshot of the user's workspace and of each of their chats with its step link (`workspace_snapshots`), whether or not a
+  backup record names it and whatever sandbox the user's role has now, the quota flags, and the lease rows of their
+  containers, whichever node holds them. A host that cannot be reached is skipped and named in the `sandbox.drop` event,
+  so check it and repeat the delete when the host is back.
+- `chats` first removes what the cluster keeps of each chat (`run:events:<chat>`, `run:deltas:<chat>`, the run base,
+  record and workspace step, dialog and sub-agent copies, takeover marks); with the cluster backend down the step fails
+  before the chat goes, and the delete can be retried. The sign-in locks, rate-limit and usage counters go with
+  `sign-in-locks` and `rate-limits`. On a shared cluster no key of the user or of their chats is then left in Redis.
 Not deleted: audit records and settings backups already taken (they age out with `jllm.backup.keep`); say so in the
 privacy notice. Other parts attach their step to the same service (`services.lookup(UserLifecycle.class)`).
 
@@ -713,7 +830,7 @@ privacy notice. Other parts attach their step to the same service (`services.loo
 (`registerExport(section, exporter)`) and a `manifest.json` listing the sections and any failure: `profile` (user and
 settings; never the password hash), `chats` (metadata and messages), `files` (the chat workspaces, links skipped),
 `skills`, `instructions`, `plugin-storage`, `tokens` (the names of the connections, never the secrets), `spend`,
-`sandbox` (backup records; the tarballs are not copied). Audited as `user.export`. Take it before the delete for a
+`sandbox` (backup records; the snapshots are not copied). Audited as `user.export`. Take it before the delete for a
 data-subject request.
 
 #### Optional user expiry

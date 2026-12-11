@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.kendar.llm.harness.identity.Role;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.llm.ProviderCatalog;
-import org.kendar.llm.harness.session.ChatSessionData;
 import org.kendar.llm.harness.settings.FolderTrust;
 import org.kendar.llm.harness.settings.HarnessSettings;
 import org.kendar.llm.harness.settings.HarnessSettingsLoader;
@@ -73,15 +72,24 @@ public final class BackupService {
     });
     private final Map<String, Task> tasks = new ConcurrentHashMap<>();
     private volatile String running;
+    private final org.kendar.llm.cluster.Cluster cluster;
+    /** Cluster keys: the status of a restore task (readable from every node), and the lease of the one restore. */
+    static final String TASK = "backup:task:";
+    static final String RESTORE_LEASE = "backup:restore";
+    private static final java.time.Duration TASK_TTL = java.time.Duration.ofHours(24);
+    private static final java.time.Duration LEASE_TTL = java.time.Duration.ofMinutes(1);
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
     /**
      * @param dir          {@code jllm.backup.dir}: where server backups, uploads and rollback points live
      * @param keep         {@code jllm.backup.keep}: backups of each kind kept (0 = all)
      * @param drainSeconds {@code jllm.maintenance.drain-seconds}: running turns get this long before they are cancelled
      * @param liteLlm      the per-user LiteLLM keys, synced after a restore ({@link LiteLlmKeys#disabled()} when not configured)
+     * @param cluster      one restore at a time over every node; the status of a restore readable from every node
      */
     public BackupService(Stores stores, MaintenanceState maintenance, Path dir, int keep, int drainSeconds, String appVersion,
-                         LiteLlmKeys liteLlm) {
+                         LiteLlmKeys liteLlm, org.kendar.llm.cluster.Cluster cluster) {
+        this.cluster = cluster;
         this.stores = stores;
         this.maintenance = maintenance;
         this.dir = dir.toAbsolutePath().normalize();
@@ -435,9 +443,8 @@ public final class BackupService {
         long deadline = System.nanoTime() + drainSeconds * 1_000_000_000L;
         while (anyRunning() && System.nanoTime() < deadline) sleep(250);
         if (anyRunning()) {
-            for (ChatSessionData c : stores.harness().sessions().list()) {
-                if (stores.harness().isRunning(c.chatId())) stores.harness().cancel(c.chatId(), true);
-            }
+            // on every node of a shared cluster: the cancel goes to the node that runs the chat
+            for (String chatId : stores.harness().runningChats()) stores.harness().cancel(chatId, true);
             long grace = System.nanoTime() + 10_000_000_000L;
             while (anyRunning() && System.nanoTime() < grace) sleep(250);
         }
@@ -451,9 +458,9 @@ public final class BackupService {
         AdminAudit.emit(stores.harness(), actor, "maintenance.off", "web", "left");
     }
 
+    /** A run in progress on any node. */
     private boolean anyRunning() {
-        for (ChatSessionData c : stores.harness().sessions().list()) if (stores.harness().isRunning(c.chatId())) return true;
-        return false;
+        return !stores.harness().runningChats().isEmpty();
     }
 
     private static void sleep(long ms) {
@@ -519,20 +526,82 @@ public final class BackupService {
         return t;
     }
 
+    /** The status of a restore task, run on this node or on another one ({@link Task#json}). */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> taskJson(String id) {
+        Task t = tasks.get(id);
+        if (t != null) return t.json();
+        String stored;
+        try {
+            stored = cluster.expiring().get(TASK + id).orElse(null);
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            throw new ApiException(503, "The restore status cannot be read now: the cluster backend is unavailable");
+        }
+        if (stored == null) throw new ApiException(404, "Unknown restore task " + id);
+        try {
+            return JSON.readValue(stored, Map.class);
+        } catch (IOException e) {
+            throw new ApiException(404, "Unknown restore task " + id);
+        }
+    }
+
+    /** Every second while the restore runs: mirrors the task to the cluster and renews the restore lease. */
+    private void publishWhileRunning(Task t) {
+        while (!Thread.currentThread().isInterrupted()) {
+            publish(t);
+            try {
+                cluster.locks().renew(RESTORE_LEASE, cluster.nodeId(), LEASE_TTL);
+            } catch (RuntimeException e) { // boundary: the lease expires in a minute, the restore goes on
+                log.debug("Restore lease not renewed: {}", e.toString());
+            }
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    private void publish(Task t) {
+        try {
+            cluster.expiring().put(TASK + t.id, JSON.writeValueAsString(t.json()), TASK_TTL);
+        } catch (IOException | RuntimeException e) { // boundary: the status is best effort, the restore goes on
+            log.debug("Restore status not published: {}", e.toString());
+        }
+    }
+
     /**
      * Validates, then restores in the background. Refused (409) while another restore runs, (422) when the dry run has
      * errors. Returns the task to poll.
      */
     public synchronized Task startRestore(Path file, RestoreRequest req, String actor) {
         if (running != null) throw new ApiException(409, "A restore is already running (" + running + ")");
-        Report report = validate(file, req, actor);
+        try {
+            if (!cluster.locks().acquire(RESTORE_LEASE, cluster.nodeId(), LEASE_TTL)) {
+                throw new ApiException(409, "A restore is already running on node "
+                        + cluster.locks().owner(RESTORE_LEASE).orElse("?"));
+            }
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            throw new ApiException(503, "A restore cannot start now: the cluster backend is unavailable");
+        }
+        Report report;
+        try {
+            report = validate(file, req, actor);
+        } catch (RuntimeException e) {
+            releaseRestore();
+            throw e;
+        }
         AdminAudit.emit(stores.harness(), actor, "restore.validate", file.getFileName().toString(),
                 (report.ok() ? "ok" : "refused " + report.errors()) + ", sha256 " + report.sha256());
-        if (!report.ok()) throw new ApiException(422, "The archive cannot be restored: " + String.join("; ", report.errors()));
+        if (!report.ok()) {
+            releaseRestore();
+            throw new ApiException(422, "The archive cannot be restored: " + String.join("; ", report.errors()));
+        }
         Task t = new Task(UUID.randomUUID().toString());
         t.report = report;
         tasks.put(t.id, t);
         running = t.id;
+        Thread publisher = Thread.ofVirtual().name("jllm-restore-status").start(() -> publishWhileRunning(t));
         worker.submit(() -> {
             try {
                 run(t, file, req, actor);
@@ -540,9 +609,20 @@ public final class BackupService {
                 fail(t, "FAILED", String.valueOf(e), actor, report);
             } finally {
                 running = null;
+                publisher.interrupt();
+                publish(t);
+                releaseRestore();
             }
         });
         return t;
+    }
+
+    private void releaseRestore() {
+        try {
+            cluster.locks().release(RESTORE_LEASE, cluster.nodeId());
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            log.warn("Restore lease not released (it expires in {}): {}", LEASE_TTL, e.getMessage());
+        }
     }
 
     private void run(Task t, Path file, RestoreRequest req, String actor) {

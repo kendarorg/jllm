@@ -11,12 +11,14 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The sandbox part of {@link HarnessMetrics} in Micrometer; every other callback is a no-op (model calls, tool calls
+ * The sandbox and failover part of {@link HarnessMetrics} in Micrometer; every other callback is a no-op (model calls, tool calls
  * and agent runs are the {@link MicrometerPlugin}'s).
  * <ul>
  *   <li>{@code jllm.sandbox.events} counter, tag {@code action} ({@code start}, {@code stop}, {@code backup},
  *       {@code remove}, {@code drop}, {@code sweep})</li>
  *   <li>{@code jllm.sandbox.containers} gauge: the containers the server tracks, as of the last event</li>
+ *   <li>{@code jllm.runs.failovers} counter, tag {@code outcome} ({@code resumed}, {@code restarted},
+ *       {@code finished}): runs this node took over from a node that died</li>
  * </ul>
  * Without an argument it records into {@link Metrics#globalRegistry}.
  */
@@ -42,6 +44,11 @@ public final class MicrometerSandboxMetrics implements HarnessMetrics {
     @Override
     public void sandboxContainers(int count) {
         containers.set(count);
+    }
+
+    @Override
+    public void failover(String outcome) {
+        registry.counter("jllm.runs.failovers", "outcome", outcome == null ? "unknown" : outcome).increment();
     }
 
     @Override public void modelCall(String user, Duration d, String outcome) { }

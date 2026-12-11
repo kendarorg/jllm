@@ -28,3 +28,28 @@ jobs:
         run: >
           mvn -B -ntp test -DexcludedGroups=none -Dgroups=docker
           -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
+
+  dockerjs-it:
+    # Real-Docker ITs of plugins/jllm-dockerjs; the tests build docker/sandbox (native image, amd64) when the image is missing.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: docker/setup-buildx-action@v3
+      - name: Build sandbox image (layer cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/sandbox
+          load: true
+          tags: jllm-sandbox:jsrunner-test
+          cache-from: type=gha,scope=sandbox
+          cache-to: type=gha,scope=sandbox,mode=max
+      - name: Set up GraalJS libraries
+        run: scripts/setup/setup.sh --accept-license --no-build
+      - name: Run the dockerjs ITs
+        run: mvn -B -ntp -Pdocker-it -pl plugins/jllm-dockerjs -am verify -Djacoco.skip=true

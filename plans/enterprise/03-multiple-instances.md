@@ -1,29 +1,29 @@
 # jllm-web on several instances
 
-Today several nodes can share one SQL store, one lease table for sandbox containers and the atomic spend ledger (`SpendingManager`). Everything else that is live stays in the memory of one node. A run in flight is lost with its node, and sticky routing is recommended. This plan removes that limit in phases; phases 1 to 4 give usable multi-node without failover.
+Today several nodes can share one SQL store, one lease table for sandbox containers and the atomic spend ledger (`SpendingManager`). Everything else that is live stays in the memory or on the disk of one node. A run in flight is lost with its node, and sticky routing is recommended. This plan removes that limit in phases; phases 1, 2 and 4, plus the shared workspace files item of phase 3, give usable multi-node without failover.
 
 ## Decisions
 
 - SQL holds the durable data: users, chats, tokens, settings, spend ledger, `sandbox_leases`. Redis holds cluster coordination only: expiring keys, counters, locks, leases, streams, broadcast signals. Redis is not durable; everything in it can be rebuilt from SQL or is allowed to be lost.
-- Redis only, no SQL coordination module: it gives sub-second propagation and a live event feed from any node. A takeover or propagation delay of about 5 s after a pod death is accepted (lease TTL about 5 s, renewed every 1 to 2 s). Normal-case propagation is sub-second.
+- Redis only, no SQL coordination module: it gives sub-second propagation and a live event feed from any node. One exception: `sandbox_leases` stays in SQL as the container coordination record (it exists, it must survive a Redis restart, and Docker holds the matching state). A takeover or propagation delay of about 5 s after a pod death is accepted (Redis lease TTL about 5 s, renewed every 1 to 2 s; the container lease in SQL is 2 min). Normal-case propagation is sub-second.
 - Not a `HarnessPlugin`. Cluster coordination is a port module plus one implementation module, in the store-module convention (`docs/guides/extending.md`, `core/jllm-sql`, `JllmSqlAutoConfiguration`, `@ConditionalOnMissingBean` defaults).
-  - `jllm-cluster`: the ports, a thin facade and an in-memory implementation (today's behavior, the single-node default, no config change, no new dependency).
-  - `jllm-cluster-redis`: the Redis implementation. Client Lettuce, only in this module, optional. A Spring starter under `frameworks/`.
+  - `core/jllm-cluster`: the ports, a thin facade and an in-memory implementation (today's behavior, the single-node default, no config change, no new dependency).
+  - `plugins/jllm-cluster-redis`: the Redis implementation, a library module (not a `HarnessPlugin`, not loaded from the plugin directory). Client Lettuce, only in this module, optional. Its Spring starter is `frameworks/jllm-cluster-redis-spring-starter`; the release ships both in `lib-ext/cluster`, on the loader path like `lib-ext/sql`.
   - Selected by a setting, `jllm.cluster=memory|redis` (default `memory`). `redis` requires `jllm.store=sql`; the file store cannot be multi-node, so startup fails with a clear message.
   - A second backend can be added later behind the same ports. Not planned.
-- Docker holds the live workspaces in per-user container volumes. App nodes hold no workspace files; local disk is for tests and a single machine.
+- Target: Docker holds the live workspaces in per-user container volumes and app nodes hold no workspace files; local disk is for tests and a single machine. Done for the docker sandboxes (phase 3): uploads go into the container, workspaces into the snapshot store; the `shared-local` sandbox stays on one node's chats directory.
 - Snapshot storage is a separate port, the workspace snapshot store (not part of cluster): save, restore, list, delete, retention. Encryption is inside the port, with a key the operator controls. It stores files only; the link between a snapshot and a conversation step lives in SQL.
 - Snapshot implementations: local folder (tests), S3-compatible (AWS, MinIO, R2, Wasabi), restic (incremental, deduplicated, encrypted, many backends). Azure Blob and GCS later. Selected in settings like model providers and sandbox backends.
 - App nodes are stateless: no sticky sessions needed. A node crash may cost at most the step that was running.
-- Until phase 5, losing the in-flight runs of a crashed node is accepted.
+- A crashed node's run goes on on another node (phase 5); what it held in memory beyond the stored log is lost, as listed there.
 
 ## Ports (module `jllm-cluster`)
 
 - `ExpiringStore`: put, get, take with TTL. Users: OIDC and OAuth handshakes.
 - `SharedCounters`: add with TTL, token bucket. Users: login throttle, per-role rate limits. Redis side is a Lua token bucket.
-- `LeaseLock`: acquire, renew, release, owner. Users: sweep leader, run ownership, container reaping.
+- `LeaseLock`: acquire, renew, release, owner. Users: sweep leader, node liveness, run ownership, container reaping.
 - `ClusterEvents`: publish, subscribe, read from id with retention. Users: run event stream with catch-up. Redis Streams.
-- `ClusterSignals`: small broadcast. Users: settings change, kill switches (`RunsSwitch`, `DisabledUsers`), cancel, steer and approval routing to the owner node.
+- `ClusterSignals`: small broadcast. Users: settings change, kill switches (`RunsSwitch`, `DisabledUsers`), cancel, steer and approval routing to the owner node, cancel of a user's runs and drop of a user's containers on every node.
 - One contract test suite, run against the memory and the Redis implementation.
 
 Outage behavior per port (Redis down or unreachable):
@@ -37,42 +37,57 @@ Outage behavior per port (Redis down or unreachable):
 
 ## What is per node today (verified in the code)
 
-- Running chats: `AgentService.runs` (`ChatRun`, virtual threads, event buffer and subscribers), `RunExecutor.chats` (sub-agents).
+- Running chats: `AgentService.runs` (`ChatRun`, virtual threads, event buffer and subscribers); `RunExecutor.chats` (user and title to chat, for synchronous titled runs). Sub-agents: `SubAgentRunner.active`, `steering`, `parentSinks`.
+- Same chat on two nodes: `RunAlreadyActiveException` is checked against the local `runs` only.
+- Run limits: the per-user running-runs limit counts with `harness.isRunning` (`WebAuthConfiguration`, `RateLimits`); `serializeRuns` and the `maxParallel` semaphore of `AgentService` are per node.
 - Pending approvals, dialogs and grants: `ApprovalService` maps; cancel and steer reach only the owner node.
-- Login handshakes: `OidcApi.pending`, `OAuthApi.pending` and `OAuthApi.running`.
-- Login throttle: `LoginThrottle.states` (lockouts). Rate limits: `InMemoryRateLimiter`, `RateLimits`; kill switches `RunsSwitch` and `DisabledUsers` between polls.
-- Container registry: `ContainerRegistry` holds the started containers, their `ExecTunnel`s and DNS pins per node. Shared already: `SandboxLeaseStore` (`SqlSandboxLeaseStore`, table `sandbox_leases`, schema version 11; row: owner key, container, docker host, node, last use, lease end; `tryAcquire`, `renew`, `touch`, `release`), the lease taken or renewed on use (`ContainerRegistry.heartbeat`, 2 min), the idle sweep gated by the lease (`mayReap`), a create race settled by Docker's unique name with the loser attaching (`attachCreatedByOther`), and reattach from the Docker labels with token and certificate re-read (`attach`, `AgentCertificate.read`); tests in `SandboxLeaseRaceTest` (fake endpoint, one JVM). Not shared: the lease is not taken before create or start, the row has no config hash, the orphan sweep takes no lock.
-- Sweeps and jobs: `UserExpirySweep`, `RetentionSweep`, `BackupScheduler` run on every node (the deletes are idempotent, the work is duplicated); the orphan sweep covers the main host and the allowlist hosts at start.
-- Settings: `AbstractSettingsSink` keeps a snapshot; `SqlSettingsSink` sees other nodes' changes only after `reload()`; `onChange` is not wired across nodes. The maintenance flag already has `jllm.maintenance.poll-seconds`.
+- Taint: `TaintTracker.tainted` is loaded from the chat once per node and never refreshed; when an idle chat moves node, taint set on another node later is not seen and taint gating can be lost.
+- Run-scoped state: `RunGuards`, `Checkpoints` (current, touched, shell), `ContextManager.declined`, `HistoryRecallTool.runIndexes`, `NoiseCommandPruner`, `TracePlugin.runs`, `OtelPlugin.open`.
+- Login handshakes: `OidcApi.pending`, `OAuthApi.pending` and `OAuthApi.running`; `OAuthApi.testCalls`.
+- Login throttle: `LoginThrottle.states` (lockouts). Rate limits: `InMemoryRateLimiter`, `RateLimits` (`used`, `hits`, `audited`, also the admin usage view); kill switches `RunsSwitch` and `DisabledUsers` between polls.
+- Other node state: `BackupService.tasks` (async status), `WebPluginHost.Hub` listeners (plugin SSE), `UserActivity.seen`, `LiteLlmKeys.locks`.
+- User-wide actions: the user delete `runs` step (`UserDataSteps`) and the restore maintenance drain (`BackupService.enterMaintenance`) cancel only local runs; disable and drop of a user clear only the local `containers` map of `ContainerRegistry`.
+- Container registry: `ContainerRegistry` holds the started containers and their `ExecTunnel`s per node, plus `overQuota`, `RemoteExecSandboxExecutor.localChats` and the certificate checks (`certWarned`, `certChecked`). The node id is a random UUID per start (`HarnessFactory`): a restarted node loses its old leases until they expire (up to 2 min). Shared already: `SandboxLeaseStore` (`SqlSandboxLeaseStore`, table `sandbox_leases`, schema version 11; row: owner key, container, docker host, node, last use, lease end; `tryAcquire`, `renew`, `touch`, `release`), the lease taken or renewed on use (`ContainerRegistry.heartbeat`: lease 2 min, `LEASE_MILLIS`; renewal throttled to 15 s, `BEAT_MILLIS`), the idle sweep gated by the lease (`mayReap`), a create race settled by Docker's unique name with the loser attaching (`attachCreatedByOther`), recreate when the config hash differs (Docker label `jllm.config`), and reattach from the Docker labels with token and certificate re-read (`attach`, `AgentCertificate.read`); tests in `SandboxLeaseRaceTest` (fake endpoint, one JVM). Not shared: the lease is not taken before create or start; `start()` removes a container whose hash differs without checking another node's live lease, and `agentHash()` is in the hash, so mixed builds in a rolling upgrade remove each other's live containers; lease times come from the caller's clock; the orphan sweep takes no lock.
+- DNS pins: the only ones are `GuardedResolverProvider.PINS` (`core/jllm-webbrowse`), a per-request SSRF pin of `web_fetch`; nothing to share.
+- Sweeps and jobs: `UserExpirySweep`, `RetentionSweep`, `BackupScheduler` run on every node. `RetentionSweep` skips a chat only when `harness.isRunning` on this node, so it can delete a chat running on another node, and it walks the local work dir. `BackupScheduler` writes and prunes in the local `jllm.backup.dir`, so a moving leader would scatter backups. The startup orphan sweep (`sweepOrphanContainers`) covers the main host and the allowlist hosts; `sweepOrphanUsers` has no production caller.
+- Settings: `AbstractSettingsSink` keeps a snapshot; `reload()` re-reads it and fires the `onChange` listeners when it changed. `RunsSwitch`, `DisabledUsers` and `MaintenanceState` call `sink.reload()` each poll (`jllm.maintenance.poll-seconds`, default off). Nothing in the web app registers `onChange`; the provider admin reloads the running providers only on the node that handled the request.
+- Workspace files: with the docker sandboxes uploads are written into the container (`RemoteFs`) and workspaces kept in the workspace snapshot store (phase 3; `BigFilesStorage` and its tarballs are gone); the node keeps only an empty chat directory. The `shared-local` sandbox works in the chats directory of one node.
 - Already shared in SQL: users, roles, sessions (`LoginSessionRepository` SQL implementation), chats, state, tokens, plugin storage, spend ledger, backup records (`SqlBackupRecordStore`).
 - Already present, reused: per-user docker host override (admin allowlist), pinned TLS to the in-container agent, workspace backup (`WorkspaceBackups`, `BackupRecordStore`, `BigFilesStorage`), `UserLifecycle` user clean-up, health probes (`/api/health/ready`), Micrometer sandbox metrics.
 - Docs that state the single-node limit are listed in phase 7.
 
 ## Phase 1: shared basics
 
-- [ ] Module `jllm-cluster`: the five ports, the facade, the in-memory implementation, the contract test suite.
-- [ ] Module `jllm-cluster-redis` (Lettuce) and its Spring starter under `frameworks/`; `jllm.cluster=memory|redis`; startup fails when `redis` is set with `jllm.store` other than `sql`.
-- [ ] Login handshakes (`OidcApi`, `OAuthApi` pending state and running logins) on `ExpiringStore`; a callback may land on any node.
-- [ ] `LoginThrottle` lockouts and counters on `SharedCounters` (fail closed); `InMemoryRateLimiter` and `RateLimits` on the token bucket (fail open with metric).
-- [ ] One `LeaseLock` so a single node runs `UserExpirySweep`, `RetentionSweep` and the scheduled backup per period; the lock expires when its holder dies.
-- [ ] Settings changes reach every node through `ClusterSignals` plus a settings version check (including the version check for provider writes); `RunsSwitch` and `DisabledUsers` through the same signals.
-- [ ] Outage behavior as written above, with a test per port.
+- [x] Module `jllm-cluster`: the five ports, the facade, the in-memory implementation, the contract test suite (`ClusterContractTest`, exported as a test jar).
+- [x] Module `jllm-cluster-redis` (Lettuce) and its Spring starter under `frameworks/`; `jllm.cluster=memory|redis`; startup fails when `redis` is set with `jllm.store` other than `sql` (property check in the starter, and no `DataSource` bean in the web starter), and when `redis` is set without the starter.
+- [x] Login handshakes (`OidcApi`, `OAuthApi` pending state and running logins) on `ExpiringStore`; a callback may land on any node (an OAuth code is handed to the waiting node by `ClusterSignals`, the outcome comes back through `ExpiringStore`). `OAuthApi.testCalls` on `SharedCounters`.
+- [x] `LoginThrottle` is an interface: `LocalLoginThrottle` (memory) and `SharedLoginThrottle` (fail closed); `SharedRateLimiter` on the token bucket (fail open, `Cluster.failOpen` count shown in the cluster health check); `RateLimits` tallies behind `UsageLedger` (`LocalUsageLedger`, `SharedUsageLedger`), so the admin usage view reads the shared counters.
+- [x] `Cluster.runAsLeader` so a single node runs `UserExpirySweep` and the scheduled backup per period; the lease expires when its holder dies. `RetentionSweep` stays off with a shared cluster (logged at start) until the cluster-wide running check of phase 4. Scheduled backups: one writer per run; until phase 3 the shared target is `jllm.backup.dir` on storage every node mounts (documented). The container idle sweep stays per node, gated by the lease of each container. The startup orphan sweep moves under the leader in phase 2.
+- [x] Settings changes reach every node through `ClusterSignals` (`ClusterSettings`): on a signal each node calls `reload()`; `RunsSwitch`, `DisabledUsers`, `MaintenanceState` and `ProviderAdminApi` register `onChange`, so the switches and the running providers follow on every node; the poll stays as fallback. Provider writes: instead of a version number, a cluster lease (`settings:providers`) and a fresh `reload()` before each change, so two nodes never overwrite each other.
+- [x] `LiteLlmKeys` sync under a `LeaseLock` per user; `BackupService` restore status in `ExpiringStore` (any node answers `GET` of a task) and one restore at a time over the cluster (lease); `UserActivity.seen` documented as per node.
+- [x] Outage behavior as written above, with a test per port (`RedisOutageTest`; callers: `SharedLoginThrottleTest`, `SharedRateLimiterTest`, `ClusterSettingsTest`, leader skip in `MemoryClusterContractTest`).
+
+Not yet covered by a test: two real nodes behind a load balancer (the two-node tests run in one JVM over a shared backend).
 
 Done when two nodes behind a load balancer pass login, lockout, rate-limit, settings and sweep tests, and a node on `memory` behaves as today.
 
 ## Phase 2: containers reachable from any node
 
-- [ ] Keep `sandbox_leases` in SQL as the record (owner key, container, docker host, node, last use, lease end); no second registry. Redis only caches lookups and holds the create lock if the Docker name race proves too slow.
-- [ ] Placement rule for a user without an override: least loaded host of the allowlist; the chosen host is stored with the lease and does not move a running container.
-- [ ] Share what is per node today: exec tunnel of a container without network and DNS pins, or document and test why they stay per node.
-- [ ] Reap a container whose lease holder died, without waiting for a node to use it again (limit stated in `docs/guides/sandbox.md`), after the holder's liveness lease expired.
-- [ ] Orphan sweep covers every allowlist host and runs under the leader `LeaseLock`, one leader lease per Docker host; no node stops another node's containers while its lease is live.
-- [ ] Take the lease before create, start and stop (today only renewed on use and checked before reaping); add the config hash to the `sandbox_leases` row (schema step) so a node recreates only when the hash differs.
-- [ ] Reattach after a node restart from the row and the labels only (no in-memory state): test that token and certificate are re-read and the container reused.
-- [ ] Docs: sticky sessions not required for containers (`docs/guides/sandbox.md` lease section).
-- [ ] Kubernetes backend (`plans/local/06-kubernetes-sandbox-backend.md`) uses the same `SandboxLeaseStore` and leader `LeaseLock`; its Pods carry the same owner and scope labels.
-- [ ] Acceptance test: two harness instances on one real Docker host (Testcontainers, skipped without Docker): no double create, no foreign sweep, takeover after lease expiry.
-- [ ] TLS between app nodes and the in-container agent exists (pinned certificate and token); add the multi-node tests (certificate rotation seen by all nodes). Mutual TLS stays deferred (`plans/local/05-docker-remote-host-and-isolation.md`).
+- [x] Keep `sandbox_leases` in SQL as the record (owner key, container, docker host, node, last use, lease end); no second registry. Redis only caches lookups and holds the create lock if the Docker name race proves too slow. (No Redis cache or create lock: the Docker name race settles in the acceptance test; `SandboxLeaseStore` gained `takeOver` and `all`.)
+- [x] Lease times from the database clock (now taken in the statement), not the caller's `System.currentTimeMillis()`; or state the tolerated skew and test it. `SqlSpendingManager` period keys use the node clock: state the tolerated skew at a period boundary. (`Tx.nowMillis` read in the statement's transaction; the store's `now()`; the idle sweep compares on the store's clock; skew test `leasesRunOnTheStoresClockWhateverTheNodesClockSays`; spend skew stated in `docs/guides/extending.md`.)
+- [x] Stable node id (setting or host name, not a random UUID per start) so a restarted node keeps its leases. (`Cluster.defaultNodeId()` is the host name; the sandbox uses the cluster's node id.)
+- [x] Node liveness lease (`LeaseLock`) per node, renewed while alive. (`NodeLiveness`, `node:<id>`, 5 s, renewed every 1.5 s, refuses a second live process with the same id; `Cluster.alive`; contract test.)
+- [x] Placement rule for a user without an override: least loaded host of the allowlist; the chosen host is stored with the lease and does not move a running container. (Opt-in `placement: least-loaded` in the docker host allowlist, so an existing allowlist of special hosts is not filled with other users; sticky by lease row, then by a container or volume found on a host. Select "Users without an override" in the admin Docker hosts panel.)
+- [x] Share what is per node today: exec tunnel of a container without network, `overQuota`, `localChats`, certificate checks; or document and test why they stay per node. (`overQuota` shared through `ExpiringStore`; tunnel, `localChats` and the operator certificate warning stay per node, stated in `docs/guides/sandbox.md`; a rotated certificate is re-pinned by the other nodes.)
+- [x] Reap a container whose lease holder died, without waiting for a node to use it again (limit stated in `docs/guides/sandbox.md`), after the holder's liveness lease expired. (Shared cluster only: taken over at once on use; stopped by the host sweep leader after 2 minutes unused.)
+- [x] Orphan sweep covers every allowlist host and runs under the leader `LeaseLock`, one leader lease per Docker host; no node stops another node's containers while its lease is live. Wire `sweepOrphanUsers` (no production caller today) under the same leader. (`sweepHosts`, `leader:sandbox-sweep:<host>`, at start and every `jllm.sandbox.sweep-minutes`; user containers matched by their `jllm.user` label.)
+- [x] Take the lease before create, start and stop (today only renewed on use and checked before reaping). Recreate on a differing config hash exists (label `jllm.config`); `start()` must not remove a container while another node holds its live lease. `agentHash()` is in the hash: in a rolling upgrade a node with another build uses or waits for the live container instead of recreating it.
+- [x] Drop and disable of a user clear the `containers` map on every node (`ClusterSignals`). (Topic `sandbox.user`; `forgetUser`.)
+- [x] Reattach after a node restart from the row and the labels only (no in-memory state): test that token and certificate are re-read and the container reused.
+- [x] Docs: sticky sessions not required for containers (`docs/guides/sandbox.md` lease section).
+- [ ] Kubernetes backend (`plans/local/06-kubernetes-sandbox-backend.md`) uses the same `SandboxLeaseStore` and leader `LeaseLock`; its Pods carry the same owner and scope labels. (The backend does not exist yet: belongs to that plan.)
+- [x] Acceptance test: two harness instances on one real Docker host (Testcontainers, skipped without Docker): no double create, no foreign sweep, no foreign recreate, takeover after lease expiry. (`TwoNodeDockerAcceptanceTest`, `@RequiresDocker`; it found a race on the per-container network, which `DockerEndpoint.ensureNetwork` now settles.)
+- [x] TLS between app nodes and the in-container agent exists (pinned certificate and token); add the multi-node tests (certificate rotation seen by all nodes). Mutual TLS stays deferred (`plans/local/05-docker-remote-host-and-isolation.md`). (`aCertificateRotatedByOneNodeIsPickedUpByTheOther`: a failed pinned handshake reconnects once, for commands and file calls.)
 
 Done when any node reaches any user's container with no duplicates and no node stopping another node's containers.
 
@@ -80,79 +95,94 @@ Done when any node reaches any user's container with no duplicates and no node s
 
 Separate port and modules; not part of `jllm-cluster`.
 
-- [ ] Define the port (save, restore, list, delete, retention, encryption inside, operator-controlled key); no shim over `WorkspaceBackups`: replace its tarball path and `BigFilesStorage` use, change the callers.
-- [ ] Implementations: local folder, S3-compatible (tested against MinIO), restic.
-- [ ] Selection in settings like model providers and sandbox backends; admin UI entry.
-- [ ] Label every tool read-only or editing; the shell counts as possibly changing.
-- [ ] Per-step snapshots: after each file-changing step and at run end, incremental, only between tool calls, never while a command runs.
-- [ ] Record the snapshot per conversation step in SQL (new schema step in `Schema.STEPS`); snapshot size and time recorded.
-- [ ] Relation to existing backup records (`BackupRecordStore`, `docker commit` image): decide which stay (the `cleanup.action` backup-remove tarball) and which the snapshot store replaces.
+- [x] Define the port (save, restore, list, delete, retention, encryption inside, operator-controlled key); no shim over `WorkspaceBackups`: replace its tarball path and `BigFilesStorage` use, change the callers. (Module `core/jllm-snapshot`: `WorkspaceSnapshotStore` (`save`, `restore`, `list`, `latest`, `owners`, `delete`, `deleteOwner`, `applyRetention`, `ping`), `SnapshotKeys` (`JLLM_SNAPSHOT_KEY`, older keys for rotation, key id in every object), `SnapshotRetention`, contract suite `SnapshotStoreContractTest` in the test jar. `BigFilesStorage` and `LocalBigFilesStorage` removed; `WorkspaceBackups`, `RemoteExecSandboxExecutor`, `SandboxFactory`, `HarnessFactory`, `SandboxBackend` changed.)
+- [x] Implementations: local folder, S3-compatible (tested against MinIO), restic. (`LocalSnapshotStore` and `S3SnapshotStore` share `BlobSnapshotStore`: per-owner content named by a keyed hash, AES-256-GCM chunks, encrypted manifests, unused content collected after a 24 h grace; S3 over REST with SigV4, no SDK, tested on `pgsty/minio` since `minio/minio` is no longer on Docker Hub; `ResticSnapshotStore` runs the `restic` command, workspace on stdin/stdout, password derived from the key, tested on `restic/restic` through `docker exec -i`.)
+- [x] Shared workspace files (needed for usable multi-node): backup tarballs go to the snapshot store, so a `sandbox_backups` row never points to one node's disk; chat dirs and uploads move to a shared location or into SQL or the snapshot store. (Backups, restores, downloads, archive backup and scope migration go through the store; `sandbox_backups.tarball` became `snapshot`; former tarballs move into the store at start (`importTarballs`). Uploads of docker chats already went into the container; with SQL the chat directory holds nothing. `shared-local` stays node-local: warned at start on a shared cluster, documented. A `local` store on a shared cluster is warned too.)
+- [x] Selection in settings like model providers and sandbox backends; admin UI entry. (Host section `web.snapshots`, `SnapshotSettings`, `SnapshotStoreSettings`: opened and pinged before saving, applied on every node through the settings signal, optional copy of the newest snapshots into the new store; `GET`/`PUT /api/admin/sandbox/snapshots`, Administration, Snapshots; secrets as `env:NAME`.)
+- [x] Label every tool read-only or editing; the shell counts as possibly changing. (`ToolKind` `READ_ONLY`, `FILE_EDIT`, `OTHER` existed on every tool; `ToolKindLabelsTest` pins the standard ones, `bash` is `OTHER`.)
+- [x] Per-step snapshots: after each file-changing step and at run end, incremental, only between tool calls, never while a command runs. (`RunGuards.snapshotIfChanged` after each tool round with a non-read-only call and in the `finally` of a run; `Lifecycle.snapshot` answers `BUSY` while a command runs in the container and the next boundary retries; `perStep: false` keeps run end and backups only; `StepSnapshotTest`, `WorkspaceSnapshotsTest`.)
+- [x] Record the snapshot per conversation step in SQL (new schema step in `Schema.STEPS`); snapshot size and time recorded. (Schema version 15: `workspace_snapshots` (chat, step = message count, reason, owner, snapshot id, backend, time, size, bytes added, duration), `SqlSnapshotLinks`; in memory with the file store.)
+- [x] Relation to existing backup records (`BackupRecordStore`, `docker commit` image): decide which stay (the `cleanup.action` backup-remove tarball) and which the snapshot store replaces. (The snapshot store replaces every tarball, the backup-remove one included; a new container starts from the newest snapshot. `BackupRecord` stays for the `docker commit` image, its docker host and the retention, and names the snapshot taken with it; at expiry the snapshots go too unless the owner was used since.)
 
-Done when killing a container and restoring gives the workspace at the last step.
+Done when killing a container and restoring gives the workspace at the last step, and no node keeps workspace files another node needs. (`WorkspaceSnapshotsTest.killingTheContainerAndRestoringGivesTheWorkspaceAtTheLastStep`, real daemon behind a fake docker CLI; not yet on two real nodes.)
 
 ## Phase 4: runs visible from any node
 
-- [ ] Run owner node in a `LeaseLock` in Redis, renewed while alive.
-- [ ] Run events in Redis Streams (`ClusterEvents`): any node serves the live feed; a reconnecting client catches up from its last event id (replaces the in-process event buffer of `AgentService.ChatRun`).
-- [ ] Approvals (`ApprovalService`), cancel and steer routed to the owner node through `ClusterSignals`.
-- [ ] Remove the sticky-routing recommendation once these pass.
+Implemented in `RunCluster` (`core/jllm-harness-agent`), used by `AgentService` when the `Cluster` the host published in the `ServiceRegistry` is shared; on `memory` nothing changes. `jllm-harness-agent` depends on `jllm-cluster`.
 
-Done when a chat started on node A can be watched from B and approved on C.
+- [x] Run owner node in a `LeaseLock` in Redis, renewed while alive; a run starts only when the lease is taken, so the same chat cannot run on two nodes (`RunAlreadyActiveException` against the lease, not the local `runs`). (Lease `run:<chat>`, owner the node id, 5 s, renewed every 1.5 s; also taken by a manual compaction; Redis down: no run starts, 503. A renewal that finds the lease held by another node stops the local run. The lease is given up after the run's last event was appended, so the next run on any node continues the seqs.)
+- [x] Cluster-wide running check for `RetentionSweep`, the per-user running-runs limit (`RateLimits`) and the maintenance drain. `serializeRuns` and `maxParallel` stay per node (stated in the docs) or move to `SharedCounters`. (`AgentHarness.isRunning` asks the lease, `runningChats()` lists the `run:active:<chat>` keys; `RetentionSweep` is on again with a shared cluster, one node per day under `runAsLeader("retention")`; `serializeRuns` and `maxParallel` stay per node, in `docs/enterprise/deployment.md`.)
+- [x] Run events in Redis Streams (`ClusterEvents`): any node serves the live feed; a reconnecting client catches up from its last event id (replaces the in-process event buffer of `AgentService.ChatRun`). (Streams `run:events:<chat>` (1 h) and `run:deltas:<chat>` (2 min), appended in seq order through one queue per node; `run:base:<chat>` marks where the current run begins, what a new subscriber replays; seqs stay the SSE ids and continue across nodes (`ClusterEvents.last`, new in the port). One subscription per chat and node. The local buffer stays: it is what a subscriber gets while Redis is down (degrade).)
+- [x] Approvals (`ApprovalService`), cancel and steer (sub-agents included: `SubAgentRunner.steering`) routed to the owner node through `ClusterSignals`. (Topics `run.cancel`, `run.steer`, `run.approval`; open dialogs copied to `run:approval:<chat>:<id>` and the running sub-agents to `run:agents:<chat>`, so any node lists them; an answer for a dialog of another node is refused while Redis is down (fail closed). A steer to an unknown sub-agent of another node fails at once when that node runs none; an ambiguous name is reported as a warning on the chat's stream.)
+- [x] Cancel of a user's runs (user delete `runs` step, restore maintenance drain) reaches every node through `ClusterSignals`. (Both go through the cluster-wide running check and the routed cancel.)
+- [x] Taint read-through from the chat at each use, or invalidated by a signal; a test where taint set on node A gates a tool call on node B. (Invalidated when a run starts on a node: only the lease holder changes the taint of a chat, so a fresh read at run start is enough; the chat-wide grants of `ApprovalService` are re-read the same way. `ClusterRunsTest.taintSetOnNodeAGatesAToolCallOnNodeB`.)
+- [x] `WebPluginHost.Hub` listeners (plugin SSE) fed from `ClusterEvents` or `ClusterSignals`. (Topic `plugin.event`; Redis down: this node's listeners only.)
+- [x] Remove the sticky-routing recommendation once these and the phase 3 shared workspace files item pass. (Removed from `deployment.md`, `securing-and-enterprise-setup.md`, `hardened-config.md`, `roadmap-and-limits.md`, `threat-model-and-acceptance.md`, `open-test-recipes.md`, `guides/sandbox.md`; kept for the `shared-local` sandbox, whose files stay on one node.)
 
-## Phase 5: failover (rests on phase 3)
+Done when a chat started on node A can be watched from B and approved on C. (`ClusterRunsTest` on the in-memory backend and `RedisClusterRunsTest` on a real Redis: watch from B and approve on C, catch-up on another node and seqs across nodes, cancel and steer from another node, taint across nodes, Redis down. Three nodes in one JVM; not yet on separate processes.)
 
-- [ ] Detect a dead owner by an expired run lease (about 5 s); one node wins the takeover.
-- [ ] Load the conversation to the last finished step; restore the matching snapshot into a new container.
-- [ ] Continue the run. Interrupted step: file edits are redone; shell commands and external calls are either asked of the user or marked failed and the model decides. Only effects outside the container need care.
-- [ ] Spend of the interrupted turn: the provisional amount stays counted (accepted residue, see the spend ledger section of `docs/guides/extending.md`).
-- [ ] Failover audit event and metric.
+Not shared, accepted: `RunExecutor.chats` (the chat of a titled synchronous run, per node: the same title on another node gets a new chat), the run-scoped state of phase 5.
 
-Done when killing a node mid-run lets the run finish on another node losing at most one step.
+## Phase 5: failover (rests on phases 3 and 4)
+
+Implemented in `RunCluster.scanOrphans` and `AgentService` (takeover) and `AgentLoop.resume` (continuation).
+
+- [x] Detect a dead owner by an expired run lease (about 5 s); one node wins the takeover. (`run:record:<chat>`: node, process, the run's message and the log size before it; written at run start, removed before the lease at run end. Every 2 s each node lists the records: lease free and node not alive (`Cluster.alive`), or a former process of this node id, is a run to take; the node that takes the lease takes the run. A record of this very process without lease is a failed release: removed. The taker leaves `run:taken:<chat>:<process>`, so a node that was only cut from Redis does not take the lease back in `renewAll`: it stops its run (`leaseLost`) and, fenced (`ChatSessionService.fence`, no append to the stream), writes neither the log nor the events. Stale dialogs and sub-agent copies of the dead node removed. A node that shuts down (`AgentService.close`) stops its runs fenced and gives up their leases but keeps their records: another node takes them over once it is no longer alive, `ClusterRunsTest.aNodeThatShutsDownHandsItsRunOverToAnother`.)
+- [x] Load the conversation to the last finished step; restore the matching snapshot into a new container. (The stored log holds every finished step. `RunGuards` tells `run:workspace:<chat>` at each boundary: the step of the snapshot taken there, or nothing when the workspace may differ (busy, failed, `perStep` off); cleared at run start (uploads may come between runs). The taker restores that step (`Lifecycle.restoreSnapshot`, routed by `RoutedSandboxExecutor`; `RemoteExecSandboxExecutor`: chat scope stops the commands and replaces the workspace, user scope replaces `/workspace/<chatId>` only; daemon `POST /setup?replace=<dir>` removes what the archive does not hold, keeps `.git` and `.jllm`, checks every entry before removing anything). The container itself is reached through the lease takeover of phase 2, or created from the newest snapshot. No snapshot of the last boundary: the workspace is left as it is.)
+- [x] Rebuild or accept losing the run-scoped state; each choice stated and tested. `RunGuards`: rejected calls and `planned` lost (a rejected call may be asked again, `planFirst` may ask for the plan again); `changed` rebuilt as true for the resumed main agent (STOP `onlyIfChanged` still checks, `FailoverResumeTest`); the verification digest is taken again; `unsnapshotted` set when the workspace was not restored (the run end stores one). `Checkpoints`: a new checkpoint turn on the taker (`beginTurn` numbers it from the disk); `/undo` of the interrupted part is the restore. `ContextManager.declined`: lost (the rewrite may be offered again). `HistoryRecallTool.runIndexes`: rebuilt on use from the sub-agent run log. `NoiseCommandPruner`: re-qualifies what was not applied (by design). `TracePlugin.runs`, `OtelPlugin.open`: `PRE_AGENT` fires again, a new trace run and span; the dead node's stay open there. Sub-agents (`SubAgentRunner.active`, `parentSinks`): lost, their call reported as interrupted. Steering and follow-up queues: lost. Taint and chat grants: read again at takeover. Stated in `docs/enterprise/deployment.md`.
+- [x] Continue the run. Interrupted step: file edits are redone; shell commands and external calls are either asked of the user or marked failed and the model decides. Only effects outside the container need care. (Chosen: nothing is run again; every call without result is answered as interrupted, by `ToolKind`: read-only changed nothing; file edit undone by the restore, else may be half done; shell, scripts, sub-agents, unknown tools may have had outside effects. The model decides. The user message never stored: the run starts again (`restarted`); the answer stored already: nothing to continue (`finished`, run-end snapshot taken).)
+- [x] Spend of the interrupted turn: the provisional amount stays counted (accepted residue, see the spend ledger section of `docs/guides/extending.md`). (Stated there.)
+- [x] Failover audit event and metric. (`AUDIT` `run.failover` (actor the chat's user, target the chat, detail the dead node, outcome, restore, interrupted calls); `HarnessMetrics.failover(outcome)`, Micrometer `jllm.runs.failovers{outcome}`; client event `run_failover` and a warning.)
+
+Done when killing a node mid-run lets the run finish on another node losing at most one step. (`ClusterRunsTest.aRunWhoseNodeDiesGoesOnOnAnotherNodeFromItsLastFinishedStep` and `aNodeRestartedUnderTheSameIdTakesOverTheRunOfItsFormerProcess`, also on a real Redis (`RedisClusterRunsTest`): node a cut from the backend mid-call, b finishes the run, a stops without writing; `FailoverResumeTest` for the loop; `WorkspaceSnapshotsTest.restoringAStepPutsTheWorkspaceBackAndRemovesWhatWasMadeSince` on the real daemon. Nodes in one JVM; not yet on separate processes.)
+
+Not covered, accepted: a node cut from Redis but alive keeps its run until it reaches Redis again (no self-fencing, as a Redis outage must not stop every run), so both nodes may work on the chat meanwhile; a run that lasts over a day (`RECORD_RETENTION`) cannot fail over; an old daemon (before the `replace` option) restores by overwriting only.
 
 ## Phase 6: lifecycle (alongside)
 
-- [ ] User deletion also removes snapshots and their SQL links and the user's Redis keys (extend the `UserLifecycle` steps; containers, volumes, tarballs, backup records and spend are already removed).
-- [ ] Loss of a Docker host: restore its users from the latest snapshots onto other hosts (needs phases 2 and 3).
-- [ ] Snapshot retention as a single-node job under the leader lock (phase 1).
+- [x] User deletion also removes snapshots and their SQL links and the user's Redis keys (extend the `UserLifecycle` steps; containers, volumes, tarballs, backup records and spend are already removed; the `runs` step and the container drop reach every node, phases 2 and 4). Snapshot part needs phase 3. (`sandbox` step: `dropUser(user, chatIds, hosts)` deletes every snapshot of `user/<id>` and of each chat with its step links, with or without a backup record and whatever the role's sandbox now, the quota flags and the lease rows of any holder. `runs` waits up to 30 s for the runs to end on every node, else fails (nothing deleted under a run). `chats` calls `AgentHarness.forgetRunState` first (`RunCluster.forget`: streams, base, record, workspace step, dialogs, sub-agents, takeover marks, after the queued appends; refused while running); `deleteChat` does it too, logging a failure. New REVOKE step `oauth-logins` (`OAuthApi.forgetUser`): logins in progress stop on every node (signal `oauth.forget`, no token stored, no outcome key), handshakes, slots and the test counter go. Throttle and rate/usage keys were already removed. Tests: `LostHostAndUserDropTest.aDroppedUserLeavesNoSnapshotLinkNorLeaseRow`, `ClusterRunsTest`/`RedisClusterRunsTest.aDeletedChatLeavesNothingInTheClusterAndARunningOneIsRefused`, `OAuthWebTest.aRemovedUsersLoginStopsWithoutATokenAndTheClusterForgetsIt`.)
+- [x] Loss of a Docker host: restore its users from the latest snapshots onto other hosts (needs phases 2 and 3). (Admin action, not automatic: `lost` flag on the `web.dockerHosts` entry, `POST`/`DELETE /api/admin/sandbox/docker-hosts/{name}/lost`, Docker hosts panel "Host lost" / "Use again". A lost host leaves the pool and is ignored as an override; the main host and the last pool host cannot be lost. `recoverHost` releases its lease rows and forgets its containers (other nodes: signal `sandbox.host-lost`); the next use creates the container on another host from the newest snapshot; the answer lists each owner with its snapshot. The sweep empties a lost host when it answers again (web containers, `jllm-*` volumes, backup images); "Use again" only when it answers and is empty. Tests: `LostHostAndUserDropTest` (two fake hosts, real daemon: restore on h2, other node forgets, sweep of the returned host), `SandboxAdminTest.aLostDockerHostIs...`, `DockerHostPlacementTest`. Documented in `docs/guides/sandbox.md`, "A lost docker host".)
+- [x] Snapshot retention as a single-node job under the leader lock (phases 1 and 3). (`SnapshotStoreSettings.scheduleRetention`: hourly, leader of `snapshot-retention`; the newest snapshot of an owner always stays; the step links of deleted snapshots go too.)
 
-Done when a deleted user leaves nothing in SQL, Redis, Docker or the snapshot store, and a lost host is recovered by a test.
+Done when a deleted user leaves nothing in SQL, Redis, Docker or the snapshot store, and a lost host is recovered by a test. (Covered by the tests above; one JVM, fake docker hosts with the real daemon; not yet on separate processes. Snapshots in a store that was replaced before the delete are not reached.)
 
 ## Phase 7: operations (alongside)
 
-- [ ] Readiness covers Redis, SQL and the snapshot store (extend the existing checks of `/api/health/ready`).
-- [ ] Metrics: runs per node, containers per host, snapshot size and lag, failovers, Redis errors and fail-open count (extend the Micrometer plugin).
+- [x] Readiness covers Redis, SQL and the snapshot store (extend the existing checks of `/api/health/ready`); the snapshot store part needs phase 3. (`HealthChecks.snapshots`, when a role uses a docker sandbox.)
+- [ ] Metrics: runs per node, containers per host, snapshot size and lag (phase 3), failovers (phase 5), Redis errors and fail-open count (extend the Micrometer plugin).
 - [ ] Two-node test setup: Redis, PostgreSQL, MinIO, a Docker host; a test that kills nodes on purpose (relates to the multi-instance failure test in `plans/local/20-open-test-entry.md`).
-- [ ] Docs updated and the single-node limit removed: `docs/enterprise/deployment.md` (State and scaling, compose note), `docs/enterprise/roadmap-and-limits.md` (Deployment, Stores, Docker sandbox rows), `docs/enterprise/securing-and-enterprise-setup.md` (sticky routing, workspace files outside SQL, checklist line), `docs/enterprise/hardened-config.md` (what this does not give you), `docs/enterprise/open-test-recipes.md` (per-node sweep, counters), `docs/enterprise/role-limits.md` (per-node counters), `docs/guides/sandbox.md` (lease limits), `docs/guides/extending.md` (cluster module), `docs/enterprise/pilot-admin-guide.md`, `docs/enterprise/litellm-smoke.md` and `plans/local/18-pilot-release-evidence.md` (single node as accepted limit). Document that Redis HA (sentinel, cluster, managed) is the operator's choice.
+- [ ] Docs updated and the single-node limit removed: `README.md`, `docs/enterprise/deployment.md` (State and scaling, compose note), `docs/enterprise/roadmap-and-limits.md` (Deployment, Stores, Docker sandbox rows), `docs/enterprise/securing-and-enterprise-setup.md` (sticky routing, workspace files outside SQL, checklist line), `docs/enterprise/hardened-config.md` (what this does not give you), `docs/enterprise/authn-and-authz.md`, `docs/enterprise/threat-model-and-acceptance.md`, `docs/enterprise/backup-and-restore.md`, `docs/reference/settings-hierarchy.md` (sink `onChange`, provider reload), `docs/enterprise/open-test-recipes.md` (per-node sweep, counters), `docs/enterprise/role-limits.md` (per-node counters), `docs/guides/sandbox.md` (lease limits, "Single node" bullets), `docs/guides/extending.md` (cluster module), `docs/enterprise/pilot-admin-guide.md`, `docs/enterprise/litellm-smoke.md` and `plans/local/18-pilot-release-evidence.md` (single node as accepted limit). Document that Redis HA (sentinel, cluster, managed) is the operator's choice.
+- [ ] Fix wrong statements now: DNS pins attributed to the container registry and sandbox (`docs/guides/sandbox.md`, `docs/enterprise/roadmap-and-limits.md`, `docs/enterprise/threat-model-and-acceptance.md`; the only pins are the per-request `web_fetch` SSRF pins); "the orphan sweep covers the main host only" in `docs/enterprise/roadmap-and-limits.md` (it covers the allowlist hosts too).
 
 Done when the two-node test, including the kill tests, runs and the docs no longer name one node as the limit.
 
 ## Build order
 
-1. Ports, in-memory implementation, contract tests.
-2. Redis implementation passing the same contract tests.
-3. Move callers: `OidcApi`, `OAuthApi`, `LoginThrottle`, `RateLimiter`, sweeps, `ApprovalService` and `AgentService`.
-4. Phase 4 (runs visible from any node).
-5. Phase 2 reaping (dead-holder containers, orphan sweep under the leader lock).
-6. Phase 3 (snapshot store).
-7. Phase 5 (failover).
+1. [x] Phase 1 ports, in-memory implementation, contract tests.
+2. [x] Redis implementation passing the same contract tests, outage tests per port, the `jllm.store` startup check.
+3. [x] Phase 1 callers: `OidcApi`, `OAuthApi`, `LoginThrottle`, `InMemoryRateLimiter` and `RateLimits`, `LiteLlmKeys`, `BackupService` tasks, sweep leader with backups to a shared target, settings and kill-switch signals (`RunsSwitch`, `DisabledUsers`, `MaintenanceState`, `onChange`).
+4. [x] Phase 2 (Kubernetes item left to its own plan): database-time leases, stable node id, node liveness lease, lease before create, start and stop, no recreate over a live foreign lease, user drop on every node, placement, dead-holder reaping, orphan sweeps under the leader, reattach test, acceptance test, TLS tests.
+5. [x] Phase 3 port, local folder and S3-compatible implementations, shared workspace files.
+6. [x] Phase 4: run owner lease, `ClusterEvents`, `ApprovalService` and `AgentService` callers, cluster-wide running checks (`RetentionSweep`, `RateLimits`, maintenance drain), user-wide cancel, taint read-through, plugin SSE.
+7. [x] Rest of phase 3 (restic, settings and admin UI, tool labels, per-step snapshots, SQL links, backup records decision).
+8. [x] Phase 5 (failover).
 
-Phases 6 and 7 alongside. Phases 1 to 4 give usable multi-node without failover.
+Phases 6 and 7 alongside, each item after the phases it needs. Phases 1, 2 and 4 plus the shared workspace files item of phase 3 give usable multi-node without failover.
 
 ## Testing
 
-- [ ] Contract tests shared by memory and Redis implementations.
+- [x] Contract tests shared by memory and Redis implementations.
 - [ ] Testcontainers for Redis and PostgreSQL; skipped cleanly without Docker; build and pass on Windows, Linux and macOS.
-- [ ] Clock skew: lease and TTL decisions use the Redis server time and TTL, never node clocks; a test with skewed node clocks.
+- [ ] Clock skew: Redis lease and TTL decisions use the Redis server time and TTL, `sandbox_leases` uses the database time, never node clocks; spend period keys within the stated skew; a test with skewed node clocks.
 - [ ] Kill-node tests: lease expiry, takeover, event catch-up, sweep leader change.
-- [ ] Redis outage tests per port (fail closed, fail open, skip, degrade).
+- [x] Redis outage tests per port (fail closed, fail open, skip, degrade): the ports throw `ClusterUnavailableException` (`RedisOutageTest`); fail closed, fail open and skip in the caller tests. Event feed degrade: `ClusterRunsTest.whenTheBackendIsDownNoRunStartsAndNoAnswerIsSentButLocalEventsStillFlow`.
 
 ## Not in scope / accepted
 
-- Redis is not durable. A Redis restart loses leases, handshakes and counters only; runs in flight may fail over (phase 5) or be lost before it lands.
-- Takeover and propagation delay of about 5 s on pod death.
-- Loss of in-flight runs on a node crash until phase 5.
+- Redis is not durable. A Redis restart loses leases, handshakes and counters only; runs in flight go on (they take their lease again and write their failover record again).
+- Takeover and propagation delay of about 5 s on pod death (Redis leases); a dead holder's container is reaped after its node liveness lease expires.
 - No external security audit.
 - Redis HA (sentinel, cluster, managed service) is the operator's choice and is documented, not provided.
 - A second cluster backend behind the same ports is possible later; not planned.
 - Kubernetes backend (`plans/local/06-kubernetes-sandbox-backend.md`) and mutual TLS are separate.
-- No per-user docker host selection plan, no TLS-to-agent plan and no workspace-backup-store plan exist as separate items; the first two are implemented, the third is `plans/local/03-backup-restore-leftovers.md` (archive backup only).
+- No per-user docker host selection plan, no TLS-to-agent plan and no workspace-backup-store plan exist as separate items; the first two are implemented, the third (archive backup) is implemented in `web/jllm-web-backup`.

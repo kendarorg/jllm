@@ -60,8 +60,8 @@ class BackupLiteLlmSyncTest {
             AgentHarness harness = dst.getBean(AgentHarness.class);
             var prov = new LiteLlmWebTest.FakeProvisioner();
             var keys = new LiteLlmKeys(harness, dst.getBean(UserRepository.class), dst.getBean(Permissions.class), prov,
-                    u -> Optional.empty(), LiteLlmLimits.NONE, Clock.systemUTC(), Runnable::run);
-            var svc = new BackupService(dst.getBean(Stores.class), dst.getBean(MaintenanceState.class), tmp.resolve("bk"), 7, 0, null, keys);
+                    u -> Optional.empty(), LiteLlmLimits.NONE, Clock.systemUTC(), Runnable::run, org.kendar.llm.cluster.Cluster.memory());
+            var svc = new BackupService(dst.getBean(Stores.class), dst.getBean(MaintenanceState.class), tmp.resolve("bk"), 7, 0, null, keys, org.kendar.llm.cluster.Cluster.memory());
 
             var done = restore(svc, archive);
             assertEquals("DONE", done.state(), done.message());
@@ -92,7 +92,7 @@ class BackupLiteLlmSyncTest {
         }
         try (ConfigurableApplicationContext dst = RealHttpApp.start(Files.createDirectories(tmp.resolve("dst")), "chats")) {
             var svc = new BackupService(dst.getBean(Stores.class), dst.getBean(MaintenanceState.class), tmp.resolve("bk"), 7, 0, null,
-                    LiteLlmKeys.disabled());
+                    LiteLlmKeys.disabled(), org.kendar.llm.cluster.Cluster.memory());
             var done = restore(svc, archive);
             assertEquals("DONE", done.state(), done.message());
             assertFalse(done.json().containsKey("litellm"));

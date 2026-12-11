@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
+import org.kendar.llm.harness.testsupport.docker.RequiresDocker;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.nio.file.Path;
@@ -12,7 +13,8 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 
 /** The {@link BackupRestoreTest} round trip on a real PostgreSQL (Testcontainers; skipped without Docker); source and target are two databases. */
-@Testcontainers(disabledWithoutDocker = true)
+@Testcontainers
+@RequiresDocker
 class PostgresBackupRestoreTest {
 
     @Container

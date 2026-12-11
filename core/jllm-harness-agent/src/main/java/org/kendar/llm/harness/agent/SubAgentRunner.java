@@ -57,6 +57,22 @@ public class SubAgentRunner {
     /** Where the events of each running sub-agent go (its parent's sink), by label. */
     private final Map<String, EventSink> parentSinks = new ConcurrentHashMap<>();
 
+    /** Told the chat whose running sub-agents changed (one started or ended). */
+    private volatile java.util.function.Consumer<String> activeChanged = chatId -> { };
+
+    /** Sets what runs when a sub-agent of a chat starts or ends (the copy other nodes of a cluster read). */
+    public void onActiveChange(java.util.function.Consumer<String> listener) {
+        this.activeChanged = listener == null ? chatId -> { } : listener;
+    }
+
+    private void activeChanged(String chatId) {
+        try {
+            activeChanged.accept(chatId);
+        } catch (RuntimeException e) { // boundary: the copy for other nodes never stops a sub-agent
+            log.warn("Active sub-agents of chat {} not published: {}", chatId, e.toString());
+        }
+    }
+
     SubAgentRunner(AgentLoop.Deps deps, ToolOffer offer, TaintTracker taint, ModeNote modeNote,
                    Function<LoopRequest, AgentLoop.LoopResult> loop) {
         this.deps = deps;
@@ -345,6 +361,7 @@ public class SubAgentRunner {
         steering.put(label, queue);
         parentSinks.put(label, parentSink);
         active.put(label, new ActiveSubAgent(label, chatId, prompt, System.currentTimeMillis()));
+        activeChanged(chatId);
         parentSink.emit("subagent_started", deps.mapper().createObjectNode().put("agentId", label)
                 .put("agent", agentName).put("prompt", prompt));
         try {
@@ -358,6 +375,7 @@ public class SubAgentRunner {
             active.remove(label);
             steering.remove(label);
             parentSinks.remove(label);
+            activeChanged(chatId);
             parentSink.emit("subagent_finished", deps.mapper().createObjectNode().put("agentId", label)
                     .put("ok", failure[0] == null && incomplete == null));
             // untrusted output the sub-agent read reaches the parent through the result of its task call

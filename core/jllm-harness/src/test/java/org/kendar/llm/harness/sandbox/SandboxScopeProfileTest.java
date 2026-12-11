@@ -38,7 +38,7 @@ class SandboxScopeProfileTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        Assumptions.assumeTrue(has("python", "--version") || has("python3", "--version"), "python needed");
+        Assumptions.assumeTrue(TestPython.available(), "python needed (python, python3 or py)");
         Assumptions.assumeTrue(has("sh", "-c", "true"), "sh needed");
         System.setProperty("jllm.home", tmp.resolve("home").toString());
         docker = new FakeDocker(tmp.resolve("ws"));
@@ -273,7 +273,7 @@ class SandboxScopeProfileTest {
         RemoteExecSandboxExecutor box = web(base, c -> "alice", null, null);
         box.execute("chat-1", "echo x > f.txt", T);
         assertTrue(box.backup("chat-1").startsWith("Backed up"));
-        assertTrue(Files.isRegularFile(base.resolve(".backups/chat/chat-1.bin")));
+        assertTrue(Files.isDirectory(base.resolve(".snapshots/chat/chat-1")));
         box.deleteWorkDir("chat-1");
         assertFalse(Files.exists(base.resolve("chat-1")));
         assertEquals(1, docker.count("rmi"), "the image of the backup goes too");
@@ -428,7 +428,7 @@ class SandboxScopeProfileTest {
         box.close();
         BackupRecord rec = new FileBackupRecordStore(k -> base.resolve("chat-1/.jllm"), base).get("chat/chat-1").orElseThrow();
         assertEquals("jllm-backup/web-chat-chat-1", rec.image());
-        assertEquals("chat/chat-1", rec.tarball());
+        assertNotNull(rec.snapshot());
         assertEquals("default", rec.dockerHost());
         assertEquals("alice", rec.userId());
         assertEquals(0, rec.expiresAt());
@@ -465,7 +465,7 @@ class SandboxScopeProfileTest {
         box.execute("chat-1", "head -c 5000 /dev/zero > big.bin", T);
         String msg = box.backup("chat-1");
         assertTrue(msg.startsWith("Backup refused") && msg.contains("over the limit"), msg);
-        assertFalse(Files.exists(base.resolve(".backups/chat/chat-1.bin")));
+        assertFalse(Files.exists(base.resolve(".snapshots/chat/chat-1")));
         long removed = docker.count("rm");
         box.close();
         assertEquals(removed, docker.count("rm"), "container kept so the files are not lost");
@@ -481,7 +481,7 @@ class SandboxScopeProfileTest {
         assertEquals(0, box.execute("chat-1", "head -c 3000000 /dev/urandom > big.bin", T).exitCode());
         String msg = box.backup("chat-1");
         assertTrue(msg.startsWith("Backup refused") && msg.contains("over the limit"), msg);
-        assertFalse(Files.exists(base.resolve(".backups/chat/chat-1.bin")));
+        assertFalse(Files.exists(base.resolve(".snapshots/chat/chat-1")));
     }
 
     @Test
@@ -513,7 +513,7 @@ class SandboxScopeProfileTest {
         long now = System.currentTimeMillis();
         assertTrue(box.sweep(now + 60_000).isEmpty(), "not idle long enough");
         assertEquals(List.of("backed up and removed jllm-web-chat-1"), box.sweep(now + 6 * 60_000));
-        assertTrue(Files.isRegularFile(base.resolve(".backups/chat/chat-1.bin")));
+        assertTrue(Files.isDirectory(base.resolve(".snapshots/chat/chat-1")));
         BackupRecord rec = new FileBackupRecordStore(k -> base.resolve("chat-1/.jllm"), base).get("chat/chat-1").orElseThrow();
         assertTrue(rec.expiresAt() > now, "retention of 7 days");
         docker.stopDaemon();
@@ -532,7 +532,7 @@ class SandboxScopeProfileTest {
         BackupRecordStore store = new FileBackupRecordStore(k -> base.resolve("chat-1/.jllm"), base);
         assertNull(store.get("chat/chat-1").orElseThrow().image(), "over the cap: no image in the record");
         assertEquals(1, docker.count("rmi"), "and the committed image is removed");
-        assertTrue(Files.isRegularFile(base.resolve(".backups/chat/chat-1.bin")));
+        assertTrue(Files.isDirectory(base.resolve(".snapshots/chat/chat-1")));
 
         docker.imageSize = 500;
         box.backup("chat-1");
@@ -731,7 +731,7 @@ class SandboxScopeProfileTest {
         assertTrue(box.sweep(System.currentTimeMillis()).isEmpty());
         List<String> done = box.sweep(System.currentTimeMillis() + 2 * 86_400_000L);
         assertEquals(List.of("expired backup chat/chat-1"), done);
-        assertFalse(Files.exists(base.resolve(".backups/chat/chat-1.bin")));
+        assertFalse(Files.exists(base.resolve(".snapshots/chat/chat-1")));
         assertFalse(Files.exists(base.resolve("chat-1/.jllm/backup.json")));
         assertEquals(1, docker.count("rmi"));
     }
@@ -745,8 +745,8 @@ class SandboxScopeProfileTest {
         RemoteExecSandboxExecutor box = web(base, c -> "alice", null, null);
         box.execute("chat-1", "echo x > f", T);
         assertTrue(box.backup("chat-1").startsWith("Backed up"));
-        Path tar = base.resolve(".backups/user/alice.bin");
-        assertTrue(Files.isRegularFile(tar), "user-scope tarball in a dot directory, not a chat directory");
+        Path tar = base.resolve(".snapshots/user/alice");
+        assertTrue(Files.isDirectory(tar), "user-scope snapshots in a dot directory, not a chat directory");
         assertTrue(Files.isRegularFile(base.resolve(".sandbox/alice/backup.json")));
         docker.listing = "jllm-web-user-alice\n";
         List<String> removed = box.dropUser("alice");
@@ -771,8 +771,8 @@ class SandboxScopeProfileTest {
         box.execute("chat-b", "echo b > f", T);
         assertTrue(box.backup("chat-a").startsWith("Backed up"));
         assertTrue(box.backup("chat-b").startsWith("Backed up"));
-        Path alice = base.resolve(".backups/user/alice.bin"), bob = base.resolve(".backups/user/bob.bin");
-        assertTrue(Files.isRegularFile(alice) && Files.isRegularFile(bob));
+        Path alice = base.resolve(".snapshots/user/alice"), bob = base.resolve(".snapshots/user/bob");
+        assertTrue(Files.isDirectory(alice) && Files.isDirectory(bob));
         docker.listing = "jllm-web-user-alice\n";
         docker.calls.clear();
         var result = lifecycle.drop("alice");
@@ -781,7 +781,7 @@ class SandboxScopeProfileTest {
         assertEquals(List.of("alice"), other, "the registered hook gets the user id");
         assertFalse(Files.exists(alice));
         assertFalse(Files.exists(base.resolve(".sandbox/alice/backup.json")));
-        assertTrue(Files.isRegularFile(bob), "another user's archive stays");
+        assertTrue(Files.isDirectory(bob), "another user's snapshots stay");
         assertTrue(Files.isRegularFile(base.resolve(".sandbox/bob/backup.json")), "another user's record stays");
         assertTrue(docker.calls.stream().anyMatch(c -> c.size() > 3 && c.get(1).equals("volume") && c.get(2).equals("rm")
                 && c.get(c.size() - 1).equals("jllm-alice")));

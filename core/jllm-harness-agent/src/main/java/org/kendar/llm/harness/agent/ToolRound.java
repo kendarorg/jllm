@@ -90,6 +90,8 @@ final class ToolRound {
         injections.scoped(messages, toolUses, results, byName, run.toolContext, req.sink(), req.label(),
                 req.chatId());
         if (req.persist()) deps.sessions().saveMessages(req.chatId(), messages);
+        // no call runs now: a snapshot of the workspace if a call may have changed it (sub-agents' changes included)
+        if (req.persist()) guards.snapshotIfChanged(req.chatId(), messages.size(), "step");
         // every tool_use has its tool_result: a safe boundary for the user's steering messages
         injections.steering(req.inbox(), messages, req.sink(), req.chatId(), req.persist());
         return null;

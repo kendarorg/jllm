@@ -77,7 +77,7 @@ class ProviderAdminApiTest {
                 .settings(HarnessSettings.builder().providers(List.of(live)).build()).tokenStore(store).build();
         config.envAllow(List.of("PATH", "WORK_KEY", "JLLM_*"));
         sink = new FileSettingsSink(root.resolve("stored-settings.json"));
-        api = new ProviderAdminApi(config, sink, harness, users);
+        api = new ProviderAdminApi(config, sink, harness, users, org.kendar.llm.cluster.Cluster.memory());
     }
 
     /** What the provider administration stored: the sections of the settings sink. */
@@ -276,7 +276,7 @@ class ProviderAdminApiTest {
         AgentHarness bare = new AgentHarnessBuilder().noProviderMessage("no provider yet")
                 .sessionStore(new InMemoryChatSessionStore()).objectMapper(MAPPER).withoutStandardTools()
                 .settings(HarnessSettings.builder().build()).tokenStore(store).build();
-        ProviderAdminApi admin = new ProviderAdminApi(config, sink, bare, users);
+        ProviderAdminApi admin = new ProviderAdminApi(config, sink, bare, users, org.kendar.llm.cluster.Cluster.memory());
         AgentRuns runs = bare.services().lookup(AgentRuns.class).orElseThrow();
         assertThrows(Exception.class, () -> runs.classify(null, "s", "u"));
 

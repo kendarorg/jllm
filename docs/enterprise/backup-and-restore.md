@@ -18,7 +18,7 @@ every entry) written last, and fixed entry names.
 | `secrets` (`secrets.enc`) | per-user and shared tokens (LiteLLM keys, OAuth), AES-256-GCM under a key derived from a **passphrase given at backup time**, never the instance key | opt-in `includeSecrets` |
 | `chats` (`chats/<id>/...`) | chats and their message logs | opt-in `includeChats` |
 | `chat-state` (`chat-state/<id>/runs.json`, `chat-state/<id>/state/<name>.json`) | the sub-agent run log of each chat and its state documents (tool grants, todo lists); restored onto the chats that exist | with `includeChats` |
-| `files` (`files/chats/<id>/...`, `files/sandbox/...`) | workspaces and uploaded files of every chat (streamed; never the internal `.jllm` folder, never a symbolic link), and the Docker sandbox workspaces: the existing tarball backup of each running container is triggered, then the stored tarballs are added | opt-in `includeFiles` |
+| `files` (`files/chats/<id>/...`, `files/sandbox/...`) | workspaces and uploaded files of every chat (streamed; never the internal `.jllm` folder, never a symbolic link), and the Docker sandbox workspaces: the backup of each running container is triggered, then the newest workspace snapshot of every owner is added (restored into the snapshot store in force) | opt-in `includeFiles` |
 
 **Whole-archive encryption (opt-in `encryptArchive`, needs the passphrase).** The sections above stay as listed, but the
 whole `.zip` is wrapped in AES-256-GCM, so chats, files and the manifest are unreadable without the passphrase. It is the
@@ -31,7 +31,8 @@ is encrypted). Lost passphrase: the archive cannot be opened.
 
 Not included: sign-in sessions, the LiteLLM master key and provider keys (settings hold `${ENV_VAR}` names only),
 `JLLM_TOKEN_KEY`, audit records (they have their own retention and export), the mnemonic context decisions (a cache of the context strategy, not user data: the chat log is intact and the strategy starts over from the full history), committed Docker images,
-and the Docker volumes themselves (only what the tarball backup holds). Keep `JLLM_TOKEN_KEY` and the secrets
+the Docker volumes themselves (only what the newest workspace snapshot holds), and the older workspace snapshots
+(the snapshot store has its own retention; back up its bucket, repository or folder with its own tools). Keep `JLLM_TOKEN_KEY` and the secrets
 passphrase apart from the backups.
 
 **No porting between store kinds.** The manifest records `file` or `sql`; an archive restores only into the same kind.
@@ -155,7 +156,7 @@ Verify
 9. Sign in as the **production admin password** and as the non-admin user with their known password.
 10. Counts of users and roles equal the notes; the role's custom limits are present; the skill is there.
 11. Open the chat: the messages are the same. Open Files: the uploaded file's SHA-256 equals the note. Docker sandbox: start a
-    chat of a docker role and check its workspace files came back (they restore from the tarball).
+    chat of a docker role and check its workspace files came back (they restore from the newest snapshot).
 12. Run the dry run again against the same archive: every section must say added 0, replaced 0, removed 0.
 13. Models: check `GET /api/admin/health` (provider check up). Per-user secrets: a user connected to a provider can use it
     without signing in again (secrets restored).
@@ -174,5 +175,5 @@ round trip on a real PostgreSQL and MySQL in Testcontainers (a database each for
 Docker daemon answers). `BackupLiteLlmSyncTest`: the key sync after a restore, including a failing proxy. `BackupCliTest`:
 the subcommands, passphrase sources, exit codes. `MaintenanceWebTest`: 503, administrators served, not ready, survives a
 restart, anonymous and non-admin access. `ArchiveTest`, `MaintenanceStateTest`: archive format, zip-slip, checksums,
-secrets encryption, the gate. Not covered by automated tests: a real Docker daemon for the sandbox tarballs (they go
+secrets encryption, the gate. Not covered by automated tests: a real Docker daemon for the sandbox workspaces (they go
 through a stand-in in tests), a restore under load with running turns, several nodes.

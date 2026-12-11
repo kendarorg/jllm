@@ -38,6 +38,12 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <!-- runs over several nodes: run lease, event feed, routed cancel, steer and approvals -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-harness-sandbox</artifactId>
             <version>${project.version}</version>

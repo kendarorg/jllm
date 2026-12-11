@@ -16,6 +16,10 @@ import java.util.List;
 final class DockerEndpoint {
 
     static final Duration CONTROL_TIMEOUT = Duration.ofSeconds(60);
+    /** The reachability probe: a daemon that does not answer a version query in this time is unavailable. */
+    static final Duration PROBE_TIMEOUT = Duration.ofSeconds(10);
+    /** A probe that timed out is remembered this long, so a sequence of calls (sweeps, user stops) does not wait for each. */
+    static final long PROBE_FAILURE_MILLIS = 30_000;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final HarnessConfig config;
@@ -23,6 +27,8 @@ final class DockerEndpoint {
     private final String hostSpec;
     private final boolean explicit;
     private volatile boolean verified;
+    private volatile long probeFailedAt;
+    private volatile String probeFailure;
     /** The endpoint of the current docker context when DOCKER_HOST is unset; null until read. */
     private volatile String contextHost;
 
@@ -98,6 +104,16 @@ final class DockerEndpoint {
         }
     }
 
+    /** As {@link #run} with the given timeout. */
+    DockerCommandRunner.Result runWithTimeout(Duration timeout, String... args) throws IOException {
+        try {
+            return runner.run(argv(args), timeout);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted", e);
+        }
+    }
+
     /** Runs a docker command that must succeed; returns its stdout. */
     String docker(String... args) throws IOException {
         DockerCommandRunner.Result r = run(args);
@@ -154,7 +170,11 @@ final class DockerEndpoint {
      */
     void ensureNetwork(String name, String owner) throws IOException {
         if (run("network", "inspect", name).exitCode() == 0) return;
-        docker("network", "create", "--label", "jllm=1", "--label", "jllm.owner=" + owner, name);
+        DockerCommandRunner.Result r = run("network", "create", "--label", "jllm=1", "--label", "jllm.owner=" + owner, name);
+        if (r.exitCode() == 0 && !r.timedOut()) return;
+        // another node creating the same container made the network first: it is the same one
+        if (run("network", "inspect", name).exitCode() == 0) return;
+        throw new IOException("docker network failed: " + r.stderr().strip());
     }
 
     void removeVolume(String name) {
@@ -205,15 +225,26 @@ final class DockerEndpoint {
     /** Checks that the daemon answers, whether it is local or not (clean-up needs no local daemon). */
     void reachable() throws IOException {
         if (verified) return;
+        String failure = probeFailure;
+        if (failure != null && System.currentTimeMillis() - probeFailedAt < PROBE_FAILURE_MILLIS) {
+            throw new SandboxUnavailableException(failure);
+        }
         HarnessConfig.Docker d = settings();
         String bin = d.binary();
         try {
-            DockerCommandRunner.Result r = runner.run(argv("version", "--format", "{{.Server.Version}}"), CONTROL_TIMEOUT);
+            DockerCommandRunner.Result r = runner.run(argv("version", "--format", "{{.Server.Version}}"), PROBE_TIMEOUT);
             if (r.exitCode() != 0 || r.timedOut()) {
-                throw new SandboxUnavailableException("Docker sandbox unavailable: '" + bin
-                        + " version' failed (is the docker daemon running?): " + r.stderr().strip());
+                String why = "Docker sandbox unavailable: '" + bin + " version' "
+                        + (r.timedOut() ? "did not answer in " + PROBE_TIMEOUT.toSeconds() + " s" : "failed")
+                        + " (is the docker daemon running?): " + r.stderr().strip();
+                if (r.timedOut()) { // only a hang is remembered: a refusal is quick to ask again
+                    probeFailure = why;
+                    probeFailedAt = System.currentTimeMillis();
+                }
+                throw new SandboxUnavailableException(why);
             }
             verified = true;
+            probeFailure = null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted", e);

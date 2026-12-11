@@ -918,19 +918,44 @@ abstract class AbstractSqlStoresTest {
     @Test
     void sandboxLeaseIsTakenByOneNodeUntilItExpires() {
         var l = s.sandboxLeases();
-        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "A", 1000, 100));
-        assertFalse(l.tryAcquire("chat/1", "jllm-web-1", "default", "B", 1050, 100), "A holds it");
-        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "A", 1050, 100), "already ours");
-        assertFalse(l.renew("chat/1", "B", 1060, 100));
-        assertTrue(l.renew("chat/1", "A", 1060, 100));
-        assertEquals(1160, l.get("chat/1").orElseThrow().leaseUntil());
-        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "B", 1161, 100), "expired: taken over");
+        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "A", 60_000));
+        assertFalse(l.tryAcquire("chat/1", "jllm-web-1", "default", "B", 60_000), "A holds it");
+        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "A", 60_000), "already ours");
+        assertFalse(l.renew("chat/1", "B", 60_000));
+        long before = l.now();
+        assertTrue(l.renew("chat/1", "A", 60_000));
+        long until = l.get("chat/1").orElseThrow().leaseUntil();
+        assertTrue(until >= before + 60_000 && until <= l.now() + 60_000, "the database's clock: " + until);
+        // the lease runs out (as if a minute went by on the database's clock)
+        s.database().run(tx -> tx.update("UPDATE sandbox_leases SET lease_until = 0 WHERE owner_key = 'chat/1'"));
+        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "B", 60_000), "expired: taken over");
         assertEquals("B", l.get("chat/1").orElseThrow().nodeId());
-        l.touch("chat/1", 5000);
-        l.touch("chat/1", 4000);
-        assertEquals(5000, l.get("chat/1").orElseThrow().lastUsed());
+        s.database().run(tx -> tx.update("UPDATE sandbox_leases SET last_used = 5 WHERE owner_key = 'chat/1'"));
+        long touched = l.now();
+        l.touch("chat/1");
+        assertTrue(l.get("chat/1").orElseThrow().lastUsed() >= touched, "last use at the database's now");
+        assertEquals(1, l.all().size());
         l.release("chat/1");
         assertTrue(l.get("chat/1").isEmpty());
+    }
+
+    @Test
+    void sandboxLeaseOfADeadNodeIsTakenOverOnlyFromThatNode() {
+        var l = s.sandboxLeases();
+        assertTrue(l.tryAcquire("chat/1", "jllm-web-1", "default", "A", 120_000));
+        assertFalse(l.takeOver("chat/1", "X", "B", 120_000), "A is not the node named dead");
+        assertTrue(l.takeOver("chat/1", "A", "B", 120_000), "A's live lease goes to B");
+        assertEquals("B", l.get("chat/1").orElseThrow().nodeId());
+        assertFalse(l.takeOver("chat/1", "A", "C", 120_000), "only once");
+    }
+
+    @Test
+    void theDatabaseClockIsCloseToThisMachinesAndMovesForward() throws Exception {
+        var l = s.sandboxLeases();
+        long a = l.now();
+        assertTrue(Math.abs(a - System.currentTimeMillis()) < 10 * 60_000, "epoch milliseconds: " + a);
+        Thread.sleep(20);
+        assertTrue(l.now() > a);
     }
 
     @Test
@@ -944,7 +969,7 @@ abstract class AbstractSqlStoresTest {
             String node = "n" + i;
             fs.add(pool.submit(() -> {
                 go.await();
-                if (l.tryAcquire("chat/9", "c", "default", node, 1000, 10_000)) wins.incrementAndGet();
+                if (l.tryAcquire("chat/9", "c", "default", node, 10_000)) wins.incrementAndGet();
                 return null;
             }));
         }
@@ -987,7 +1012,7 @@ abstract class AbstractSqlStoresTest {
         s.users().create("bob", "Bob", "dev", null, null);
         s.backupRecords().put("user/bob", new org.kendar.llm.harness.sandbox.BackupRecord(null, "user/bob", "default", 1, 0, "bob"));
         s.users().delete("bob");
-        assertTrue(s.backupRecords().get("user/bob").isPresent(), "dropping the backup is the sandbox's job, with the tarball");
+        assertTrue(s.backupRecords().get("user/bob").isPresent(), "dropping the backup is the sandbox's job, with the snapshots");
     }
 
     @Test
@@ -1036,6 +1061,47 @@ abstract class AbstractSqlStoresTest {
         var got = s.chats().find("old").orElseThrow();
         assertEquals(0, got.costUsd(), 0);
         assertEquals(0, got.unpricedTurns());
+    }
+
+    @Test
+    void snapshotLinksFollowChatsAndOwners() {
+        var l = s.snapshotLinks();
+        var a = new org.kendar.llm.snapshot.SnapshotLink("c1", 3, "step", "chat/c1", "s1", "s3", 10, 100, 40, 7);
+        var b = new org.kendar.llm.snapshot.SnapshotLink("c1", 5, "run-end", "chat/c1", "s2", "s3", 20, 120, 5, 8);
+        var c = new org.kendar.llm.snapshot.SnapshotLink("c2", 2, "step", "user/bob", "s3", "local", 30, 50, 50, 1);
+        l.record(a);
+        l.record(b);
+        l.record(c);
+        l.record(a); // the same snapshot twice: one row
+        assertEquals(List.of(b, a), l.ofChat("c1"));
+        l.deleteSnapshot("chat/c1", "s1");
+        assertEquals(List.of(b), l.ofChat("c1"));
+        l.deleteOwner("user/bob");
+        assertTrue(l.ofChat("c2").isEmpty());
+        l.deleteChat("c1");
+        assertTrue(l.ofChat("c1").isEmpty());
+    }
+
+    @Test
+    void versionFourteenDatabaseGetsSnapshotLinksAndTheSnapshotColumn() {
+        s.database().run(tx -> {
+            tx.update("DROP TABLE workspace_snapshots");
+            tx.update("ALTER TABLE sandbox_backups RENAME COLUMN snapshot TO tarball");
+            tx.update("INSERT INTO sandbox_backups (owner_key, image, tarball, docker_host, created_at, expires_at, user_id) "
+                    + "VALUES ('chat/old', NULL, 'chat/old', 'default', 1, 0, 'bob')");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (14)");
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        assertEquals("chat/old", s.backupRecords().get("chat/old").orElseThrow().snapshot(), "the row is kept");
+        var link = new org.kendar.llm.snapshot.SnapshotLink("c1", 3, "step", "chat/c1", "s1", "local", 10, 100, 40, 7);
+        s.snapshotLinks().record(link);
+        assertEquals(List.of(link), s.snapshotLinks().ofChat("c1"));
+        s.close();
+        s = SqlStores.open(config(), null); // reopening a migrated database changes nothing
+        assertEquals(List.of(link), s.snapshotLinks().ofChat("c1"));
     }
 
     @Test

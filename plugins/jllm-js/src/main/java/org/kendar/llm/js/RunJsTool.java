@@ -12,6 +12,8 @@ import org.kendar.llm.harness.tools.ToolKind;
 import org.kendar.llm.harness.tools.TruncationMode;
 
 import java.nio.file.Path;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * The {@code run_js} tool: the approval covers the script itself, the preview is the full code. The description is
@@ -41,12 +43,15 @@ final class RunJsTool implements HarnessTool {
         this.status = status;
     }
 
-    static HarnessTool create(JsSandbox sandbox, ToolCatalog catalog, ToolLibrary library, String status) {
+    /** Tools a script never gets, whatever the engine: no shell, sub-agents, nested scripts or tool-group requests. */
+    static final Set<String> SCRIPT_REFUSED = Set.of("run_js", "bash", "sub_agent", "request_tool_group");
+
+    static HarnessTool create(EngineSelector selector, JsSettings settings, ToolCatalog catalog, String status) {
         return new RunJsTool(new SimpleTool("run_js", DESCRIPTION,
                 SimpleTool.schema("code", "JavaScript function body",
                         "timeoutSeconds:integer?", "Time limit in seconds (default 30)"),
                 "Js", ToolKind.OTHER,
-                (ctx, in) -> run(sandbox, catalog, library, ctx, in),
+                (ctx, in) -> run(selector, settings, catalog, ctx, in),
                 (ctx, in) -> in.path("code").asText()), status);
     }
 
@@ -95,11 +100,17 @@ final class RunJsTool implements HarnessTool {
         return tool.preview(ctx, input);
     }
 
-    private static String run(JsSandbox sandbox, ToolCatalog catalog, ToolLibrary library, ToolContext ctx,
+    private static String run(EngineSelector selector, JsSettings settings, ToolCatalog catalog, ToolContext ctx,
                               JsonNode in) {
-        boolean jail = sandbox.settings().fileJail();
+        ScriptEngine engine;
+        try {
+            engine = selector.engineFor(ctx);
+        } catch (ScriptEngineUnavailableException e) { // fail closed: no other engine is tried
+            return format(new JsResult(false, null, "", e.getMessage(), false, null));
+        }
+        boolean jail = settings.fileJail();
         ToolContext jailed = jail ? catalog.jail(ctx) : ctx;
-        JsSandbox.Bridge bridge = (name, argsJson) -> {
+        StandardScriptPolicy.ToolInvoker invoker = (name, argsJson) -> {
             JsonNode args;
             try {
                 args = MAPPER.readTree(argsJson);
@@ -109,12 +120,17 @@ final class RunJsTool implements HarnessTool {
             ToolContext c = catalog.free(ctx, name) ? jailed : ctx;
             return catalog.invoke(c, name, args);
         };
-        var tools = catalog.tools(ctx);
-        JsResult r = sandbox.run(in.path("code").asText(),
-                in.path("timeoutSeconds").asInt(JsSandbox.DEFAULT_TIMEOUT_SECONDS),
-                library.source(tools), bridge, ctx.run() == null ? null : ctx.run().cancelled(),
+        var tools = catalog.tools(ctx).stream().filter(t -> !SCRIPT_REFUSED.contains(t.name())).toList();
+        String runId = ctx.toolUseId() == null ? "run-" + java.util.UUID.randomUUID() : ctx.toolUseId();
+        ScriptPolicy policy = new StandardScriptPolicy(runId,
+                tools.stream().map(HarnessTool::name).collect(Collectors.toSet()), settings.maxInnerCalls(), invoker,
+                null);
+        ScriptRequest request = new ScriptRequest(runId, ctx.chatId(), in.path("code").asText(),
+                in.path("timeoutSeconds").asInt(JsSandbox.DEFAULT_TIMEOUT_SECONDS), tools, policy,
+                ctx.run() == null ? null : ctx.run().cancelled(),
                 ctx.run() != null && ctx.run().cancelled() instanceof org.kendar.llm.harness.llm.CancelToken ct
                         ? ct::isKillRequested : null);
+        JsResult r = engine.run(request);
         return format(new JsResult(r.ok(), r.value(), r.console(), r.error(), r.truncated(), fileRoot(ctx, jailed)));
     }
 

@@ -41,6 +41,13 @@ public final class WorkspaceArchive {
         return false;
     }
 
+    /** An archive with no entry. */
+    static byte[] empty() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        new ZipOutputStream(bytes).close();
+        return bytes.toByteArray();
+    }
+
     /** {@code zip} without the entries under {@code .jllm/} and {@code .git/} (the executables manifest is trimmed). */
     public static byte[] withoutHostProtected(byte[] zipBytes) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();

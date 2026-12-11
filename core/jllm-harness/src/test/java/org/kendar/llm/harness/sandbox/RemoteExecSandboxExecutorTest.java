@@ -37,7 +37,7 @@ class RemoteExecSandboxExecutorTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        Assumptions.assumeTrue(has("python", "--version") || has("python3", "--version"), "python needed");
+        Assumptions.assumeTrue(TestPython.available(), "python needed (python, python3 or py)");
         Assumptions.assumeTrue(has("sh", "-c", "true"), "sh needed");
         System.setProperty("jllm.home", tmp.resolve("home").toString());
         docker = new FakeDocker(tmp.resolve("ws"));
@@ -217,7 +217,10 @@ class RemoteExecSandboxExecutorTest {
         assertTrue(create.contains("--label jllm.owner=chat-1"), create);
         assertEquals(1, docker.count("run"), "volume handed to the container user");
         box.deleteWorkDir("chat-1");
-        assertEquals(List.of("rm", "-f", "-v", "jllm-web-chat-1"), docker.last("rm").subList(0, 4));
+        // the chat's container, then its script container (if any)
+        assertTrue(docker.calls.stream().anyMatch(c -> c.size() >= 5 && c.subList(1, 5).equals(List.of("rm", "-f", "-v", "jllm-web-chat-1"))),
+                docker.calls.toString());
+        assertEquals(List.of("rm", "-f", "-v", "jllm-web-chat-1-js"), docker.last("rm").subList(0, 4));
         assertFalse(Files.exists(base.resolve("chat-1")));
     }
 
@@ -567,7 +570,7 @@ class RemoteExecSandboxExecutorTest {
         RemoteExecSandboxExecutor box = web(base);
         box.execute("chat-1", "echo kept > keep.txt", Duration.ofSeconds(30));
         box.close(); // backs up, then removes the container
-        assertTrue(Files.isRegularFile(base.resolve(".backups/chat/chat-1.bin")));
+        assertTrue(Files.isDirectory(base.resolve(".snapshots/chat/chat-1")));
         assertTrue(docker.count("rm") >= 1);
         docker.stopDaemon();
         ExecutionResult r = web(base).execute("chat-1", "cat keep.txt", Duration.ofSeconds(30));
@@ -629,7 +632,10 @@ class RemoteExecSandboxExecutorTest {
         box.execute("chat-1", "mkdir -p .git/hooks .jllm && echo x > .git/hooks/pre-commit && echo y > .jllm/s.json"
                 + " && echo kept > keep.txt", Duration.ofSeconds(30));
         box.close();
-        byte[] zip = Files.readAllBytes(base.resolve(".backups/chat/chat-1.bin"));
+        byte[] zip;
+        try (var f = box.openBackup("chat/chat-1")) {
+            zip = f.readAllBytes();
+        }
         List<String> names = entriesOf(zip);
         assertTrue(names.contains("keep.txt"), names.toString());
         assertTrue(names.stream().noneMatch(n -> n.startsWith(".git/") || n.startsWith(".jllm/")), names.toString());
@@ -825,7 +831,7 @@ class RemoteExecSandboxExecutorTest {
             try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
                 port = s.getLocalPort();
             }
-            ProcessBuilder pb = new ProcessBuilder(has("python", "--version") ? "python" : "python3",
+            ProcessBuilder pb = new ProcessBuilder(TestPython.command(),
                     Path.of(agentDir, "sandbox-agent.py").toString());
             stateDir = Files.createTempDirectory(workspace.getParent(), "state");
             pb.environment().put("JLLM_STATE_DIR", stateDir.toString());

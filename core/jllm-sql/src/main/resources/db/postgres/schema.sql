@@ -97,16 +97,33 @@ CREATE TABLE agents (
     name TEXT NOT NULL PRIMARY KEY,
     doc  TEXT NOT NULL
 );
--- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); tarball is a BigFilesStorage key.
+-- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); snapshot is the id of the
+-- workspace snapshot taken with it (in the snapshot store), image the docker commit of the container.
 CREATE TABLE sandbox_backups (
     owner_key   TEXT PRIMARY KEY,
     image       TEXT,
-    tarball     TEXT NOT NULL,
+    snapshot    TEXT NOT NULL,
     docker_host TEXT NOT NULL,
     created_at  BIGINT NOT NULL,
     expires_at  BIGINT NOT NULL,
     user_id     TEXT
 );
+-- The workspace snapshot of a conversation step: the snapshot (owner and id in the snapshot store) and the chat step it
+-- matches (the number of messages of the chat), with its size, what it added to the store and how long it took.
+CREATE TABLE workspace_snapshots (
+    owner_key   TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    chat_id     TEXT NOT NULL,
+    step        BIGINT NOT NULL,
+    reason      TEXT NOT NULL,
+    backend     TEXT NOT NULL,
+    created_at  BIGINT NOT NULL,
+    size_bytes  BIGINT NOT NULL,
+    added_bytes BIGINT NOT NULL,
+    duration_ms BIGINT NOT NULL,
+    PRIMARY KEY (owner_key, snapshot_id)
+);
+CREATE INDEX idx_wsnap_chat ON workspace_snapshots(chat_id);
 CREATE TABLE chats (
     chat_id                 TEXT PRIMARY KEY,
     agent_id                TEXT,

@@ -87,8 +87,10 @@ public final class HarnessFactory {
      *                       stored value wins (null: none). Read when the harness is built
      * @param sessionStore   the chats (null: files under each chat's history root)
      * @param backupRecords  where the sandbox keeps the backup record of a removed container (the SQL store; null: a
-     *                       file per owner). The tarballs go to {@code sandbox.backups.path}, else to {@code .backups}
-     *                       under the chats directory
+     *                       file per owner). The workspaces go to the snapshot store an administrator chose
+     *                       ({@link org.kendar.llm.web.commons.admin.SnapshotStoreSettings}), by default a folder:
+     *                       {@code sandbox.backups.path}, else {@code .snapshots} under the chats directory
+     * @param snapshotLinks  which conversation step each workspace snapshot belongs to (the SQL store; null: in memory)
      * @param plugins        plugins supplied by the application (the tracing starters): installed like plugins passed in
      *                       code, so no entry under {@code plugins} is needed unless it says {@code enabled: false}
      */
@@ -101,6 +103,7 @@ public final class HarnessFactory {
                                        MnemonicStore mnemonicStore,
                                        StateStore stateStore,
                                        org.kendar.llm.harness.sandbox.BackupRecordStore backupRecords,
+                                       org.kendar.llm.snapshot.SnapshotLinks snapshotLinks,
                                        java.util.List<org.kendar.llm.harness.plugin.HarnessPlugin> plugins,
                                        org.kendar.llm.harness.plugin.ServiceRegistry services) {
         if (!(provider instanceof VirtualConfigProvider virtual)) {
@@ -192,6 +195,15 @@ public final class HarnessFactory {
         // what must go with a user: the sandbox registers its step below, other parts attach theirs to this service
         var lifecycle = new org.kendar.llm.harness.identity.UserLifecycle();
         services.publish(org.kendar.llm.harness.identity.UserLifecycle.class, lifecycle);
+        // the workspaces of the containers: the snapshot store an administrator chose, shared by every node
+        var cluster = services.lookup(org.kendar.llm.cluster.Cluster.class).orElse(null);
+        var snapshotStore = new org.kendar.llm.web.commons.admin.SnapshotStoreSettings(settingsSink, chatsDir,
+                settings.sandboxBackupsPath(), snapshotLinks, System::getenv);
+        services.publish(org.kendar.llm.web.commons.admin.SnapshotStoreSettings.class, snapshotStore);
+        if (cluster != null) {
+            snapshotStore.scheduleRetention(cluster);
+            if (cluster.shared()) warnNodeLocalWorkspaces(snapshotStore, identity);
+        }
         if (modelClient != null) {
             builder.modelClient(modelClient);
         } else {
@@ -207,9 +219,9 @@ public final class HarnessFactory {
                 .sandbox(executor(identity, config, sandbox,
                         sharedLocalRequired(p, settings.sharedLocalSandbox(), identity.usesSharedLocal()),
                         p.allowMissingBwrap(), harnessRef, backupRecords,
-                        services.lookup(org.kendar.llm.harness.sandbox.SandboxLeaseStore.class).orElse(null), lifecycle,
-                        settings.sandboxBackupsPath() == null ? null
-                                : new org.kendar.llm.harness.sandbox.LocalBigFilesStorage(Path.of(settings.sandboxBackupsPath()))))
+                        services.lookup(org.kendar.llm.harness.sandbox.SandboxLeaseStore.class).orElse(null),
+                        cluster, lifecycle, snapshotStore.snapshots(),
+                        settings.sandboxBackupsPath()))
                 // chat history: files under each chat's history root, unless the application supplies the beans
                 .sessionStore(sessionStore != null ? sessionStore
                         : new FileChatSessionStore(sandbox::historyRoot, () -> chatHistoryRoots(sandbox), mapper))
@@ -285,8 +297,10 @@ public final class HarnessFactory {
                                                                           java.util.concurrent.atomic.AtomicReference<AgentHarness> harness,
                                                                           org.kendar.llm.harness.sandbox.BackupRecordStore backupRecords,
                                                                           org.kendar.llm.harness.sandbox.SandboxLeaseStore leases,
+                                                                          org.kendar.llm.cluster.Cluster cluster,
                                                                           org.kendar.llm.harness.identity.UserLifecycle lifecycle,
-                                                                          org.kendar.llm.harness.sandbox.BigFilesStorage bigFiles) {
+                                                                          org.kendar.llm.snapshot.Snapshots snapshots,
+                                                                          String formerTarballs) {
         java.util.function.Function<String, String> userOf = chatId -> {
             AgentHarness h = harness.get();
             return h == null ? null : h.sessions().find(chatId)
@@ -299,8 +313,18 @@ public final class HarnessFactory {
         var docker = new org.kendar.llm.harness.sandbox.RemoteExecSandboxExecutor(config,
                 new org.kendar.llm.harness.sandbox.ProcessDockerCommandRunner(), System.getenv("DOCKER_HOST"), layout,
                 org.kendar.llm.harness.sandbox.RemoteExecSandboxExecutor.Kind.WEB, layout.location(), userOf,
-                chatId -> policyOf(config, roleSandboxOf.apply(chatId), userOf.apply(chatId), identity), backupRecords, bigFiles);
-        if (leases != null) docker.shareRegistry(leases, java.util.UUID.randomUUID().toString());
+                chatId -> policyOf(config, roleSandboxOf.apply(chatId), userOf.apply(chatId), identity), backupRecords, snapshots);
+        // the workspace tarballs of the former storage move into the snapshot store (once: they are deleted)
+        docker.importTarballs(layout.location().resolve(".backups"));
+        if (formerTarballs != null) docker.importTarballs(Path.of(formerTarballs));
+        // the node id of the cluster: stable across restarts, so a restarted node finds its leases again
+        if (leases != null) {
+            docker.shareRegistry(leases, cluster != null ? cluster
+                    : org.kendar.llm.cluster.Cluster.memory(org.kendar.llm.cluster.Cluster.defaultNodeId(),
+                    java.time.Clock.systemUTC()));
+        }
+        // users without an override of their own: the least loaded host of the pool, when the admin chose that
+        docker.placementPool(identity::placementPool);
         docker.onWarning(LOG::warn);
         // lifecycle events (start, stop, backup, remove, drop, sweep): audit trail through the hooks, and the counters
         docker.onEvent(e -> {
@@ -313,12 +337,34 @@ public final class HarnessFactory {
                 h.metrics().sandboxContainers(e.containers());
             }
         });
-        // a deleted or expired user: their containers, volumes, tarballs and backup records, on every docker host
-        lifecycle.register("sandbox", u -> docker.dropUser(u, identity.allDockerHosts()));
+        // the other nodes forget the containers of a user this node stopped or dropped (Docker is done once, here),
+        // and those on a docker host another node recovered as lost
+        if (cluster != null) {
+            cluster.signals().subscribe(USER_SIGNAL, s -> {
+                if (!cluster.nodeId().equals(s.origin())) docker.forgetUser(s.payload());
+            });
+            cluster.signals().subscribe(HOST_SIGNAL, s -> {
+                if (!cluster.nodeId().equals(s.origin())) docker.forgetHost(s.payload());
+            });
+        }
+        // a lost docker host is emptied by the sweep whenever it answers again
+        docker.lostHosts(identity::lostDockerHosts);
+        // a deleted or expired user: their containers, volumes, snapshots (with their step links), backup records and
+        // lease rows, on every docker host. Registered before the web's "chats" step, so the chats are still listed:
+        // a chat-scope workspace is kept under its chat, whatever sandbox the user's role has now
+        lifecycle.register("sandbox", u -> {
+            AgentHarness h = harness.get();
+            java.util.List<String> chats = h == null ? java.util.List.of() : h.sessions().list(u).stream()
+                    .map(org.kendar.llm.harness.session.ChatSessionData::chatId).toList();
+            docker.dropUser(u, chats, identity.allDockerHosts());
+            tellNodes(cluster, u);
+        });
         // a disabled user (and, first, a deleted one): their containers are stopped at once, data stays
-        lifecycle.register("sandbox-stop", org.kendar.llm.harness.identity.UserLifecycle.Phase.REVOKE,
-                u -> docker.stopUser(u, identity.allDockerHosts()));
-        // what the export says of it: the backup records (the tarballs stay where they are)
+        lifecycle.register("sandbox-stop", org.kendar.llm.harness.identity.UserLifecycle.Phase.REVOKE, u -> {
+            docker.stopUser(u, identity.allDockerHosts());
+            tellNodes(cluster, u);
+        });
+        // what the export says of it: the backup records (the snapshots stay where they are)
         lifecycle.registerExport("sandbox", (id, sink) -> sink.json("backups.json", docker.backupRecordsOf(id)));
         // the role decides (admin-only); the web never falls back because of a setting
         // outside Linux the fallback would run unconfined as the server user: only under the testing flag
@@ -333,6 +379,41 @@ public final class HarnessFactory {
                 chatId -> roleSandboxOf.apply(chatId).networkGranted(), sharedLocalUsed)
                 .ifPresent(r -> runners.put(SandboxKind.SHARED_LOCAL, r));
         return new RoutedSandboxExecutor(roleSandboxOf, runners, layout);
+    }
+
+    /**
+     * On a shared cluster: says what still keeps workspace files on one node. A {@code local} snapshot store must be
+     * a folder every node mounts; the {@code shared-local} sandbox works in the chats directory of the node that runs
+     * the chat (its chats need sticky routing).
+     */
+    private static void warnNodeLocalWorkspaces(org.kendar.llm.web.commons.admin.SnapshotStoreSettings store,
+                                                HarnessIdentity identity) {
+        if (org.kendar.llm.snapshot.LocalSnapshotStore.BACKEND.equals(store.current().backend())) {
+            LOG.warn("jllm.cluster is shared but the workspace snapshot store is a local folder: every node must mount "
+                    + "the same folder, or choose the s3 or restic store (admin, Snapshots)");
+        }
+        if (identity.usesSharedLocal()) {
+            LOG.warn("jllm.cluster is shared and a role uses the shared-local sandbox: its files are in the chats "
+                    + "directory of one node, so its chats need sticky routing; the docker sandboxes keep no files on a node");
+        }
+    }
+
+    /** Topic of {@link #tellNodes}: the payload is the user id. */
+    static final String USER_SIGNAL = "sandbox.user";
+    /** Topic of a docker host recovered as lost: the payload is its endpoint; the other nodes forget its containers. */
+    public static final String HOST_SIGNAL = "sandbox.host-lost";
+
+    /**
+     * The other nodes drop their connections to the user's containers. A signal that cannot be sent is logged: the
+     * containers are already stopped or gone, so the other nodes' next call to one fails and connects again.
+     */
+    private static void tellNodes(org.kendar.llm.cluster.Cluster cluster, String userId) {
+        if (cluster == null || !cluster.shared()) return;
+        try {
+            cluster.signals().publish(USER_SIGNAL, userId);
+        } catch (RuntimeException e) { // boundary: the Docker part is done; the other nodes reconnect on failure
+            LOG.warn("The other nodes were not told about the containers of user {}: {}", userId, e.getMessage());
+        }
     }
 
     /**
@@ -426,22 +507,28 @@ public final class HarnessFactory {
     }
 
     /**
-     * At startup, with the container runner, removes the web sandbox containers whose chat no longer exists (left behind by
-     * a crash or a chat deleted while the application was down), on the main docker host and on every host of the
-     * {@code web.dockerHosts} allowlist. A host that cannot be reached is skipped and the others go on. CLI containers
-     * are never touched.
+     * At startup and then periodically, with the container runner: the sweep of every docker host (the main one and
+     * the {@code web.dockerHosts} allowlist), each run by one leader node of the cluster. Removes the web sandbox
+     * containers whose chat no longer exists (left behind by a crash or a chat deleted while the application was
+     * down) and, with {@code userExists}, the user containers of users that no longer exist; a container whose lease
+     * a live node holds is left alone. On a shared cluster it also stops the idle containers of dead nodes. A host
+     * that cannot be reached is skipped and the others go on. CLI containers are never touched.
+     *
+     * @param userExists whether a user id is known; null when the application has no users (the user containers are
+     *                   then not swept)
      */
-    public static void sweepOrphanContainers(AgentHarness harness, HarnessIdentity identity) {
+    public static void sweepContainers(AgentHarness harness, HarnessIdentity identity,
+                                       java.util.function.Predicate<String> userExists) {
         if (!(harness.sandbox() instanceof RoutedSandboxExecutor routed)
                 || !(routed.docker() instanceof org.kendar.llm.harness.sandbox.RemoteExecSandboxExecutor remote)) {
             return;
         }
         try {
-            var removed = remote.sweepOrphans(chatId -> harness.sessions().find(chatId).isPresent(),
+            var done = remote.sweepHosts(chatId -> harness.sessions().find(chatId).isPresent(), userExists,
                     identity.allDockerHosts());
-            if (!removed.isEmpty()) LOG.info("Removed orphan sandbox containers: {}", removed);
+            if (!done.isEmpty()) LOG.info("Sandbox host sweep: {}", done);
         } catch (RuntimeException e) { // boundary: no docker on this host must not stop the server
-            LOG.info("Orphan container sweep skipped: {}", e.toString());
+            LOG.info("Sandbox host sweep skipped: {}", e.toString());
         }
     }
 }

@@ -70,7 +70,7 @@
         <!-- test only: restore on PostgreSQL and MySQL in Testcontainers (skipped without Docker); drivers are never bundled -->
         <dependency>
             <groupId>org.kendar.llm</groupId>
-            <artifactId>jllm-test-support</artifactId>
+            <artifactId>jllm-test-docker</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>

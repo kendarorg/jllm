@@ -135,6 +135,12 @@ public class JllmSqlAutoConfiguration {
         return s.backupRecords();
     }
 
+    /** Which conversation step each workspace snapshot belongs to: table {@code workspace_snapshots}. */
+    @Bean
+    public org.kendar.llm.snapshot.SnapshotLinks sqlSnapshotLinks(SqlStores s) {
+        return s.snapshotLinks();
+    }
+
     /** The shared lease and last use of sandbox containers: table {@code sandbox_leases}. */
     @Bean
     public org.kendar.llm.harness.sandbox.SandboxLeaseStore sqlSandboxLeaseStore(SqlStores s) {

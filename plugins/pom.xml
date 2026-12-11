@@ -33,8 +33,10 @@
         <module>jllm-audit</module>
         <module>jllm-audit-siem</module>
         <module>jllm-js</module>
+        <module>jllm-dockerjs</module>
         <module>jllm-docs</module>
         <module>jllm-workflows</module>
         <module>jllm-workflow-web</module>
+        <module>jllm-cluster-redis</module>
     </modules>
 </project>

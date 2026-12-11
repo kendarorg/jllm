@@ -41,6 +41,16 @@ final class JsTest {
         return isolateAvailable() ? "isolated" : "constrained";
     }
 
+    /** A request whose script sees one tool, {@code slow}, answered by {@code invoker} under the standard policy. */
+    static ScriptRequest slowRequest(JsSandbox box, String code, int timeoutSeconds,
+                                     StandardScriptPolicy.ToolInvoker invoker) {
+        var slow = org.kendar.llm.harness.testsupport.HarnessTestSupport.tool("slow", "G",
+                org.kendar.llm.harness.tools.ToolKind.READ_ONLY, (c, i) -> "");
+        ScriptPolicy policy = new StandardScriptPolicy("test", java.util.Set.of("slow"),
+                box.settings().maxInnerCalls(), invoker, null);
+        return ScriptRequest.of(code, timeoutSeconds).withTools(java.util.List.of(slow), policy);
+    }
+
     static JsSandbox box(String engine, String... keyAndJsonValue) {
         return JsSandbox.open(settingsFor(engine, keyAndJsonValue));
     }

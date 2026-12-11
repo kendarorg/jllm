@@ -12,11 +12,12 @@ export default {
   emits: ['changed'],
   setup(_, {emit}) {
     const state = ref(null);
-    const form = reactive({images: [], dirty: false});
+    const form = reactive({images: [], scriptImage: '', dirty: false});
     const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, 'error'); } };
     const fill = s => {
       state.value = s;
       form.images = (s.images || []).map(i => ({name: i.name, image: i.image, digest: i.digest || '', mode: i.mode, roles: i.roles || []}));
+      form.scriptImage = s.scriptImage || '';
       form.dirty = false;
     };
     const load = guard(async () => { fill(await api('/api/admin/sandbox/images')); });
@@ -25,14 +26,16 @@ export default {
     const remove = i => { form.images.splice(i, 1); touch(); };
     // a bare tag (no digest field, none inside the image) can move under the admin's feet
     const bare = i => !i.digest.trim() && !i.image.includes('@sha256:');
+    const scriptBare = () => !!form.scriptImage.trim() && !form.scriptImage.includes('@sha256:');
     const save = guard(async () => {
       fill(await put('/api/admin/sandbox/images', {images: form.images.map(i => ({
-        name: i.name.trim(), image: i.image.trim(), digest: i.digest.trim() || null, mode: i.mode}))}));
+        name: i.name.trim(), image: i.image.trim(), digest: i.digest.trim() || null, mode: i.mode})),
+        scriptImage: form.scriptImage.trim() || null}));
       toast('Images saved; they apply to containers started from now on', 'success');
       emit('changed');
     });
     onMounted(load);
-    return {state, form, touch, add, remove, bare, save};
+    return {state, form, touch, add, remove, bare, scriptBare, save};
   },
   template: `
   <div class="images-panel">
@@ -67,6 +70,16 @@ export default {
           <button @click="add">Add image</button>
           <button :disabled="!form.dirty" @click="save">Save</button>
         </div>
+        <div class="form-row">
+          <div class="field-sm"><label for="im-script">Script image (run_js, container strategy)</label>
+            <input id="im-script" type="text" v-model="form.scriptImage" placeholder="empty: the chat's sandbox container" @input="touch" /></div>
+        </div>
+        <p class="muted small">Empty: scripts run in the chat's sandbox container. Set: scripts run in a dedicated container started
+          from this image (same scope, hardening and limits as the sandbox, no workspace), which must contain
+          <code>/opt/jllm/jsrunner/jsrun</code> and <code>jskill</code> (build it from <code>docker/sandbox/jsrunner</code>); if it is missing or
+          unavailable the scripts fail, they never run elsewhere. Saved with the list, applies to the next script.</p>
+        <p v-if="scriptBare()" class="banner banner-error">No digest: the tag <code>{{ form.scriptImage }}</code> can be moved to
+          other content. Pin it with <code>@sha256:...</code>.</p>
       </fieldset>
     </template>
   </div>`,

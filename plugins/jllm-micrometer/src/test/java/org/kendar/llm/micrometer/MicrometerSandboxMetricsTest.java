@@ -20,4 +20,15 @@ class MicrometerSandboxMetricsTest {
         m.sandboxContainers(1);
         assertEquals(1.0, registry.get("jllm.sandbox.containers").gauge().value());
     }
+
+    @Test
+    void countsFailoversByOutcome() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        var m = new MicrometerSandboxMetrics(registry);
+        m.failover("resumed");
+        m.failover("resumed");
+        m.failover("restarted");
+        assertEquals(2.0, registry.get("jllm.runs.failovers").tag("outcome", "resumed").counter().count());
+        assertEquals(1.0, registry.get("jllm.runs.failovers").tag("outcome", "restarted").counter().count());
+    }
 }

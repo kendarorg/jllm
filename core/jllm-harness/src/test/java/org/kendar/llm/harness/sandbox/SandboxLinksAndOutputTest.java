@@ -244,7 +244,7 @@ class SandboxLinksAndOutputTest {
     static final class RecordingBackend implements FileBackend {
         final RemoteFileBackend layout = new RemoteFileBackend(() -> {
             throw new IOException("no daemon");
-        }, "/workspace", "/workspace/.jllm/scratchpad", "main", () -> null);
+        }, "/workspace", "/workspace/.jllm/scratchpad", "main", () -> null, () -> { });
         final List<String> moves = new ArrayList<>();
         List<String> globHits = List.of();
 

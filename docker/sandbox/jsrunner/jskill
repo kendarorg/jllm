@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""jskill <runId>: kills the process group of one run_js run (the runner and everything it started).
+
+Started by the server as `docker exec -u jsrunner <container> /opt/jllm/jsrunner/jskill <runId>`. It must run as the
+same OS user as jsrun: the agent's own user cannot signal the runner, and cannot read the run directory.
+Exit codes: 0 killed or already gone, 2 usage or bad run id, 3 unknown run (no such run directory), 4 kill failed.
+"""
+import os
+import re
+import signal
+import sys
+import tempfile
+
+RUN_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def main(argv):
+    if len(argv) != 2 or not RUN_ID.match(argv[1]):
+        sys.stderr.write("usage: jskill <runId>\n")
+        return 2
+    base = os.environ.get("JSRUN_BASE") or os.path.join(tempfile.gettempdir(), "jllm-js")
+    try:
+        with open(os.path.join(base, argv[1], "pgid")) as f:
+            pgid = int(f.read().strip())
+    except (OSError, ValueError):
+        sys.stderr.write("jskill: unknown run\n")
+        return 3
+    if pgid <= 1:
+        sys.stderr.write("jskill: refusing to kill group %d\n" % pgid)
+        return 4
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        return 0
+    except (OSError, AttributeError) as e:
+        sys.stderr.write("jskill: %s\n" % e)
+        return 4
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

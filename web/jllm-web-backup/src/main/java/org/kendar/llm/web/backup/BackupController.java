@@ -186,7 +186,7 @@ public class BackupController {
 
     @GetMapping("/admin/restore/{task}")
     public Map<String, Object> task(@PathVariable String task) {
-        return service.task(task).json();
+        return service.taskJson(task);
     }
 
     private static RestoreRequest restoreRequest(String mode, boolean leave, String passphrase, List<String> skip) {

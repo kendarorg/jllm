@@ -248,7 +248,7 @@ detail: [JVM landscape](docs/comparisons/jvm-landscape.md), [harness comparison]
 | Flows with persistence and resume | Implemented | the `who` label of a question is not enforced |
 | Audit, OpenTelemetry, Micrometer, alerting | Implemented | |
 | Backup, restore, user data export and removal | Implemented | tested on file and SQLite; PostgreSQL and MySQL restore only by manual exercise |
-| SQL stores (SQLite, MySQL, PostgreSQL), multi-node | Implemented | a run in flight lives on its node: use sticky routing |
+| SQL stores (SQLite, MySQL, PostgreSQL), multi-node | Implemented | with `jllm.cluster=redis` any node serves any chat, and a run whose node dies goes on on another node |
 | LiteLLM per-user keys and limits | Implemented | [guide](docs/guides/litellm.md) |
 | `run_js` JavaScript sandbox | Implemented | limits are guesses pending eval data; GraalJS is fetched, not shipped |
 | `shared-local` sandbox | Implemented | confined only on Linux with `bwrap` |

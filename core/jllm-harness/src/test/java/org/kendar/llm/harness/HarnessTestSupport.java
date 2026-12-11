@@ -230,7 +230,7 @@ public final class HarnessTestSupport {
             this(baseDir, HarnessMetrics.noop(), store);
         }
 
-        private Rig(Path baseDir, HarnessMetrics metrics, org.kendar.llm.harness.session.ChatSessionStore store) {
+        public Rig(Path baseDir, HarnessMetrics metrics, org.kendar.llm.harness.session.ChatSessionStore store) {
             this.metrics = metrics;
             this.config = config(baseDir);
             sessions = new ChatSessionService(store, config.agentId(), MAPPER);

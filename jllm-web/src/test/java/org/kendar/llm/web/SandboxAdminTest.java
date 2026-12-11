@@ -92,6 +92,61 @@ class SandboxAdminTest {
         f.send(admin, "PUT", "/api/admin/sandbox/docker-hosts", Map.of("main", "east", "hosts", List.of(
                 Map.of("name", "east", "host", "tcp://east:2376")))).andExpect(status().isOk());
         assertNull(DockerHostSettings.overrideOf(f.users.find("rita").orElseThrow()));
+
+        // spreading the users without an override over every host (what the admin panel's select sends)
+        f.send(admin, "PUT", "/api/admin/sandbox/docker-hosts", Map.of("placement", "random", "hosts", List.of(
+                Map.of("name", "east", "host", "tcp://east:2376")))).andExpect(status().isBadRequest());
+        JsonNode spread = json(f.send(admin, "PUT", "/api/admin/sandbox/docker-hosts", Map.of("placement", "least-loaded",
+                "hosts", List.of(Map.of("name", "east", "host", "tcp://east:2376"),
+                        Map.of("name", "west", "host", "ssh://jllm@west")))).andExpect(status().isOk()));
+        assertEquals("least-loaded", spread.path("placement").asText());
+        assertEquals("least-loaded", json(f.get(admin, "/api/admin/sandbox/docker-hosts")).path("placement").asText());
+        assertEquals(2, new DockerHostSettings(f.settingsSink).pool().size());
+        JsonNode back = json(f.send(admin, "PUT", "/api/admin/sandbox/docker-hosts", Map.of("placement", "main",
+                "hosts", List.of(Map.of("name", "east", "host", "tcp://east:2376")))).andExpect(status().isOk()));
+        assertTrue(back.path("placement").isMissingNode(), "the default is not stored");
+    }
+
+    @Test
+    void aLostDockerHostIsRecoveredOutOfThePoolIgnoredAsAnOverrideAndUsedAgainOnlyWhenEmpty() throws Exception {
+        WebauthFixture f = new WebauthFixture(dir);
+        Cookie admin = f.signIn("admin");
+        f.send(admin, "PUT", "/api/admin/sandbox/docker-hosts", Map.of("placement", "least-loaded", "hosts", List.of(
+                Map.of("name", "east", "host", "tcp://east:2376"),
+                Map.of("name", "west", "host", "ssh://jllm@west")))).andExpect(status().isOk());
+        f.send(admin, "PUT", "/api/admin/users/rita/docker-host", Map.of("dockerHost", "west")).andExpect(status().isOk());
+        f.send(f.signIn("rita"), "POST", "/api/admin/sandbox/docker-hosts/west/lost", null).andExpect(status().isForbidden());
+        f.send(admin, "POST", "/api/admin/sandbox/docker-hosts/ghost/lost", null).andExpect(status().isBadRequest());
+
+        JsonNode lost = json(f.send(admin, "POST", "/api/admin/sandbox/docker-hosts/west/lost", null).andExpect(status().isOk()));
+        assertEquals(List.of("ssh://jllm@west"), f.sandbox.recovered, "its containers are forgotten and their rows released");
+        assertEquals("user/u1", lost.path("recovered").get(0).path("owner").asText());
+        assertEquals("s1", lost.path("recovered").get(0).path("snapshot").asText());
+        assertTrue(lost.path("hosts").get(1).path("lost").asBoolean());
+        DockerHostSettings hosts = new DockerHostSettings(f.settingsSink);
+        assertEquals(List.of("tcp://east:2376"), hosts.pool().stream().map(h -> h.host()).toList());
+        assertNull(hosts.forUsers(f.users).apply("rita"), "the override names a lost host: ignored, the pool decides");
+        assertTrue(f.audit.stream().anyMatch(a -> a.startsWith("docker-host.lost admin west")), f.audit.toString());
+        // the last host of the pool cannot be lost
+        f.send(admin, "POST", "/api/admin/sandbox/docker-hosts/east/lost", null).andExpect(status().isBadRequest());
+
+        // back in use only once it answers and is empty
+        f.sandbox.empty = false;
+        f.send(admin, "DELETE", "/api/admin/sandbox/docker-hosts/west/lost", null).andExpect(status().isConflict());
+        f.send(admin, "PUT", "/api/admin/sandbox/docker-hosts", Map.of("placement", "least-loaded", "hosts", List.of(
+                Map.of("name", "east", "host", "tcp://east:2376"),
+                Map.of("name", "west", "host", "ssh://jllm@west")))).andExpect(status().isConflict());
+        assertTrue(hosts.lost("west"));
+        f.sandbox.empty = true;
+        JsonNode back = json(f.send(admin, "DELETE", "/api/admin/sandbox/docker-hosts/west/lost", null).andExpect(status().isOk()));
+        assertFalse(back.path("hosts").get(1).has("lost"));
+        assertEquals("ssh://jllm@west", hosts.forUsers(f.users).apply("rita").host());
+
+        // marking it lost through the list recovers it as well
+        f.send(admin, "PUT", "/api/admin/sandbox/docker-hosts", Map.of("placement", "least-loaded", "hosts", List.of(
+                Map.of("name", "east", "host", "tcp://east:2376"),
+                Map.of("name", "west", "host", "ssh://jllm@west", "lost", true)))).andExpect(status().isOk());
+        assertEquals(List.of("ssh://jllm@west", "ssh://jllm@west"), f.sandbox.recovered);
     }
 
     @Test

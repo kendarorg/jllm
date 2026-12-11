@@ -30,6 +30,10 @@ only for the Docker sandbox.
       refuses to start when `jllm.web.use-real-password=true` or `server.address` is not loopback (unset, `0.0.0.0`
       and `::` count as non-loopback), unless you set `jllm.web.allow-unencrypted-tokens=true`; on a local-only server
       it starts with a WARN. Pass secrets by `env:` or `${VAR}`.
+- [ ] With docker sandboxes: set `JLLM_SNAPSHOT_KEY` (`openssl rand -base64 32`, kept apart from the backups: losing it
+      loses the workspace snapshots) and choose the workspace snapshot store in Administration, Snapshots (`local`
+      folder, S3-compatible or restic; on several instances one every instance reaches). See the
+      [sandbox guide](../guides/sandbox.md#workspace-snapshot-store).
 - [ ] Add `permissions.deny` rules for what must never run, and visibility lists on every MCP server and REST API.
 - [ ] Mark read-only sources `readOnly` and give your own tools the honest `ToolKind`.
 - [ ] Set `maxTurns`, `maxTokens` and `contextTokens`; set provider `pricing` to see cost and role `cost-budget` to limit it.
@@ -51,11 +55,45 @@ files and sessions in memory, so a restart signs everyone out). That fits one in
   bundled: `setup` / `fetch-sql-driver` download them with a pinned SHA-256. Set `JLLM_TOKEN_KEY` to encrypt stored tokens.
   The schema migrates itself: `schema_version` holds its version, and at start a server runs the missing steps in order under the schema lock; a database newer than the server is refused. Plugin storage (workflows included) is in SQL too (files under `.jllm/plugin-data` with `jllm.store=file`); workspace files stay on disk.
 - A `TokenStore` that reports `crossProcess()` can be shared between instances.
-- Any node can serve an idle chat: history and state are in the stores. A running chat is a virtual thread and an
-  event buffer in one process, so sticky routing is recommended while a run is in flight. Without it, a run that loses
-  its node is lost, and cancel, steer, approvals and stream reconnects sent to another node do not reach it (an
-  approval waits until its timeout). The user retries; stored history is unaffected.
+- Any node can serve an idle chat: history and state are in the stores. A running chat is a virtual thread on one
+  node. With `jllm.cluster=memory` (one node) its event buffer is in that process too. With `jllm.cluster=redis` no
+  sticky routing is needed: the run holds a lease in Redis (a chat runs on one node at a time, a second start anywhere
+  answers 409), its events are shared through Redis Streams (any node streams them, a reconnecting client catches up
+  on any node), and cancel, steer and approval answers sent to any node reach the node that runs it. A run whose node
+  dies goes on on another node: its lease expires within 5 seconds, the other nodes look every 2 seconds for such runs
+  and the first to take the lease continues it from the last finished step (event `run_failover`, `AUDIT`
+  `run.failover`, metric `jllm.runs.failovers`). A node that shuts down (a rolling upgrade) hands its runs over the
+  same way: they stop there without writing the chat, and another node continues them once the node is gone. A call the dead node did not finish is not run again: it is reported to
+  the model as interrupted (a read-only one changed nothing; a file edit was undone when the workspace was put back to
+  the snapshot of the last step, else it may be half done; a shell command, script, sub-agent or outside call may have
+  had effects outside the workspace) and the model decides. The workspace is put back only when the dead node took a
+  step snapshot at its last step (docker sandboxes, `perStep` on); otherwise it is left as it is. Lost with the node:
+  messages queued for the run (steering, follow-ups), its open dialogs (their calls are reported as interrupted), its
+  sub-agents, a declined compaction rewrite (it may be offered again), the calls rejected in the run (they may be asked
+  again), and the trace or span it had open (the new node opens new ones). The spend reserved for the interrupted turn
+  stays counted until the spend is reset or the period ends. A node that was only cut from Redis keeps its run until
+  it reaches Redis again, then stops it without writing the chat; until then both nodes may work on the chat. A run
+  that lasts over a day cannot fail over.
 - Flows survive restarts: a waiting run resumes without repeating finished steps.
+- Cluster coordination: `jllm.cluster=memory` (default) keeps sign-in handshakes, sign-in locks, rate-limit counters,
+  sweep leadership and settings change signals in one process. `jllm.cluster=redis` shares them through Redis 6.2 or
+  later ([jllm-cluster-redis-spring-starter](../../frameworks/jllm-cluster-redis-spring-starter/README.md), shipped in
+  `lib-ext/cluster`): an OIDC or OAuth callback may reach any node, a sign-in lock and a rate limit hold over every node,
+  the user expiry sweep and the scheduled backup run on one node per period, and a settings change (kill switches,
+  maintenance, disabled users, providers) reaches every node at once. It needs `jllm.store=sql`; the start fails
+  otherwise. Redis holds no durable data: a restart of Redis loses locks, counters and pending sign-ins only. When Redis
+  is down, sign-in locks fail closed, rate limits fail open (counted, `fail-open` in the admin health detail), sweeps
+  skip the cycle, and `/api/health/ready` reports not ready. With several nodes `jllm.backup.dir` must be storage every
+  node mounts, and the `jllm.retention.*` sweep runs on one node per day. While Redis is down no run starts (503), an
+  approval answer sent to a node that does not show the dialog is refused (503), and a stream gets the events of the
+  runs of its own node only. `execution.serializeRuns` and `maxParallel` count per node. The chats of the
+  `shared-local` sandbox keep their files on one node and still need sticky routing.
+- Sandbox containers need no sticky routing: any node reaches any user's container through the `sandbox_leases` table
+  of the SQL store (see [Several web nodes](../guides/sandbox.md#several-web-nodes)). `jllm.cluster.node-id` (default:
+  the host name) names each node; it must be stable across restarts and unique among the live nodes (a duplicate is
+  refused at start), so two processes on one host need their own. With `jllm.cluster=redis` a node that dies has its
+  containers taken over at once, and the docker host sweep (`jllm.sandbox.sweep-minutes`, default 5) runs on one node
+  per host.
 
 ## Health probes
 

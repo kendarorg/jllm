@@ -45,12 +45,13 @@ public class JllmBackupAutoConfiguration {
     @Bean(destroyMethod = "close")
     public BackupService backupService(Stores stores, MaintenanceState maintenance, Environment env,
                                        org.springframework.beans.factory.ObjectProvider<org.kendar.llm.web.commons.admin.LiteLlmKeys> liteLlm,
+                                       org.kendar.llm.cluster.Cluster cluster,
                                        @Value("${jllm.webauth-dir:webauth}") String webauthDir) {
         String dir = env.getProperty("jllm.backup.dir");
         Path path = dir == null || dir.isBlank() ? Path.of(webauthDir).resolve("backups") : Path.of(dir);
         return new BackupService(stores, maintenance, path, env.getProperty("jllm.backup.keep", Integer.class, 7),
                 env.getProperty("jllm.maintenance.drain-seconds", Integer.class, 60),
-                BackupService.class.getPackage().getImplementationVersion(), liteLlm.getIfAvailable(org.kendar.llm.web.commons.admin.LiteLlmKeys::disabled));
+                BackupService.class.getPackage().getImplementationVersion(), liteLlm.getIfAvailable(org.kendar.llm.web.commons.admin.LiteLlmKeys::disabled), cluster);
     }
 
     /** Not ready while the maintenance mode is entering or on (the load balancer takes the node out). */
@@ -60,7 +61,7 @@ public class JllmBackupAutoConfiguration {
     }
 
     @Bean(destroyMethod = "close")
-    public BackupScheduler backupScheduler(BackupService service, Environment env) {
+    public BackupScheduler backupScheduler(BackupService service, Environment env, org.kendar.llm.cluster.Cluster cluster) {
         String cron = env.getProperty("jllm.backup.schedule");
         if (cron == null || cron.isBlank()) return null;
         boolean secrets = env.getProperty("jllm.backup.include-secrets", Boolean.class, false);
@@ -77,7 +78,7 @@ public class JllmBackupAutoConfiguration {
         }
         BackupScheduler s = new BackupScheduler(service, cron.strip(), new BackupRequest(secrets, pass, encrypt,
                 env.getProperty("jllm.backup.include-chats", Boolean.class, false),
-                env.getProperty("jllm.backup.include-files", Boolean.class, false), null));
+                env.getProperty("jllm.backup.include-files", Boolean.class, false), null), cluster);
         s.start();
         return s;
     }

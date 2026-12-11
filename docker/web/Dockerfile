@@ -20,10 +20,11 @@ FROM ${BASE}
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 # fixed uid/gid so volume ownership is predictable (chown the volume to 10001 or use the named volume of the compose file)
 RUN groupadd --gid 10001 jllm && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin jllm \
-    && mkdir -p /opt/jllm/lib-ext/sql /data \
+    && mkdir -p /opt/jllm/lib-ext/sql /opt/jllm/lib-ext/cluster /data \
     && chown 10001:10001 /data
 COPY --chown=root:root jllm-web.jar /opt/jllm/jllm-web.jar
 COPY --chown=root:root lib-ext/sql/ /opt/jllm/lib-ext/sql/
+COPY --chown=root:root lib-ext/cluster/ /opt/jllm/lib-ext/cluster/
 COPY --from=drivers --chown=root:root /out/ /opt/jllm/lib-ext/
 RUN chmod -R a=rX /opt/jllm
 USER 10001:10001
@@ -37,6 +38,6 @@ ENV SERVER_ADDRESS=0.0.0.0 \
     JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -Djava.io.tmpdir=/tmp"
 HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8080/api/health/ready >/dev/null || exit 1
-ENTRYPOINT ["java", "-Dloader.path=/opt/jllm/lib-ext/sql,/opt/jllm/lib-ext", "-jar", "/opt/jllm/jllm-web.jar", \
+ENTRYPOINT ["java", "-Dloader.path=/opt/jllm/lib-ext/sql,/opt/jllm/lib-ext/cluster,/opt/jllm/lib-ext", "-jar", "/opt/jllm/jllm-web.jar", \
             "--jllm.webauth-dir=/data/webauth", "--jllm.chats-dir=/data/chats", \
             "--jllm.sql.driver-dir=/opt/jllm/lib-ext"]

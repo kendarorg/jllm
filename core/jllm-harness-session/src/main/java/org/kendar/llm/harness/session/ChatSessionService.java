@@ -146,6 +146,23 @@ public class ChatSessionService {
         }
     }
 
+    /** Chats whose log this process must not write: another node took their run over (see {@link #fence}). */
+    private final Set<String> fenced = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Another node took over the run this process still has of the chat (this one was cut from the cluster): until
+     * {@link #unfence}, {@link #saveMessages} leaves the log alone, so the stale run does not overwrite what the other
+     * node wrote.
+     */
+    public void fence(String chatId) {
+        fenced.add(chatId);
+    }
+
+    /** The stale run of the chat ended: the log is written again. */
+    public void unfence(String chatId) {
+        fenced.remove(chatId);
+    }
+
     public synchronized void saveMessages(String chatId, ArrayNode messages) {
         saveMessages(chatId, messages, List.of());
     }
@@ -156,6 +173,11 @@ public class ChatSessionService {
      * that message is gone (compaction, /clear). {@code newReferences} are added to the existing ones.
      */
     public synchronized void saveMessages(String chatId, ArrayNode messages, List<? extends JsonNode> newReferences) {
+        if (fenced.contains(chatId)) {
+            org.slf4j.LoggerFactory.getLogger(ChatSessionService.class)
+                    .warn("Messages of chat {} not saved: another server runs the chat now", chatId);
+            return;
+        }
         ChatSessionData current = get(chatId);
         Map<String, JsonNode> refs = new LinkedHashMap<>();
         for (JsonNode r : references(current)) refs.put(r.path("replaces").asText(), r);

@@ -28,7 +28,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
-/** The optional sections: secrets (encrypted), chats, their sub-agent runs and state documents, and files (workspaces, uploads, container workspace tarballs). */
+/** The optional sections: secrets (encrypted), chats, their sub-agent runs and state documents, and files (workspaces, uploads, the newest container workspace snapshots). */
 final class DataSections {
 
     private static final JsonNodeFactory F = JsonNodeFactory.instance;
@@ -333,7 +333,7 @@ final class DataSections {
 
     /**
      * {@code files/chats/<chatId>/<path>}: the workspace and uploaded files of every chat (streamed, no symbolic
-     * link, never the {@code .jllm} folder), and {@code files/sandbox/}: the workspace tarballs of the container
+     * link, never the {@code .jllm} folder), and {@code files/sandbox/}: the newest workspace snapshots of the container
      * runner, made by its own backup ({@code index.json} names the owner of each).
      */
     static final class FilesSection extends Section {
@@ -392,7 +392,7 @@ final class DataSections {
                 String owner = s.sandbox().backupOwnerOf(c.chatId());
                 if (owner != null && owners.add(owner)) {
                     try {
-                        s.sandbox().backupNow(c.chatId()); // the existing tarball backup of a running container
+                        s.sandbox().backupNow(c.chatId()); // the backup of a running container: a snapshot
                     } catch (RuntimeException ex) { // boundary: a chat with no container has nothing to back up
                         org.slf4j.LoggerFactory.getLogger(BackupService.class).debug("No sandbox backup for {}: {}", c.chatId(), ex.toString());
                     }

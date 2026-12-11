@@ -61,6 +61,7 @@ public class AdminApi {
     private final UserLifecycle lifecycle;
     private final ScopeMigration migration;
     private final LiteLlmKeys liteLlm;
+    private final SandboxBackend sandbox;
 
     /**
      * @param roleMapping the options of the identity provider role mapping
@@ -78,6 +79,7 @@ public class AdminApi {
         this.liteLlm = liteLlm;
         UserDataSteps.register(lifecycle, harness, users, skills, permissions, sessions, throttle);
         this.migration = new ScopeMigration(users, harness, sandbox);
+        this.sandbox = sandbox;
         this.throttle = throttle;
         this.images = images;
         this.lifecycle = lifecycle;
@@ -285,7 +287,7 @@ public class AdminApi {
 
     /**
      * The expiry sweep: removes every user whose expiry is not after {@code now}, through the same path as the admin
-     * delete ({@link #remove}: containers, volumes, tarballs and backup records first). A user without expiry is never
+     * delete ({@link #remove}: containers, volumes, snapshots and backup records first). A user without expiry is never
      * touched; the last admin and a user whose clean-up fails are kept and retried at the next sweep.
      *
      * @return the ids removed
@@ -349,16 +351,94 @@ public class AdminApi {
         return out;
     }
 
-    /** {@code PUT /api/admin/sandbox/docker-hosts}: replaces the allowlist (400 when invalid or an entry in use is dropped). */
+    /**
+     * {@code PUT /api/admin/sandbox/docker-hosts}: replaces the allowlist (400 when invalid or an entry in use is
+     * dropped). An entry newly marked {@code lost} is recovered as by {@link #markDockerHostLost}; one whose mark is
+     * cleared must answer and be empty first (409).
+     */
     public Map<String, Object> putDockerHosts(Map<String, Object> body) {
         if (!dockerHosts.editable()) throw new ApiException(409, "The docker hosts are read-only here");
+        DockerHostSettings.Config before = dockerHosts.current();
+        DockerHostSettings.Config next;
+        try {
+            next = DockerHostSettings.parse(MAPPER.valueToTree(body == null ? Map.of() : body));
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, e.getMessage());
+        }
+        for (DockerHostSettings.Entry e : next.hosts()) {
+            boolean was = before.hosts().stream().anyMatch(b -> b.name().equals(e.name()) && b.lost());
+            if (was && !e.lost()) requireEmpty(e.name(), e.host());
+        }
         try {
             dockerHosts.put(MAPPER.valueToTree(body == null ? Map.of() : body), DockerHostSettings.inUse(users.all()));
         } catch (IllegalArgumentException e) {
             throw new ApiException(400, e.getMessage());
         }
         audit("docker-hosts.update", "docker-hosts", String.valueOf(dockerHosts.current().toJson()));
+        for (DockerHostSettings.Entry e : next.hosts()) {
+            boolean was = before.hosts().stream().anyMatch(b -> b.name().equals(e.name()) && b.lost());
+            if (e.lost() && !was) recover(e.name(), e.host());
+        }
         return dockerHosts();
+    }
+
+    /**
+     * {@code POST /api/admin/sandbox/docker-hosts/{name}/lost}: the host is gone. It is marked lost (nobody is placed
+     * on it, an override naming it is ignored), its containers are forgotten on every node, and each owner's next
+     * container starts on another host from its newest snapshot. Returns {@code recovered}: the owners moved, with
+     * the snapshot each starts from (null: none, it starts empty).
+     */
+    public Map<String, Object> markDockerHostLost(String name) {
+        if (!dockerHosts.editable()) throw new ApiException(409, "The docker hosts are read-only here");
+        org.kendar.llm.harness.sandbox.DockerHostSpec spec;
+        try {
+            spec = dockerHosts.markLost(name, true);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, e.getMessage());
+        }
+        Map<String, Object> out = dockerHosts();
+        out.put("recovered", recover(name, spec.host()));
+        return out;
+    }
+
+    /**
+     * {@code DELETE /api/admin/sandbox/docker-hosts/{name}/lost}: the host may be used again; only once it answers
+     * and holds no sandbox container nor volume (409 otherwise: the sweep empties a lost host when it answers).
+     */
+    public Map<String, Object> clearDockerHostLost(String name) {
+        if (!dockerHosts.editable()) throw new ApiException(409, "The docker hosts are read-only here");
+        var spec = dockerHosts.spec(name).orElseThrow(() -> new ApiException(404, "Unknown docker host '" + name + "'"));
+        if (!dockerHosts.lost(name)) return dockerHosts();
+        requireEmpty(name, spec.host());
+        try {
+            dockerHosts.markLost(name, false);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, e.getMessage());
+        }
+        audit("docker-host.restored", name, spec.host());
+        return dockerHosts();
+    }
+
+    private void requireEmpty(String name, String host) {
+        if (!sandbox.hostEmpty(host)) {
+            throw new ApiException(409, "Docker host '" + name + "' is lost and not empty yet (or does not answer): the "
+                    + "sweep removes the sandbox containers and volumes left on it once it answers; try again after it");
+        }
+    }
+
+    private List<Map<String, Object>> recover(String name, String host) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (var r : sandbox.recoverHost(host)) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("owner", r.ownerKey());
+            m.put("container", r.container());
+            m.put("snapshot", r.snapshot());
+            out.add(m);
+        }
+        long without = out.stream().filter(m -> m.get("snapshot") == null).count();
+        audit("docker-host.lost", name, host + ": " + out.size() + " owner(s) moved to other hosts"
+                + (without > 0 ? ", " + without + " without a snapshot (they start empty)" : ""));
+        return out;
     }
 
     /** {@code PUT /api/admin/users/{id}/docker-host}: {@code {dockerHost: name}} sets the override, null or blank clears it. */

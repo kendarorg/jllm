@@ -9,7 +9,7 @@ import java.util.Set;
  * @param includeSecrets per-user and shared tokens, encrypted under {@code passphrase} (never the instance key)
  * @param encryptArchive the whole archive is encrypted under {@code passphrase} ({@link ArchiveCrypto}); default off
  * @param includeChats   the chats with their history ({@code chats/}), separate so a restore can skip it
- * @param includeFiles   workspaces, uploaded files and the container workspace tarballs ({@code files/}); can be big
+ * @param includeFiles   workspaces, uploaded files and the newest container workspace snapshots ({@code files/}); can be big
  * @param sections       subset of the configuration sections; null or empty = all
  */
 public record BackupRequest(boolean includeSecrets, char[] passphrase, boolean encryptArchive, boolean includeChats, boolean includeFiles,

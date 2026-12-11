@@ -7,7 +7,6 @@
 | File | Origin |
 |---|---|
 | local/02-provider-subscription-logins.md | P2.2 |
-| local/03-backup-restore-leftovers.md | B1-B4 |
 | local/04-litellm-pilot-verification.md | B5 |
 | local/05-docker-remote-host-and-isolation.md | H6.2, H6.5-H6.7, E14, E15, E23 |
 | local/06-kubernetes-sandbox-backend.md | H6.8 |

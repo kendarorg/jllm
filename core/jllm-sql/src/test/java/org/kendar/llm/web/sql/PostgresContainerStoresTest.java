@@ -3,6 +3,7 @@ package org.kendar.llm.web.sql;
 import org.junit.jupiter.api.AfterEach;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
+import org.kendar.llm.harness.testsupport.docker.RequiresDocker;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.sql.Connection;
@@ -11,10 +12,11 @@ import java.sql.SQLException;
 
 /**
  * The shared store checks on a real PostgreSQL, started with Testcontainers; each test gets a new, empty database.
- * The docker daemon is found as in {@code DockerEndpoints} (jllm-test-support): {@code DOCKER_HOST}, then
+ * The docker daemon is the one {@code DockerEndpoints} (jllm-test-docker) resolves: {@code DOCKER_HOST}, then
  * {@code tcp://localhost:2375}, then {@code /var/run/docker.sock}. Skipped when none answers.
  */
-@Testcontainers(disabledWithoutDocker = true)
+@Testcontainers
+@RequiresDocker
 class PostgresContainerStoresTest extends AbstractSqlStoresTest {
 
     @Container

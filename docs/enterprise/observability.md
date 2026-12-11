@@ -52,7 +52,8 @@ final class MicrometerMetrics implements HarnessMetrics {
 ```
 
 The sandbox callbacks (`sandboxEvent`, `sandboxContainers`) are shipped: `MicrometerSandboxMetrics` in `jllm-micrometer`, wired by
-`jllm-micrometer-spring-starter` as `jllm.sandbox.events` (tag `action`) and `jllm.sandbox.containers`.
+`jllm-micrometer-spring-starter` as `jllm.sandbox.events` (tag `action`) and `jllm.sandbox.containers`; with it the
+failover callback (`failover`) as `jllm.runs.failovers` (tag `outcome`).
 
 Keep tag values low-cardinality: tool names and outcomes are, chat ids are not. `context(String)` has a default empty
 implementation; the other methods are required.

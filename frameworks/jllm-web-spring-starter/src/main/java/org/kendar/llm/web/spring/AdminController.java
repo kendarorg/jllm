@@ -83,6 +83,17 @@ public class AdminController {
         return admin.putDockerHosts(body);
     }
 
+    /** The docker host is gone: its users' containers start again on other hosts from their newest snapshots. */
+    @PostMapping("/sandbox/docker-hosts/{name}/lost")
+    public Map<String, Object> markDockerHostLost(@PathVariable String name) {
+        return admin.markDockerHostLost(name);
+    }
+
+    @DeleteMapping("/sandbox/docker-hosts/{name}/lost")
+    public Map<String, Object> clearDockerHostLost(@PathVariable String name) {
+        return admin.clearDockerHostLost(name);
+    }
+
     @GetMapping("/sandbox/images")
     public Map<String, Object> sandboxImages() {
         return admin.sandboxImages();

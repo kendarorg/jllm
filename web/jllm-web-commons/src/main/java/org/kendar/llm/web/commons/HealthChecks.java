@@ -41,6 +41,19 @@ public final class HealthChecks {
         });
     }
 
+    /**
+     * The workspace snapshot store answers ({@code ping}: the folder is writable, the bucket or the restic repository
+     * is reached), when {@code used} says a role runs in a container: without it no container workspace is kept.
+     */
+    public static HealthApi.Check snapshots(BooleanSupplier used, org.kendar.llm.web.commons.admin.SnapshotStoreSettings store) {
+        return new HealthApi.Check("snapshots", () -> {
+            if (!used.getAsBoolean()) return "not used by any role";
+            var st = store.status();
+            if (!st.ok()) throw new HealthApi.CheckFailed("The " + st.backend() + " snapshot store does not answer: " + st.error());
+            return st.backend();
+        });
+    }
+
     /** Not ready while the maintenance mode is entering or on. */
     public static HealthApi.Check maintenance(MaintenanceState state) {
         return new HealthApi.Check("maintenance", () -> {

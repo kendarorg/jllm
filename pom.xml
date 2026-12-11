@@ -434,6 +434,8 @@
                                 <excludeArtifact>jllm-cli</excludeArtifact>
                                 <excludeArtifact>jllm-commons</excludeArtifact>
                                 <excludeArtifact>jllm-core</excludeArtifact>
+                                <excludeArtifact>jllm-dockerjs</excludeArtifact>
+                                <excludeArtifact>jllm-test-docker</excludeArtifact>
                                 <excludeArtifact>jllm-docs</excludeArtifact>
                                 <excludeArtifact>jllm-frameworks-group</excludeArtifact>
                                 <excludeArtifact>jllm-fs</excludeArtifact>

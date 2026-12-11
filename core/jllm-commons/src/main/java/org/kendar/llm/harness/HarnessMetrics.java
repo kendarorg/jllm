@@ -45,6 +45,14 @@ public interface HarnessMetrics {
     default void sandboxContainers(int count) {
     }
 
+    /**
+     * A node took over the run of a node that died ({@code jllm.cluster=redis}): {@code outcome} is {@code resumed}
+     * (the run goes on from its last finished step), {@code restarted} (the user message was not stored yet: the run
+     * starts again) or {@code finished} (its answer was stored already: nothing to continue). No user, no chat.
+     */
+    default void failover(String outcome) {
+    }
+
     static HarnessMetrics noop() {
         return new HarnessMetrics() {
             @Override public void modelCall(String user, Duration d, String outcome) { }

@@ -87,7 +87,7 @@ class ProviderTokenApiTest {
 
     private OAuthApi api(Predicate<String> may) {
         return new OAuthApi(harness, new JllmProperties(null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null), may, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled());
+                null, null, null, null, null, null, null, null, null, null), may, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled(), org.kendar.llm.cluster.Cluster.memory());
     }
 
     @SuppressWarnings("unchecked")

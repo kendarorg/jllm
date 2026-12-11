@@ -33,6 +33,12 @@
     <dependencies>
         <dependency>
             <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-test-docker</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-commons</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -214,6 +220,26 @@
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-mcp-test</artifactId>
             <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- RedisClusterRunsTest: the runs over several nodes on a real Redis -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster-redis</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- SharedTestBackend: several nodes over one in-memory cluster backend -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
             <scope>test</scope>
         </dependency>
     </dependencies>
