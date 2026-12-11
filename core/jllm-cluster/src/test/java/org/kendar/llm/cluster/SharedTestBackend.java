@@ -88,7 +88,7 @@ public final class SharedTestBackend {
                 return () -> listeners.remove(l);
             }
         };
-        return new Cluster(nodeId, "shared-test", expiring, counters, locks, events, signals, null, null);
+        return new Cluster(nodeId, "shared-test", expiring, counters, locks, events, signals, null, null, null);
     }
 
     /**
@@ -110,7 +110,7 @@ public final class SharedTestBackend {
         return new Cluster(nodeId, "down-test", failing(ExpiringStore.class), failing(SharedCounters.class),
                 failing(LeaseLock.class), failing(ClusterEvents.class), signals, () -> {
             throw new ClusterUnavailableException("down", null);
-        }, null);
+        }, null, null);
     }
 
     /**
@@ -138,7 +138,7 @@ public final class SharedTestBackend {
                 guarded(ClusterEvents.class, node.events(), cut), signals, () -> {
             if (cut.getAsBoolean()) throw new ClusterUnavailableException("cut", null);
             node.ping();
-        }, null);
+        }, null, null);
     }
 
     private static <T> T guarded(Class<T> type, T target, java.util.function.BooleanSupplier cut) {

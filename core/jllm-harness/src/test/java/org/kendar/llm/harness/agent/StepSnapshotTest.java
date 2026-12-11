@@ -31,10 +31,24 @@ class StepSnapshotTest {
     String chatId;
     final List<String> taken = Collections.synchronizedList(new ArrayList<>());
     volatile SnapshotOutcome answer = SnapshotOutcome.TAKEN;
+    final List<String> lags = Collections.synchronizedList(new ArrayList<>());
 
     @BeforeEach
     void setUp() {
-        rig = new Rig(base);
+        rig = new Rig(base, new org.kendar.llm.harness.HarnessMetrics() {
+            @Override public void modelCall(String user, java.time.Duration d, String outcome) { }
+            @Override public void tokens(String user, org.kendar.llm.harness.llm.Usage u) { }
+            @Override public void toolCall(String tool, String outcome, java.time.Duration d) { }
+            @Override public void turn() { }
+            @Override public void compaction(int tier) { }
+            @Override public void approval(String kind, boolean approved) { }
+
+            @Override
+            public void snapshotLag(String outcome, java.time.Duration lag) {
+                assertFalse(lag.isNegative());
+                lags.add(outcome);
+            }
+        });
         rig.sandbox(new LocalSandboxExecutor(DirLayout.of(rig.config)) {
             @Override
             public SnapshotOutcome snapshot(String chat, long step, String reason) {
@@ -65,6 +79,7 @@ class StepSnapshotTest {
         rig.loop.run(chatId, "edit", new Events(), () -> false, null);
         // the user message, the tool call and its result: step 3
         assertEquals(List.of("step@3"), taken);
+        assertEquals(List.of("taken"), lags);
     }
 
     @Test
@@ -80,6 +95,7 @@ class StepSnapshotTest {
         rig.model.enqueue(toolUse("1", "edit", "{}"), text("done"));
         rig.loop.run(chatId, "edit", new Events(), () -> false, null);
         assertEquals(List.of("step@3", "run-end@" + messages()), taken);
+        assertEquals(List.of("busy", "busy"), lags, "each attempt is measured");
         taken.clear();
         // the end of the run cleared it: the next run with no changes takes nothing
         rig.model.enqueue(text("hi"));
@@ -93,6 +109,7 @@ class StepSnapshotTest {
         rig.model.enqueue(toolUse("1", "edit", "{}"), toolUse("2", "edit", "{}"), text("done"));
         rig.loop.run(chatId, "edit", new Events(), () -> false, null);
         assertEquals(List.of("step@3", "step@5", "run-end@" + messages()), taken);
+        assertEquals(List.of(), lags, "a runner that keeps no snapshots is not measured");
     }
 
     @Test

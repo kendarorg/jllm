@@ -31,6 +31,7 @@ final class RedisBackend implements AutoCloseable {
     private StatefulRedisConnection<String, String> connection;
     private long nextAttempt;
     private volatile boolean closed;
+    private final java.util.concurrent.atomic.AtomicLong errors = new java.util.concurrent.atomic.AtomicLong();
 
     RedisBackend(RedisClusterConfig config) {
         this.config = config;
@@ -70,15 +71,30 @@ final class RedisBackend implements AutoCloseable {
         }
     }
 
-    static ClusterUnavailableException unavailable(RuntimeException e) {
-        return new ClusterUnavailableException("Redis is unavailable: " + e.getMessage(), e);
+    private ClusterUnavailableException unavailable(RuntimeException e) {
+        return unavailable("Redis is unavailable: " + e.getMessage(), e);
+    }
+
+    private ClusterUnavailableException unavailable(String message, RuntimeException cause) {
+        errors.incrementAndGet();
+        return new ClusterUnavailableException(message, cause);
+    }
+
+    /** A failure to reach Redis outside {@link #call} (the stream readers, the signal subscriber). */
+    void error() {
+        errors.incrementAndGet();
+    }
+
+    /** Calls and connection attempts that did not reach Redis since the start. */
+    long errors() {
+        return errors.get();
     }
 
     private synchronized RedisCommands<String, String> commands() {
         if (closed) throw new ClusterUnavailableException("The Redis client is closed", null);
         if (connection == null) {
             long now = System.currentTimeMillis();
-            if (now < nextAttempt) throw new ClusterUnavailableException("Redis is unavailable: not connected", null);
+            if (now < nextAttempt) throw unavailable("Redis is unavailable: not connected", null);
             try {
                 connection = client.connect();
             } catch (RedisException e) {

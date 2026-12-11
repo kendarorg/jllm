@@ -41,8 +41,34 @@ public interface HarnessMetrics {
     default void sandboxEvent(String action) {
     }
 
-    /** The number of sandbox containers the server tracks now, reported at each lifecycle event. */
-    default void sandboxContainers(int count) {
+    /**
+     * The sandbox containers this node tracks now per docker host ({@code default}: the process's own host), reported
+     * at each lifecycle event. A host whose containers are all gone is reported with 0.
+     */
+    default void sandboxContainers(java.util.Map<String, Integer> perHost) {
+    }
+
+    /**
+     * The source of the number of chat runs in progress on this node, given once by the run service. Read at each
+     * scrape; on a shared cluster every node reports its own.
+     */
+    default void activeRuns(java.util.function.IntSupplier running) {
+    }
+
+    /**
+     * A workspace snapshot was stored for a chat step: {@code reason} {@code step}, {@code run-end} or {@code backup};
+     * {@code size} the bytes of the workspace, {@code added} the bytes it added to the store, {@code took} the download
+     * and save. No user, no chat.
+     */
+    default void snapshot(String reason, long size, long added, Duration took) {
+    }
+
+    /**
+     * A boundary where a chat's workspace had changes no snapshot holds: {@code outcome} {@code taken}, {@code busy} (a
+     * command was running: tried again at the next boundary) or {@code failed}; not called for a runner that keeps no
+     * snapshots. {@code lag} how long the workspace had been ahead of its last snapshot (from the first unsaved change to now).
+     */
+    default void snapshotLag(String outcome, Duration lag) {
     }
 
     /**

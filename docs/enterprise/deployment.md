@@ -44,7 +44,9 @@ only for the Docker sandbox.
 
 In the library and the CLI state is on local disk (chat history under `.jllm/history`). The `jllm-web` release keeps
 users, roles, skills, sessions, tokens, settings and chats in a SQLite file by default (`jllm.store=file`: `webauth/`
-files and sessions in memory, so a restart signs everyone out). That fits one instance. Beyond it:
+files and sessions in memory, so a restart signs everyone out: one instance only). With the SQL store and
+`jllm.cluster=redis` any number of instances serve the same users behind a plain load balancer, without sticky
+sessions:
 
 - Chat, sub-agent and state stores are ports (`ChatSessionStore`, `SubAgentRunLog`, `StateStore`).
 - Users, roles, skills and login sessions have repository interfaces in `jllm-harness`. `jllm-sql-spring-starter`
@@ -53,7 +55,7 @@ files and sessions in memory, so a restart signs everyone out). That fits one in
   chosen by the scheme of `jllm.sql.url` alone; plain JDBC, no JPA/Hibernate/Spring Data. The release ships it in
   `lib-ext/sql` (SQL by default; `jllm.store=file` keeps the files). The MySQL (GPL) and PostgreSQL drivers are not
   bundled: `setup` / `fetch-sql-driver` download them with a pinned SHA-256. Set `JLLM_TOKEN_KEY` to encrypt stored tokens.
-  The schema migrates itself: `schema_version` holds its version, and at start a server runs the missing steps in order under the schema lock; a database newer than the server is refused. Plugin storage (workflows included) is in SQL too (files under `.jllm/plugin-data` with `jllm.store=file`); workspace files stay on disk.
+  The schema migrates itself: `schema_version` holds its version, and at start a server runs the missing steps in order under the schema lock; a database newer than the server is refused. Plugin storage (workflows included) is in SQL too (files under `.jllm/plugin-data` with `jllm.store=file`). The workspaces of the docker sandboxes live in their containers and in the workspace snapshot store ([Sandboxes](../guides/sandbox.md)), reachable from every node; only the `shared-local` sandbox keeps them in the chats directory of one node.
 - A `TokenStore` that reports `crossProcess()` can be shared between instances.
 - Any node can serve an idle chat: history and state are in the stores. A running chat is a virtual thread on one
   node. With `jllm.cluster=memory` (one node) its event buffer is in that process too. With `jllm.cluster=redis` no
@@ -94,14 +96,23 @@ files and sessions in memory, so a restart signs everyone out). That fits one in
   refused at start), so two processes on one host need their own. With `jllm.cluster=redis` a node that dies has its
   containers taken over at once, and the docker host sweep (`jllm.sandbox.sweep-minutes`, default 5) runs on one node
   per host.
+- Redis high availability (sentinel, Redis Cluster, a managed service) is the operator's choice; jllm connects to the
+  one URL of `jllm.cluster.redis.url` and survives a Redis restart as described above (leases and streams are taken
+  again, nothing durable is lost). The PostgreSQL (or MySQL) server and the S3 store are the operator's to make highly
+  available too.
+- Each node exports its own metrics ([Observability](observability.md)): runs in progress on it, its containers per
+  docker host, snapshot size and lag, failovers it took, its Redis errors and fail-open count.
+- Two-node test: `scripts/test/cluster_nodes.py` runs two nodes on one Redis, PostgreSQL, MinIO and Docker host and
+  kills nodes on purpose ([Two-node test](open-test-recipes.md#two-node-test)).
 
 ## Health probes
 
 - `GET /api/health/live`: 200 `{"status":"up"}` while the process answers.
 - `GET /api/health/ready`: 200 `{"status":"ready"}` or 503 `{"status":"not-ready"}`. No detail (no versions, hosts or
   errors). Checks: the store (SQL `SELECT 1`, or the data directory writable), the default provider configured and
-  known (no call to the provider), the main Docker host (only when a role uses a docker sandbox) and, when present, the
-  maintenance mode of the backup procedure.
+  known (no call to the provider), the main Docker host and the workspace snapshot store (only when a role uses a
+  docker sandbox), the cluster backend (Redis, with `jllm.cluster=redis`) and, when present, the maintenance mode of
+  the backup procedure.
 - Both are anonymous and exempt from the default-password gate; each check has a timeout (`jllm.health.timeout`, seconds,
   default 2) and results are cached for 5 s, so probes cannot load the store or the Docker host.
 - `GET /api/admin/health`: the same checks with status, duration and error text, for administrators only.
@@ -234,7 +245,11 @@ docker compose logs jllm-web | grep "Generated password"   # the admin password,
   `KEYCLOAK_ADMIN_PASSWORD`, create a realm and a client, then `JLLM_AUTH_MODE=oidc`, `JLLM_AUTH_OIDC_ISSUER`, `JLLM_AUTH_OIDC_CLIENT_ID`, `JLLM_AUTH_OIDC_CLIENT_SECRET`
   ([Identity and access](identity-and-access.md), [role mapping](idp-role-mapping.md)). The extra databases are created
   only when the PostgreSQL volume is empty (`postgres-init/`): to add a profile later create its role and database by hand.
-- The compose file is an example for one node: see [State and scaling](#state-and-scaling) before running two.
+- The compose file runs one node. For more, add a Redis service (6.2 or later) and give every `jllm-web` service
+  `JLLM_CLUSTER=redis`, `JLLM_CLUSTER_REDIS_URL` and its own `JLLM_CLUSTER_NODE_ID`, the same `JLLM_TOKEN_KEY` and
+  `JLLM_SNAPSHOT_KEY`, and list them all as upstreams of the proxy (no sticky sessions); the image carries the cluster
+  jars in `lib-ext/cluster`. Point the snapshot store of the docker sandboxes at a shared S3 store, not the local
+  folder. See [State and scaling](#state-and-scaling).
 
 ## TLS termination
 

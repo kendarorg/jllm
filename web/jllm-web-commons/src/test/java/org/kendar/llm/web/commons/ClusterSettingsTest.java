@@ -86,7 +86,7 @@ class ClusterSettingsTest {
                             java.util.function.Consumer<Signal> listener) {
                         return () -> { };
                     }
-                }, null, null);
+                }, null, null, null);
         try (var s = ClusterSettings.bind(sink, noPublish)) {
             RunsSwitch runs = new RunsSwitch(sink);
             runs.disable("x", "admin");

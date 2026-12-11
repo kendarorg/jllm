@@ -63,6 +63,7 @@ final class RedisClusterSignals implements ClusterSignals, AutoCloseable {
                 return;
             } catch (RedisException | IllegalStateException e) { // IllegalStateException: the client shut down meanwhile
                 if (redis.closed()) return;
+                redis.error();
                 log.debug("Signals not connected to Redis yet: {}", e.getMessage());
                 try {
                     Thread.sleep(1000);
@@ -117,6 +118,7 @@ final class RedisClusterSignals implements ClusterSignals, AutoCloseable {
             pubsub.sync().subscribe(redis.key(KIND, topic));
             return true;
         } catch (RedisException e) {
+            redis.error();
             log.warn("Signal topic {} not subscribed yet: {}", topic, e.getMessage());
             return false;
         }

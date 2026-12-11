@@ -30,8 +30,13 @@ change of the limits, applies at the next request of each user. The `admin` role
 ```
 
 Per minute, hour and day limits are token buckets: they refill continuously at limit per window, so after a burst the
-user gets one more call every window/limit. Counters sit behind the `RateLimiter` interface; the only implementation, `InMemoryRateLimiter`, is per node: a restart
-clears them, and behind several nodes each node counts its own (a shared Redis implementation is on the TODO). Sandbox time is charged after the command ends, so one command can overshoot.
+user gets one more call every window/limit. Counters sit behind the `RateLimiter` interface: with `jllm.cluster=memory`
+`InMemoryRateLimiter` counts per node (a restart clears them, several nodes each count their own); with
+`jllm.cluster=redis` `SharedRateLimiter` keeps one token bucket per user and key in Redis, on the server's clock, so the
+limit holds over every node. While Redis is down the check fails open: the call is let through, counted
+(`jllm.cluster.fail.open`, and `fail-open` in the admin health detail) and logged once a minute. `concurrentRuns` counts
+the runs of the user on every node (the run leases). Sandbox time is charged after the command ends, so one command can
+overshoot.
 
 **Over the limit** the API answers `429` with `Retry-After` (seconds, left out when waiting does not help, as for
 `chats`) and

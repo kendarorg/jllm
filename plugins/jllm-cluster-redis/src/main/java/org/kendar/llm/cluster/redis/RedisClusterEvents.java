@@ -129,6 +129,7 @@ final class RedisClusterEvents implements ClusterEvents {
                     }
                 } catch (RedisException | IllegalStateException e) { // IllegalStateException: the client shut down meanwhile
                     if (closed || redis.closed()) break;
+                    redis.error();
                     log.debug("Event stream {} not read: {}", stream, e.getMessage());
                     closeConnection();
                     try {

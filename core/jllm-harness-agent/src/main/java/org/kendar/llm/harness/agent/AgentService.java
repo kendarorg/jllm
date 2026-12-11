@@ -128,6 +128,7 @@ public class AgentService implements AutoCloseable {
         this.mapper = mapper;
         this.serializeRuns = config.serializeRuns();
         this.shared = cluster != null && cluster.shared() ? new RunCluster(cluster, mapper, new Handlers()) : null;
+        if (loop.metrics() != null) loop.metrics().activeRuns(this::localRunning);
         if (shared != null) {
             approvals.onShown(a -> shared.shown(a, approvals.timeoutSeconds()));
             approvals.onDecided(d -> shared.decided(d.approval()));
@@ -774,6 +775,13 @@ public class AgentService implements AutoCloseable {
     public void forgetChat(String chatId) {
         if (runsHere(chatId)) throw new IllegalStateException("chat " + chatId + " is still running on this node");
         if (shared != null) shared.forget(chatId);
+    }
+
+    /** How many runs are in progress on this node (the other nodes of a shared cluster not counted). */
+    public int localRunning() {
+        int n = 0;
+        for (ChatRun r : runs.values()) if (r.running) n++;
+        return n;
     }
 
     /**

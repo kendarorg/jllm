@@ -3,6 +3,7 @@ package org.kendar.llm.micrometer;
 import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
+import org.kendar.llm.cluster.Cluster;
 import org.kendar.llm.harness.audit.AuditStore;
 import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.hooks.HookEvent;
@@ -31,6 +32,8 @@ import java.time.Duration;
  *       {@code sandbox.create.failed} and {@code budget.blocked})</li>
  *   <li>{@code jllm.audit.failures} counter: records the audit store failed to write since the process started
  *       (present when the audit plugin is installed)</li>
+ *   <li>{@code jllm.cluster.errors} counter: calls of this node that did not reach the cluster backend (Redis), and
+ *       {@code jllm.cluster.fail.open} counter: checks let through meanwhile (rate limits); 0 on {@code memory}</li>
  * </ul>
  * Without an argument the plugin records into {@link Metrics#globalRegistry}.
  */
@@ -75,6 +78,13 @@ public final class MicrometerPlugin implements HarnessPlugin {
         FunctionCounter.builder("jllm.audit.failures", services,
                         s -> s.lookup(AuditStore.class).map(AuditStore::failures).orElse(0L))
                 .description("Audit records the store failed to write").register(registry);
+        // the cluster the host published (jllm.cluster): 0 on the single-node memory backend
+        FunctionCounter.builder("jllm.cluster.errors", services,
+                        s -> s.lookup(Cluster.class).map(Cluster::errorCount).orElse(0L))
+                .description("Calls of this node that did not reach the cluster backend").register(registry);
+        FunctionCounter.builder("jllm.cluster.fail.open", services,
+                        s -> s.lookup(Cluster.class).map(Cluster::failOpenCount).orElse(0L))
+                .description("Checks let through because the cluster backend was down").register(registry);
     }
 
     private static String outcome(boolean error) {

@@ -93,7 +93,7 @@ class TwoNodeDockerAcceptanceTest {
     }
 
     private Cluster cluster(String id) {
-        return new Cluster(id, "test", expiring, counters, locks, events, new MemoryClusterSignals(id), null, null);
+        return new Cluster(id, "test", expiring, counters, locks, events, new MemoryClusterSignals(id), null, null, null);
     }
 
     private RemoteExecSandboxExecutor node(String id, HarnessConfig cfg) throws IOException {

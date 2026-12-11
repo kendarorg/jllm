@@ -44,17 +44,25 @@ also fails when `jllm.cluster=redis` is set and this starter is not on the class
 - Node liveness (`node:<id>`, 5 s): the sandbox takes over the containers of a dead node at once, and the docker host
   sweep runs on one node per host. The over-quota flag of a workspace, and the drop or stop of a user's containers,
   reach every node.
+- Runs: the run lease (a chat runs on one node at a time), the event streams (any node streams a run, a reconnecting
+  client catches up anywhere), cancel, steer and approvals routed to the node that runs it, and the failover of a run
+  whose node died (see `docs/enterprise/deployment.md`).
 
-Not yet shared: runs in flight, approvals, cancel and steer, chat files and uploads, the exec tunnel of a container
-without network (each node opens its own), `UserActivity` (last seen, per node). `jllm.retention.*` stays off with a
-shared cluster.
+Per node by design: the exec tunnel of a container without network (each node opens its own), `UserActivity` (last
+seen), `execution.serializeRuns` and `maxParallel`; the `shared-local` sandbox keeps its files on one node.
+
+Metrics: `jllm.cluster.errors` (calls that did not reach Redis) and `jllm.cluster.fail.open` with `jllm-micrometer`.
+Two-node test with nodes killed on purpose: `scripts/test/cluster_nodes.py`.
+
+The `jllm.retention.*` sweep runs on one node per day (leader lease).
 
 ## When Redis is down
 
 The node starts and connects when Redis answers (at most one attempt a second). Readiness (`/api/health/ready`) is not
 ready. Sign-in locks fail closed (every attempt refused for 30 s), rate limits fail open (counted in the cluster check
 of the admin health detail and logged once a minute), sweeps and scheduled backups skip the cycle, a sign-in handshake
-fails with a clear error, and a settings change is stored but reaches the other nodes only by their poll.
+fails with a clear error, a settings change is stored but reaches the other nodes only by their poll, no run starts
+(503), and a stream gets the events of the runs of its own node only.
 
 ## Packaging
 

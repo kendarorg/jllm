@@ -23,7 +23,7 @@ public final class RedisClusters {
         RedisClusterSignals signals = new RedisClusterSignals(redis, nodeId);
         log.info("Cluster backend redis at {} (prefix {}), node {}", config.safeUrl(), config.prefix(), nodeId);
         return new Cluster(nodeId, REDIS, new RedisExpiringStore(redis), new RedisSharedCounters(redis),
-                new RedisLeaseLock(redis), new RedisClusterEvents(redis), signals, redis::ping, () -> {
+                new RedisLeaseLock(redis), new RedisClusterEvents(redis), signals, redis::ping, redis::errors, () -> {
             signals.close();
             redis.close();
         });

@@ -222,6 +222,11 @@ public class AgentLoop {
         return subAgents;
     }
 
+    /** Where the loop's instrumentation goes. */
+    public HarnessMetrics metrics() {
+        return deps.metrics();
+    }
+
     /**
      * Runs one user turn of a persisted chat to completion.
      *

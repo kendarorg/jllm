@@ -623,6 +623,7 @@ class SandboxScopeProfileTest {
         assertEquals("jllm-web-chat-1", events.get(0).container());
         assertEquals("alice", events.get(0).user());
         assertEquals(1, events.get(0).containers());
+        assertEquals(java.util.Map.of("default", 1), events.get(0).containersPerHost());
         box.close();
         List<String> actions = events.stream().map(SandboxEvent::action).toList();
         assertTrue(actions.contains("backup"), actions.toString());
@@ -631,6 +632,8 @@ class SandboxScopeProfileTest {
         actions = events.stream().map(SandboxEvent::action).toList();
         assertEquals("drop", actions.get(actions.size() - 1), actions.toString());
         assertEquals(0, events.get(events.size() - 1).containers(), "nothing tracked after the drop");
+        assertEquals(java.util.Map.of("default", 0), events.get(events.size() - 1).containersPerHost(),
+                "a host that had containers is reported with 0");
         // a failing sink never breaks the sandbox
         RemoteExecSandboxExecutor boom = web(base, c -> "alice", null, null).onEvent(e -> { throw new IllegalStateException("x"); });
         assertEquals(0, boom.execute("chat-3", "true", T).exitCode());

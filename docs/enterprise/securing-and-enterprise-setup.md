@@ -166,6 +166,9 @@ and at load; a mismatch is refused. MySQL asks to accept the GPL terms. Only the
 
 Multi-instance:
 - Same database, same `JLLM_TOKEN_KEY` everywhere; the schema is created at startup when missing (race-safe across instances).
+- `jllm.cluster=redis` (Redis 6.2 or later) on every instance, each with its own stable `jllm.cluster.node-id`. Redis
+  high availability (sentinel, Redis Cluster, a managed service) is the operator's choice: while Redis is down no run
+  starts and readiness fails (see [Deployment](deployment.md#state-and-scaling)).
 - A running chat runs on one instance; with `jllm.cluster=redis` every instance streams it and passes cancel, steer
   and approval answers to it, so no sticky routing is needed (see [Deployment](deployment.md)). With
   `jllm.cluster=memory` use one instance, or sticky routing per chat.
@@ -257,7 +260,7 @@ Not available yet, from the other pages of this section:
 
 | Gap | Today |
 |---|---|
-| Rate limits and spend caps per user | requests, runs, tool calls, sandbox time, uploads and chats per user from the role setting `limits` ([per-role limits](role-limits.md#limits-per-user-rate-limits)), counted in memory on each node (behind several nodes each node counts its own); per address limit for the sign-in endpoints; model spend and tokens stay in LiteLLM, estimated cost in `cost-budget` |
+| Rate limits and spend caps per user | requests, runs, tool calls, sandbox time, uploads and chats per user from the role setting `limits` ([per-role limits](role-limits.md#limits-per-user-rate-limits)), counted over every node with `jllm.cluster=redis` (token buckets in Redis, let through while Redis is down) or in memory with `memory`; per address limit for the sign-in endpoints; model spend and tokens stay in LiteLLM, estimated cost in `cost-budget` |
 | Audit log | built in (`jllm.audit.store`, file or SQL, hash chain, `/api/admin/audit`); SIEM export is a library, not wired into `jllm-web` (`jllm-audit-siem`: Splunk HEC, Elastic bulk, syslog, HTTP JSON; see governance-and-audit.md) |
 | Health and metrics endpoints | `/api/health/live`, `/api/health/ready` and `/api/admin/health` exist ([Deployment](deployment.md#health-probes)); metrics modules `jllm-micrometer` and `jllm-otel` ([Observability](observability.md)) |
 | Deleting a user's data, data-subject export | done: user delete and the expiry sweep remove chats, files, workspaces, skills, plugin storage, tokens, sessions, sandbox data on every allowlisted host and the user row; `GET /api/admin/users/{id}/export` gives a zip ([UserLifecycle](../guides/sandbox.md#deleting-a-user-userlifecycle)). Left on purpose: audit records and settings backups (state it in the privacy notice); a docker host that is down is skipped and named in the audit, repeat the delete |
@@ -294,6 +297,6 @@ jllm.max-turns=40
 - [ ] `web.blockLocalHost=true` and `blockExtraAddresses` for internal hosts.
 - [ ] Docker sandboxes (daemon) for the roles that need them; remote daemon over the built-in TLS (`allowInsecure=false`, `bindAddress` / `allowedClients` set); JVM runs unprivileged.
 - [ ] `permissions.deny` rules; visibility lists on every MCP/REST source.
-- [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; `jllm.cluster=redis` if several instances.
+- [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; `jllm.cluster=redis` if several instances, with Redis made as highly available as you need, a shared snapshot store (S3 or restic) and the same `JLLM_SNAPSHOT_KEY` on every instance; `scripts/test/cluster_nodes.py` run on the build.
 - [ ] Audit store on (`jllm.audit.store`) and its retention chosen; backup and restore of database, workspaces and key tested.
 - [ ] Known gaps above reviewed and accepted.

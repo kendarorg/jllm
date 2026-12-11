@@ -40,6 +40,14 @@ class RedisOutageTest {
     }
 
     @Test
+    void everyCallThatDoesNotReachRedisIsCounted() {
+        long before = cluster.errorCount();
+        assertThrows(ClusterUnavailableException.class, cluster::ping);
+        assertThrows(ClusterUnavailableException.class, () -> cluster.expiring().get("k"));
+        org.junit.jupiter.api.Assertions.assertTrue(cluster.errorCount() >= before + 2, "errors: " + cluster.errorCount());
+    }
+
+    @Test
     void expiringStoreFails() {
         assertThrows(ClusterUnavailableException.class, () -> cluster.expiring().put("k", "v", Duration.ofMinutes(1)));
         assertThrows(ClusterUnavailableException.class, () -> cluster.expiring().take("k"));

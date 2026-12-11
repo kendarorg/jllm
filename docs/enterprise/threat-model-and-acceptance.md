@@ -61,7 +61,7 @@ Boundaries: model to web node (tool pipeline); web node to Docker API; web node 
 | Container escape (E) | the container profile, rootless Docker | kernel or runtime flaw defeats it; no extra runtime layer |
 | Compromised web node (E, I) | token store encrypted with `JLLM_TOKEN_KEY`; admin-only settings; audit hooks | its Docker API credentials control every sandbox host and all users' containers there; so does anyone who steals them |
 | User denies an action, or admin change unseen (R) | `AUDIT` hook events for admin changes and sandbox lifecycle | audit only helps if a sink is configured; no tamper-proof storage in jllm |
-| Run lost when a node fails (D) | several web nodes may share containers through the lease table | with `jllm.cluster=redis` another node takes the run over within about 7 seconds and continues it from the last finished step; the interrupted calls are reported to the model, not run again, and the workspace is put back to the last step snapshot when there is one (see [Deployment](deployment.md)); exec tunnels are per node. Tested with nodes in one JVM (`ClusterRunsTest`, also on Redis); multi-instance failure test on separate processes: **open** |
+| Run lost when a node fails (D) | with the SQL store and `jllm.cluster=redis` every node serves every chat; containers are shared through the lease table | with `jllm.cluster=redis` another node takes the run over within about 7 seconds and continues it from the last finished step; the interrupted calls are reported to the model, not run again, and the workspace is put back to the last step snapshot when there is one (see [Deployment](deployment.md)); exec tunnels are per node. Tested with nodes in one JVM (`ClusterRunsTest`, also on Redis) and with two node processes killed on purpose (`scripts/test/cluster_nodes.py`). A node cut from Redis but alive keeps its run until it reaches Redis again; Redis itself is a single point unless the operator makes it highly available |
 
 ### Decision: no mutual TLS
 
@@ -88,7 +88,7 @@ Tick each item with evidence (link, date, owner). Unticked means not allowed to 
 | 10 | `AUDIT` hook sink configured and tested; log retention agreed | operator check |
 | 11 | Backup and restore of settings and workspaces tested | built in ([Backup and restore](backup-and-restore.md)); automated round trip on the file and SQLite stores; **open until the manual restore exercise of that page is done on the pilot store and recorded** |
 | 12 | Disaster recovery exercise done | **open** |
-| 13 | Multi-instance failure test done (node loss with in-flight runs) | **open** |
+| 13 | Multi-instance failure test done (node loss with in-flight runs) | scripted: `scripts/test/cluster_nodes.py` (two nodes on Redis, PostgreSQL, MinIO and a Docker host; a node killed mid-run and while it holds a container; Redis stopped); **run it on the release build and record the result** |
 | 14 | External penetration test done, findings fixed or accepted in writing | **open** |
 | 15 | Incident response outline (section 4) adopted with named owners and contacts | operator task |
 | 16 | Hardened configuration applied ([Hardened configuration](hardened-config.md)) | operator check |

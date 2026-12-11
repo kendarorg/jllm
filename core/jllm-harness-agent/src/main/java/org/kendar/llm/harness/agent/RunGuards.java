@@ -31,8 +31,11 @@ public final class RunGuards {
     private final Set<String> planned = ConcurrentHashMap.newKeySet();
     /** The verification settings as they were when the run of the agent started (chat + agent name). */
     private final Map<String, String> frozen = new ConcurrentHashMap<>();
-    /** Chats whose workspace a tool may have changed since their last workspace snapshot. */
-    private final Set<String> unsnapshotted = ConcurrentHashMap.newKeySet();
+    /**
+     * Chats whose workspace a tool may have changed since their last workspace snapshot, with the time (nanos) of the
+     * first such change (the snapshot lag of the metrics).
+     */
+    private final Map<String, Long> unsnapshotted = new ConcurrentHashMap<>();
     /** Chats whose run this node took over from a node that died: the next main-agent run counts as changed. */
     private final Set<String> resumed = ConcurrentHashMap.newKeySet();
     /**
@@ -97,7 +100,7 @@ public final class RunGuards {
 
     /** The workspace of the chat may hold changes no snapshot has: the next boundary takes one. */
     void mayDiffer(String chatId) {
-        unsnapshotted.add(chatId);
+        unsnapshotted.putIfAbsent(chatId, System.nanoTime());
     }
 
     void markPlanned(String chatId, String agent) {
@@ -123,7 +126,7 @@ public final class RunGuards {
 
     void markChanged(String chatId, String agent) {
         changed.add(key(chatId, agent));
-        unsnapshotted.add(chatId);
+        mayDiffer(chatId);
     }
 
     /**
@@ -135,12 +138,21 @@ public final class RunGuards {
      * @param step the number of messages of the chat (the step the snapshot matches)
      */
     void snapshotIfChanged(String chatId, long step, String reason) {
-        if (!unsnapshotted.contains(chatId)) return;
+        Long since = unsnapshotted.get(chatId);
+        if (since == null) return;
         org.kendar.llm.harness.sandbox.SnapshotOutcome o;
         try {
             o = deps.sandbox().snapshot(chatId, step, reason);
         } catch (RuntimeException e) { // boundary: a missed snapshot never fails the run
             o = org.kendar.llm.harness.sandbox.SnapshotOutcome.FAILED;
+        }
+        if (o != org.kendar.llm.harness.sandbox.SnapshotOutcome.NONE) {
+            try {
+                deps.metrics().snapshotLag(o.name().toLowerCase(java.util.Locale.ROOT),
+                        java.time.Duration.ofNanos(Math.max(0, System.nanoTime() - since)));
+            } catch (RuntimeException e) { // boundary: metrics never fail the run
+                org.slf4j.LoggerFactory.getLogger(RunGuards.class).debug("Snapshot metric not recorded: {}", e.toString());
+            }
         }
         boolean done = switch (o) {
             case TAKEN, FAILED -> true;

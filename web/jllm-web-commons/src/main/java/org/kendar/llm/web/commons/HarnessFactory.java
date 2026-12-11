@@ -198,7 +198,8 @@ public final class HarnessFactory {
         // the workspaces of the containers: the snapshot store an administrator chose, shared by every node
         var cluster = services.lookup(org.kendar.llm.cluster.Cluster.class).orElse(null);
         var snapshotStore = new org.kendar.llm.web.commons.admin.SnapshotStoreSettings(settingsSink, chatsDir,
-                settings.sandboxBackupsPath(), snapshotLinks, System::getenv);
+                settings.sandboxBackupsPath(), measured(snapshotLinks == null
+                        ? org.kendar.llm.snapshot.SnapshotLinks.memory() : snapshotLinks, harnessRef::get), System::getenv);
         services.publish(org.kendar.llm.web.commons.admin.SnapshotStoreSettings.class, snapshotStore);
         if (cluster != null) {
             snapshotStore.scheduleRetention(cluster);
@@ -245,6 +246,45 @@ public final class HarnessFactory {
         harnessRef.set(harness);
         harness.enforceChatRetention(settings.chatRetentionLimit(), null);
         return harness;
+    }
+
+    /** The step links, each recorded snapshot also counted in the harness metrics (size, bytes added, time taken). */
+    static org.kendar.llm.snapshot.SnapshotLinks measured(org.kendar.llm.snapshot.SnapshotLinks links,
+                                                         java.util.function.Supplier<AgentHarness> harness) {
+        return new org.kendar.llm.snapshot.SnapshotLinks() {
+            @Override
+            public void record(org.kendar.llm.snapshot.SnapshotLink link) {
+                links.record(link);
+                AgentHarness h = harness.get();
+                if (h == null) return;
+                try {
+                    h.metrics().snapshot(link.reason(), link.size(), link.added(),
+                            java.time.Duration.ofMillis(Math.max(0, link.durationMs())));
+                } catch (RuntimeException e) { // boundary: metrics never fail a snapshot
+                    LOG.debug("Snapshot metric not recorded: {}", e.toString());
+                }
+            }
+
+            @Override
+            public java.util.List<org.kendar.llm.snapshot.SnapshotLink> ofChat(String chatId) {
+                return links.ofChat(chatId);
+            }
+
+            @Override
+            public void deleteChat(String chatId) {
+                links.deleteChat(chatId);
+            }
+
+            @Override
+            public void deleteOwner(String owner) {
+                links.deleteOwner(owner);
+            }
+
+            @Override
+            public void deleteSnapshot(String owner, String snapshotId) {
+                links.deleteSnapshot(owner, snapshotId);
+            }
+        };
     }
 
     /** The settings layers of a virtual provider: a project layer cannot exist (there is no project folder). */
@@ -334,7 +374,7 @@ public final class HarnessFactory {
                     (e.user() == null ? "" : "user " + e.user() + ": ") + e.detail());
             if (h != null) {
                 h.metrics().sandboxEvent(e.action());
-                h.metrics().sandboxContainers(e.containers());
+                h.metrics().sandboxContainers(e.containersPerHost());
             }
         });
         // the other nodes forget the containers of a user this node stopped or dropped (Docker is done once, here),

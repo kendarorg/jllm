@@ -149,8 +149,10 @@ These are not settings of JLLM; hardened needs them around it.
 
 ## What this does not give you
 
-- Not a public multi-tenant service: no per-user quotas, no health or metrics endpoints, one
-  OIDC identity provider, workspace files outside SQL. See [Known gaps](securing-and-enterprise-setup.md#known-gaps).
+- Not a public multi-tenant service by itself: one OIDC identity provider, no external security audit, metrics only
+  through the Micrometer or OpenTelemetry modules (no metrics endpoint of its own). Several instances need the SQL
+  store, `jllm.cluster=redis` and a snapshot store every instance reaches; making Redis highly available is yours. See
+  [Known gaps](securing-and-enterprise-setup.md#known-gaps).
 - A failing tool-argument validator does not block the call: the call runs unvalidated and a WARN is logged
   (`Input validator failed for tool ...`). Alert on that line. The permission gate, approvals and sandbox still apply.
 - CLI: MCP stdio servers are child processes of the JVM user, outside the Docker sandbox. Treat them as trusted host

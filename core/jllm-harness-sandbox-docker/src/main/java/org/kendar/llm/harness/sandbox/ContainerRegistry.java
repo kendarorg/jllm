@@ -114,6 +114,8 @@ final class ContainerRegistry {
     private final Consumer<String> warn;
     private final Map<String, DockerEndpoint> endpoints = new ConcurrentHashMap<>();
     private final Map<String, Container> containers = new ConcurrentHashMap<>();
+    /** Docker hosts this node tracked a container on (metrics report 0 for them once empty). */
+    private final java.util.Set<String> trackedHosts = ConcurrentHashMap.newKeySet();
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
     private volatile ScheduledExecutorService sweeper;
     private volatile SandboxLeaseStore leases = new InMemorySandboxLeaseStore();
@@ -182,10 +184,19 @@ final class ContainerRegistry {
 
     private void emit(String action, String container, String user, String detail) {
         try {
-            events.accept(new SandboxEvent(action, container, user, detail, containers.size()));
+            events.accept(new SandboxEvent(action, container, user, detail, perHost()));
         } catch (RuntimeException e) { // boundary: an audit sink never breaks the sandbox
             log.warn("Sandbox event {} failed: {}", action, e.toString());
         }
+    }
+
+    /** The containers tracked now per docker host; a host that had some and has none left counts 0. */
+    private Map<String, Integer> perHost() {
+        Map<String, Integer> out = new java.util.TreeMap<>();
+        for (Container c : containers.values()) out.merge(hostKey(c.placement), 1, Integer::sum);
+        trackedHosts.addAll(out.keySet());
+        for (String h : trackedHosts) out.putIfAbsent(h, 0);
+        return out;
     }
 
     ContainerRegistry(HarnessConfig config, DockerCommandRunner runner, String envHost, Kind kind, Path startupDir,

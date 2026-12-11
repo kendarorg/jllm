@@ -121,7 +121,7 @@ class SandboxLeaseRaceTest {
 
     /** A cluster on the shared backend (as Redis would be): liveness and leaders are seen by every node. */
     private Cluster shared(String id) {
-        return new Cluster(id, "test", expiring, counters, locks, events, new MemoryClusterSignals(id), null, null);
+        return new Cluster(id, "test", expiring, counters, locks, events, new MemoryClusterSignals(id), null, null, null);
     }
 
     /** The node holds its liveness lease (as {@code NodeLiveness} does), for a day of the moving clock. */

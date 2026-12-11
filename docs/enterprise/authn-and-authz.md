@@ -44,7 +44,7 @@ flowchart LR
 Modes: `password` answers 404 on `/auth/oidc/*`; `oidc` answers 404 on `/api/login`; `both` allows either. A user who
 leaves the IdP must also be disabled or deleted here: the IdP does not tell jllm.
 
-**Lockout** (`LoginThrottle`, in memory, cleared by a restart): 3 failed sign-ins of one login from one address lock
+**Lockout** (`LoginThrottle`: in memory and cleared by a restart with `jllm.cluster=memory`; in Redis, over every node, with `jllm.cluster=redis`, where it fails closed while Redis is down): 3 failed sign-ins of one login from one address lock
 that pair for 30 minutes (429); an address that makes 100 attempts in 10 minutes is locked for 10 minutes. An admin can
 unlock a login in the Users screen. Failed OIDC callbacks also count per address. Other endpoints: `jllm.web.rateLimit.anonymousPerMinute` (default 0).
 
@@ -154,7 +154,7 @@ What a tool call needs, from the code (`Role`, `Gate`):
 ## Known gaps
 
 - Role evaluated at sign-in only; no SCIM; no back-channel logout; one OIDC identity provider.
-- Rate limits are in memory per node; model spend and tokens are enforced by LiteLLM, not by jllm (`cost-budget` is an estimate).
+- Rate limits are in memory per node with `jllm.cluster=memory`, shared in Redis with `jllm.cluster=redis` (let through while Redis is down); model spend and tokens are enforced by LiteLLM, not by jllm (`cost-budget` is an estimate).
 - Prompt injection is not solved ([Security model](security-model.md)).
 - This page does not yet contain: a precedence table backed by tests, executable scenarios (user removed from an IdP
   group mid-session, budget exhausted in an unattended flow, ...), a scan that fails when a documented key is not in the

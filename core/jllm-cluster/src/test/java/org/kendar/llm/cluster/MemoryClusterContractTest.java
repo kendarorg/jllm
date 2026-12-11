@@ -65,7 +65,7 @@ class MemoryClusterContractTest extends ClusterContractTest {
     @Override
     protected Cluster cluster(String nodeId) {
         return nodes.computeIfAbsent(nodeId, id -> new Cluster(id, Cluster.MEMORY, expiring, counters, locks, events,
-                new MemoryClusterSignals(id), null, null));
+                new MemoryClusterSignals(id), null, null, null));
     }
 
     @Override
@@ -128,7 +128,7 @@ class MemoryClusterContractTest extends ClusterContractTest {
                 throw new ClusterUnavailableException("down", null);
             }
         };
-        Cluster c = new Cluster("n", "test", expiring, counters, down, events, new MemoryClusterSignals("n"), null, null);
+        Cluster c = new Cluster("n", "test", expiring, counters, down, events, new MemoryClusterSignals("n"), null, null, null);
         assertFalse(c.runAsLeader("job", Duration.ofMinutes(1), () -> fail("must not run")));
         c.failOpen("rate limit", new ClusterUnavailableException("down", null));
         assertEquals(1, c.failOpenCount());

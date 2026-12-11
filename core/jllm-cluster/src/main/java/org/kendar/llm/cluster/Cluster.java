@@ -16,11 +16,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 /**
  * The cluster coordination of one node: its id and the five ports. {@link #memory} is the single-node default (every
  * port in this process, nothing shared); a shared backend ({@code jllm-cluster-redis}) builds one with
- * {@link #Cluster(String, String, ExpiringStore, SharedCounters, LeaseLock, ClusterEvents, ClusterSignals, Runnable, AutoCloseable)}.
+ * {@link #Cluster(String, String, ExpiringStore, SharedCounters, LeaseLock, ClusterEvents, ClusterSignals, Runnable, LongSupplier, AutoCloseable)}.
  * <p>
  * Also the two helpers every caller needs: {@link #runAsLeader} (one node runs a periodic job) and {@link #failOpen}
  * (a check let through because the backend is down, counted and logged).
@@ -40,6 +41,7 @@ public final class Cluster implements AutoCloseable {
     private final ClusterEvents events;
     private final ClusterSignals signals;
     private final Runnable ping;
+    private final LongSupplier errors;
     private final AutoCloseable onClose;
     private final AtomicLong failOpen = new AtomicLong();
     private final Map<String, Long> lastLogged = new ConcurrentHashMap<>();
@@ -48,10 +50,11 @@ public final class Cluster implements AutoCloseable {
      * @param nodeId  this node, unique in the cluster
      * @param backend the backend name ({@value #MEMORY}, {@code redis})
      * @param ping    throws {@link ClusterUnavailableException} when the backend does not answer (readiness)
+     * @param errors  how many calls did not reach the backend since the start (metrics); null: none counted
      * @param onClose closes the backend's connections; may be null
      */
     public Cluster(String nodeId, String backend, ExpiringStore expiring, SharedCounters counters, LeaseLock locks,
-                   ClusterEvents events, ClusterSignals signals, Runnable ping, AutoCloseable onClose) {
+                   ClusterEvents events, ClusterSignals signals, Runnable ping, LongSupplier errors, AutoCloseable onClose) {
         if (nodeId == null || nodeId.isBlank()) throw new IllegalArgumentException("The node id of the cluster is empty");
         this.nodeId = nodeId;
         this.backend = Objects.requireNonNull(backend);
@@ -61,6 +64,7 @@ public final class Cluster implements AutoCloseable {
         this.events = Objects.requireNonNull(events);
         this.signals = Objects.requireNonNull(signals);
         this.ping = ping == null ? () -> { } : ping;
+        this.errors = errors == null ? () -> 0L : errors;
         this.onClose = onClose;
     }
 
@@ -72,7 +76,7 @@ public final class Cluster implements AutoCloseable {
     /** The single-node cluster on {@code clock} (tests move it). */
     public static Cluster memory(String nodeId, Clock clock) {
         return new Cluster(nodeId, MEMORY, new MemoryExpiringStore(clock), new MemorySharedCounters(clock),
-                new MemoryLeaseLock(clock), new MemoryClusterEvents(clock), new MemoryClusterSignals(nodeId), null, null);
+                new MemoryLeaseLock(clock), new MemoryClusterEvents(clock), new MemoryClusterSignals(nodeId), null, null, null);
     }
 
     /**
@@ -189,6 +193,11 @@ public final class Cluster implements AutoCloseable {
     /** How many checks were let through since the start because the backend was down. */
     public long failOpenCount() {
         return failOpen.get();
+    }
+
+    /** How many calls of this node did not reach the backend since the start (0 for {@value #MEMORY}). */
+    public long errorCount() {
+        return errors.getAsLong();
     }
 
     private void logLimited(String key, String format, Object... args) {

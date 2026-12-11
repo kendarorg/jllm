@@ -73,7 +73,7 @@ the sections it holds and reloads the providers; secrets are `env:NAME` referenc
 | `jllm.backup.encrypt-archive` | `false` | scheduled backups encrypt the whole archive; the passphrase comes from `jllm.backup.passphrase-env` as above |
 | `jllm.backup.max-upload-bytes` | 4 GiB | cap of an uploaded archive |
 | `jllm.maintenance.drain-seconds` | `60` | running turns get this long before they are cancelled |
-| `jllm.maintenance.poll-seconds` | `0` | with several nodes on one SQL store, re-read the stored maintenance flag every N seconds |
+| `jllm.maintenance.poll-seconds` | `0` | re-read the stored maintenance flag every N seconds: the fallback for several nodes when the settings signal of `jllm.cluster=redis` is missed (Redis down), and the only way with `jllm.cluster=memory` |
 
 ## Admin API (all under `/api/admin`, admin only)
 
@@ -102,7 +102,7 @@ message shows), administrators are served, and `/api/health/ready` answers `503 
 for 5 seconds), so a load balancer takes the node out. Entering waits `jllm.maintenance.drain-seconds` for running
 turns, then cancels them. The flag is mirrored to the settings store (section `web.maintenance`), so a restart in the
 middle of a restore comes back in maintenance. It never leaves by itself: an administrator leaves it, or a successful
-restore does when asked. Several nodes: see `jllm.maintenance.poll-seconds`. Not done: a final SSE event to open streams
+restore does when asked. Several nodes: with `jllm.cluster=redis` the flag reaches every node at once (settings signal), the drain cancels the running turns of every node, and one restore at a time runs over the cluster; `jllm.maintenance.poll-seconds` is the fallback. Not done: a final SSE event to open streams
 (the stream ends with the cancelled turn).
 
 ## Restore procedure

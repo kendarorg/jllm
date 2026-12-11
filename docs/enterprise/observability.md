@@ -51,9 +51,25 @@ final class MicrometerMetrics implements HarnessMetrics {
 }
 ```
 
-The sandbox callbacks (`sandboxEvent`, `sandboxContainers`) are shipped: `MicrometerSandboxMetrics` in `jllm-micrometer`, wired by
-`jllm-micrometer-spring-starter` as `jllm.sandbox.events` (tag `action`) and `jllm.sandbox.containers`; with it the
-failover callback (`failover`) as `jllm.runs.failovers` (tag `outcome`).
+The sandbox, run, snapshot and failover callbacks are shipped: `MicrometerSandboxMetrics` in `jllm-micrometer`, wired by
+`jllm-micrometer-spring-starter`. Every node exports its own values; tell the nodes apart by the scrape target or a
+common tag (`management.metrics.tags.node=...`).
+
+| Meter | Type, tags | What |
+|---|---|---|
+| `jllm.sandbox.events` | counter, `action` | sandbox lifecycle events (`start`, `stop`, `backup`, `remove`, `drop`, `sweep`) |
+| `jllm.sandbox.containers` | gauge, `host` | containers this node tracks per docker host (`default`: the main one) |
+| `jllm.runs.active` | gauge | chat runs in progress on this node |
+| `jllm.runs.failovers` | counter, `outcome` | runs this node took over from a dead node (`resumed`, `restarted`, `finished`) |
+| `jllm.snapshot.size`, `jllm.snapshot.added` | summaries in bytes, `reason` | workspace size of a stored snapshot and the bytes it added to the store (`step`, `run-end`, `backup`) |
+| `jllm.snapshot.duration` | timer, `reason` | download from the container and save |
+| `jllm.snapshot.lag` | timer, `outcome` | at each snapshot attempt (`taken`, `busy`, `failed`), how long the workspace had changes no snapshot held |
+| `jllm.cluster.errors` | function counter | calls of this node that did not reach Redis (0 with `jllm.cluster=memory`) |
+| `jllm.cluster.fail.open` | function counter | checks let through while Redis was down (rate limits) |
+
+The last two come from `MicrometerPlugin`, which reads the `Cluster` the host published. Alerts worth having: a rising
+`jllm.cluster.errors`, any `jllm.cluster.fail.open`, `jllm.snapshot.lag` far above the step time, and any
+`jllm.runs.failovers`.
 
 Keep tag values low-cardinality: tool names and outcomes are, chat ids are not. `context(String)` has a default empty
 implementation; the other methods are required.

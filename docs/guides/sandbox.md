@@ -841,8 +841,9 @@ sets one). An admin sets or clears it in the Users tab (Expires column) or with 
 schema version 10, column `users.expires_at`; the file store keeps `expiresAt` in the user's JSON). A sweep
 (`UserExpirySweep`, every `jllm.user-expiry-sweep-minutes`, default 5) removes the users whose expiry has passed through
 the same path as the admin delete, `UserLifecycle.drop` (all the data of the user, the user row last). A user whose clean-up fails is kept and retried at the next sweep; the last admin is never swept; users without an
-expiry are never touched. Each removal is audited as `user.expire` (actor `system`). Single node: every instance runs its
-own sweep, which is harmless (the delete is idempotent).
+expiry are never touched. Each removal is audited as `user.expire` (actor `system`). With `jllm.cluster=redis` one node sweeps per period
+(cluster lease `leader:user-expiry`, taken over by another node when its holder dies); with `memory` every instance
+runs its own sweep, which is harmless (the delete is idempotent).
 
 ### Audit and metrics
 
@@ -852,9 +853,12 @@ logged (logger `jllm.audit`) and raised to the harness hooks as `AUDIT` (`input`
 see [governance and audit](../enterprise/governance-and-audit.md)). Sandbox lifecycle events go the same way, with actor
 `system` and action `sandbox.start`, `sandbox.stop`, `sandbox.backup`, `sandbox.remove`, `sandbox.drop` and
 `sandbox.sweep`. `HarnessMetrics.sandboxEvent(action)` counts them (backups and sweeps included) and
-`sandboxContainers(count)` reports how many containers the server tracks after each event. With
-`jllm-micrometer-spring-starter` they are the counter `jllm.sandbox.events` (tag `action`) and the gauge
-`jllm.sandbox.containers`. A refused change is not
+`sandboxContainers(perHost)` reports how many containers the node tracks on each docker host after each event (a host
+whose containers are all gone counts 0). With `jllm-micrometer-spring-starter` they are the counter
+`jllm.sandbox.events` (tag `action`) and the gauge `jllm.sandbox.containers` (tag `host`, `default` for the main host);
+each node reports its own. Snapshots are measured too: `jllm.snapshot.size`, `jllm.snapshot.added`,
+`jllm.snapshot.duration` (tag `reason`) and `jllm.snapshot.lag` (tag `outcome`: how long a workspace had changes no
+snapshot held, at each attempt) ([Observability](../enterprise/observability.md)). A refused change is not
 audited, and a failing hook never fails the change.
 
 The CLI raises no sandbox lifecycle events (no audit entry, no counters): a documented limit, as the value for a
