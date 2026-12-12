@@ -30,7 +30,8 @@ import java.util.function.Predicate;
  * <ol>
  *   <li>{@code DOCKER_HOST}, when set;</li>
  *   <li>{@value #LOCALHOST_TCP} (for instance dockerd in WSL listening on localhost);</li>
- *   <li>on Linux only, the unix socket {@value #UNIX_SOCKET}.</li>
+ *   <li>the local socket: on Linux the unix socket {@value #UNIX_SOCKET}, on Windows the named pipe {@value #WINDOWS_PIPE}
+ *   (Docker Desktop).</li>
  * </ol>
  * A candidate is used only when the daemon behind it answers a ping within a short time; otherwise the next one is
  * tried. {@link #resolve()} gives the first that answers (computed once per JVM); tests skip when it is empty
@@ -42,6 +43,10 @@ public final class DockerEndpoints {
 
     public static final String LOCALHOST_TCP = "tcp://localhost:2375";
     public static final String UNIX_SOCKET = "unix:///var/run/docker.sock";
+    public static final String WINDOWS_PIPE = "npipe:////./pipe/docker_engine";
+
+    /** The platforms that have a local socket candidate. */
+    enum Os { LINUX, WINDOWS, OTHER }
     /** Connect and read limit of one probe; the whole probe of one candidate is cut at {@code 2 *} this. */
     static final int PROBE_TIMEOUT_MS = 1500;
 
@@ -82,7 +87,7 @@ public final class DockerEndpoints {
             synchronized (DockerEndpoints.class) {
                 r = resolved;
                 if (r == null) {
-                    r = resolve(System::getenv, isLinux(), DockerEndpoints::answers);
+                    r = resolve(System::getenv, os(), DockerEndpoints::answers);
                     resolved = r;
                 }
             }
@@ -96,29 +101,30 @@ public final class DockerEndpoints {
     }
 
     /** As {@link #resolve()} with the environment, the platform and the probe given (for tests); nothing is cached. */
-    static Optional<Endpoint> resolve(Function<String, String> env, boolean linux, Predicate<String> probe) {
-        return candidates(env, linux).stream().filter(e -> probe.test(e.uri())).findFirst();
+    static Optional<Endpoint> resolve(Function<String, String> env, Os os, Predicate<String> probe) {
+        return candidates(env, os).stream().filter(e -> probe.test(e.uri())).findFirst();
     }
 
     /** What was tried, for skip messages. */
     public static String describe() {
         StringBuilder sb = new StringBuilder("tried");
-        for (Endpoint e : candidates(System::getenv, isLinux())) sb.append(' ').append(e.source()).append('=').append(e.uri());
+        for (Endpoint e : candidates(System::getenv, os())) sb.append(' ').append(e.source()).append('=').append(e.uri());
         return sb.toString();
     }
 
     /** The places to try on this machine, in order, whether or not anything answers there. */
     public static List<Endpoint> candidates() {
-        return candidates(System::getenv, isLinux());
+        return candidates(System::getenv, os());
     }
 
     /** As {@link #candidates()}, with the environment and the platform given (for tests). */
-    static List<Endpoint> candidates(Function<String, String> env, boolean linux) {
+    static List<Endpoint> candidates(Function<String, String> env, Os os) {
         List<Endpoint> all = new ArrayList<>();
         String host = env.apply("DOCKER_HOST");
         if (host != null && !host.isBlank()) all.add(new Endpoint(host.strip(), "DOCKER_HOST"));
         all.add(new Endpoint(LOCALHOST_TCP, "localhost"));
-        if (linux) all.add(new Endpoint(UNIX_SOCKET, "socket"));
+        if (os == Os.LINUX) all.add(new Endpoint(UNIX_SOCKET, "socket"));
+        if (os == Os.WINDOWS) all.add(new Endpoint(WINDOWS_PIPE, "socket"));
         return List.copyOf(all);
     }
 
@@ -237,7 +243,8 @@ public final class DockerEndpoints {
         }
     }
 
-    private static boolean isLinux() {
-        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux");
+    private static Os os() {
+        String n = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        return n.contains("linux") ? Os.LINUX : n.contains("windows") ? Os.WINDOWS : Os.OTHER;
     }
 }

@@ -16,7 +16,7 @@ class DockerEndpointsTest {
 
     @Test
     void dockerHostComesFirstThenLocalhostThenTheSocketOnLinux() {
-        List<DockerEndpoints.Endpoint> all = DockerEndpoints.candidates(Map.of("DOCKER_HOST", "tcp://box:2376")::get, true);
+        List<DockerEndpoints.Endpoint> all = DockerEndpoints.candidates(Map.of("DOCKER_HOST", "tcp://box:2376")::get, DockerEndpoints.Os.LINUX);
         assertEquals(List.of("DOCKER_HOST", "localhost", "socket"), all.stream().map(DockerEndpoints.Endpoint::source).toList());
         assertEquals("tcp://box:2376", all.get(0).uri());
         assertEquals(DockerEndpoints.LOCALHOST_TCP, all.get(1).uri());
@@ -24,17 +24,17 @@ class DockerEndpointsTest {
     }
 
     @Test
-    void noSocketOutsideLinuxAndBlankDockerHostIsIgnored() {
-        assertEquals(List.of("localhost"), DockerEndpoints.candidates(k -> null, false).stream()
+    void noSocketOnOtherPlatformsAndBlankDockerHostIsIgnored() {
+        assertEquals(List.of("localhost"), DockerEndpoints.candidates(k -> null, DockerEndpoints.Os.OTHER).stream()
                 .map(DockerEndpoints.Endpoint::source).toList());
-        assertEquals(List.of("localhost", "socket"), DockerEndpoints.candidates(k -> " ", true).stream()
+        assertEquals(List.of("localhost", "socket"), DockerEndpoints.candidates(k -> " ", DockerEndpoints.Os.LINUX).stream()
                 .map(DockerEndpoints.Endpoint::source).toList());
     }
 
     @Test
     void firstCandidateThatAnswersWinsAndIsProbedInOrder() {
         List<String> probed = new ArrayList<>();
-        Optional<DockerEndpoints.Endpoint> r = DockerEndpoints.resolve(Map.of("DOCKER_HOST", "tcp://dead:1")::get, true, u -> {
+        Optional<DockerEndpoints.Endpoint> r = DockerEndpoints.resolve(Map.of("DOCKER_HOST", "tcp://dead:1")::get, DockerEndpoints.Os.LINUX, u -> {
             probed.add(u);
             return !u.equals("tcp://dead:1");
         });
@@ -45,7 +45,7 @@ class DockerEndpointsTest {
     @Test
     void dockerHostThatAnswersShortCircuits() {
         List<String> probed = new ArrayList<>();
-        Optional<DockerEndpoints.Endpoint> r = DockerEndpoints.resolve(Map.of("DOCKER_HOST", "tcp://box:1")::get, true, u -> {
+        Optional<DockerEndpoints.Endpoint> r = DockerEndpoints.resolve(Map.of("DOCKER_HOST", "tcp://box:1")::get, DockerEndpoints.Os.LINUX, u -> {
             probed.add(u);
             return true;
         });
@@ -55,10 +55,10 @@ class DockerEndpointsTest {
 
     @Test
     void socketIsTheLastResortAndNothingAnsweringIsEmpty() {
-        assertEquals("socket", DockerEndpoints.resolve(k -> null, true, u -> u.startsWith("unix:")).orElseThrow().source());
-        assertTrue(DockerEndpoints.resolve(k -> null, true, u -> false).isEmpty());
+        assertEquals("socket", DockerEndpoints.resolve(k -> null, DockerEndpoints.Os.LINUX, u -> u.startsWith("unix:")).orElseThrow().source());
+        assertTrue(DockerEndpoints.resolve(k -> null, DockerEndpoints.Os.LINUX, u -> false).isEmpty());
         List<String> probed = new ArrayList<>();
-        assertTrue(DockerEndpoints.resolve(k -> null, false, u -> probed.add(u) && false).isEmpty());
+        assertTrue(DockerEndpoints.resolve(k -> null, DockerEndpoints.Os.OTHER, u -> probed.add(u) && false).isEmpty());
         assertEquals(List.of(DockerEndpoints.LOCALHOST_TCP), probed, "the socket is not tried off Linux");
     }
 
@@ -109,5 +109,12 @@ class DockerEndpointsTest {
         assertFalse(DockerEndpoints.answers("unix:///definitely/not/here.sock"));
         assertFalse(DockerEndpoints.answers("tcp:///nohost"));
         assertFalse(DockerEndpoints.answers("tcp://127.0.0.1:1"));
+    }
+
+    @Test
+    void windowsTriesTheDockerDesktopPipeLast() {
+        List<DockerEndpoints.Endpoint> all = DockerEndpoints.candidates(k -> null, DockerEndpoints.Os.WINDOWS);
+        assertEquals(List.of("localhost", "socket"), all.stream().map(DockerEndpoints.Endpoint::source).toList());
+        assertEquals(DockerEndpoints.WINDOWS_PIPE, all.get(1).uri());
     }
 }
