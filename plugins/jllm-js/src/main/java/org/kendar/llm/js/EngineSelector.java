@@ -46,6 +46,8 @@ final class EngineSelector implements AutoCloseable {
             if (s != null) picked.add(s);
         }
         if (picked.isEmpty()) return settings.strategy();
+        // a contributed strategy beats every in-process one (in-process, isolated, constrained)
+        if (picked.stream().anyMatch(s -> !IN_PROCESS_IDS.contains(s))) picked.removeAll(IN_PROCESS_IDS);
         if (picked.size() > 1) picked.remove(JsSettings.IN_PROCESS);
         return picked.stream().sorted().findFirst().orElse(settings.strategy());
     }

@@ -47,8 +47,9 @@ final class RedisClusterSignals implements ClusterSignals, AutoCloseable {
 
     private void connect() {
         while (!redis.closed()) {
+            StatefulRedisPubSubConnection<String, String> c = null;
             try {
-                StatefulRedisPubSubConnection<String, String> c = redis.newPubSub();
+                c = redis.newPubSub();
                 c.addListener(new RedisPubSubAdapter<>() {
                     @Override
                     public void message(String channel, String message) {
@@ -62,6 +63,15 @@ final class RedisClusterSignals implements ClusterSignals, AutoCloseable {
                 }
                 return;
             } catch (RedisException | IllegalStateException e) { // IllegalStateException: the client shut down meanwhile
+                if (c != null) { // the connection opened but the subscribe failed: drop it, the next attempt opens another
+                    synchronized (lock) {
+                        if (pubsub == c) pubsub = null;
+                    }
+                    try {
+                        c.close();
+                    } catch (RuntimeException ignored) { // boundary: closing a half-open connection
+                    }
+                }
                 if (redis.closed()) return;
                 redis.error();
                 log.debug("Signals not connected to Redis yet: {}", e.getMessage());

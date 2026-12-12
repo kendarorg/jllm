@@ -132,15 +132,23 @@ public final class SnapshotStoreSettings implements AutoCloseable {
     public synchronized int put(JsonNode json, boolean copyLatest) {
         if (sink == null) throw new IllegalStateException("No settings store: the snapshot store is not editable");
         SnapshotSettings s = SnapshotSettings.parse(json);
-        WorkspaceSnapshotStore next;
+        WorkspaceSnapshotStore next = null;
         try {
             next = open(s);
             next.ping();
         } catch (IOException | RuntimeException e) {
+            closeQuietly(next);
             throw new IllegalArgumentException("The " + s.backend() + " snapshot store cannot be used: " + e.getMessage(), e);
         }
         int copied = 0;
-        if (copyLatest && !s.equals(applied)) copied = copyLatest(snapshots.store(), next);
+        if (copyLatest && !s.equals(applied)) {
+            try {
+                copied = copyLatest(snapshots.store(), next);
+            } catch (RuntimeException e) {
+                closeQuietly(next);
+                throw e;
+            }
+        }
         snapshots.replace(next, s.policy());
         applied = s;
         sink.put(SECTION, s.toJson()); // the other nodes reload it
@@ -148,6 +156,15 @@ public final class SnapshotStoreSettings implements AutoCloseable {
     }
 
     /** Copies the newest snapshot of each owner of {@code from} into {@code to}. */
+    private static void closeQuietly(WorkspaceSnapshotStore store) {
+        if (store == null) return;
+        try {
+            store.close();
+        } catch (RuntimeException e) { // boundary: the store in force stays
+            log.warn("Closing the rejected snapshot store failed: {}", e.toString());
+        }
+    }
+
     static int copyLatest(WorkspaceSnapshotStore from, WorkspaceSnapshotStore to) {
         int n = 0;
         try {

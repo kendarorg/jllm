@@ -31,6 +31,12 @@
             <artifactId>jllm-harness</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- SqlSnapshotLinks implements its SnapshotLinks -->
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-snapshot</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <dependency>
             <groupId>com.zaxxer</groupId>
             <artifactId>HikariCP</artifactId>

@@ -160,8 +160,11 @@ public final class AgentHarness {
      */
     public void close() {
         try {
-            service.close();
-            sources.close();
+            try {
+                service.close();
+            } finally {
+                sources.close();
+            }
         } finally {
             sandbox.close();
         }

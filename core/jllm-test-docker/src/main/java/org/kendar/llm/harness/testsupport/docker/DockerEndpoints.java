@@ -204,9 +204,14 @@ public final class DockerEndpoints {
     }
 
     private static boolean cliAnswers(String uri) {
+        Process p;
         try {
-            Process p = new ProcessBuilder("docker", "-H", uri, "version", "--format", "{{.Server.Version}}")
+            p = new ProcessBuilder("docker", "-H", uri, "version", "--format", "{{.Server.Version}}")
                     .redirectErrorStream(true).start();
+        } catch (IOException e) { // no docker binary
+            return false;
+        }
+        try {
             p.getOutputStream().close();
             Thread drain = new Thread(() -> {
                 try {
@@ -222,9 +227,11 @@ public final class DockerEndpoints {
                 return false;
             }
             return p.exitValue() == 0;
-        } catch (IOException e) { // no docker binary
+        } catch (IOException e) { // stdin of the probe would not close
+            p.destroyForcibly();
             return false;
-        } catch (InterruptedException e) {
+        } catch (InterruptedException e) { // the probe timed out and was cancelled: do not leave docker running
+            p.destroyForcibly();
             Thread.currentThread().interrupt();
             return false;
         }

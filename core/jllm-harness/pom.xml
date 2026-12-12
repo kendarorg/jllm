@@ -157,6 +157,25 @@
             <artifactId>jllm-harness-agent</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- not shaded: the public API (AgentService, WebPluginHost, SandboxFactory) uses their types, and plugins
+             (cluster backends, snapshot stores) implement them; declared so the reduced pom keeps them for consumers.
+             jllm-commons is excluded: it is shaded in. -->
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster</artifactId>
+            <version>${project.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.kendar.llm</groupId>
+                    <artifactId>jllm-commons</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-snapshot</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <dependency>
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-mcp</artifactId>

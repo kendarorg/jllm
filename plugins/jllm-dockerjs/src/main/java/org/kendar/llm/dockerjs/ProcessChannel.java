@@ -25,6 +25,7 @@ final class ProcessChannel implements RunnerChannel {
     private final Thread reader;
     private final Thread writer;
     private volatile boolean closed;
+    private final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
 
     ProcessChannel(Process process, int maxLineBytes, Runnable onClose) {
         this.process = process;
@@ -92,7 +93,8 @@ final class ProcessChannel implements RunnerChannel {
 
     @Override
     public void close() {
-        if (closed && !process.isAlive()) return;
+        // once only, and even after the writer marked the channel closed on a broken pipe: the exec must be released
+        if (!released.compareAndSet(false, true)) return;
         closed = true;
         process.destroyForcibly();
         reader.interrupt();
