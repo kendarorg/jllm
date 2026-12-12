@@ -115,15 +115,19 @@ public final class FileSpendingManager implements SpendingManager {
     }
 
     private Spend read(Path file, String periodKey) {
-        if (!Files.isRegularFile(file)) return Spend.ZERO;
-        try {
-            JsonNode p = mapper.readTree(file.toFile()).path("periods").path(periodKey);
-            return p.isObject()
-                    ? new Spend(Math.max(0, p.path("costUsd").asDouble(0)), p.path("unpricedTurns").asInt(0))
-                    : Spend.ZERO;
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+        JsonNode p;
+        // under the write lock: on Windows an open reader makes the replacing move of a concurrent write fail
+        synchronized (JsonFiles.LOCK) {
+            if (!Files.isRegularFile(file)) return Spend.ZERO;
+            try {
+                p = mapper.readTree(file.toFile()).path("periods").path(periodKey);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
+        return p.isObject()
+                ? new Spend(Math.max(0, p.path("costUsd").asDouble(0)), p.path("unpricedTurns").asInt(0))
+                : Spend.ZERO;
     }
 
     @Override
