@@ -19,7 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.zip.Deflater;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -94,17 +95,34 @@ public final class ResticSnapshotStore implements WorkspaceSnapshotStore {
     @Override
     public Snapshot save(String owner, InputStream zip) throws IOException {
         WorkspaceSnapshotStore.checkOwner(owner);
-        try (SnapshotFile plain = SnapshotFile.temp()) {
+        try (SnapshotFile plain = SnapshotFile.temp(); SnapshotFile entry = SnapshotFile.temp()) {
             long size = 0;
+            // STORED entries: the bytes of a file are copied as they are. Deflate, even at level 0, puts block headers
+            // where its buffers happen to end, which differs between two saves and defeats the deduplication.
             try (ZipInputStream in = new ZipInputStream(zip);
                  ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(plain.path()))) {
-                out.setLevel(Deflater.NO_COMPRESSION);
                 for (ZipEntry e; (e = in.getNextEntry()) != null; ) {
+                    CRC32 crc = new CRC32();
+                    long len = 0;
+                    if (!e.isDirectory()) {
+                        try (OutputStream o = new CheckedOutputStream(Files.newOutputStream(entry.path()), crc)) {
+                            len = in.transferTo(o);
+                        }
+                    }
                     ZipEntry n = new ZipEntry(e.getName());
                     n.setTime(0);
+                    n.setMethod(ZipEntry.STORED);
+                    n.setSize(len);
+                    n.setCompressedSize(len);
+                    n.setCrc(crc.getValue());
                     out.putNextEntry(n);
-                    if (!e.isDirectory()) size += in.transferTo(out);
+                    if (!e.isDirectory()) {
+                        try (InputStream c = Files.newInputStream(entry.path())) {
+                            c.transferTo(out);
+                        }
+                    }
                     out.closeEntry();
+                    size += len;
                 }
             }
             long now = System.currentTimeMillis();

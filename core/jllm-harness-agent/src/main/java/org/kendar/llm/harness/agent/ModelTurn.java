@@ -97,7 +97,13 @@ final class ModelTurn {
         if (budget.message() != null) {
             sink.emit("warning", mapper.createObjectNode().put("message", budget.message()).put("budget", true));
         }
-        HookResult calling = deps.hooks().run(HookContext.before(HookEvent.PRE_LLM, req.chatId(), req.agent(), null));
+        HookResult calling;
+        try {
+            calling = deps.hooks().run(HookContext.before(HookEvent.PRE_LLM, req.chatId(), req.agent(), null));
+        } catch (RuntimeException e) { // a failing hook must not leave the turn's reservation counted
+            guard.release(admission);
+            throw e;
+        }
         if (calling.denied()) {
             guard.release(admission);
             // nothing was appended for this turn, so the message log stays consistent

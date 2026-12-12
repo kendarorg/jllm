@@ -40,11 +40,20 @@ final class PeerClassLoader extends URLClassLoader {
         }
     }
 
-    /** A class of this jar only, defined once. */
+    /**
+     * A class of this jar only, defined once. Takes no lock of this loader: the caller holds its own loader's lock for
+     * the name, and two loaders looking into each other under their locks would deadlock. A concurrent definition of
+     * the same class here is detected and the class already defined is returned.
+     */
     private Class<?> loadOwn(String name) throws ClassNotFoundException {
-        synchronized (getClassLoadingLock(name)) {
-            Class<?> c = findLoadedClass(name);
-            return c != null ? c : super.findClass(name);
+        Class<?> c = findLoadedClass(name);
+        if (c != null) return c;
+        try {
+            return super.findClass(name);
+        } catch (LinkageError e) { // defined meanwhile by another thread: the same class
+            Class<?> defined = findLoadedClass(name);
+            if (defined != null) return defined;
+            throw e;
         }
     }
 }

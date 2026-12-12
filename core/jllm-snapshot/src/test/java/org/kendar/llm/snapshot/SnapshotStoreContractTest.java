@@ -108,8 +108,10 @@ public abstract class SnapshotStoreContractTest {
     void aSecondSaveOfAlmostTheSameWorkspaceAddsLittle() throws IOException {
         WorkspaceSnapshotStore s = store();
         String o = owner("incr");
-        // big enough for content-defined chunking (restic: chunks of about 1 MiB) to show
-        byte[] big = new byte[6 * 1024 * 1024];
+        // big enough for content-defined chunking to show: restic cuts chunks of 512 KiB at least and about 1.5 MiB on
+        // average, and the first and last chunks (which hold the changed parts) always differ, so a few MiB would
+        // often add more than half again
+        byte[] big = new byte[24 * 1024 * 1024];
         new Random(11).nextBytes(big);
         Map<String, byte[]> one = workspace("first");
         one.put("data/large.bin", big);
@@ -117,7 +119,7 @@ public abstract class SnapshotStoreContractTest {
         two.put("data/large.bin", big);
         Snapshot a = s.save(o, new ByteArrayInputStream(zip(one)));
         Snapshot b = s.save(o, new ByteArrayInputStream(zip(two)));
-        assertTrue(a.added() > 6_000_000, "first save added " + a.added());
+        assertTrue(a.added() > 24_000_000, "first save added " + a.added());
         assertTrue(b.added() < a.added() / 2, "second save added " + b.added() + " of " + a.added());
         assertSame(two, restored(s, o, b.id()));
     }

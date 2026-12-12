@@ -50,20 +50,24 @@ public final class ResticRunner {
                 // the process ended early: its exit code tells
             }
         });
-        try {
+        IOException[] outFailure = new IOException[1];
+        // read on its own thread: a restic that hangs with its output open must still hit the timeout
+        Thread outPump = Thread.ofVirtual().start(() -> {
             try (InputStream out = p.getInputStream()) {
-                if (stdout != null) {
-                    out.transferTo(stdout);
-                } else {
-                    out.transferTo(OutputStream.nullOutputStream());
-                }
+                out.transferTo(stdout != null ? stdout : OutputStream.nullOutputStream());
+            } catch (IOException e) {
+                outFailure[0] = e;
             }
+        });
+        try {
             if (!p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 p.destroyForcibly();
                 throw new IOException("restic did not finish within " + timeout.toMinutes() + " minutes");
             }
+            outPump.join();
             inPump.join();
             errPump.join();
+            if (outFailure[0] != null) throw outFailure[0];
         } catch (InterruptedException e) {
             p.destroyForcibly();
             Thread.currentThread().interrupt();

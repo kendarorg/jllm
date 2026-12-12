@@ -201,7 +201,8 @@ final class RunCluster implements AutoCloseable {
     void release(String chatId) {
         Long gen = owned.get(chatId);
         if (gen == null) return;
-        queue(() -> {
+        // must run even when the queue is full: a lease left in owned would be renewed for ever
+        queue(true, () -> {
             if (!owned.remove(chatId, gen)) return;
             records.remove(chatId);
             try {
@@ -464,18 +465,25 @@ final class RunCluster implements AutoCloseable {
     }
 
     private void queue(Runnable task) {
+        queue(false, task);
+    }
+
+    /** @param mustRun run {@code task} on the calling thread when the queue does not take it (full or shut down) */
+    private void queue(boolean mustRun, Runnable task) {
+        Runnable guarded = () -> {
+            try {
+                task.run();
+            } catch (ClusterUnavailableException e) { // boundary: degrades to the owner node's local buffer
+                logLimited("append", "Run event not shared: {}", e.getMessage());
+            } catch (RuntimeException e) { // boundary: the queue goes on
+                log.warn("Run event not shared", e);
+            }
+        };
         try {
-            appends.execute(() -> {
-                try {
-                    task.run();
-                } catch (ClusterUnavailableException e) { // boundary: degrades to the owner node's local buffer
-                    logLimited("append", "Run event not shared: {}", e.getMessage());
-                } catch (RuntimeException e) { // boundary: the queue goes on
-                    log.warn("Run event not shared", e);
-                }
-            });
+            appends.execute(guarded);
         } catch (RejectedExecutionException e) { // boundary: a backend too slow: the event stays on this node
-            logLimited("queue", "Run event not shared: the queue of {} is full", "appends");
+            if (mustRun) guarded.run();
+            else logLimited("queue", "Run event not shared: the queue of {} is full", "appends");
         }
     }
 
@@ -780,7 +788,7 @@ final class RunCluster implements AutoCloseable {
         for (String chatId : List.copyOf(owned.keySet())) {
             Long gen = owned.get(chatId);
             if (gen == null) continue;
-            queue(() -> {
+            queue(true, () -> {
                 if (!owned.remove(chatId, gen)) return;
                 records.remove(chatId);
                 cluster.locks().release(lease(chatId), nodeId());
