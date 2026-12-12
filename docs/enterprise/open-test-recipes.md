@@ -4,7 +4,7 @@ For a public instance where users are not known in advance: sign-in through an i
 that gets little, and a sandbox that can be given to strangers. The role is called `trial` here; any name works. Every
 setting below exists in the code; the gaps are listed where they matter and in [Gaps](#gaps). This is a recipe, not a
 declaration that the open test is ready: the LiteLLM budgets, the legal text (written by humans) and an external test
-are separate open items (`plans/enterprise.md`, E21, E26, E28).
+are separate open items.
 
 ## OIDC-only entry into a `trial` role
 

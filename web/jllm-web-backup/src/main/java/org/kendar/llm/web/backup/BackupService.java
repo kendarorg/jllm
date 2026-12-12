@@ -315,6 +315,7 @@ public final class BackupService {
     /** A readable plain zip for {@code file}: itself, or its decrypted copy (to delete after use, see {@link #deleteQuiet}). */
     private Path unlock(Path file, char[] passphrase) throws IOException {
         if (!ArchiveCrypto.isEncrypted(file)) return file;
+        Files.createDirectories(dir);
         Path plain = Files.createTempFile(dir, ".unlocked-", ".tmp");
         ArchiveCrypto.decrypt(file, plain, passphrase);
         return plain;
@@ -669,14 +670,14 @@ public final class BackupService {
                 rollback(t, pre, req, actor, e);
                 return;
             }
-            t.state = "DONE";
-            t.step = "done";
-            t.message = "Restored from " + file.getFileName();
             t.step = "syncing LiteLLM keys";
             t.litellm = syncLiteLlm(actor);
             AdminAudit.emit(stores.harness(), actor, "restore.done", file.getFileName().toString(),
                     "sha256 " + report.sha256() + ", rollback point " + pre.id());
             if (req.leaveMaintenance()) leaveMaintenance(actor);
+            t.message = "Restored from " + file.getFileName();
+            t.step = "done";
+            t.state = "DONE";
         } catch (IOException | RuntimeException e) {
             fail(t, "FAILED", String.valueOf(e.getMessage()), actor, report);
         }

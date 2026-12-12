@@ -42,6 +42,8 @@ final class RealHttpApp {
                 "--spring.main.banner-mode=off"));
         if (java.util.Arrays.stream(extra).noneMatch(a -> a.startsWith("--jllm.sql.url="))) args.add("--jllm.sql.url=jdbc:sqlite:" + slashes(home.resolve("jllm.db"))); // a repeated flag would be a list
         args.addAll(List.of(extra));
+        // never the default relative webauth folder: backups and uploads would land in the working copy
+        if (args.stream().noneMatch(a -> a.startsWith("--jllm.webauth-dir="))) args.add("--jllm.webauth-dir=" + slashes(home.resolve("webauth")));
         if (args.stream().noneMatch(a -> a.startsWith("--jllm.store="))) args.add("--jllm.store=sql"); // a repeated flag would be a list
         SpringApplicationBuilder b = new SpringApplicationBuilder(JllmWebApplication.class).web(WebApplicationType.SERVLET);
         if (env != null) {
