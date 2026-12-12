@@ -107,6 +107,10 @@ final class LoopAssembler {
                 s.contentWarnings());
         RunExecutor runs = new RunExecutor(catalog, sessions, () -> ref[0].subAgents(), model, fast);
         if (s.services().lookup(AgentRuns.class).isEmpty()) s.services().publish(AgentRuns.class, runs);
+        if (s.box() instanceof org.kendar.llm.harness.sandbox.ContainerExec containers
+                && s.services().lookup(org.kendar.llm.harness.sandbox.ContainerExec.class).isEmpty()) {
+            s.services().publish(org.kendar.llm.harness.sandbox.ContainerExec.class, containers);
+        }
         // the global limits are read per run (a change applies to the next run), the user's override laid over them
         java.util.function.Supplier<org.kendar.llm.harness.auth.RunLimits> globalLimits = s.globalLimits() != null
                 ? s.globalLimits()
@@ -139,7 +143,9 @@ final class LoopAssembler {
                 s.verificationDigest(), globalLimits));
         ref[0] = loop;
         stopHooks(s, loop);
-        AgentService service = new AgentService(loop, sessions, approvals, mapper, config, maxParallel);
+        // a shared cluster published by the host: the runs are seen, steered and answered from every node
+        AgentService service = new AgentService(loop, sessions, approvals, mapper, config, maxParallel,
+                s.services().lookup(org.kendar.llm.cluster.Cluster.class).orElse(null));
         StorageQuota quota = s.tools().quota();
         // whatever path deletes a chat (REST, /chats, retention): drop what is kept for it in memory
         sessions.onDelete(id -> {

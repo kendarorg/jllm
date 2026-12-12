@@ -103,15 +103,32 @@ CREATE TABLE agents (
     name VARCHAR(64) NOT NULL PRIMARY KEY,
     doc  MEDIUMTEXT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
--- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); tarball is a BigFilesStorage key.
+-- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); snapshot is the id of the
+-- workspace snapshot taken with it (in the snapshot store), image the docker commit of the container.
 CREATE TABLE sandbox_backups (
     owner_key   VARCHAR(255) NOT NULL PRIMARY KEY,
     image       VARCHAR(255) NULL,
-    tarball     VARCHAR(512) NOT NULL,
+    snapshot    VARCHAR(512) NOT NULL,
     docker_host VARCHAR(255) NOT NULL,
     created_at  BIGINT NOT NULL,
     expires_at  BIGINT NOT NULL,
     user_id     VARCHAR(255) NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+-- The workspace snapshot of a conversation step: the snapshot (owner and id in the snapshot store) and the chat step it
+-- matches (the number of messages of the chat), with its size, what it added to the store and how long it took.
+CREATE TABLE workspace_snapshots (
+    owner_key   VARCHAR(255) NOT NULL,
+    snapshot_id VARCHAR(128) NOT NULL,
+    chat_id     VARCHAR(255) NOT NULL,
+    step        BIGINT NOT NULL,
+    reason      VARCHAR(32) NOT NULL,
+    backend     VARCHAR(32) NOT NULL,
+    created_at  BIGINT NOT NULL,
+    size_bytes  BIGINT NOT NULL,
+    added_bytes BIGINT NOT NULL,
+    duration_ms BIGINT NOT NULL,
+    PRIMARY KEY (owner_key, snapshot_id),
+    INDEX idx_wsnap_chat (chat_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 CREATE TABLE chats (
     chat_id                 VARCHAR(255) NOT NULL PRIMARY KEY,

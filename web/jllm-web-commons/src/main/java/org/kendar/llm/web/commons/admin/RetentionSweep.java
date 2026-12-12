@@ -27,9 +27,12 @@ import java.util.concurrent.TimeUnit;
  *   <li>a workspace (the files of a chat) that was not touched for {@code idleWorkspaceDays} days, by a file change or
  *       by the chat itself, is emptied and the chat stays; audit {@code retention.workspace.wipe}.</li>
  * </ul>
- * A chat with a run in progress is never touched. Sandbox containers and their backups are the sandbox
- * {@code cleanup} policy's, and the account expiry is {@link UserExpirySweep}. Single node, like that sweep: a failing
- * item is logged and retried the next day.
+ * A chat with a run in progress, on any node, is never touched. Sandbox containers and their backups are the sandbox
+ * {@code cleanup} policy's, and the account expiry is {@link UserExpirySweep}. A failing item is logged and retried
+ * the next day. Every node schedules it; one node per day sweeps ({@link org.kendar.llm.cluster.Cluster#runAsLeader}).
+ * The workspace wipe looks at the work directories of the sweeping node: the docker sandboxes keep no files there (their
+ * workspaces are in the containers and the snapshot store), and the chats of the {@code shared-local} sandbox stay on
+ * one node anyway (sticky routing).
  */
 public final class RetentionSweep implements AutoCloseable {
 
@@ -45,9 +48,11 @@ public final class RetentionSweep implements AutoCloseable {
     private final Clock clock;
     private final int idleChatDays;
     private final int idleWorkspaceDays;
+    private final org.kendar.llm.cluster.Cluster cluster;
     private ScheduledExecutorService scheduler;
 
-    public RetentionSweep(AgentHarness harness, Clock clock, int idleChatDays, int idleWorkspaceDays) {
+    public RetentionSweep(AgentHarness harness, Clock clock, int idleChatDays, int idleWorkspaceDays,
+                          org.kendar.llm.cluster.Cluster cluster) {
         if (idleChatDays < 0 || idleWorkspaceDays < 0) {
             throw new IllegalArgumentException("jllm.retention.idleChatDays and idleWorkspaceDays must not be negative");
         }
@@ -55,6 +60,7 @@ public final class RetentionSweep implements AutoCloseable {
         this.clock = clock;
         this.idleChatDays = idleChatDays;
         this.idleWorkspaceDays = idleWorkspaceDays;
+        this.cluster = cluster;
     }
 
     public boolean enabled() {
@@ -75,9 +81,12 @@ public final class RetentionSweep implements AutoCloseable {
         return this;
     }
 
+    /** How long the node that swept keeps the turn: the other nodes, a day apart as well, skip the same day. */
+    static final Duration LEADER_HOLD = Duration.ofHours(23);
+
     void sweepQuietly() {
         try {
-            sweep(clock.instant());
+            cluster.runAsLeader("retention", LEADER_HOLD, () -> sweep(clock.instant()));
         } catch (RuntimeException e) { // boundary: the schedule goes on
             log.warn("Retention sweep failed: {}", e.toString());
         }
@@ -90,12 +99,14 @@ public final class RetentionSweep implements AutoCloseable {
         if (!enabled()) return new Result(chats, workspaces);
         Instant chatCut = idleChatDays > 0 ? now.minus(Duration.ofDays(idleChatDays)) : null;
         Instant wsCut = idleWorkspaceDays > 0 ? now.minus(Duration.ofDays(idleWorkspaceDays)) : null;
+        java.util.Set<String> running = harness.runningChats();
         for (ChatSessionData c : harness.sessions().list()) {
             String id = c.chatId();
             try {
-                if (harness.isRunning(id)) continue;
+                if (running.contains(id)) continue;
                 Instant updated = c.updatedAt() == null ? c.createdAt() : c.updatedAt();
                 if (chatCut != null && updated != null && updated.isBefore(chatCut)) {
+                    if (harness.isRunning(id)) continue; // started since the list was read
                     harness.sandbox().deleteWorkDir(id);
                     harness.deleteChat(id);
                     chats.add(id);
@@ -108,7 +119,7 @@ public final class RetentionSweep implements AutoCloseable {
                     Instant newest = dir == null ? null : newest(dir);
                     if (newest == null) continue; // no workspace, or it is empty
                     Instant last = updated != null && updated.isAfter(newest) ? updated : newest;
-                    if (last.isBefore(wsCut)) {
+                    if (last.isBefore(wsCut) && !harness.isRunning(id)) {
                         harness.sandbox().deleteWorkDir(id);
                         workspaces.add(id);
                         AdminAudit.emit(harness, "system", "retention.workspace.wipe", id,

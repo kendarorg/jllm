@@ -28,6 +28,21 @@ jobs:
       - name: Sandbox agent tests
         run: python -m unittest discover -s core/jllm-harness-sandbox-docker/src/test/python
 
+  # The launcher of the container runner (jsrun, jskill) is tested with a stub runner: no Docker, no native-image.
+  jsrunner-launcher:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Launcher tests
+        run: python -m unittest discover -v -s docker/sandbox/jsrunner/tests
+
   dependency-scan:
     runs-on: ubuntu-latest
     steps:

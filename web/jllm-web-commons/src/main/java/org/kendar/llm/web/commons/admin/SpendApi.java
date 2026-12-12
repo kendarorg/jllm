@@ -5,7 +5,7 @@ import org.kendar.llm.harness.identity.CostBudget;
 import org.kendar.llm.harness.identity.Principal;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.identity.UserRepository;
-import org.kendar.llm.harness.identity.UserSpendRepository;
+import org.kendar.llm.harness.identity.SpendingManager;
 import org.kendar.llm.web.commons.Api;
 import org.kendar.llm.web.commons.ApiException;
 import org.kendar.llm.web.commons.users.UserBudgets;
@@ -30,11 +30,11 @@ public class SpendApi {
 
     private final UserRepository users;
     private final UserBudgets budgets;
-    private final UserSpendRepository spend;
+    private final SpendingManager spend;
     private final AgentHarness harness;
     private final Clock clock;
 
-    public SpendApi(UserRepository users, UserBudgets budgets, UserSpendRepository spend, AgentHarness harness,
+    public SpendApi(UserRepository users, UserBudgets budgets, SpendingManager spend, AgentHarness harness,
                     Clock clock) {
         this.users = users;
         this.budgets = budgets;
@@ -86,6 +86,7 @@ public class SpendApi {
         m.put("warnAtPercent", b.warnAtPercent());
         m.put("action", b.action().json());
         m.put("unpricedTurnUsd", b.unpricedTurnUsd());
+        m.put("blockUnpriced", b.blockUnpriced());
         m.put("personal", personal);
         return m;
     }
@@ -113,11 +114,11 @@ public class SpendApi {
     public Map<String, Object> spendTable(String period) {
         Instant now = Instant.now(clock);
         String key = keyOf(period, now);
-        Map<String, UserSpendRepository.Spend> spent = spend.list(key);
+        Map<String, SpendingManager.Spend> spent = spend.list(key);
         List<Map<String, Object>> rows = new ArrayList<>();
         double total = 0;
         for (User u : users.all()) {
-            var s = spent.getOrDefault(u.id(), UserSpendRepository.Spend.ZERO);
+            var s = spent.getOrDefault(u.id(), SpendingManager.Spend.ZERO);
             total += s.costUsd();
             rows.add(row(u, s, key, now));
         }
@@ -130,7 +131,7 @@ public class SpendApi {
         return out;
     }
 
-    private Map<String, Object> row(User u, UserSpendRepository.Spend s, String key, Instant now) {
+    private Map<String, Object> row(User u, SpendingManager.Spend s, String key, Instant now) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", u.id());
         m.put("name", u.name());

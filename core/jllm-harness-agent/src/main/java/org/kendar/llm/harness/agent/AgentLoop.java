@@ -222,6 +222,11 @@ public class AgentLoop {
         return subAgents;
     }
 
+    /** Where the loop's instrumentation goes. */
+    public HarnessMetrics metrics() {
+        return deps.metrics();
+    }
+
     /**
      * Runs one user turn of a persisted chat to completion.
      *
@@ -254,7 +259,15 @@ public class AgentLoop {
         sessions.saveMessages(chatId, messages);
         // untrusted output read earlier keeps gating side effects while it is still in the context
         taint.prune(chatId, messages, true);
+        return drive(chatId, userText, session, messages, sink, cancelled, inbox);
+    }
 
+    /** Runs the main agent over the stored log to the end of the turn (after the user message was added). */
+    private Outcome drive(String chatId, String userText, ChatSessionData session, ArrayNode messages, EventSink sink,
+                          BooleanSupplier cancelled, Inbox inbox) {
+        var hooks = deps.hooks();
+        var mapper = deps.mapper();
+        var sessions = deps.sessions();
         String answer = "";
         boolean failed = true;
         Outcome outcome;
@@ -270,6 +283,8 @@ public class AgentLoop {
             failed = false;
         } finally {
             hooks.run(HookContext.after(HookEvent.POST_AGENT, chatId, HookContext.MAIN, answer, failed));
+            // changes the last round left (a cancel, a stop, per-step snapshots off): stored at the end of the run
+            guards.snapshotIfChanged(chatId, messages.size(), "run-end");
         }
         if (PermissionMode.parse(sessions.get(chatId).mode()) == PermissionMode.PLAN && !answer.isBlank()) {
             sink.emit("plan_ready", mapper.createObjectNode().put("message",
@@ -277,6 +292,157 @@ public class AgentLoop {
         }
         if (deps.noisePruner() != null) deps.noisePruner().afterTurn(chatId);
         return outcome;
+    }
+
+    /**
+     * What a node that takes over a run knows of it.
+     *
+     * @param from         the node that ran it and died
+     * @param start        the number of messages of the chat before the run's user message
+     * @param snapshotStep the step of the snapshot the workspace matched at the last boundary between tool calls the
+     *                     dead node passed; null when it may have differed from every snapshot
+     */
+    public record Failover(String from, long start, Long snapshotStep) {
+    }
+
+    /** Result of a tool call the dead node did not finish; a read-only one changed nothing. */
+    static final String INTERRUPTED_READ = "Not finished: the server running this call stopped and another one took "
+            + "over the run. Nothing was changed. Call it again if you still need it.";
+    /** Result of an interrupted file edit when the workspace was put back to before the step. */
+    static final String INTERRUPTED_EDIT_RESTORED = "Not applied: the server running this call stopped and another one "
+            + "took over the run. The workspace was put back to how it was before this step. Call it again.";
+    /** Result of an interrupted file edit when the workspace was left as it was. */
+    static final String INTERRUPTED_EDIT = "Interrupted: the server running this call stopped and another one took "
+            + "over the run. The edit may have been applied in full, in part or not at all: check the file before "
+            + "calling it again.";
+    /** Result of an interrupted shell command, script, sub-agent or call to an outside service. */
+    static final String INTERRUPTED_OTHER = "Interrupted: the server running this call stopped and another one took "
+            + "over the run. It may have run in full, in part or not at all, and its effects outside the workspace "
+            + "(network calls, messages sent, remote changes) may have happened. Check before running it again.";
+
+    /**
+     * Continues the run of a chat whose node died, on this node (see {@code AgentService}): from the stored log, which
+     * holds every finished step. Calls the dead node did not finish (a trailing assistant message whose tool calls have
+     * no results) are answered as interrupted, by kind: a read-only call changed nothing; a file edit was undone when
+     * the workspace was put back to the snapshot of the last boundary ({@code snapshotStep}), else it may be applied in
+     * part; a shell command, a script, a sub-agent or any other call may have had effects outside the workspace. The
+     * model reads those results and decides; nothing is run again by itself. The workspace is put back only when the
+     * dead node took a snapshot at its last boundary: otherwise it is left as it is. {@code PRE_AGENT} fires again
+     * (plugins that keep a run open start a new one); the {@code PROMPT} hook does not (its context was stored).
+     * <ul>
+     *   <li>The user message was never stored: the run starts again ({@code restarted}).</li>
+     *   <li>The final answer was stored already: nothing to continue ({@code finished}).</li>
+     * </ul>
+     * Raises {@code AUDIT} {@code run.failover} and counts it ({@link HarnessMetrics#failover}).
+     *
+     * @param userText the message that started the run
+     */
+    public Outcome resume(String chatId, String userText, Failover f, EventSink sink, BooleanSupplier cancelled,
+                          Inbox inbox) {
+        var mapper = deps.mapper();
+        var sessions = deps.sessions();
+        ChatSessionData session = sessions.get(chatId);
+        ArrayNode messages = sessions.messages(session);
+        if (messages.size() <= f.start() && !userText.equals(lastPlainUserText(messages))) {
+            failedOver(chatId, f, sink, "restarted", false, 0);
+            return run(chatId, userText, sink, cancelled, inbox);
+        }
+        JsonNode last = messages.isEmpty() ? null : messages.get(messages.size() - 1);
+        List<JsonNode> open = new java.util.ArrayList<>();
+        if (last != null && "assistant".equals(last.path("role").asText())) {
+            for (JsonNode b : last.path("content")) if ("tool_use".equals(b.path("type").asText())) open.add(b);
+            if (open.isEmpty()) {
+                failedOver(chatId, f, sink, "finished", false, 0);
+                // the dead node may have stopped before the snapshot of the end of its run
+                guards.mayDiffer(chatId);
+                guards.snapshotIfChanged(chatId, messages.size(), "run-end");
+                return Outcome.COMPLETED;
+            }
+        }
+        boolean restored = false;
+        if (f.snapshotStep() != null) {
+            try {
+                restored = deps.sandbox().restoreSnapshot(chatId, f.snapshotStep());
+            } catch (RuntimeException e) { // boundary: the run goes on with the workspace as it is
+                sink.emit("warning", mapper.createObjectNode().put("message",
+                        "The workspace could not be put back to the last step: " + e.getMessage()));
+            }
+        }
+        guards.resumed(chatId, restored);
+        if (!open.isEmpty()) {
+            Map<String, HarnessTool> tools = new LinkedHashMap<>();
+            for (HarnessTool t : offer.chatTools(chatId, userText)) tools.put(t.name(), t);
+            ObjectNode results = mapper.createObjectNode().put("role", "user");
+            ArrayNode content = results.putArray("content");
+            for (JsonNode use : open) {
+                String id = use.path("id").asText();
+                String name = use.path("name").asText();
+                String text = interrupted(tools.get(name), restored);
+                content.add(ToolResults.of(mapper, id, text, true));
+                sink.emit("tool_result", mapper.createObjectNode().put("id", id).put("name", name)
+                        .put("isError", true).put("output", text));
+            }
+            messages.add(results);
+            sessions.saveMessages(chatId, messages);
+        }
+        failedOver(chatId, f, sink, "resumed", restored, open.size());
+        HookResult entering = deps.hooks().run(HookContext.before(HookEvent.PRE_AGENT, chatId, HookContext.MAIN, userText));
+        if (entering.denied()) {
+            sink.emit("warning", mapper.createObjectNode()
+                    .put("message", "Agent blocked by a hook: " + entering.denyReason()));
+            return Outcome.FAILED;
+        }
+        taint.prune(chatId, messages, true);
+        return drive(chatId, userText, session, messages, sink, cancelled, inbox);
+    }
+
+    /** The result of a call the dead node did not finish, by what the tool may have changed. */
+    private static String interrupted(HarnessTool tool, boolean restored) {
+        if (tool == null || tool instanceof SubAgentTool) return INTERRUPTED_OTHER;
+        return switch (tool.kind()) {
+            case READ_ONLY -> INTERRUPTED_READ;
+            case FILE_EDIT -> restored ? INTERRUPTED_EDIT_RESTORED : INTERRUPTED_EDIT;
+            default -> INTERRUPTED_OTHER;
+        };
+    }
+
+    /** The text of the newest user message that is not only tool results; null when none. */
+    private static String lastPlainUserText(ArrayNode messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            JsonNode m = messages.get(i);
+            if (!"user".equals(m.path("role").asText())) continue;
+            if (m.path("content").isTextual()) return m.path("content").asText();
+            for (JsonNode b : m.path("content")) {
+                if ("text".equals(b.path("type").asText())) return b.path("text").asText();
+            }
+        }
+        return null;
+    }
+
+    /** Tells the client, the audit trail and the metrics that this node took the run over. */
+    private void failedOver(String chatId, Failover f, EventSink sink, String outcome, boolean restored,
+                            int interrupted) {
+        var mapper = deps.mapper();
+        sink.emit("run_failover", mapper.createObjectNode().put("from", f.from()).put("outcome", outcome)
+                .put("restored", restored).put("interrupted", interrupted));
+        sink.emit("warning", mapper.createObjectNode().put("message", switch (outcome) {
+            case "restarted" -> "The server running this chat stopped before your message was stored; it was sent "
+                    + "again on another server.";
+            case "finished" -> "The server running this chat stopped after the answer was stored.";
+            default -> "The server running this chat stopped; the run goes on on another server from its last "
+                    + "finished step" + (interrupted > 0 ? " (" + interrupted + " interrupted call"
+                    + (interrupted == 1 ? "" : "s") + " reported to the agent)" : "") + ".";
+        }));
+        var principal = deps.identity().principalOf(chatId);
+        ObjectNode event = mapper.createObjectNode();
+        event.put("action", "run.failover");
+        event.put("actor", principal == null ? null : principal.id());
+        event.put("target", chatId);
+        event.put("detail", "from node " + f.from() + ": " + outcome + (restored ? ", workspace restored to step "
+                + f.snapshotStep() : "") + (interrupted > 0 ? ", " + interrupted + " interrupted call(s)" : ""));
+        event.put("chatId", chatId);
+        deps.hooks().run(HookContext.audit(event, "run.failover " + outcome));
+        deps.metrics().failover(outcome);
     }
 
     /** Manual compaction of a persisted chat (the /compact command). */
@@ -395,7 +561,7 @@ public class AgentLoop {
 
     /** Adds the cost of a call made outside a model turn (summaries, compaction) to the current user's spend. */
     private void chargeBudget(Usage u) {
-        deps.identity().budget().charge(currentUser(), u.costUsd(), u.unpricedTurns());
+        deps.identity().budget().add(currentUser(), u.costUsd(), u.unpricedTurns());
     }
 
     /** The id of the user the current thread's scope runs for, or null. */

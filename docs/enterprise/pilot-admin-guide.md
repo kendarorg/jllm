@@ -8,7 +8,7 @@ the named administrator on the customer side follows. Pilot users report problem
 ## 0. Before you start
 
 - Read [Security model](security-model.md) and the [threat model](threat-model-and-acceptance.md); the accepted limits are
-  section 6 of the pilot template (single node, role evaluated at sign-in only, no SCIM, prompt injection not solved).
+  section 6 of the pilot template (one node unless the pilot runs several with `jllm.cluster=redis` and the [two-node test](open-test-recipes.md#two-node-test) was run on its build; role evaluated at sign-in only, no SCIM, prompt injection not solved).
 - Decide: the identity provider (OIDC, or SAML through a broker), the model provider and its data terms, whether Docker
   sandboxes are used, whether LiteLLM enforces spend.
 

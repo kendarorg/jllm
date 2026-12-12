@@ -11,15 +11,15 @@ package org.kendar.llm.harness.settings;
  * @param shell              local backend: the shell the bash tool runs ({@code cmd}, {@code powershell},
  *                           {@code pwsh}, {@code bash}, {@code zsh}, {@code sh} or a path to one); default the OS
  *                           one ({@code cmd} on Windows, {@code zsh} on macOS, {@code bash} elsewhere)
- * @param backups            docker backend: where the workspace backups (tarballs) are kept
+ * @param backups            docker backend: where the workspace snapshots of the local store are kept
  */
 public record SandboxSettings(String tempDir, Integer timeoutSeconds, String backend, Boolean localFallback,
                               DockerSettings docker, Long outputLogMaxBytes, String shell,
                               Backups backups) {
 
     /**
-     * @param path directory of the {@code LocalBigFilesStorage} that holds the workspace tarballs
-     *             ({@code sandbox.backups.path}); blank: {@code .backups} under the chats directory (web)
+     * @param path folder of the local workspace snapshot store ({@code LocalSnapshotStore}; the {@code local}
+     *             backend without its own path; {@code sandbox.backups.path}); blank: {@code .snapshots} under the chats directory (web)
      */
     public record Backups(String path) {
     }

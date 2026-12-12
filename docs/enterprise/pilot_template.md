@@ -103,7 +103,7 @@ Limits the organization accepts in writing for this pilot. Start from [Roadmap a
 
 | Limit | Accepted by | Date |
 |---|---|---|
-| Single web node, no multi-instance failure test | | |
+| One web node, or several with `jllm.cluster=redis`: two-node test (`scripts/test/cluster_nodes.py`) run on the build, Redis high availability decided | | |
 | No external penetration test (threat model and internal review instead) | | |
 | Prompt injection is not solved; approvals and sandbox limit the damage | | |
 | Role from the IdP evaluated at sign-in only; no SCIM | | |

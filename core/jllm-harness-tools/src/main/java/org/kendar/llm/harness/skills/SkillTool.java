@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.skills;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.kendar.llm.harness.auth.UserSkill;
 import org.kendar.llm.harness.tools.HarnessTool;
@@ -95,7 +96,7 @@ public final class SkillTool implements HarnessTool {
         SkillCatalog.Skill own = extra.get(name);
         if (own != null) return own.text().read();
         if (allowed != null && !allowed.test(name)) {
-            throw new IllegalArgumentException("Skill disabled for this chat: " + name);
+            throw new ToolInputException("Skill disabled for this chat: " + name);
         }
         return catalog.load(name);
     }

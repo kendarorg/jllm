@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.identity.RoleSandbox;
 import org.kendar.llm.harness.sandbox.SandboxKind;
+import org.kendar.llm.harness.sandbox.ScriptImage;
 import org.kendar.llm.harness.settings.SettingsSink;
 
 import java.util.LinkedHashMap;
@@ -16,7 +17,7 @@ import java.util.regex.Pattern;
 
 /**
  * The container images an admin allows for the sandbox, in the host section {@value #SECTION} of the stored settings:
- * {@code {"images": [{"name", "image", "digest", "mode"}]}}. {@code mode} is {@code isolated} (hardened profile, for
+ * {@code {"images": [{"name", "image", "digest", "mode"}]}}, plus an optional {@code "scriptImage"}: the image of the dedicated container of the container script strategy of {@code run_js} (see {@link ScriptImage}; empty: the scripts run in the chat's sandbox container). {@code mode} is {@code isolated} (hardened profile, for
  * {@code docker-isolated} roles) or {@code exposed} (standard profile with network, for {@code docker-open} roles). The
  * {@code digest} ({@code sha256:...}) is optional: without one the entry is a bare tag, which the admin UI warns about
  * because a tag can move. A role picks entries by name ({@link RoleSandbox#images()}), with a default; users have no
@@ -28,7 +29,7 @@ public final class ImageSettings {
     public static final String ISOLATED = "isolated";
     public static final String EXPOSED = "exposed";
     private static final Pattern NAME = Pattern.compile("[a-z0-9_-]{1,64}");
-    private static final Pattern REFERENCE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._/:-]{0,254}(@sha256:[0-9a-f]{64})?");
+    private static final Pattern REFERENCE = ScriptImage.REFERENCE;
     private static final Pattern DIGEST = Pattern.compile("sha256:[0-9a-f]{64}");
     private static final int MAX_IMAGES = 100;
 
@@ -47,8 +48,8 @@ public final class ImageSettings {
     }
 
     /** The parsed section. */
-    public record Config(List<Entry> images) {
-        public static final Config NONE = new Config(List.of());
+    public record Config(List<Entry> images, String scriptImage) {
+        public static final Config NONE = new Config(List.of(), null);
 
         public Optional<Entry> find(String name) {
             return images.stream().filter(e -> e.name().equals(name)).findFirst();
@@ -57,6 +58,7 @@ public final class ImageSettings {
         public ObjectNode toJson() {
             ObjectNode n = JsonNodeFactory.instance.objectNode();
             ArrayNode a = n.putArray("images");
+            if (scriptImage != null) n.put("scriptImage", scriptImage);
             for (Entry e : images) {
                 ObjectNode o = a.addObject();
                 o.put("name", e.name());
@@ -77,6 +79,14 @@ public final class ImageSettings {
 
     public boolean editable() {
         return sink != null;
+    }
+
+    /**
+     * The image the scripts of the container strategy of {@code run_js} run in (a {@link ScriptImage} for the plugin);
+     * null when none is set: the scripts then run in the chat's sandbox container.
+     */
+    public String scriptImage() {
+        return current().scriptImage();
     }
 
     /** The list in force; a stored value that cannot be read counts as empty. */
@@ -103,7 +113,7 @@ public final class ImageSettings {
     public static Config parse(JsonNode n) {
         if (n == null || !n.isObject()) throw new IllegalArgumentException("images must be an object {images}");
         n.fieldNames().forEachRemaining(k -> {
-            if (!k.equals("images")) throw new IllegalArgumentException("images has no field '" + k + "'");
+            if (!k.equals("images") && !k.equals("scriptImage")) throw new IllegalArgumentException("images has no field '" + k + "'");
         });
         JsonNode list = n.path("images");
         if (!list.isMissingNode() && !list.isArray()) throw new IllegalArgumentException("'images' must be an array");
@@ -139,7 +149,11 @@ public final class ImageSettings {
                 throw new IllegalArgumentException("Image '" + name + "' is listed twice");
             }
         }
-        return new Config(List.copyOf(out.values()));
+        String script = text(n, "scriptImage");
+        if (script != null && !ScriptImage.valid(script)) {
+            throw new IllegalArgumentException("The script image must look like repo/name:tag or repo/name@sha256:...");
+        }
+        return new Config(List.copyOf(out.values()), script);
     }
 
     private static String text(JsonNode n, String key) {
@@ -229,6 +243,8 @@ public final class ImageSettings {
             ArrayNode used = o.putArray("roles");
             roles.stream().filter(r -> r.sandbox().images().contains(e.name())).forEach(r -> used.add(r.name()));
         }
+        String script = scriptImage();
+        if (script != null) out.put("scriptImagePinned", script.contains("@sha256:"));
         out.put("editable", editable());
         return out;
     }

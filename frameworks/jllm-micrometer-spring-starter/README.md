@@ -12,6 +12,7 @@ With this starter on the class path of the web application the harness records M
 | counter `jllm.agent.runs` | `agent`, `outcome` |
 | counter `jllm.sandbox.events` | `action` (`start`, `stop`, `backup`, `remove`, `drop`, `sweep`) |
 | gauge `jllm.sandbox.containers` | sandbox containers tracked, as of the last event |
+| counter `jllm.runs.failovers` | `outcome` (`resumed`, `restarted`, `finished`): runs this node took over from a node that died |
 
 ```
 jllm-micrometer  <-  jllm-micrometer-spring-starter  ->  HarnessPlugin bean  ->  jllm-web-spring-starter installs it

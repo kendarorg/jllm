@@ -14,7 +14,7 @@ const size = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1
  */
 export default {
   setup() {
-    const opts = reactive({sections: SECTIONS.map(s => s[0]), includeChats: false, includeFiles: false, includeSecrets: false, passphrase: ''});
+    const opts = reactive({sections: SECTIONS.map(s => s[0]), includeChats: false, includeFiles: false, includeSecrets: false, encryptArchive: false, passphrase: ''});
     const maint = ref({mode: 'OFF'});
     const maintMessage = ref('');
     const list = ref({backups: [], dir: '', storeKind: ''});
@@ -29,16 +29,17 @@ export default {
     const loadList = async () => { list.value = await api('/api/admin/backups'); };
     const refresh = guard(async () => { await Promise.all([loadMaint(), loadList()]); });
 
-    const secretsOk = computed(() => !opts.includeSecrets || opts.passphrase.length >= 8);
+    const needsPassphrase = computed(() => opts.includeSecrets || opts.encryptArchive);
+    const secretsOk = computed(() => !needsPassphrase.value || opts.passphrase.length >= 8);
     const body = () => ({sections: opts.sections, includeChats: opts.includeChats, includeFiles: opts.includeFiles,
-      includeSecrets: opts.includeSecrets, passphrase: opts.includeSecrets ? opts.passphrase : null});
+      includeSecrets: opts.includeSecrets, encryptArchive: opts.encryptArchive, passphrase: needsPassphrase.value ? opts.passphrase : null});
 
     const download = guard(async () => {
       const r = await fetch('/api/admin/backup', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body())});
       if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch (e) { /* not json */ } throw new Error(m); }
       const url = URL.createObjectURL(await r.blob());
       const a = document.createElement('a');
-      a.href = url; a.download = 'jllm-backup.zip';
+      a.href = url; a.download = opts.encryptArchive ? 'jllm-backup.zip.enc' : 'jllm-backup.zip';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast('Backup downloaded', 'success');
@@ -83,7 +84,7 @@ export default {
     const hasSection = n => report.value && report.value.sections.some(s => s.section === n);
     onMounted(() => { refresh(); timer = setInterval(() => { poll(); loadMaint().catch(() => {}); }, 2000); });
     onUnmounted(() => clearInterval(timer));
-    return {SECTIONS, opts, maint, maintMessage, list, source, report, task, restoreOpts, busy, secretsOk, download, keepOnServer, removeBackup,
+    return {SECTIONS, opts, maint, maintMessage, list, source, report, task, restoreOpts, busy, secretsOk, needsPassphrase, download, keepOnServer, removeBackup,
       validateServer, validateUpload, restore, setMaint, refresh, size, hasSection, enc};
   },
   template: `
@@ -104,7 +105,8 @@ export default {
       <label><input type="checkbox" v-model="opts.includeChats" /> Chats and their history</label>
       <label><input type="checkbox" v-model="opts.includeFiles" /> Files: workspaces, uploads, container workspaces (can be large)</label>
       <label><input type="checkbox" v-model="opts.includeSecrets" /> Secrets (user tokens), encrypted with a passphrase</label>
-      <input v-if="opts.includeSecrets" type="password" v-model="opts.passphrase" minlength="8" autocomplete="new-password"
+      <label><input type="checkbox" v-model="opts.encryptArchive" /> Encrypt the whole archive with the passphrase (chats and files too; a restore needs it)</label>
+      <input v-if="needsPassphrase" type="password" v-model="opts.passphrase" minlength="8" autocomplete="new-password"
              placeholder="Passphrase (8+ characters; not recoverable)" aria-label="Backup passphrase" />
     </fieldset>
     <div class="form-row">
@@ -122,7 +124,7 @@ export default {
           <td><code>{{ b.id }}</code></td>
           <td>{{ b.createdAt || '' }} <small v-if="b.createdBy">by {{ b.createdBy }}</small></td>
           <td>{{ size(b.bytes) }}</td>
-          <td><span v-if="b.error" class="error">{{ b.error }}</span><span v-else>{{ b.sections.join(', ') }} ({{ b.storeKind }})</span></td>
+          <td><span v-if="b.error" class="error">{{ b.error }}</span><span v-else-if="b.encrypted">encrypted archive: validate with the passphrase to see what it holds</span><span v-else>{{ b.sections.join(', ') }} ({{ b.storeKind }})</span></td>
           <td>
             <a class="btn-sm" :href="'/api/admin/backups/' + enc(b.id)" download>Download</a>
             <button class="btn-sm" :disabled="busy || b.error" @click="validateServer(b)">Validate</button>
@@ -140,13 +142,14 @@ export default {
       </label>
       <label>Skip <select multiple v-model="restoreOpts.skip" size="3" aria-label="Sections to skip">
         <option v-for="n in ['chats', 'files', 'secrets', 'plugin-storage', 'skills']" :key="n" :value="n">{{ n }}</option></select></label>
-      <input type="password" v-model="restoreOpts.passphrase" autocomplete="off" placeholder="Passphrase of the archive secrets" aria-label="Archive passphrase" />
-      <label class="btn-sm">Upload an archive to validate <input type="file" accept=".zip,application/zip" @change="validateUpload" /></label>
+      <input type="password" v-model="restoreOpts.passphrase" autocomplete="off" placeholder="Passphrase of the archive (encrypted archive or secrets)" aria-label="Archive passphrase" />
+      <label class="btn-sm">Upload an archive to validate <input type="file" accept=".zip,.enc,application/zip,application/octet-stream" @change="validateUpload" /></label>
     </div>
     <div v-if="report" class="card">
       <p>Archive <code>{{ source }}</code> from a <strong>{{ report.archiveStoreKind }}</strong> store, taken {{ report.createdAt }} by {{ report.createdBy }}
         (version {{ report.appVersion }}), {{ size(report.archiveBytes) }}<span v-if="report.filesBytes"> (files {{ size(report.filesBytes) }})</span>.
         This instance: <strong>{{ report.storeKind }}</strong>. SHA-256 <code>{{ report.sha256 }}</code></p>
+      <p v-if="report.encrypted && !report.ok" class="muted">This archive is encrypted: enter its passphrase above and validate again.</p>
       <p v-for="e in report.errors" :key="e" class="error" role="alert">{{ e }}</p>
       <p v-for="w in report.warnings" :key="w" class="muted">{{ w }}</p>
       <table class="grid" v-if="report.sections.length">

@@ -110,6 +110,7 @@ public class ApprovalService {
         ApprovalDecision d = ApprovalDecision.REJECTED;
         String how = "timeout";
         try {
+            notify(onShown, approval);
             if (onCreated != null) onCreated.accept(approval);
             long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
             while (System.currentTimeMillis() < deadline) {
@@ -150,20 +151,41 @@ public class ApprovalService {
     public record Decided(PendingApproval approval, ApprovalDecision decision, String how) {
     }
 
-    private volatile Consumer<Decided> onDecided;
+    private final List<Consumer<Decided>> onDecided = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<Consumer<PendingApproval>> onShown = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-    /** Called on the waiting thread after every dialog shown (not for calls allowed by an earlier grant). */
+    /**
+     * Adds a listener called on the waiting thread after every dialog shown (not for calls allowed by an earlier
+     * grant): the audit trail, and the copy other nodes read is removed.
+     */
     public void onDecided(Consumer<Decided> listener) {
-        this.onDecided = listener;
+        onDecided.add(listener);
+    }
+
+    /**
+     * Adds a listener called on the waiting thread when a dialog is shown, before the caller's own callback: the copy
+     * other nodes of a cluster list and answer.
+     */
+    public void onShown(Consumer<PendingApproval> listener) {
+        onShown.add(listener);
+    }
+
+    /** How long a dialog waits for an answer before it counts as rejected. */
+    public int timeoutSeconds() {
+        return timeoutSeconds;
     }
 
     private void decided(Decided d) {
-        Consumer<Decided> l = onDecided;
-        if (l == null) return;
-        try {
-            l.accept(d);
-        } catch (RuntimeException e) { // boundary: the audit listener never changes the decision
-            log.warn("Approval listener failed: {}", e.toString());
+        notify(onDecided, d);
+    }
+
+    private static <T> void notify(List<Consumer<T>> listeners, T value) {
+        for (Consumer<T> l : listeners) {
+            try {
+                l.accept(value);
+            } catch (RuntimeException e) { // boundary: a listener never changes the decision
+                log.warn("Approval listener failed: {}", e.toString());
+            }
         }
     }
 
@@ -440,6 +462,14 @@ public class ApprovalService {
             if (n != null && n.isArray()) n.forEach(t -> set.add(t.asText()));
             return set;
         });
+    }
+
+    /**
+     * Drops the grants of the chat kept in memory: the next check reads them from the state store again (a run starts
+     * on this node after another node added grants).
+     */
+    public void reload(String chatId) {
+        grants.remove(chatId);
     }
 
     /** Drops the grants of a deleted chat. */

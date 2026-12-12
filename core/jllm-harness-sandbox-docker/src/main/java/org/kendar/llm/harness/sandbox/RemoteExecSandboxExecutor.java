@@ -30,7 +30,7 @@ import java.util.function.Supplier;
  * comes from the {@link Layout}. The daemon listens on {@code 127.0.0.1} only (published port) and every request
  * carries a per-container token; see docs/guides/sandbox.md.
  */
-public class RemoteExecSandboxExecutor implements SandboxExecutor {
+public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec {
 
     /** Which front end owns the containers. */
     public enum Kind {
@@ -61,7 +61,14 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
     private final Function<String, String> userOf;
     private final Function<String, SandboxPolicy> policyOf;
     private volatile Consumer<String> warn = log::warn;
+    /** Chats that fell back to the local sandbox: per node, as the fallback runs on this node's disk. */
     private final Set<String> localChats = ConcurrentHashMap.newKeySet();
+    private volatile Supplier<List<DockerHostSpec>> pool = List::of;
+    /** The host chosen from the pool per owner key, with the owner's user (dropped with the user). */
+    private record Placed(String host, String userId) {
+    }
+
+    private final Map<String, Placed> placed = new ConcurrentHashMap<>();
     private volatile long logLimit = TailCapture.DEFAULT_LOG_LIMIT;
 
     /** As the long form with the docker host of this process, no users, no per-user policy and file backup records. */
@@ -77,12 +84,13 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
      * @param userOf     chat id to user id (the key of a {@code user}-scope container); null: no users
      * @param policyOf   chat id to the policy of its user (profile, scope, limits, docker host, clean-up); null: none
      * @param store      where the backup records are kept; null: a file per owner
-     * @param files      where the workspace tarballs are kept; null: {@code <layout>/.backups}
+     * @param snapshots  where the workspaces are kept (the snapshot store, its policy and the step links); null: a
+     *                   local store in {@code <layout>/.snapshots}
      */
     public RemoteExecSandboxExecutor(HarnessConfig config, DockerCommandRunner runner, String dockerHost, Layout layout,
                                      Kind kind, Path startupDir, Function<String, String> userOf,
                                      Function<String, SandboxPolicy> policyOf, BackupRecordStore store,
-                                     BigFilesStorage files) {
+                                     org.kendar.llm.snapshot.Snapshots snapshots) {
         this.config = config;
         this.layout = layout;
         this.kind = kind;
@@ -90,29 +98,105 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
         this.fallbackFactory = () -> new SharedLocalSandbox(layout, this::fallbackNetwork, null);
         this.userOf = userOf;
         this.policyOf = policyOf;
-        this.backups = new WorkspaceBackups(layout, kind, this.startupDir, store, files);
+        this.backups = new WorkspaceBackups(layout, kind, this.startupDir, store, snapshots);
         this.registry = new ContainerRegistry(config, runner, dockerHost, kind, this.startupDir, backups,
                 s -> this.warn.accept(s));
     }
 
     /** The registry's container of the chat (tests). */
     Container containerOf(String chatId) {
-        return registry.current(placement(chatId).key());
+        return registry.current(placement(chatId).slotKey());
     }
 
     /** Whether a command is running in the chat's container (the sweep leaves it alone). */
     boolean registryBusy(String chatId) {
-        Container c = registry.current(placement(chatId).key());
+        Container c = registry.current(placement(chatId).slotKey());
         return c != null && c.busy();
     }
 
     /**
-     * Shares the containers with other nodes through {@code leases}; {@code nodeId} names this node (stable per start).
+     * Shares the containers with other nodes through {@code leases}; {@code cluster} names this node (a stable id, so
+     * a restarted node keeps its leases), tells which nodes are alive and elects the sweep leader of each docker host.
      * Each node opens its own exec tunnel for a container without network.
      */
-    public RemoteExecSandboxExecutor shareRegistry(SandboxLeaseStore leases, String nodeId) {
-        registry.share(leases, nodeId);
+    public RemoteExecSandboxExecutor shareRegistry(SandboxLeaseStore leases, org.kendar.llm.cluster.Cluster cluster) {
+        registry.share(leases, cluster);
         return this;
+    }
+
+    /** The registry (tests). */
+    ContainerRegistry registry() {
+        return registry;
+    }
+
+    /** Replaces this node's clock (tests of clock skew between nodes). */
+    RemoteExecSandboxExecutor nodeClock(java.time.Clock clock) {
+        registry.nodeClock(clock);
+        return this;
+    }
+
+    /**
+     * The docker hosts a user without an override of their own is placed on (web): the least loaded one, by the
+     * containers of the lease store. Once chosen the host stays: a container or volume already on a host keeps the
+     * owner there. Empty (the default): the main host.
+     */
+    public RemoteExecSandboxExecutor placementPool(Supplier<List<DockerHostSpec>> pool) {
+        this.pool = pool == null ? List::of : pool;
+        return this;
+    }
+
+    /**
+     * The docker hosts (endpoints) an administrator marked lost: the sweep removes what is left on one whenever it
+     * answers again. Keeping owners off them is the placement pool's and the overrides' part.
+     */
+    public RemoteExecSandboxExecutor lostHosts(Supplier<java.util.Set<String>> lost) {
+        registry.lostHosts(lost);
+        return this;
+    }
+
+    /**
+     * An owner whose container was on a lost docker host.
+     *
+     * @param ownerKey {@code chat/<id>} or {@code user/<id>}
+     * @param snapshot the newest snapshot its next container starts from; null when it has none (it starts empty)
+     */
+    public record Recovered(String ownerKey, String container, String snapshot) {
+    }
+
+    /**
+     * A docker host is gone (marked lost first, so nobody is placed on it again): its lease rows are released and
+     * every container on it is forgotten here; the other nodes are told by the caller ({@link #forgetHost}). The next
+     * use of each owner creates its container on another host from the owner's newest snapshot; what changed since
+     * that snapshot is lost. Returns the owners moved.
+     */
+    public List<Recovered> recoverHost(String host) {
+        placed.values().removeIf(p -> p.host().equals(host));
+        List<Recovered> out = new ArrayList<>();
+        String userPrefix = containerName(kind, "user-");
+        for (SandboxLeaseStore.Lease l : registry.recoverHost(host)) {
+            if (l.ownerKey().contains("#")) continue; // a dedicated script container: no workspace of its own
+            String owner = (l.container().startsWith(userPrefix) ? "user/" : "chat/") + l.ownerKey();
+            String snapshot;
+            try {
+                snapshot = backups.latest(owner).map(org.kendar.llm.snapshot.Snapshot::id).orElse(null);
+            } catch (IOException e) { // the store does not answer: the next start finds out
+                warn.accept("Snapshot of " + owner + " unknown: " + e.getMessage());
+                snapshot = null;
+            }
+            out.add(new Recovered(owner, l.container(), snapshot));
+        }
+        return out;
+    }
+
+    /** Another node recovered a lost host: this one forgets its containers there. Returns the names forgotten. */
+    public List<String> forgetHost(String host) {
+        placed.values().removeIf(p -> p.host().equals(host));
+        return registry.forgetHost(host);
+    }
+
+    /** Whether the host answers and holds no web sandbox container nor volume (a lost host may be used again). */
+    public boolean hostEmpty(String host) {
+        return registry.hostEmpty(host);
     }
 
     /** Where warnings go (default: the log); the CLI prints them. */
@@ -171,10 +255,70 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
     Placement placement(String chatId, String scope) {
         SandboxPolicy pol = policyOf == null ? null : policyOf.apply(chatId);
         if (pol == null) pol = SandboxPolicy.none();
-        if (scope != null) {
-            pol = new SandboxPolicy(pol.profile(), scope, pol.memory(), pol.cpus(), pol.pidsLimit(), pol.network(),
-                    pol.dockerHost(), pol.cleanup(), pol.image());
+        if (scope != null) pol = withHost(pol, scope, pol.dockerHost());
+        Placement p = placementOf(chatId, pol);
+        if (kind != Kind.WEB || pol.dockerHost() != null) return p;
+        List<DockerHostSpec> candidates = pool.get();
+        if (candidates == null || candidates.isEmpty()) return p;
+        return placementOf(chatId, withHost(pol, pol.scope(), place(p, candidates)));
+    }
+
+    private static SandboxPolicy withHost(SandboxPolicy pol, String scope, DockerHostSpec host) {
+        return new SandboxPolicy(pol.profile(), scope, pol.memory(), pol.cpus(), pol.pidsLimit(), pol.network(), host,
+                pol.cleanup(), pol.image());
+    }
+
+    /**
+     * The host of the pool for an owner without an override: the one already chosen; else the host of its lease row;
+     * else one where its container or volume already is; else the least loaded (fewest lease rows, first in the list
+     * on a tie). A running container never moves: the lease row and Docker keep it where it is.
+     */
+    private DockerHostSpec place(Placement p, List<DockerHostSpec> candidates) {
+        String key = p.ownerKey();
+        Placed known = placed.get(key);
+        Optional<DockerHostSpec> hit = known == null ? Optional.empty() : byHost(candidates, known.host());
+        if (hit.isPresent()) return hit.get();
+        DockerHostSpec chosen = null;
+        List<SandboxLeaseStore.Lease> rows;
+        try {
+            rows = registry.leases().all();
+        } catch (RuntimeException e) { // boundary: no load known, the probes and the list order decide
+            log.warn("Sandbox placement without the lease store: {}", e.toString());
+            rows = List.of();
         }
+        for (SandboxLeaseStore.Lease l : rows) {
+            if (l.ownerKey().equals(p.slotKey())) chosen = byHost(candidates, l.dockerHost()).orElse(null);
+        }
+        if (chosen == null) chosen = candidates.stream().filter(h -> holds(h, p)).findFirst().orElse(null);
+        if (chosen == null) {
+            Map<String, Integer> load = new HashMap<>();
+            for (SandboxLeaseStore.Lease l : rows) load.merge(l.dockerHost(), 1, Integer::sum);
+            chosen = candidates.get(0);
+            for (DockerHostSpec h : candidates) {
+                if (load.getOrDefault(h.host(), 0) < load.getOrDefault(chosen.host(), 0)) chosen = h;
+            }
+        }
+        placed.put(key, new Placed(chosen.host(), p.userId()));
+        return chosen;
+    }
+
+    private static Optional<DockerHostSpec> byHost(List<DockerHostSpec> candidates, String host) {
+        return candidates.stream().filter(h -> h.host().equals(host)).findFirst();
+    }
+
+    /** Whether the owner's container or volume is on the host (a host that does not answer holds nothing). */
+    private boolean holds(DockerHostSpec h, Placement p) {
+        try {
+            DockerEndpoint ep = registry.endpoint(h.host());
+            if (ep.inspect(p.name()) != null) return true;
+            return p.volume() != null && ep.run("volume", "inspect", p.volume()).exitCode() == 0;
+        } catch (IOException | RuntimeException e) { // boundary: unreachable host
+            log.debug("Placement probe of {} on {} skipped: {}", p.name(), h.host(), e.toString());
+            return false;
+        }
+    }
+
+    private Placement placementOf(String chatId, SandboxPolicy pol) {
         HarnessConfig.Docker d = pol.over(config.sandbox().docker());
         String host = pol.hostAddress();
         // a daemon on another machine: its ports are published for this process to reach, as for sandbox.docker.remote
@@ -189,14 +333,14 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
             if (user) {
                 String key = Placement.safe(userId);
                 return new Placement(d, host, key, containerName(kind, "user-" + key), "jllm-" + key,
-                        null, null, userId, true);
+                        null, null, userId, true, null);
             }
-            return new Placement(d, host, chatId, containerName(kind, chatId), null, null, null, userId, false);
+            return new Placement(d, host, chatId, containerName(kind, chatId), null, null, null, userId, false, null);
         }
         String h = projectHash();
         String key = user ? h : h + "-" + Placement.safe(chatId);
         String name = user ? cliUserContainerName(System.getProperty("user.name"), h) : containerName(kind, key);
-        return new Placement(d, host, key, name, null, h, canonicalProject(startupDir), userId, user);
+        return new Placement(d, host, key, name, null, h, canonicalProject(startupDir), userId, user, null);
     }
 
     private static HarnessConfig.Docker withRemote(HarnessConfig.Docker d) {
@@ -219,6 +363,84 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
         Placement p = placement(chatId);
         Container c = registry.acquire(p);
         return perChatDirs(p, kind) ? c.client.forChat(chatId) : c.client;
+    }
+
+    // ── raw exec (ContainerExec) ──────────────────────────────────────────────
+
+    private Container containerFor(String chatId, String image) throws IOException {
+        if (localFallbackActive(chatId)) {
+            throw new IOException("The sandbox of this chat is the local fallback: there is no container");
+        }
+        try {
+            Placement p = placement(chatId);
+            if (image == null) return registry.acquire(p);
+            Placement d = p.dedicated(image);
+            Container old = registry.current(d.slotKey());
+            // the image was changed: an idle container of the old one is replaced, a busy one finishes its scripts first
+            if (old != null && !old.placement.docker().image().equals(image) && !old.busy()) registry.remove(d);
+            return registry.acquire(d);
+        } catch (SandboxUnavailableException e) {
+            throw new IOException(e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public Exec start(String chatId, String image, String user, List<String> command) throws IOException {
+        Container c = containerFor(chatId, image);
+        List<String> args = new ArrayList<>(List.of("exec", "-i"));
+        if (user != null) args.addAll(List.of("-u", user));
+        args.add(c.name);
+        args.addAll(command);
+        c.begin();
+        Process proc;
+        try {
+            proc = c.endpoint.start(args.toArray(String[]::new));
+        } catch (IOException | RuntimeException e) {
+            c.end();
+            registry.forget(c.placement.slotKey());
+            throw e;
+        }
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        return new Exec() {
+            @Override
+            public Process process() {
+                return proc;
+            }
+
+            @Override
+            public void close() {
+                if (!closed.compareAndSet(false, true)) return;
+                proc.destroyForcibly();
+                c.end();
+            }
+        };
+    }
+
+    @Override
+    public DockerCommandRunner.Result run(String chatId, String image, String user, List<String> command,
+                                          Duration timeout)
+            throws IOException {
+        Container c = containerFor(chatId, image);
+        List<String> args = new ArrayList<>(List.of("exec"));
+        if (user != null) args.addAll(List.of("-u", user));
+        args.add(c.name);
+        args.addAll(command);
+        c.begin();
+        try {
+            return c.endpoint.runWithTimeout(timeout, args.toArray(String[]::new));
+        } finally {
+            c.end();
+        }
+    }
+
+    @Override
+    public void restart(String chatId, String image) throws IOException {
+        Container c = containerFor(chatId, image);
+        try {
+            c.endpoint.docker("restart", "-t", "1", c.name);
+        } finally {
+            registry.forget(c.placement.slotKey()); // the daemon restarts with it: connect again on the next use
+        }
     }
 
     // ── layout ────────────────────────────────────────────────────────────────
@@ -363,7 +585,8 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
         Placement p = placement(chatId);
         return new RemoteFileBackend(() -> clientFor(chatId), workspace(p, chatId), scratchpad(p, chatId), agentId,
                 () -> registry.overQuota(p.ownerKey()) ? "The workspace is over its size limit: file writes are refused until it is "
-                        + "reduced (delete files with the shell, or download a backup and start over)." : null);
+                        + "reduced (delete files with the shell, or download a backup and start over)." : null,
+                () -> registry.forget(p.slotKey()));
     }
 
     @Override
@@ -408,41 +631,55 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
 
     private ExecutionResult exec(String chatId, Placement p, String cwd, String logDir, String command, Duration timeout) {
         try {
-            Container c = registry.acquire(p);
-            // CLI: the host project is what the container sees; what the host would run or read as configuration
-            // is put back when the command changed it (the nested read-only mounts are the first line)
-            ProjectGuard guard = kind == Kind.CLI ? ProjectGuard.snapshot(startupDir) : null;
-            c.begin();
+            return execOnce(p, cwd, logDir, command, timeout);
+        } catch (javax.net.ssl.SSLHandshakeException e) {
+            // the pinned certificate no longer matches (another node rotated it): nothing ran, so connect again once
+            registry.forget(p.slotKey());
             try {
-                return DaemonExec.run(c.client, command, cwd, logDir, timeout, logLimit);
-            } finally {
-                c.end();
-                if (guard != null) {
-                    List<String> changed = guard.restore();
-                    if (!changed.isEmpty()) {
-                        String msg = "A command changed protected project files (.git hooks and config, .jllm); "
-                                + "they were restored: " + String.join(", ", changed);
-                        warn.accept(msg);
-                    }
-                }
+                return execOnce(p, cwd, logDir, command, timeout);
+            } catch (IOException again) {
+                registry.forget(p.slotKey());
+                return new ExecutionResult("", "Sandbox unavailable: " + again.getMessage(), 127, false);
             }
         } catch (IOException e) {
-            registry.forget(p.key()); // the daemon may be gone: check the container again next time
+            registry.forget(p.slotKey()); // the daemon may be gone: check the container again next time
             return new ExecutionResult("", "Sandbox unavailable: " + e.getMessage(), 127, false);
+        }
+    }
+
+    private ExecutionResult execOnce(Placement p, String cwd, String logDir, String command, Duration timeout)
+            throws IOException {
+        Container c = registry.acquire(p);
+        // CLI: the host project is what the container sees; what the host would run or read as configuration
+        // is put back when the command changed it (the nested read-only mounts are the first line)
+        ProjectGuard guard = kind == Kind.CLI ? ProjectGuard.snapshot(startupDir) : null;
+        c.begin();
+        try {
+            return DaemonExec.run(c.client, command, cwd, logDir, timeout, logLimit);
+        } finally {
+            c.end();
+            if (guard != null) {
+                List<String> changed = guard.restore();
+                if (!changed.isEmpty()) {
+                    String msg = "A command changed protected project files (.git hooks and config, .jllm); "
+                            + "they were restored: " + String.join(", ", changed);
+                    warn.accept(msg);
+                }
+            }
         }
     }
 
     // ── backup ────────────────────────────────────────────────────────────────
 
     /**
-     * Downloads the container's workspace into the project directory (CLI, remote docker only) or the owner's tarball
+     * Downloads the container's workspace into the project directory (CLI, remote docker only) or a snapshot of the owner
      * (web) and commits an image; null when nothing needs a backup (the project is mounted).
      */
     @Override
     public String backup(String chatId) {
         if (kind == Kind.CLI && !remote()) return null;
         Placement p = placement(chatId);
-        Container c = registry.current(p.key());
+        Container c = registry.current(p.slotKey());
         if (c == null) return "No running sandbox container to back up.";
         return registry.backup(c).message();
     }
@@ -470,7 +707,9 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
             } else {
                 registry.remove(p);
                 backups.expire(p.ownerKey(), registry::endpointOfRecord);
+                registry.remove(p.dedicated(p.docker().image())); // the script container of the chat, if any
             }
+            backups.snapshots().links().deleteChat(chatId);
         }
         layout.deleteWorkDir(chatId);
     }
@@ -498,11 +737,11 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
             ep.require();
             JsonNode existing = ep.inspect(p.name());
             if (existing == null) {
-                registry.forget(p.key());
+                registry.forget(p.slotKey());
                 return "No sandbox container for " + startupDir;
             }
             if (remote()) { // nothing is mounted: keep the files before removing, and keep the container if that fails
-                Container c = registry.current(p.key());
+                Container c = registry.current(p.slotKey());
                 if (c == null) c = registry.attach(p, existing);
                 Backup b = c == null ? new Backup(false, "No running sandbox container to back up.") : registry.backup(c);
                 if (!b.ok()) return b.message() + "\n" + keptMessage(p.name());
@@ -527,7 +766,7 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
         for (Container c : registry.all()) {
             Placement p = c.placement;
             boolean keep = false;
-            if (kind == Kind.WEB || p.docker().remote()) { // nothing is mounted: bring the files home first
+            if (p.slot() == null && (kind == Kind.WEB || p.docker().remote())) { // nothing is mounted: bring the files home first
                 Backup b = registry.backup(c);
                 if (b.ok()) {
                     log.info(b.message());
@@ -537,11 +776,11 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
                 }
             }
             if (keep) {
-                registry.forget(p.key());
+                registry.forget(p.slotKey());
             } else if (kind == Kind.WEB || !p.userScope()) {
                 registry.remove(p);
             } else {
-                registry.forget(p.key());
+                registry.forget(p.slotKey());
             }
         }
     }
@@ -565,45 +804,132 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
         return placement(chatId).ownerKey();
     }
 
-    /** The stored backup of an owner; empty when none was made (or it was deleted). */
+    /**
+     * The newest workspace snapshot of an owner (size of the workspace, time) and its user from the backup record;
+     * empty when it has none.
+     */
     public Optional<BackupInfo> backupInfo(String ownerKey) {
         if (kind != Kind.WEB) return Optional.empty();
-        return backups.store().get(ownerKey).filter(r -> backups.files().exists(r.tarball())).map(r -> {
-            try {
-                return new BackupInfo(ownerKey, backups.files().size(r.tarball()), r.createdAt(), r.userId());
-            } catch (IOException e) {
-                throw new java.io.UncheckedIOException(e);
-            }
-        });
+        try {
+            return backups.latest(ownerKey).map(s -> new BackupInfo(ownerKey, s.size(), s.createdAt(),
+                    backups.store().get(ownerKey).map(BackupRecord::userId).orElse(null)));
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     /**
-     * The tarball (zip) of an owner as a stream, to be closed by the caller. Whether the caller may have it is decided
-     * by the caller: this takes any owner key.
+     * The newest workspace of an owner as a zip, to be closed by the caller (its temporary file then goes). Whether
+     * the caller may have it is decided by the caller: this takes any owner key.
      *
-     * @throws java.nio.file.NoSuchFileException when there is no backup
+     * @throws java.nio.file.NoSuchFileException when there is no snapshot
      */
-    public java.io.InputStream openBackup(String ownerKey) throws IOException {
-        BackupRecord r = backups.store().get(ownerKey).orElseThrow(() -> new java.nio.file.NoSuchFileException(ownerKey));
-        return backups.files().open(r.tarball());
+    public org.kendar.llm.snapshot.SnapshotFile openBackup(String ownerKey) throws IOException {
+        org.kendar.llm.snapshot.SnapshotFile f = backups.restoreLatest(ownerKey);
+        if (f == null) throw new java.nio.file.NoSuchFileException(ownerKey);
+        return f;
     }
 
-    /** The owner keys ({@code chat/<id>}, {@code user/<id>}) that have a stored workspace backup (web backup). */
+    /**
+     * The owner keys ({@code chat/<id>}, {@code user/<id>}) that have a workspace snapshot (web backup). Owner keys
+     * whose id is not file-safe appear in their stored form ({@link WorkspaceBackups#storageKey}).
+     */
     public java.util.List<String> backupOwners() {
         if (kind != Kind.WEB) return java.util.List.of();
-        return backups.store().keys().stream().filter(k -> backupInfo(k).isPresent()).sorted().toList();
+        try {
+            return backups.snapshots().store().owners().stream().sorted().toList();
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     /**
-     * Stores a workspace tarball taken from an archive as the backup of an owner (restore): the zip replaces the
-     * stored one and the record points to it, so the next container of the owner starts from it. No image is kept.
+     * Stores a workspace zip taken from an archive as the newest snapshot of an owner (restore), so the next container
+     * of the owner starts from it. No image is kept.
      */
     public void importBackup(String ownerKey, String userId, java.io.InputStream zip) throws IOException {
         if (kind != Kind.WEB) throw new IOException("Workspace backups exist only on the web");
-        String key = WorkspaceBackups.storageKey(ownerKey);
-        backups.files().put(key, zip);
-        long now = System.currentTimeMillis();
-        backups.store().put(ownerKey, new BackupRecord(null, key, registry.endpoint(null).key(), now, 0, userId));
+        backups.importWorkspace(ownerKey, zip, registry.endpoint(null).key(), 0, userId);
+    }
+
+    /** The snapshots and their policy (the web replaces the store when an administrator changes it). */
+    public org.kendar.llm.snapshot.Snapshots snapshots() {
+        return backups.snapshots();
+    }
+
+    /**
+     * Moves the workspace tarballs of the former tarball storage in {@code dir} ({@code chat/<id>.bin},
+     * {@code user/<id>.bin}) into the snapshot store. Returns the owners moved.
+     */
+    public List<String> importTarballs(Path dir) {
+        return kind == Kind.WEB ? backups.importTarballs(dir) : List.of();
+    }
+
+    // ── step snapshots ────────────────────────────────────────────────────────
+
+    /**
+     * Web: a snapshot of the chat's workspace after a step ({@code reason} {@code step}) or at the end of a run
+     * ({@code run-end}), linked to the step. Only between commands: when a command runs in the container (another
+     * chat of a {@code user}-scope container) it is {@link SnapshotOutcome#BUSY} and the caller tries again later. Per
+     * step only when the snapshot policy says so; the end of a run always.
+     */
+    @Override
+    public SnapshotOutcome snapshot(String chatId, long step, String reason) {
+        if (kind != Kind.WEB || localFallbackActive(chatId)) return SnapshotOutcome.NONE;
+        if ("step".equals(reason) && !backups.snapshots().policy().perStep()) return SnapshotOutcome.NONE;
+        Placement p = placement(chatId);
+        Container c = registry.current(p.slotKey());
+        if (c == null) return SnapshotOutcome.NONE;
+        if (c.busy()) return SnapshotOutcome.BUSY;
+        try {
+            org.kendar.llm.snapshot.Snapshot s = backups.snapshot(c.client, c.name, p, chatId, step, reason);
+            log.debug("Snapshot {} of {} ({} bytes, {} added)", s.id(), c.name, s.size(), s.added());
+            return SnapshotOutcome.TAKEN;
+        } catch (IOException | RuntimeException e) { // boundary: a missed snapshot does not fail the run
+            warn.accept("The workspace snapshot of " + c.name + " failed: " + e.getMessage());
+            return SnapshotOutcome.FAILED;
+        }
+    }
+
+    /**
+     * Web: puts the chat's workspace back to its newest snapshot linked to {@code step} (a step snapshot or the end of
+     * a run, of the chat's current owner). A {@code chat}-scope container has its running commands stopped (they were
+     * the dead run's) and its whole workspace replaced; a {@code user}-scope one only the chat's directory, taken from
+     * the snapshot of the user's workspace. {@code .git} and {@code .jllm} are left as they are (snapshots do not hold
+     * them). The container is attached, or created from the newest snapshot, first.
+     */
+    @Override
+    public boolean restoreSnapshot(String chatId, long step) {
+        if (kind != Kind.WEB || localFallbackActive(chatId)) return false;
+        Placement p = placement(chatId);
+        String owner = WorkspaceBackups.storageKey(p.ownerKey());
+        org.kendar.llm.snapshot.SnapshotLink link = backups.snapshots().links().ofChat(chatId).stream()
+                .filter(l -> l.step() == step && l.owner().equals(owner) && !"backup".equals(l.reason()))
+                .findFirst().orElse(null);
+        if (link == null) return false;
+        try {
+            Container c = registry.acquire(p);
+            byte[] zip;
+            try (org.kendar.llm.snapshot.SnapshotFile f = backups.snapshots().store().restore(owner, link.snapshotId())) {
+                zip = f.readAllBytes();
+            }
+            if (perChatDirs(p, kind)) {
+                // the chat's .git and .jllm stay as they are, as in a chat-scope workspace
+                byte[] part = WorkspaceArchive.subtree(zip, chatId + "/");
+                zip = WorkspaceArchive.prefixed(part == null ? WorkspaceArchive.empty()
+                        : WorkspaceArchive.withoutHostProtected(part), chatId + "/");
+                registry.replaceWorkspace(c, zip, chatId);
+            } else {
+                registry.stopCommands(c);
+                registry.replaceWorkspace(c, zip, "");
+            }
+            log.info("Workspace of chat {} restored to step {} (snapshot {})", chatId, step, link.snapshotId());
+            return true;
+        } catch (IOException | RuntimeException e) { // boundary: the run goes on with the workspace as it is
+            warn.accept("The workspace of chat " + chatId + " could not be restored to step " + step + ": "
+                    + e.getMessage());
+            return false;
+        }
     }
 
     // ── scope migration ───────────────────────────────────────────────────────
@@ -688,13 +1014,11 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
             }
             for (var e : next.entrySet()) {
                 Placement np = placement(chatOf.get(e.getKey()), to);
-                String key = WorkspaceBackups.storageKey(e.getKey());
-                backups.files().put(key, new java.io.ByteArrayInputStream(e.getValue()));
                 long now = System.currentTimeMillis();
                 int days = np.docker().cleanup().retentionDays();
                 // no image: it holds the old layout
-                backups.store().put(e.getKey(), new BackupRecord(null, key, registry.endpoint(np.dockerHost()).key(),
-                        now, days > 0 ? now + days * 86_400_000L : 0, userId));
+                backups.importWorkspace(e.getKey(), new java.io.ByteArrayInputStream(e.getValue()),
+                        registry.endpoint(np.dockerHost()).key(), days > 0 ? now + days * 86_400_000L : 0, userId);
                 long quota = np.docker().cleanup().maxWorkspaceBytes();
                 if (quota > 0 && WorkspaceArchive.totalBytes(e.getValue()) > quota) {
                     over.add(e.getKey());
@@ -710,6 +1034,7 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
         for (Placement p : done) {
             try {
                 registry.remove(p);
+                registry.remove(p.dedicated(p.docker().image())); // its script container, if any
                 registry.removeVolume(p);
                 backups.expire(p.ownerKey(), registry::endpointOfRecord);
                 migrated.add(p.ownerKey());
@@ -727,16 +1052,14 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
     }
 
     private byte[] existingZip(String ownerKey) throws IOException {
-        Optional<BackupRecord> r = backups.store().get(ownerKey);
-        if (r.isEmpty() || !backups.files().exists(r.get().tarball())) return null;
-        try (java.io.InputStream in = backups.files().open(r.get().tarball())) {
-            return in.readAllBytes();
+        try (org.kendar.llm.snapshot.SnapshotFile f = backups.restoreLatest(ownerKey)) {
+            return f == null ? null : f.readAllBytes();
         }
     }
 
     /**
      * The workspace of an old container as a zip: its commands stopped, the daemon's archive written as its backup
-     * (the retention applies); the last backup when the container is gone; null when it has neither.
+     * (the retention applies); the newest snapshot when the container is gone; null when it has neither.
      */
     private byte[] backupOf(Placement p) throws IOException {
         DockerEndpoint ep = registry.endpoint(p.dockerHost());
@@ -745,10 +1068,10 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
             ep.require();
             existing = ep.inspect(p.name());
         } catch (IOException e) {
-            if (backups.store().get(p.ownerKey()).isEmpty()) throw e;
+            if (backups.latest(p.ownerKey()).isEmpty()) throw e;
         }
         if (existing != null) {
-            Container c = registry.current(p.key());
+            Container c = registry.current(p.slotKey());
             if (c == null) c = registry.attach(p, existing);
             if (c == null) throw new IOException("the container " + p.name() + " does not answer");
             registry.stopCommands(c);
@@ -774,21 +1097,42 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
     }
 
     /**
+     * Web, periodically: the sweep of every docker host (the main one and those given), each by one leader node of
+     * the cluster. Removes the containers of chats ({@code chat} scope) and, when {@code userExists} is given, of
+     * users ({@code user} scope) that no longer exist, never one whose lease a live node holds; on a shared cluster it
+     * also stops the idle containers of dead nodes. Returns what was done here.
+     */
+    public List<String> sweepHosts(Predicate<String> chatExists, Predicate<String> userExists,
+                                   java.util.Collection<DockerHostSpec> hosts) {
+        return registry.sweepHosts(chatExists, userExists, hosts);
+    }
+
+    /**
+     * Another node stopped or dropped the user: this node closes its connections to the user's containers and
+     * forgets where it placed them; Docker and the leases are left to that node. Returns the names forgotten.
+     */
+    public List<String> forgetUser(String userId) {
+        placed.values().removeIf(p -> userId.equals(p.userId()));
+        return registry.forgetUser(userId);
+    }
+
+    /**
      * One pass of the clean-up policy: stops or backs up and removes the containers idle for longer than their policy
      * allows, and deletes the expired backups. Runs by itself every minute once a container with a policy is started.
      * Returns what was done.
      */
     public List<String> sweep() {
-        return registry.sweep(System.currentTimeMillis());
+        return registry.sweep();
     }
 
+    /** As {@link #sweep()} at {@code nowMillis} of this node's clock (leases and idle times: moved to the store's). */
     List<String> sweep(long nowMillis) {
         return registry.sweep(nowMillis);
     }
 
     /**
      * A user was dropped (temporary user expired, user deleted): removes all of their data: containers, volume,
-     * backups, tarballs and image records. Returns what was removed.
+     * backups, snapshots and image records. Returns what was removed.
      */
     public List<String> dropUser(String userId) {
         return registry.dropUser(userId);
@@ -809,9 +1153,15 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor {
         return out;
     }
 
-    /** As {@link #dropUser(String)}, also on every docker host of the allowlist given. */
-    public List<String> dropUser(String userId, java.util.Collection<DockerHostSpec> hosts) {
-        return registry.dropUser(userId, hosts);
+    /**
+     * As {@link #dropUser(String)}, also on every docker host of the allowlist given, and with the snapshots, step
+     * links and lease rows of the user's chats {@code chatIds} whatever their scope or sandbox now.
+     */
+    public List<String> dropUser(String userId, java.util.Collection<String> chatIds,
+                                 java.util.Collection<DockerHostSpec> hosts) {
+        placed.values().removeIf(p -> userId.equals(p.userId()));
+        for (String c : chatIds) placed.remove("chat/" + c);
+        return registry.dropUser(userId, chatIds, hosts);
     }
 
     /** CLI flag {@code --sandbox-clean}: removes the containers of {@code startupDir}. Returns the names removed. */

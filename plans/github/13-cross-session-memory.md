@@ -1,0 +1,1 @@
+Cross-session memory. Add opt-in memory that persists across chats, scoped per user and per project. Copy Ralph's limits: hard caps (e.g. 10 notes, about 12k characters), newest first, and announce whenever something is trimmed. Store notes as readable files marked as claims, never as evidence.

@@ -40,7 +40,7 @@ class OperatorCertCheckTest {
         server.start();
         DaemonClient client = new DaemonClient(HarnessConfig.Docker.defaults(), "127.0.0.1",
                 server.getAddress().getPort(), "tok");
-        return new ContainerRegistry.Container("c", client, null, null, null);
+        return new ContainerRegistry.Container("c", client, null, null, null, java.time.Clock.systemUTC());
     }
 
     private static void reply(com.sun.net.httpserver.HttpExchange ex, String body) throws java.io.IOException {

@@ -1,2 +1,7 @@
 *.sh text eol=lf
 *.cmd text eol=crlf
+
+# jsrun and jskill are executed inside Linux containers: always LF
+docker/sandbox/jsrunner/jsrun text eol=lf
+docker/sandbox/jsrunner/jskill text eol=lf
+docker/sandbox/jsrunner/tests/*.py text eol=lf

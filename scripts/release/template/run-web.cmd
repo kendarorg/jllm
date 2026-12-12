@@ -13,6 +13,7 @@ if "%CFG%"=="unsafe" (
 ) else (
   echo Open http://localhost:8080  ^(the administrator password is in the startup log, shown once^)
 )
-rem GraalJS (run_js) comes from lib-ext, the SQL store from lib-ext\sql, through the loader path; an empty lib-ext starts normally
+rem GraalJS (run_js) comes from lib-ext, the SQL store from lib-ext\sql, the Redis cluster (jllm.cluster=redis) from
+rem lib-ext\cluster, through the loader path; an empty lib-ext starts normally
 rem (MySQL only: fetch-sql-driver.cmd puts its driver into .downloaded-libs, see configs\<name>\application.properties)
-java -Dloader.path=lib-ext,lib-ext/sql -jar jllm-web.jar --spring.config.additional-location=file:./configs/%CFG%/ --jllm.plugin-dir=.\plugins --jllm.config-dir=.\configs\%CFG%\config --jllm.webauth-dir=.\configs\%CFG%\webauth --jllm.chats-dir=.\chats\%CFG% %1 %2 %3 %4 %5 %6 %7 %8 %9
+java -Dloader.path=lib-ext,lib-ext/sql,lib-ext/cluster -jar jllm-web.jar --spring.config.additional-location=file:./configs/%CFG%/ --jllm.plugin-dir=.\plugins --jllm.config-dir=.\configs\%CFG%\config --jllm.webauth-dir=.\configs\%CFG%\webauth --jllm.chats-dir=.\chats\%CFG% %1 %2 %3 %4 %5 %6 %7 %8 %9

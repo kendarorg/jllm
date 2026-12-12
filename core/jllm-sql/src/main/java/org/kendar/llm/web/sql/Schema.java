@@ -38,7 +38,9 @@ final class Schema {
             new Step(12, "cost_usd and unpriced_turns columns of chats (estimated cost per chat)", Schema::chatCost),
             new Step(13, "user_spend table (estimated cost per user and period, for the role budgets)",
                     Schema::userSpend),
-            new Step(14, "audit_events table and its indexes (the audit trail, hash chained)", Schema::auditEvents));
+            new Step(14, "audit_events table and its indexes (the audit trail, hash chained)", Schema::auditEvents),
+            new Step(15, "workspace_snapshots table (snapshot of each conversation step); sandbox_backups.tarball "
+                    + "renamed snapshot (the workspace is in the snapshot store)", Schema::workspaceSnapshots));
 
     /** The version {@code schema.sql} creates: that of the last step. */
     static final int VERSION = STEPS.get(STEPS.size() - 1).version();
@@ -167,7 +169,7 @@ final class Schema {
 
     /**
      * Version 9: {@code sandbox_backups}, one row per owner of a sandbox container ({@code chat/<id>} or
-     * {@code user/<id>}): image, tarball storage key, docker host, timestamps, user ({@link SqlBackupRecordStore}).
+     * {@code user/<id>}): image, snapshot id (column tarball until version 15), docker host, timestamps, user ({@link SqlBackupRecordStore}).
      * Its statement is the one of {@code schema.sql}.
      */
     private static void sandboxBackups(Database db) {
@@ -202,7 +204,7 @@ final class Schema {
         }
     }
 
-    /** Version 13: {@code user_spend} ({@link SqlUserSpendRepository}); its statement is the one of {@code schema.sql}. */
+    /** Version 13: {@code user_spend} ({@link SqlSpendingManager}); its statement is the one of {@code schema.sql}. */
     private static void userSpend(Database db) {
         if (columnExists(db, "user_spend", "user_id")) return;
         String create = statements(read(db.dialect())).stream()
@@ -223,6 +225,26 @@ final class Schema {
                 .toList();
         if (statements.isEmpty()) throw new IllegalStateException("No audit_events in the schema of " + db.dialect());
         db.run(tx -> statements.forEach(tx::update));
+    }
+
+    /**
+     * Version 15: {@code workspace_snapshots} ({@link SqlSnapshotLinks}) and its index on {@code chat_id}, the
+     * statements of {@code schema.sql}; {@code sandbox_backups.tarball} becomes {@code snapshot}. The value of a
+     * former row is a tarball key, not a snapshot id: such a row only keeps its image and retention (the tarballs move
+     * into the snapshot store at start, see {@code RemoteExecSandboxExecutor.importTarballs}).
+     */
+    private static void workspaceSnapshots(Database db) {
+        if (!columnExists(db, "workspace_snapshots", "snapshot_id")) {
+            List<String> statements = statements(read(db.dialect())).stream()
+                    .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?workspace_snapshots .*")
+                            || s.matches("(?s)CREATE INDEX (IF NOT EXISTS )?\\w+ ON workspace_snapshots\\b.*"))
+                    .toList();
+            if (statements.isEmpty()) throw new IllegalStateException("No workspace_snapshots in the schema of " + db.dialect());
+            db.run(tx -> statements.forEach(tx::update));
+        }
+        if (columnExists(db, "sandbox_backups", "tarball")) {
+            db.run(tx -> tx.update("ALTER TABLE sandbox_backups RENAME COLUMN tarball TO snapshot"));
+        }
     }
 
     private static boolean columnExists(Database db, String table, String column) {

@@ -753,21 +753,86 @@ def do_backup():
     return tmp.read()
 
 
-def do_setup(data):
-    """Extracts a zip into the workspace (overwriting); refuses names that would leave it."""
+# Left alone by a restore: snapshots do not hold them (host configuration, version control, scratchpad, history)
+RESTORE_KEEP = (".jllm", ".git")
+
+
+def _clear(dir_fd):
+    """Removes what dir_fd holds except RESTORE_KEEP; links are removed, never followed."""
+    with os.scandir(dir_fd) as it:
+        names = sorted(e.name for e in it)
+    for name in names:
+        if name not in RESTORE_KEEP:
+            _remove_tree(dir_fd, name)
+
+
+def _clear_paths(path):
+    """_clear without directory descriptors (a platform without them: tests on Windows)."""
+    for name in sorted(os.listdir(path)):
+        if name in RESTORE_KEEP:
+            continue
+        full = os.path.join(path, name)
+        if os.path.isdir(full) and not os.path.islink(full):
+            shutil.rmtree(full)
+        else:
+            os.remove(full)
+
+
+def clear_for_restore(replace):
+    """Empties the workspace ("") or one directory right under it (a chat of a user-scope container) before a
+    restore, except RESTORE_KEEP at its top. A missing directory is fine."""
+    if replace and ("/" in replace or "\\" in replace or replace in (".", "..") or "\0" in replace):
+        raise HttpError(400, "bad directory to replace: " + replace)
+    real = os.path.realpath(WORKSPACE)
+    if not HAS_DIRFD:
+        target = os.path.join(real, replace) if replace else real
+        if os.path.islink(target) or os.path.isfile(target):
+            os.remove(target)
+        elif os.path.isdir(target):
+            _clear_paths(target)
+        return
+    fd = os.open(real, os.O_RDONLY | O_DIRECTORY)
+    try:
+        if not replace:
+            _clear(fd)
+            return
+        try:
+            st = os.stat(replace, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        if not statmod.S_ISDIR(st.st_mode):  # a link or a file where the directory should be: the archive makes it
+            _remove_tree(fd, replace)
+            return
+        sub = os.open(replace, os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW, dir_fd=fd)
+        try:
+            _clear(sub)
+        finally:
+            os.close(sub)
+    finally:
+        os.close(fd)
+
+
+def do_setup(data, replace=None):
+    """Extracts a zip into the workspace (overwriting); refuses names that would leave it. With replace (the
+    workspace "" or a directory right under it) what that directory held is removed first, once every entry of the
+    archive was checked."""
     real = os.path.realpath(WORKSPACE)
     count = 0
     with zipfile.ZipFile(tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
                          if not data else __import__("io").BytesIO(data)) as z:
         names = z.namelist()
         execs = set(z.read(EXEC_MANIFEST).decode().split("\n")) if EXEC_MANIFEST in names else set()
-        for info in z.infolist():
+        infos = [i for i in z.infolist() if i.filename != EXEC_MANIFEST]
+        for info in infos:
             name = info.filename
-            if name == EXEC_MANIFEST:
-                continue
             target = os.path.normpath(os.path.join(real, name))
             if os.path.isabs(name) or (target != real and not target.startswith(real + os.sep)) or excluded(name.rstrip("/")):
                 raise HttpError(400, "bad entry in archive: " + name)
+        if replace is not None:
+            clear_for_restore(replace)
+        for info in infos:
+            name = info.filename
+            target = os.path.normpath(os.path.join(real, name))
             if name.endswith("/"):
                 os.makedirs(target, exist_ok=True)
                 continue
@@ -1024,7 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/backup" and method == "GET":
             return self._send(200, do_backup(), "application/zip")
         if path == "/setup" and method == "POST":
-            return self._send(200, do_setup(self._body(MAX_UPLOAD)))
+            return self._send(200, do_setup(self._body(MAX_UPLOAD), q.get("replace")))
         if path == "/stat" and method == "GET":
             return self._send(200, stat_info(root, q.get("path")))
         if path == "/glob" and method == "GET":

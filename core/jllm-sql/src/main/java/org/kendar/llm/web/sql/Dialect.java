@@ -58,6 +58,18 @@ public enum Dialect {
                 + String.join(", ", valueCols.stream().map(c -> c + " = new_row." + c).toList());
     }
 
+    /**
+     * A query of the database's current time in epoch milliseconds: the clock of the leases, the same for every node
+     * whatever its own clock says.
+     */
+    public String nowMillisQuery() {
+        return switch (this) {
+            case SQLITE -> "SELECT CAST(ROUND((julianday('now') - 2440587.5) * 86400000.0) AS INTEGER)";
+            case MYSQL -> "SELECT CAST(ROUND(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000) AS SIGNED)";
+            case POSTGRES -> "SELECT CAST(ROUND(EXTRACT(EPOCH FROM clock_timestamp()) * 1000) AS BIGINT)";
+        };
+    }
+
     /** Whether the exception is a primary key or unique constraint violation. */
     public boolean isDuplicate(SQLException e) {
         for (Throwable t = e; t instanceof SQLException s; t = t.getCause()) {

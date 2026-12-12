@@ -21,27 +21,39 @@ import java.util.function.Function;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.kendar.llm.harness.HarnessTestSupport.*;
 
-/** The cost budget in the loop: checked before each model turn, charged after it, for the run's principal only. */
+/** The cost budget in the loop: begun before each model turn, settled after it, for the run's principal only. */
 class BudgetGuardLoopTest {
 
     @TempDir
     Path base;
 
-    /** Records every call; {@code verdict} decides what the check answers. */
+    /** Records every call; {@code verdict} decides what {@code begin} answers. */
     private static final class Guard implements BudgetGuard {
         final List<String> checks = Collections.synchronizedList(new ArrayList<>());
         final List<String> charges = Collections.synchronizedList(new ArrayList<>());
+        final List<String> releases = Collections.synchronizedList(new ArrayList<>());
+        final List<String> adds = Collections.synchronizedList(new ArrayList<>());
         volatile Function<String, Verdict> verdict = u -> Verdict.OK;
 
         @Override
-        public Verdict check(String userId) {
+        public Admission begin(String userId) {
             checks.add(String.valueOf(userId));
-            return verdict.apply(userId);
+            return new Admission(userId, verdict.apply(userId), null);
         }
 
         @Override
-        public void charge(String userId, double costUsd, int unpricedTurns) {
-            charges.add(userId + ":" + costUsd + ":" + unpricedTurns);
+        public void settle(Admission admission, double costUsd, int unpricedTurns) {
+            charges.add(admission.userId() + ":" + costUsd + ":" + unpricedTurns);
+        }
+
+        @Override
+        public void release(Admission admission) {
+            releases.add(String.valueOf(admission.userId()));
+        }
+
+        @Override
+        public void add(String userId, double costUsd, int unpricedTurns) {
+            adds.add(userId + ":" + costUsd + ":" + unpricedTurns);
         }
     }
 
@@ -132,5 +144,58 @@ class BudgetGuardLoopTest {
 
         assertEquals(List.of("null"), guard.checks);
         assertEquals(List.of("null:0.1:0"), guard.charges, "the guard ignores a null user");
+    }
+
+    @Test
+    void aSettledTurnIsNeverReleased() {
+        Guard guard = new Guard();
+        Rig rig = rig(guard);
+        rig.model.enqueue(priced(text("hi"), 0.1, 0));
+
+        run(rig, rig.newChat(), new Events());
+
+        assertEquals(List.of("u:0.1:0"), guard.charges);
+        assertTrue(guard.releases.isEmpty());
+    }
+
+    @Test
+    void aFailedTurnReleasesItsReservationAndIsNotCharged() {
+        Guard guard = new Guard();
+        Rig rig = rig(guard);
+        rig.model.handler = r -> {
+            throw new org.kendar.llm.harness.llm.ModelException("boom");
+        };
+
+        run(rig, rig.newChat(), new Events());
+
+        assertEquals(List.of("u"), guard.checks);
+        assertEquals(List.of("u"), guard.releases);
+        assertTrue(guard.charges.isEmpty());
+    }
+
+    @Test
+    void aCancelledTurnReleasesItsReservation() {
+        Guard guard = new Guard();
+        Rig rig = rig(guard);
+        rig.model.handler = r -> {
+            throw new org.kendar.llm.harness.llm.ModelCancelledException();
+        };
+
+        run(rig, rig.newChat(), new Events());
+
+        assertEquals(List.of("u"), guard.releases);
+        assertTrue(guard.charges.isEmpty());
+    }
+
+    @Test
+    void aBlockedTurnReservesNothingSoNothingIsReleased() {
+        Guard guard = new Guard();
+        guard.verdict = u -> BudgetGuard.Verdict.blocked("used");
+        Rig rig = rig(guard);
+
+        run(rig, rig.newChat(), new Events());
+
+        assertTrue(guard.releases.isEmpty());
+        assertTrue(guard.charges.isEmpty());
     }
 }

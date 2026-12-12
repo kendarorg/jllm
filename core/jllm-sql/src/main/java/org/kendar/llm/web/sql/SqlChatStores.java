@@ -135,6 +135,11 @@ public final class SqlChatStores {
         }
 
         @Override
+        public List<String> names(String chatId) {
+            return db.tx(tx -> tx.query("SELECT name FROM chat_state WHERE chat_id = ? ORDER BY name", rs -> rs.getString(1), chatId));
+        }
+
+        @Override
         public JsonNode load(String chatId, String name) {
             String doc = db.tx(tx -> tx.one("SELECT doc FROM chat_state WHERE chat_id = ? AND name = ?",
                     rs -> rs.getString(1), chatId, name)).orElse(null);

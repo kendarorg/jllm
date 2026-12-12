@@ -113,16 +113,14 @@ class JsLifecycleAndJailTest {
     @Test
     void theClockStandsStillWhileAToolCallIsRunning() {
         try (JsSandbox box = JsTest.box(JsTest.anyEngine())) {
-            var lib = new ToolLibrary().source(List.of(tool("slow", "G", ToolKind.READ_ONLY, (c, i) -> "")));
-
-            JsResult r = box.run("tools.slow({}); return 'done';", 1, lib, (n, a) -> {
+            JsResult r = box.run(JsTest.slowRequest(box, "tools.slow({}); return 'done';", 1, (n, a) -> {
                 try {
                     Thread.sleep(1500);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
                 return "ok";
-            }, null);
+            }));
 
             assertTrue(r.ok(), r.toString());
             assertEquals("\"done\"", r.value());
@@ -142,7 +140,7 @@ class JsLifecycleAndJailTest {
             }).start();
             long t = System.nanoTime();
 
-            JsResult r = box.run("while (true) {}", 30, null, null, cancelled::get);
+            JsResult r = box.run(ScriptRequest.of("while (true) {}", 30).withCancel(cancelled::get, null));
 
             assertFalse(r.ok());
             assertEquals("Cancelled by the user", r.error());
@@ -167,8 +165,8 @@ class JsLifecycleAndJailTest {
             }).start();
             long t = System.nanoTime();
 
-            JsResult r = box.run("try { while (true) {} } finally { globalThis.cleanup = 1; }", 30, null, null,
-                    cancelled::get, kill::get);
+            JsResult r = box.run(ScriptRequest.of("try { while (true) {} } finally { globalThis.cleanup = 1; }", 30)
+                    .withCancel(cancelled::get, kill::get));
 
             assertFalse(r.ok());
             assertEquals("Cancelled by the user", r.error());

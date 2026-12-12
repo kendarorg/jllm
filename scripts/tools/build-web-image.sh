@@ -9,12 +9,14 @@ tag=""; skip=0
 for a in "$@"; do case $a in --skip-maven) skip=1;; *) tag=$a;; esac; done
 version=$(sed -n 's:.*<revision>\(.*\)</revision>.*:\1:p' pom.xml | sed -n 1p)
 [ -n "$tag" ] || tag="jllm-web:$version"
-[ "$skip" = 1 ] || mvn -B -ntp -DskipTests -pl jllm-web,frameworks/jllm-sql-spring-starter -am package
+[ "$skip" = 1 ] || mvn -B -ntp -DskipTests -pl jllm-web,frameworks/jllm-sql-spring-starter,frameworks/jllm-cluster-redis-spring-starter -am package
 stage=target/web-image   # nothing is deleted here: run mvn clean (or delete the folder) when dependency versions change
-mkdir -p "$stage/lib-ext/sql" "$stage/lib-ext/manifests"
+mkdir -p "$stage/lib-ext/sql" "$stage/lib-ext/cluster" "$stage/lib-ext/manifests"
 cp "jllm-web/target/jllm-web-$version.jar" "$stage/jllm-web.jar"
 sqls="frameworks/jllm-sql-spring-starter/target"
 cp "$sqls/jllm-sql-spring-starter-$version.jar" "$sqls"/lib-sql/*.jar "$stage/lib-ext/sql/"
+clus="frameworks/jllm-cluster-redis-spring-starter/target"
+cp "$clus/jllm-cluster-redis-spring-starter-$version.jar" "$clus"/lib-cluster/*.jar "$stage/lib-ext/cluster/"
 cp core/jllm-sql/src/main/resources/db/drivers/postgres.manifest "$stage/lib-ext/manifests/"
 docker build -f docker/web/Dockerfile -t "$tag" "$stage"
 echo "built $tag"

@@ -31,6 +31,18 @@ public final class RunGuards {
     private final Set<String> planned = ConcurrentHashMap.newKeySet();
     /** The verification settings as they were when the run of the agent started (chat + agent name). */
     private final Map<String, String> frozen = new ConcurrentHashMap<>();
+    /**
+     * Chats whose workspace a tool may have changed since their last workspace snapshot, with the time (nanos) of the
+     * first such change (the snapshot lag of the metrics).
+     */
+    private final Map<String, Long> unsnapshotted = new ConcurrentHashMap<>();
+    /** Chats whose run this node took over from a node that died: the next main-agent run counts as changed. */
+    private final Set<String> resumed = ConcurrentHashMap.newKeySet();
+    /**
+     * Told at each boundary where the workspace state is known: the step of the snapshot the workspace matches, or
+     * null when it may differ from every snapshot (see {@link #onWorkspace}).
+     */
+    private volatile java.util.function.BiConsumer<String, Long> workspace = (chat, step) -> { };
 
     RunGuards(AgentLoop.Deps deps) {
         this.deps = deps;
@@ -49,11 +61,46 @@ public final class RunGuards {
         rejectedCalls.remove(key);
     }
 
-    /** A run starts: forgets the last one and snapshots the verification settings ({@link #drifted}). */
+    /**
+     * A run starts: forgets the last one and snapshots the verification settings ({@link #drifted}). The main agent of a
+     * run taken over from a dead node counts as having changed things: what that node ran is not known here, so a
+     * STOP hook with {@code onlyIfChanged} still checks it.
+     */
     void begin(String chatId, String agent) {
         clear(chatId, agent);
         var digest = deps.verificationDigest();
         if (digest != null) frozen.put(key(chatId, agent), digest.get());
+        if (HookContext.MAIN.equals(agent == null ? HookContext.MAIN : agent) && resumed.remove(chatId)) {
+            changed.add(key(chatId, agent));
+        }
+    }
+
+    /**
+     * Sets who hears the workspace state at the boundaries between rounds of tool calls: {@code (chat, step)} after a
+     * snapshot was taken (the workspace is the snapshot of that step), {@code (chat, null)} when a call may have changed
+     * it and no snapshot was taken. Nothing is told after a round that changed nothing. A node that takes over a run
+     * restores the step it was last told.
+     */
+    public void onWorkspace(java.util.function.BiConsumer<String, Long> listener) {
+        this.workspace = listener == null ? (chat, step) -> { } : listener;
+    }
+
+    /**
+     * This node takes over the run of the chat from a node that died. Its next run counts as changed ({@link #begin});
+     * unless the workspace was put back to a snapshot, it may hold changes no snapshot has, and the end of the run
+     * stores one.
+     */
+    void resumed(String chatId, boolean restored) {
+        resumed.add(chatId);
+        if (!restored) {
+            mayDiffer(chatId);
+            tell(chatId, null);
+        }
+    }
+
+    /** The workspace of the chat may hold changes no snapshot has: the next boundary takes one. */
+    void mayDiffer(String chatId) {
+        unsnapshotted.putIfAbsent(chatId, System.nanoTime());
     }
 
     void markPlanned(String chatId, String agent) {
@@ -79,6 +126,49 @@ public final class RunGuards {
 
     void markChanged(String chatId, String agent) {
         changed.add(key(chatId, agent));
+        mayDiffer(chatId);
+    }
+
+    /**
+     * Takes a snapshot of the chat's workspace when a tool that may change files ran since the last one: between
+     * rounds of tool calls ({@code step}) and when the run ends ({@code run-end}), never while a call runs. A runner
+     * busy with a command, or that took nothing yet (per-step snapshots off), keeps the chat pending for the next
+     * boundary; the end of a run always clears it.
+     *
+     * @param step the number of messages of the chat (the step the snapshot matches)
+     */
+    void snapshotIfChanged(String chatId, long step, String reason) {
+        Long since = unsnapshotted.get(chatId);
+        if (since == null) return;
+        org.kendar.llm.harness.sandbox.SnapshotOutcome o;
+        try {
+            o = deps.sandbox().snapshot(chatId, step, reason);
+        } catch (RuntimeException e) { // boundary: a missed snapshot never fails the run
+            o = org.kendar.llm.harness.sandbox.SnapshotOutcome.FAILED;
+        }
+        if (o != org.kendar.llm.harness.sandbox.SnapshotOutcome.NONE) {
+            try {
+                deps.metrics().snapshotLag(o.name().toLowerCase(java.util.Locale.ROOT),
+                        java.time.Duration.ofNanos(Math.max(0, System.nanoTime() - since)));
+            } catch (RuntimeException e) { // boundary: metrics never fail the run
+                org.slf4j.LoggerFactory.getLogger(RunGuards.class).debug("Snapshot metric not recorded: {}", e.toString());
+            }
+        }
+        boolean done = switch (o) {
+            case TAKEN, FAILED -> true;
+            case BUSY, NONE -> "run-end".equals(reason);
+        };
+        if (done) unsnapshotted.remove(chatId);
+        tell(chatId, o == org.kendar.llm.harness.sandbox.SnapshotOutcome.TAKEN ? step : null);
+    }
+
+    private void tell(String chatId, Long step) {
+        try {
+            workspace.accept(chatId, step);
+        } catch (RuntimeException e) { // boundary: the listener never fails the run
+            org.slf4j.LoggerFactory.getLogger(RunGuards.class).warn("Workspace state of chat {} not told: {}", chatId,
+                    e.toString());
+        }
     }
 
     /** Whether the user rejected this exact call earlier in the run of the agent. */

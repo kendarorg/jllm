@@ -47,7 +47,7 @@ class ScopeMigrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        Assumptions.assumeTrue(has("python", "--version") || has("python3", "--version"), "python needed");
+        Assumptions.assumeTrue(TestPython.available(), "python needed (python, python3 or py)");
         Assumptions.assumeTrue(has("sh", "-c", "true"), "sh needed");
         System.setProperty("jllm.home", tmp.resolve("home").toString());
         docker = new FakeDocker(tmp.resolve("ws"));
@@ -69,11 +69,11 @@ class ScopeMigrationTest {
         }
     }
 
-    private RemoteExecSandboxExecutor box(BigFilesStorage files) throws IOException {
+    private RemoteExecSandboxExecutor box(org.kendar.llm.snapshot.Snapshots snapshots) throws IOException {
         Path base = Files.createDirectories(tmp.resolve("web"));
         return new RemoteExecSandboxExecutor(HarnessConfig.defaults(), docker, null, new ChatDirLayout(base),
                 RemoteExecSandboxExecutor.Kind.WEB, base, c -> "alice",
-                c -> new SandboxPolicy(null, scope.get(), null, null, null, null, null, cleanup.get(), null), null, files)
+                c -> new SandboxPolicy(null, scope.get(), null, null, null, null, null, cleanup.get(), null), null, snapshots)
                 .onWarning(warnings::add);
     }
 
@@ -105,11 +105,13 @@ class ScopeMigrationTest {
         var m = box.migrateScope("alice", List.of("chat-1"), "chat", "user");
         assertTrue(m.ok(), m.toString());
         assertEquals(List.of("chat/chat-1"), m.migrated());
-        assertEquals(removed + 1, docker.count("rm"), "the old container is dropped");
+        assertEquals(removed + 2, docker.count("rm"), "the old container and its script container are dropped");
+        assertTrue(docker.calls.stream().anyMatch(c -> c.size() >= 5 && c.get(1).equals("rm")
+                && c.get(4).equals("jllm-web-chat-1")), "the old container is dropped");
         assertTrue(box.backupInfo("chat/chat-1").isEmpty(), "the chat-layout backup is gone");
         var info = box.backupInfo("user/alice").orElseThrow();
         assertEquals("alice", info.userId());
-        try (InputStream z = box.openBackup("user/alice")) {
+        try (var f = box.openBackup("user/alice"); InputStream z = f.open()) {
             Set<String> n = names(z);
             assertTrue(n.contains("chat-1/keep.txt") && n.contains("chat-1/d/x.txt"), n.toString());
         }
@@ -136,11 +138,11 @@ class ScopeMigrationTest {
         assertTrue(box.backupInfo("user/alice").isEmpty());
         assertTrue(docker.calls.stream().anyMatch(c -> c.size() > 3 && c.get(1).equals("volume") && c.get(2).equals("rm")
                 && c.get(c.size() - 1).equals("jllm-alice")), "the user's volume is dropped");
-        try (InputStream z = box.openBackup("chat/chat-1")) {
+        try (var f = box.openBackup("chat/chat-1"); InputStream z = f.open()) {
             Set<String> n = names(z);
             assertTrue(n.contains("f.txt") && !n.contains("chat-1/f.txt") && !n.contains("shared.txt"), n.toString());
         }
-        try (InputStream z = box.openBackup("chat/chat-2")) {
+        try (var f = box.openBackup("chat/chat-2"); InputStream z = f.open()) {
             assertTrue(names(z).contains("f.txt"));
         }
         assertTrue(box.backupInfo("chat/chat-3").isEmpty(), "a chat without files has no backup");
@@ -152,31 +154,10 @@ class ScopeMigrationTest {
 
     @Test
     void aFailedMigrationKeepsTheContainerAndItsBackupForARetry() throws Exception {
-        LocalBigFilesStorage real = new LocalBigFilesStorage(tmp.resolve("store"));
+        RecordingSnapshotStore flaky = new RecordingSnapshotStore(tmp.resolve("store"));
         AtomicReference<Boolean> failUser = new AtomicReference<>(true);
-        BigFilesStorage flaky = new BigFilesStorage() {
-            public long put(String key, InputStream in) throws IOException {
-                if (key.startsWith("user/") && failUser.get()) throw new IOException("storage is down");
-                return real.put(key, in);
-            }
-
-            public InputStream open(String key) throws IOException {
-                return real.open(key);
-            }
-
-            public boolean exists(String key) {
-                return real.exists(key);
-            }
-
-            public long size(String key) throws IOException {
-                return real.size(key);
-            }
-
-            public boolean delete(String key) throws IOException {
-                return real.delete(key);
-            }
-        };
-        RemoteExecSandboxExecutor box = box(flaky);
+        flaky.failSave = owner -> owner.startsWith("user/") && failUser.get();
+        RemoteExecSandboxExecutor box = box(flaky.snapshots());
         box.execute("chat-1", "echo kept > keep.txt", T);
         long removed = docker.count("rm");
 

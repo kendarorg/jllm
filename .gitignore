@@ -83,3 +83,16 @@ samples/runConfigs/*/tmp/*
 grep.exe.stackdump
 *.stackdump
 dependency-reduced-pom.xml
+/issue/
+/jllm-web/webauth/backups/uploads/upload-03d7f4e6-99ab-4c7d-9f93-4caf3c316ea4.zip
+/jllm-web/webauth/backups/uploads/upload-004a1083-34aa-432b-9182-0a8ae706b485.zip
+/jllm-web/webauth/backups/uploads/upload-6a1570b8-b384-4f9c-bd9f-039958d80616.zip
+/jllm-web/webauth/backups/uploads/upload-9d1def17-4669-4354-990e-824be7d9c344.zip
+/jllm-web/webauth/backups/uploads/upload-468d3306-c311-4c3c-a067-a5d8588d02a7.zip
+/jllm-web/webauth/backups/uploads/upload-1335b9b3-df96-4992-8c3d-d61b7d16af21.zip
+/jllm-web/webauth/backups/uploads/upload-c7de383d-478b-4eaa-9ef4-dd9ecde767d7.zip
+/jllm-web/webauth/backups/uploads/upload-e4938e39-7b26-493a-b19c-7ce46392e9dd.zip
+/jllm-web/webauth/backups/uploads/upload-f5fd42ae-3e36-493e-b193-b5dafc365212.zip
+/jllm-web/webauth/backups/pre-restore-20261210-101242-d7cabf.zip
+/jllm-web/webauth/backups/pre-restore-20261210-101253-0fe362.zip
+/jllm-web/webauth/backups/

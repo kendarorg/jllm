@@ -123,6 +123,70 @@ Sizes are a number of bytes or text with a unit (`256MB`, `1GB`). An unknown val
 number that is not positive, fails the plugin install with a message naming the key (`plugins.js.settings.<key>`).
 The turn budget is set by `loop.innerCallsPerTurn` (default 10), see Limits.
 
+### Container strategy
+
+Optional. The plugin `jllm-dockerjs` (needs `jllm-js`) adds a second strategy, `container`: the script runs in the
+chat's (or user's) Docker sandbox container instead of on the web node. **In-process stays the default** and is
+unchanged; the CLI, local mode and setups without Docker use it.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `strategy` | `in-process` | strategy for roles with no entry in `roleStrategies`: `in-process` (the `engine` setting decides the profile) or `container` |
+| `roleStrategies` | `{}` | role name to strategy id; wins over `strategy`. When a user's roles select several, a contributed strategy (`container`) beats `in-process` |
+| `inProcessAllowed` | `true` | administrator switch: `false` forbids every in-process strategy (`in-process`, `isolated`, `constrained`) even when GraalJS is installed; a run that selects one fails closed. Set `strategy` to `container` too, or every role fails |
+
+```json
+{ "plugins": { "js": { "settings": { "strategy": "in-process", "roleStrategies": { "untrusted": "container" } } } } }
+```
+
+
+- **Role source**: `roleStrategies` matches the roles of the user behind each call, read per call from the chat's
+  principal (the harness publishes `CallerRoles`). In the web host these are the user's roles. The CLI has no users or
+  roles, so only the global `strategy` applies there.
+- **When `run_js` exists**: it is installed if an in-process engine is usable (GraalJS, Community or Oracle, on the class
+  path and not blocked by `inProcessAllowed=false`) or a container provider (`jllm-dockerjs`) is present. A server
+  without GraalJS can therefore run `container` only; the plugin classes load without GraalJS and the in-process
+  strategies then fail closed with the reason. Selecting an unavailable or blocked strategy never falls back to another.
+- **Container-only operator**: `"strategy": "container", "inProcessAllowed": false`. GraalJS may stay installed; the
+  server will not use it.
+- **Docker tests**: `mvn -Pdocker-it -pl plugins/jllm-dockerjs -am verify` runs the real-Docker ITs and builds the image when
+  missing (see `plugins/jllm-dockerjs/README.md`).
+- **Fail closed**: a role on `container` with the plugin missing, Docker off, or the container or daemon unavailable
+  gets a `run_js` error. It never runs in-process.
+- **Runner is untrusted**: a small GraalJS Community runner in the image only proposes tool calls (JSON lines over a
+  single `docker exec`, no network, no port). The server decides each call: run id and per-run token, allow list,
+  `maxInnerCalls`, wall clock, normal gating and taint. Calls are sequential and idempotent by call number. The runner's
+  value and console are capped, sanitized and tainted. Policy is the same code as in-process; the plugin adds only the engine.
+- **Isolation**: the container is the boundary. The runner has its own OS user, heap, address-space, pids and CPU
+  limits, and no network. The web node runs no script code, and **no Oracle or Community isolate is needed** on this path.
+  The isolate add-ons still apply to roles on `in-process`.
+- **Clocks and kill**: the server owns them (`maxTimeoutSeconds`, `maxWallSeconds`, `gracefulSeconds`); on expiry it kills
+  the runner's process group, then the container if the daemon is silent. The runner exits by itself when the server
+  goes silent; heartbeats keep a run waiting for approval alive.
+- **Image**: pin it by digest, scan it in CI, verify the deployed digest. The runner protocol is versioned
+  (`plugins/jllm-dockerjs/PROTOCOL.md`) and a mismatch fails closed.
+- **Dedicated script image** (`dockerjs.image`): empty (the default) runs scripts in the chat's (or user's) normal sandbox
+  container, which must then contain `/opt/jllm/jsrunner/jsrun` and `jskill`. Set, scripts run in a dedicated container
+  started from that image, so the sandbox image stays free of the runner. In the web UI: Administration, Images, field
+  *Script image* (stored with the allowed images, admin only; a bare tag shows a warning, pin it with `@sha256:...`;
+  `GET`/`PUT /api/admin/sandbox/images`, field `scriptImage`, `null` or empty clears it). Without the web UI, or as the
+  initial value, the plugin setting `{ "plugins": { "dockerjs": { "enabled": true, "settings": { "image": "..." } } } }`; the
+  stored UI value wins while it is set. Changes apply to the next script; an idle container of the old image is replaced,
+  a busy one first finishes its scripts.
+  - The dedicated container is started by the same registry as the sandbox container, so it has the same scope (one per
+    chat, or one per user shared by that user's chats), docker host, limits and hardened profile (`--network none` unless
+    the role grants network, read-only root, all capabilities dropped, no-new-privileges, seccomp, tmpfs `/tmp`). It is
+    named like the sandbox container with the suffix `-js`, has an anonymous `/workspace` volume that is empty, and
+    is never backed up, restored or quota-checked; its idle clean-up is a removal. It is removed with the chat (chat
+    scope), the user, or the orphan sweep.
+  - The image must provide `python` 3 and `sh` (the sandbox daemon starts in every container), a user `jsrunner`, and
+    `/opt/jllm/jsrunner/jsrun` and `jskill` (build from `docker/sandbox/jsrunner`). Before the first script with an image
+    the server checks the two programs; a missing image, a container that does not start, or missing programs give a
+    `run_js` error naming the image. It never falls back to the sandbox container or in-process.
+  - File tools called from a script still go through the server with the chat's normal sandbox and jail, unchanged: the
+    dedicated container holds no chat files and receives none.
+- Every call is audited (run, call number, tool, decision); forged calls are a distinct, alertable event.
+
 ### Profiles
 
 The sandbox policy of the engine does the locking down; no `allow*` option is set by hand. A capability probe, run

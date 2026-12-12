@@ -59,6 +59,7 @@ public final class AgentHarness {
     private final PermissionRules permissionRules;
     private final ContentWarnings contentWarnings;
     private final SubAgentRunLog subAgentRuns;
+    private final org.kendar.llm.harness.state.StateStore stateStore;
     private final ContextStrategy context;
     private final HarnessConfig config;
     private final ProviderCatalog providers;
@@ -86,6 +87,7 @@ public final class AgentHarness {
         this.permissionRules = parts.permissionRules();
         this.contentWarnings = parts.contentWarnings();
         this.subAgentRuns = parts.subAgentRuns();
+        this.stateStore = parts.stateStore();
         this.context = parts.context();
         this.config = parts.config();
         this.providers = parts.providers();
@@ -158,6 +160,7 @@ public final class AgentHarness {
      */
     public void close() {
         try {
+            service.close();
             sources.close();
         } finally {
             sandbox.close();
@@ -186,8 +189,14 @@ public final class AgentHarness {
         service.cancel(chatId, kill);
     }
 
+    /** Whether a run is in progress in the chat: on any node when the host shares a cluster. */
     public boolean isRunning(String chatId) {
         return service.isRunning(chatId);
+    }
+
+    /** The chats with a run in progress: on every node when the host shares a cluster. */
+    public java.util.Set<String> runningChats() {
+        return service.runningChats();
     }
 
     /** Sub-agents running now for the chat, oldest first. */
@@ -203,6 +212,23 @@ public final class AgentHarness {
         service.cancel(chatId, false);
         subAgentRuns.deleteChat(chatId);
         sessions.delete(chatId);
+        try {
+            service.forgetChat(chatId);
+        } catch (RuntimeException e) { // boundary: the chat is gone; its run keys in the cluster expire within a day
+            org.slf4j.LoggerFactory.getLogger(AgentHarness.class)
+                    .info("Run state of deleted chat {} left in the cluster (it expires): {}", chatId, e.getMessage());
+        }
+    }
+
+    /**
+     * Removes what the shared cluster keeps of a chat that is not running (run streams, run record, dialog and
+     * sub-agent copies), before the chat is deleted; nothing on the single-node cluster.
+     *
+     * @throws IllegalStateException when the chat is still running
+     * @throws org.kendar.llm.cluster.ClusterUnavailableException when the cluster backend does not answer
+     */
+    public void forgetRunState(String chatId) {
+        service.forgetChat(chatId);
     }
 
     /** Chats not updated for {@code days} days, oldest first, never {@code keepChatId}. */
@@ -501,6 +527,11 @@ public final class AgentHarness {
     /** Scratch directory of the main agent of a chat. */
     public Path scratchDir(String chatId) {
         return sandbox.scratchDir(chatId, SubAgentRunner.scratchId(sessions.get(chatId).agentId()));
+    }
+
+    /** The per-chat state documents (tool grants, todo lists). */
+    public org.kendar.llm.harness.state.StateStore stateStore() {
+        return stateStore;
     }
 
     public SubAgentRunLog subAgentRuns() {

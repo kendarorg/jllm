@@ -62,7 +62,8 @@ class SubAgentFanOutTest {
         assertEquals("ok", results.get(0).get("status").asText());
         assertEquals("answer from A", results.get(0).get("result").asText());
         assertEquals("failed", results.get(1).get("status").asText(), "sub-agent model failure must surface as failed");
-        assertTrue(results.get(1).get("result").asText().contains("source B is down"));
+        assertTrue(results.get(1).get("result").asText().contains("Unexpected IllegalStateException"), "an unexpected failure shows its type, not its message");
+        assertFalse(results.get(1).get("result").asText().contains("source B is down"));
         assertEquals("ok", results.get(2).get("status").asText());
         assertEquals("answer from C", results.get(2).get("result").asText());
         assertEquals("merged", ev.ofType("text").get(0).get("text").asText());
@@ -192,7 +193,7 @@ class SubAgentFanOutTest {
     void toolLevelMergeReportsPerPromptFailureWithoutAbortingOthers() throws Exception {
         SubAgentRunner loop = mock(SubAgentRunner.class);
         when(loop.run(argThat(r -> r != null && "a".equals(r.prompt())))).thenReturn("A!");
-        when(loop.run(argThat(r -> r != null && "b".equals(r.prompt())))).thenThrow(new IllegalStateException("b exploded"));
+        when(loop.run(argThat(r -> r != null && "b".equals(r.prompt())))).thenThrow(new org.kendar.llm.harness.error.ToolRefusedException("b exploded"));
         when(loop.run(argThat(r -> r != null && "c".equals(r.prompt())))).thenReturn("C!");
         SubAgentTool tool = new SubAgentTool(() -> loop, MAPPER, new AgentCatalog(List.of()), true, id -> org.kendar.llm.harness.auth.RunLimits.defaults());
 

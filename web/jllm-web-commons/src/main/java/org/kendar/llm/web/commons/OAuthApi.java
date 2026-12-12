@@ -49,15 +49,34 @@ public class OAuthApi {
     private static final Logger log = LoggerFactory.getLogger(OAuthApi.class);
     public static final String CALLBACK = "/oauth/callback";
 
-    /** One login waiting for its redirect. */
+    /** One login of this node waiting for its redirect. */
     private record Pending(String userId, String source, Instant expires, CompletableFuture<String> code,
                            CompletableFuture<Boolean> outcome) {
     }
 
+    /** Cluster keys: the pending login ({@code {userId, source}}, read by the node the redirect reaches), its outcome, the running slot. */
+    static final String PENDING = "oauth:pending:";
+    static final String OUTCOME = "oauth:outcome:";
+    static final String RUNNING = "oauth:running:";
+    static final String TESTS = "oauth:test:";
+    /** The signal that hands a redirect to the node whose login waits for it: {@code {state, code, error}}. */
+    static final String CALLBACK_SIGNAL = "oauth.callback";
+    /** The signal that stops the logins of a removed user on every node: the payload is the user id. */
+    static final String FORGET_SIGNAL = "oauth.forget";
+
+    /** A login running on this node: its store key (the user id, null for a shared login) and its thread. */
+    private record Running(String key, Thread thread, java.util.concurrent.atomic.AtomicBoolean dropped) {
+    }
+
+    private final Map<String, Running> running = new ConcurrentHashMap<>();
+    private static final Duration PENDING_TTL = Duration.ofMinutes(10);
+    private static final Duration OUTCOME_WAIT = Duration.ofSeconds(30);
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
     private final AgentHarness harness;
     private final String publicUrl;
+    private final org.kendar.llm.cluster.Cluster cluster;
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
-    private final Map<String, Thread> running = new ConcurrentHashMap<>();
 
     private final Predicate<String> mayOwnProviderKey;
     private volatile java.util.function.Function<String, HarnessPrincipal> principals = HarnessPrincipal::of;
@@ -72,10 +91,21 @@ public class OAuthApi {
     /**
      * @param mayOwnProviderKey whether the user (by id) may enter their own key for a provider; the administrator
      *                          always may. {@code id -> true} when the application has no roles
+     * @param cluster           where logins wait for their redirect, which may reach any node
      */
     public OAuthApi(AgentHarness harness, JllmProperties props, Predicate<String> mayOwnProviderKey,
-                    org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm) {
+                    org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm, org.kendar.llm.cluster.Cluster cluster) {
         this.liteLlm = liteLlm;
+        this.cluster = cluster;
+        cluster.signals().subscribe(CALLBACK_SIGNAL, s -> {
+            if (!cluster.nodeId().equals(s.origin())) redirected(s.payload());
+        });
+        cluster.signals().subscribe(FORGET_SIGNAL, s -> {
+            if (!cluster.nodeId().equals(s.origin())) dropLocal(s.payload());
+        });
+        // a deleted or disabled user: their logins in progress stop, on every node, before their tokens go
+        harness.services().lookup(org.kendar.llm.harness.identity.UserLifecycle.class).ifPresent(l -> l.register(
+                "oauth-logins", org.kendar.llm.harness.identity.UserLifecycle.Phase.REVOKE, this::forgetUser));
         this.harness = harness;
         this.mayOwnProviderKey = mayOwnProviderKey;
         String url = props.web() == null ? null : props.web().publicUrl();
@@ -146,9 +176,10 @@ public class OAuthApi {
         OAuthLogin login = harness.auth().logins().get(name);
         if (login == null) return new Started(null, null, "Unknown login " + name);
         purge();
-        String slot = (key == null ? "-" : key) + "/" + name;
+        String slot = RUNNING + (key == null ? "-" : key) + "/" + name;
         CompletableFuture<Started> first = new CompletableFuture<>();
         CompletableFuture<Boolean> done = new CompletableFuture<>();
+        var dropped = new java.util.concurrent.atomic.AtomicBoolean();
         Thread t = Thread.ofVirtual().name("oauth-" + name).unstarted(() -> {
             String outcome;
             boolean ok = false;
@@ -168,8 +199,11 @@ public class OAuthApi {
                     public void openUrl(String url) {
                         first.complete(new Started(url, null, null));
                     }
-                }, new WebTarget(userId, name, done));
-                harness.auth().saveLogin(key, name, token);
+                }, new WebTarget(userId, name, done, dropped));
+                synchronized (dropped) { // a removed user gets no token, even one that arrived meanwhile
+                    if (dropped.get()) throw new OAuthException("access_denied", "the user was removed");
+                    harness.auth().saveLogin(key, name, token);
+                }
                 outcome = "Connected to " + name;
                 ok = true;
             } catch (OAuthException e) {
@@ -179,14 +213,25 @@ public class OAuthApi {
                 outcome = "Login to " + name + " failed";
             } finally {
                 running.remove(slot);
+                try {
+                    cluster.expiring().remove(slot);
+                } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+                    log.warn("Login slot {} not freed (it expires by itself): {}", name, e.getMessage());
+                }
             }
             done.complete(ok);
             first.complete(new Started(null, null, outcome));
             harness.auth().loginFinished(chatId, name, ok, outcome);
         });
-        if (running.putIfAbsent(slot, t) != null) {
-            return new Started(null, null, "A login to " + name + " is already in progress");
+        try {
+            if (!cluster.expiring().putIfAbsent(slot, cluster.nodeId(), PENDING_TTL)) {
+                return new Started(null, null, "A login to " + name + " is already in progress");
+            }
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            log.warn("Login to {} not started: {}", name, e.getMessage());
+            return new Started(null, null, "Login to " + name + " is unavailable now; try again later");
         }
+        running.put(slot, new Running(key, t, dropped));
         t.start();
         try {
             return first.get(20, TimeUnit.SECONDS);
@@ -205,11 +250,14 @@ public class OAuthApi {
         private final String userId;
         private final String source;
         private final CompletableFuture<Boolean> done;
+        private final java.util.concurrent.atomic.AtomicBoolean dropped;
 
-        WebTarget(String userId, String source, CompletableFuture<Boolean> done) {
+        WebTarget(String userId, String source, CompletableFuture<Boolean> done,
+                  java.util.concurrent.atomic.AtomicBoolean dropped) {
             this.userId = userId;
             this.source = source;
             this.done = done;
+            this.dropped = dropped;
         }
 
         @Override
@@ -217,8 +265,15 @@ public class OAuthApi {
             if (publicUrl == null) {
                 throw new OAuthException("unsupported", "jllm.web.public-url is not set: no redirect URL for the web login");
             }
-            Pending p = new Pending(userId, source, Instant.now().plus(Duration.ofMinutes(10)),
-                    new CompletableFuture<>(), done);
+            Pending p = new Pending(userId, source, Instant.now().plus(PENDING_TTL), new CompletableFuture<>(), done);
+            var shared = JSON.createObjectNode().put("source", source);
+            if (userId != null) shared.put("userId", userId);
+            // the outcome goes where the redirect landed, when that is another node
+            // (none for a removed user: nothing of theirs is written to the cluster afterwards)
+            done.thenAccept(ok -> {
+                if (!dropped.get()) publishOutcome(state, ok);
+            });
+            cluster.expiring().put(PENDING + state, shared.toString(), PENDING_TTL); // unavailable: the login fails
             pending.put(state, p);
             return new Receiver() {
                 @Override
@@ -243,6 +298,11 @@ public class OAuthApi {
                 @Override
                 public void close() {
                     pending.remove(state);
+                    try {
+                        cluster.expiring().remove(PENDING + state);
+                    } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+                        // it expires by itself
+                    }
                 }
             };
         }
@@ -261,35 +321,117 @@ public class OAuthApi {
      */
     public Reply<String> callback(String state, String code, String error, Principal user) {
         purge();
-        Pending p = state == null ? null : pending.remove(state); // single use
-        if (p == null) return page(400, "This login link is unknown, already used or expired.");
+        com.fasterxml.jackson.databind.JsonNode shared;
+        try {
+            shared = state == null ? null : cluster.expiring().take(PENDING + state).map(OAuthApi::parse).orElse(null); // single use
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            log.warn("Login callback not handled: {}", e.getMessage());
+            return page(503, "The login cannot be completed now. Start it again in a minute.");
+        }
+        if (shared == null) return page(400, "This login link is unknown, already used or expired.");
+        String owner = shared.hasNonNull("userId") ? shared.get("userId").asText() : null;
+        String source = shared.path("source").asText();
         String who = user == null ? null : user.id();
-        if (p.userId() != null && !p.userId().equals(who)) {
-            p.code().completeExceptionally(new OAuthException("access_denied", "callback from another user"));
+        Pending local = pending.remove(state);
+        if (owner != null && !owner.equals(who)) {
+            deliver(state, local, null, "access_denied:callback from another user");
             return page(403, "This login was started by another user. Sign in as that user and"
                     + " start it again.");
         }
         if (error != null) {
-            p.code().completeExceptionally(new OAuthException(error, null));
-            return page(200, "The login to " + p.source() + " was not completed. You can close this tab.");
+            deliver(state, local, null, error + ":");
+            return page(200, "The login to " + source + " was not completed. You can close this tab.");
         }
         if (code == null || code.isBlank()) {
-            p.code().completeExceptionally(new OAuthException("invalid_response", "no code"));
+            deliver(state, local, null, "invalid_response:no code");
             return page(400, "No code received. You can close this tab.");
         }
-        p.code().complete(code);
-        // the exchange runs on the login's thread: wait for it to tell the user the result
-        boolean ok;
+        deliver(state, local, code, null);
+        // the exchange runs on the login's thread, here or on another node: wait for it to tell the user the result
+        boolean ok = local != null ? localOutcome(local) : sharedOutcome(state);
+        return page(200, ok ? "Connected to " + source + ". You can close this tab."
+                : "The login to " + source + " did not succeed. The chat shows the result; you can close this tab.");
+    }
+
+    /** Hands the code (or the error {@code code:message}) to the waiting login: here, or on its node by a signal. */
+    private void deliver(String state, Pending local, String code, String error) {
+        if (local != null) {
+            complete(local, code, error);
+            return;
+        }
+        var msg = JSON.createObjectNode().put("state", state);
+        if (code != null) msg.put("code", code);
+        if (error != null) msg.put("error", error);
         try {
-            ok = p.outcome().get(30, TimeUnit.SECONDS);
+            cluster.signals().publish(CALLBACK_SIGNAL, msg.toString());
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            log.warn("Login redirect not handed to its node: {}", e.getMessage());
+        }
+    }
+
+    private static void complete(Pending p, String code, String error) {
+        if (code != null) {
+            p.code().complete(code);
+            return;
+        }
+        int colon = error.indexOf(':');
+        String c = colon < 0 ? error : error.substring(0, colon);
+        String m = colon < 0 || colon == error.length() - 1 ? null : error.substring(colon + 1);
+        p.code().completeExceptionally(new OAuthException(c, m));
+    }
+
+    /** A redirect that reached another node, for a login of this node. */
+    private void redirected(String payload) {
+        var msg = parse(payload);
+        if (msg == null) return;
+        Pending p = pending.remove(msg.path("state").asText());
+        if (p == null) return; // not ours
+        complete(p, msg.hasNonNull("code") ? msg.get("code").asText() : null,
+                msg.hasNonNull("error") ? msg.get("error").asText() : "invalid_response:no code");
+    }
+
+    private void publishOutcome(String state, boolean ok) {
+        try {
+            cluster.expiring().put(OUTCOME + state, Boolean.toString(ok), Duration.ofMinutes(2));
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            // the other node's page says it did not succeed; the chat shows the real outcome
+        }
+    }
+
+    private static boolean localOutcome(Pending p) {
+        try {
+            return p.outcome().get(OUTCOME_WAIT.toSeconds(), TimeUnit.SECONDS);
         } catch (TimeoutException | ExecutionException e) {
-            ok = false;
+            return false;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            ok = false;
+            return false;
         }
-        return page(200, ok ? "Connected to " + p.source() + ". You can close this tab."
-                : "The login to " + p.source() + " did not succeed. The chat shows the result; you can close this tab.");
+    }
+
+    private boolean sharedOutcome(String state) {
+        long end = System.nanoTime() + OUTCOME_WAIT.toNanos();
+        while (System.nanoTime() < end) {
+            try {
+                var v = cluster.expiring().take(OUTCOME + state);
+                if (v.isPresent()) return Boolean.parseBoolean(v.get());
+                Thread.sleep(200);
+            } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+                return false;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static com.fasterxml.jackson.databind.JsonNode parse(String json) {
+        try {
+            return JSON.readTree(json);
+        } catch (java.io.IOException e) {
+            return null; // unreadable: treated as unknown
+        }
     }
 
     private static Reply<String> page(int status, String text) {
@@ -421,25 +563,57 @@ public class OAuthApi {
     }
 
     public static final int TEST_PER_MINUTE = 5;
-    private final Map<String, java.util.ArrayDeque<Long>> testCalls = new ConcurrentHashMap<>();
 
+    /** At most {@link #TEST_PER_MINUTE} per user in a minute that starts with the first call, over the cluster. */
     private void throttleTest(String userId) {
-        long now = System.currentTimeMillis();
-        if (testCalls.size() > 10_000) testCalls.values().removeIf(q -> {
-                synchronized (q) {
-                    return q.isEmpty() || now - q.peekLast() > 60_000;
-                }
-            });
-        var q = testCalls.computeIfAbsent(userId, k -> new java.util.ArrayDeque<>());
-        synchronized (q) {
-            while (!q.isEmpty() && now - q.peekFirst() > 60_000) q.pollFirst();
-            if (q.size() >= TEST_PER_MINUTE) throw new ApiException(429, "Too many test calls; try again in a minute");
-            q.addLast(now);
+        long n;
+        try {
+            n = cluster.counters().add(TESTS + userId, 1, Duration.ofMinutes(1));
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            cluster.failOpen("Provider test call limit", e);
+            return;
         }
+        if (n > TEST_PER_MINUTE) throw new ApiException(429, "Too many test calls; try again in a minute");
     }
 
     public void logout(String source, Boolean shared, Principal user) {
         if (user == null) throw new ApiException(401, "Sign in first");
         harness.auth().logout(keyFor(user, source, Boolean.TRUE.equals(shared)), source);
+    }
+
+    // ---- a removed user
+
+    /**
+     * Step of the user clean-up: the user's logins in progress stop on every node without storing a token, and the
+     * cluster forgets their handshakes, running slots and test-call counter.
+     *
+     * @throws org.kendar.llm.cluster.ClusterUnavailableException when the cluster backend does not answer (the logins
+     *                                                            of this node are stopped all the same)
+     */
+    public void forgetUser(String userId) {
+        dropLocal(userId);
+        cluster.signals().publish(FORGET_SIGNAL, userId);
+        cluster.expiring().removePrefix(RUNNING + userId + "/");
+        cluster.counters().remove(TESTS + userId);
+        for (String k : cluster.expiring().keys(PENDING, 10_000)) {
+            var v = cluster.expiring().get(k).map(OAuthApi::parse).orElse(null);
+            if (v != null && userId.equals(v.path("userId").asText(null))) cluster.expiring().remove(k);
+        }
+    }
+
+    /** Stops this node's logins of the user: the waiting ones fail, a token that arrives is not stored. */
+    private void dropLocal(String userId) {
+        for (Running r : running.values()) {
+            if (!userId.equals(r.key())) continue;
+            synchronized (r.dropped()) {
+                r.dropped().set(true);
+            }
+            r.thread().interrupt();
+        }
+        pending.entrySet().removeIf(e -> {
+            if (!userId.equals(e.getValue().userId())) return false;
+            e.getValue().code().completeExceptionally(new OAuthException("access_denied", "the user was removed"));
+            return true;
+        });
     }
 }

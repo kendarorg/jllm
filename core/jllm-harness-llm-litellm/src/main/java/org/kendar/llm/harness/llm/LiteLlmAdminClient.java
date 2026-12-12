@@ -21,7 +21,7 @@ import java.util.Optional;
 
 /**
  * The management API of a LiteLLM proxy, called with the master key: virtual keys ({@code /key/generate},
- * {@code /key/update}, {@code /key/delete}) and the spend of a user ({@code /user/info}). The master key and the
+ * {@code /key/update}, {@code /key/delete}, {@code /key/list} to find an alias) and the spend of a user ({@code /user/info}). The master key and the
  * virtual keys never appear in a log line, a message or {@link #toString()}.
  */
 public final class LiteLlmAdminClient {
@@ -97,8 +97,8 @@ public final class LiteLlmAdminClient {
         ObjectNode meta = body.putObject("metadata");
         metadata.forEach(meta::put);
         HttpResult r = post("/key/generate", body, null);
-        if (r.status == 400 || r.status == 409) { // alias already taken
-            if (!aliasConflict(r.body)) throw failure("key generate", r, null);
+        if (r.status == 400 || r.status == 409) { // possibly an alias already taken: ask the proxy, do not read the error text
+            if (!aliasExists(userId)) throw failure("key generate", r, null);
             deleteByAlias(userId);
             r = post("/key/generate", body, null);
         }
@@ -216,9 +216,21 @@ public final class LiteLlmAdminClient {
         }
     }
 
-    private static boolean aliasConflict(String body) {
-        String b = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
-        return b.contains("alias");
+    /**
+     * Whether a key with exactly this alias exists, by lookup: {@code GET /key/list?key_alias=<alias>&return_full_object=true}.
+     * Chosen because LiteLLM documents it with a {@code key_alias} filter (the pinned main-v1.80.0-stable line) and it answers
+     * {@code {"keys":[...]}} whatever the key count; {@code return_full_object=true} gives key objects, so the alias is
+     * compared for equality here (the filter alone is not trusted to be exact). The error text of a failed generate is
+     * never parsed: it differs by version and language of the proxy. Not verified against a live proxy in this repository
+     * (the tests use a fake).
+     */
+    private boolean aliasExists(String alias) {
+        HttpResult r = get("/key/list?return_full_object=true&key_alias=" + URLEncoder.encode(alias, StandardCharsets.UTF_8));
+        if (r.status / 100 != 2) throw failure("key list", r, null);
+        for (JsonNode k : read(r.body).path("keys")) {
+            if (alias.equals(k.path("key_alias").asText(null))) return true;
+        }
+        return false;
     }
 
     private static boolean notFound(String body) {

@@ -141,7 +141,7 @@ class OidcTest {
         OidcClient client = new OidcClient(p, "http://127.0.0.1:8080", env, WebauthFixture.MAPPER,
                 java.net.http.HttpClient.newHttpClient(), clock);
         OidcApi c = new OidcApi(p, client, f.users, f.sessions, f.throttle, f.roleMapping, f.permissions, this::raised,
-                java.time.Duration.ofDays(30), clock, liteLlm).disabledUsers(disabled);
+                java.time.Duration.ofDays(30), clock, liteLlm, org.kendar.llm.cluster.Cluster.memory("test", clock)).disabledUsers(disabled);
         lastApi = c;
         CookieAuthentication auth = new CookieAuthentication(f.users, f.sessions);
         return MockMvcBuilders.standaloneSetup(new OidcController(c, org.kendar.llm.web.commons.ClientAddress.direct()),
@@ -900,7 +900,7 @@ class OidcTest {
         var prov = new LiteLlmWebTest.FakeProvisioner();
         liteLlm = new org.kendar.llm.web.commons.admin.LiteLlmKeys(f.harness, f.users, f.permissions, prov,
                 u -> java.util.Optional.empty(), org.kendar.llm.harness.llm.LiteLlmLimits.NONE,
-                java.time.Clock.systemUTC(), Runnable::run);
+                java.time.Clock.systemUTC(), Runnable::run, org.kendar.llm.cluster.Cluster.memory());
         return prov;
     }
 

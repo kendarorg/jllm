@@ -51,6 +51,19 @@ public interface HarnessIdentity {
     }
 
     /**
+     * The docker hosts a user without an override is placed on, the least loaded first (the admin chose
+     * {@code placement: least-loaded}); empty: such a user gets the main host of {@link #dockerHosts()}.
+     */
+    default java.util.List<org.kendar.llm.harness.sandbox.DockerHostSpec> placementPool() {
+        return java.util.List.of();
+    }
+
+    /** The endpoints of the allowlist hosts the admin marked lost (their owners were moved; the sweep empties them). */
+    default java.util.Set<String> lostDockerHosts() {
+        return java.util.Set.of();
+    }
+
+    /**
      * The image reference of a role's sandbox, taken from the admin's allowed-image list: the role's default,
      * pinned by digest when the entry has one. Null: the role names none, the configured default image applies.
      *

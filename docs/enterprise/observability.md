@@ -51,8 +51,25 @@ final class MicrometerMetrics implements HarnessMetrics {
 }
 ```
 
-The sandbox callbacks (`sandboxEvent`, `sandboxContainers`) are shipped: `MicrometerSandboxMetrics` in `jllm-micrometer`, wired by
-`jllm-micrometer-spring-starter` as `jllm.sandbox.events` (tag `action`) and `jllm.sandbox.containers`.
+The sandbox, run, snapshot and failover callbacks are shipped: `MicrometerSandboxMetrics` in `jllm-micrometer`, wired by
+`jllm-micrometer-spring-starter`. Every node exports its own values; tell the nodes apart by the scrape target or a
+common tag (`management.metrics.tags.node=...`).
+
+| Meter | Type, tags | What |
+|---|---|---|
+| `jllm.sandbox.events` | counter, `action` | sandbox lifecycle events (`start`, `stop`, `backup`, `remove`, `drop`, `sweep`) |
+| `jllm.sandbox.containers` | gauge, `host` | containers this node tracks per docker host (`default`: the main one) |
+| `jllm.runs.active` | gauge | chat runs in progress on this node |
+| `jllm.runs.failovers` | counter, `outcome` | runs this node took over from a dead node (`resumed`, `restarted`, `finished`) |
+| `jllm.snapshot.size`, `jllm.snapshot.added` | summaries in bytes, `reason` | workspace size of a stored snapshot and the bytes it added to the store (`step`, `run-end`, `backup`) |
+| `jllm.snapshot.duration` | timer, `reason` | download from the container and save |
+| `jllm.snapshot.lag` | timer, `outcome` | at each snapshot attempt (`taken`, `busy`, `failed`), how long the workspace had changes no snapshot held |
+| `jllm.cluster.errors` | function counter | calls of this node that did not reach Redis (0 with `jllm.cluster=memory`) |
+| `jllm.cluster.fail.open` | function counter | checks let through while Redis was down (rate limits) |
+
+The last two come from `MicrometerPlugin`, which reads the `Cluster` the host published. Alerts worth having: a rising
+`jllm.cluster.errors`, any `jllm.cluster.fail.open`, `jllm.snapshot.lag` far above the step time, and any
+`jllm.runs.failovers`.
 
 Keep tag values low-cardinality: tool names and outcomes are, chat ids are not. `context(String)` has a default empty
 implementation; the other methods are required.
@@ -93,15 +110,18 @@ and `jllm.llm.tokens` with `type=reasoning`; the `jllm-otel` plugin sets `jllm.u
 receives the same `Usage`, with `costUsd` and `reasoningTokens`.
 
 Role budgets (web): role setting `cost-budget`
-`{"limitUsd": 50, "period": "day|week|month|total", "warnAtPercent": 80, "action": "block|warn", "unpricedTurnUsd": 0}` (defaults: month,
-80, block, 0). `unpricedTurnUsd` is charged for each turn of a model without pricing (0 = free); a `block` budget fails closed
-("Budget cannot be verified right now") when the spend ledger cannot be read. Every user of the role has their own allowance per period (UTC); an admin can override one user with
+`{"limitUsd": 50, "period": "day|week|month|total", "warnAtPercent": 80, "action": "block|warn", "unpricedTurnUsd": 0, "blockUnpriced": false}` (defaults: month,
+80, block, 0, false). `unpricedTurnUsd` is charged for each turn of a model without pricing (0 = free); `blockUnpriced: true`
+refuses the turns that follow an unpriced one in the budget period (the model is known only after the call, so the first
+one runs; an admin reset of the spend lifts it). A `block` budget fails closed
+("Budget cannot be verified right now") when the spend ledger cannot be read. It fails open (the turn goes on, WARN in the
+log) for a `warn` budget, and for a user whose budget cannot be resolved and who was not known to have a `block` budget. Every user of the role has their own allowance per period (UTC); an admin can override one user with
 `budgetUsd` in the user's limits. A user's spend is the sum over all providers; their own provider keys are not
 charged. It is checked before each model turn: with `block` the run stops with an error and no model call, with `warn`
-a notice appears. The spend is added after the turn, so one turn can overshoot. A run with no user (CLI) has no
+a notice appears. A turn is admitted while the spend, turns in flight included, is below the limit (atomically, also across nodes with SQL), so one turn more than the limit is allowed. A turn reserves the user's average turn cost (at least 1% of the limit) until its real cost is settled; a crash in between leaves that amount counted until the spend is reset or the period ends. The budget is not a hard limit: only the limits of the LiteLLM key are enforced by the proxy. A run with no user (CLI) has no
 budget. Budgets use the estimate and need priced providers; LiteLLM budgets stay authoritative for LiteLLM keys.
 Admin, Spend tab (`GET /api/admin/spend?period=`, `POST /api/admin/users/{id}/spend/reset`) shows and resets the
-spend; a user's own figure is `GET /api/me/usage`. Spend is kept by a `UserSpendRepository` (files, or the SQL table
+spend; a user's own figure is `GET /api/me/usage`. Spend is kept by a `SpendingManager` (files, or the SQL table
 `user_spend`).
 
 Limits that bound spend: `maxTurns` (model calls per user turn), `maxTokens`

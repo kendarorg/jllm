@@ -1,13 +1,13 @@
 package org.kendar.llm.web;
 
-import org.kendar.llm.harness.identity.UserSpendRepository;
-import org.kendar.llm.web.users.FileUserSpendRepository;
+import org.kendar.llm.harness.identity.SpendingManager;
+import org.kendar.llm.web.users.FileSpendingManager;
 
 /** The shared spend checks on the file store. */
 class FileUserSpendTest extends AbstractUserSpendTest {
 
     @Override
-    UserSpendRepository open() {
-        return new FileUserSpendRepository(dir.resolve("spend"), WebauthFixture.MAPPER);
+    SpendingManager open() {
+        return new FileSpendingManager(dir.resolve("spend"), WebauthFixture.MAPPER, clock);
     }
 }

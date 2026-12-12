@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""jsrun: launcher of one run_js script run inside the sandbox container (protocol version 1).
+
+Started by the server as `docker exec -i -u jsrunner <container> /opt/jllm/jsrunner/jsrun`. Reads the `start` message
+(first line of stdin), then relays JSON Lines between the server (stdin/stdout) and the runner process it spawns.
+The launcher is the hard boundary around the runner:
+
+  * own process group (the runner is a session leader; `jskill <runId>` kills that group),
+  * rlimits: address space, number of processes, CPU time, file size, open files, no core dumps,
+  * a per-run directory scoped by run id (cwd, HOME and TMPDIR of the runner), removed at the end,
+  * a dead-man timer: no server line for silenceMs (+ slack) kills the run; any server line resets it; stdin EOF kills it,
+  * bounded buffers: lines above messageBytes, console above consoleBytes, result above resultBytes, stderr above 16 KiB,
+  * a minimal environment for the runner (the run id and token reach it only in the start message body).
+
+stderr of this process is diagnostics only. Stdlib only; the POSIX parts (rlimits, sessions) are skipped elsewhere so
+the relay logic can be tested on any OS.
+
+Settings (environment of the exec, never of the script): JSRUN_RUNNER (path of the runner, or a JSON array command),
+JSRUN_BASE (directory of the run directories, default <tmp>/jllm-js), JSRUN_MAX_RUNS (default 8), JSRUN_PIDS (default
+256, counted per OS user), JSRUN_AS_MARGIN (bytes added to twice the heap for the address-space limit, default 36 GiB: the native image reserves 32 GiB of address space for its heap regardless of -Xmx, so the limit bounds runaway mappings, the heap itself is bounded by -Xmx and the container memory limit),
+JSRUN_CPU_MARGIN (seconds added to timeoutMs for the CPU limit, default 10).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+try:
+    import resource
+except ImportError:  # not POSIX
+    resource = None
+
+VERSION = 1
+RUN_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+TOKEN = re.compile(r"^[A-Za-z0-9_-]{43}$")
+STDERR_CAP = 16 * 1024
+SILENCE_SLACK = 2.0  # the runner's own timer fires first; this one is the backup
+STALE_AGE = 30.0
+GIB = 1024 * 1024 * 1024
+
+# name: (default, minimum, maximum); the server's values are clamped, they never raise the hard ceilings
+LIMITS = {
+    "timeoutMs": (30000, 1, 3600000),
+    "heapBytes": (256 * 1024 * 1024, 16 * 1024 * 1024, 2 * GIB),
+    "consoleBytes": (50 * 1024, 0, 16 * 1024 * 1024),
+    "resultBytes": (1024 * 1024, 1, 64 * 1024 * 1024),
+    "messageBytes": (4 * 1024 * 1024, 4096, 64 * 1024 * 1024),
+    "silenceMs": (30000, 1000, 3600000),
+}
+
+
+def env_int(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+def base_dir():
+    return os.environ.get("JSRUN_BASE") or os.path.join(tempfile.gettempdir(), "jllm-js")
+
+
+def runner_command():
+    spec = os.environ.get("JSRUN_RUNNER", "/opt/jllm/jsrunner/runner")
+    if spec.startswith("["):
+        return [str(x) for x in json.loads(spec)]
+    return [spec]
+
+
+def diag(text):
+    try:
+        sys.stderr.write("jsrun: %s\n" % text)
+        sys.stderr.flush()
+    except OSError:
+        pass
+
+
+class TooLong(Exception):
+    pass
+
+
+def read_line(stream, limit):
+    """Next non-blank line without terminator, None at EOF. Never buffers more than limit + 2 bytes."""
+    while True:
+        raw = stream.readline(limit + 2)
+        if raw == b"":
+            return None
+        line = raw.rstrip(b"\r\n")
+        if len(line) > limit:
+            raise TooLong()
+        if line.strip() == b"":
+            continue
+        return line
+
+
+class Launcher:
+    def __init__(self, start, limits):
+        self.start = start
+        self.run = start["run"]
+        self.token = start["token"]
+        self.limits = limits
+        self.out_lock = threading.Lock()
+        self.state_lock = threading.Lock()
+        self.last_rx = time.monotonic()
+        self.kill_deadline = None
+        self.done_sent = False
+        self.failed = False
+        self.proc = None
+        self.run_dir = None
+        self.stop_reading = False
+
+    # ------------------------------------------------------------------------------------------------- output
+
+    def emit(self, obj):
+        data = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
+        with self.out_lock:
+            try:
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+            except (OSError, ValueError):  # the server is gone
+                self.kill_group()
+                self.stop_reading = True
+
+    def emit_line(self, raw):
+        with self.out_lock:
+            try:
+                sys.stdout.buffer.write(raw + b"\n")
+                sys.stdout.buffer.flush()
+            except (OSError, ValueError):
+                self.kill_group()
+                self.stop_reading = True
+
+    def error(self, code, message, **extra):
+        msg = {"v": VERSION, "type": "error", "run": self.run, "token": self.token, "code": code, "message": message}
+        msg.update(extra)
+        self.emit(msg)
+        self.failed = True
+
+    # ----------------------------------------------------------------------------------------------- the run
+
+    def spawn(self):
+        lim = self.limits
+        heap = lim["heapBytes"]
+        cpu_s = (lim["timeoutMs"] + 999) // 1000 + env_int("JSRUN_CPU_MARGIN", 10)
+        as_limit = 2 * heap + env_int("JSRUN_AS_MARGIN", 36 * GIB)
+        pids = env_int("JSRUN_PIDS", 256)
+        cmd = runner_command() + ["-Xmx%d" % heap]
+        env = {"HOME": self.run_dir, "TMPDIR": self.run_dir, "LANG": "C.UTF-8"}
+
+        strict = sys.platform.startswith("linux")  # elsewhere (macOS) some limits are unsupported: best effort
+
+        def child_setup():  # runs in the child between fork and exec, before any thread exists
+            os.setsid()
+            for name, value in (("RLIMIT_CORE", (0, 0)),
+                                ("RLIMIT_AS", (as_limit, as_limit)),
+                                ("RLIMIT_NPROC", (pids, pids)),
+                                ("RLIMIT_CPU", (cpu_s, cpu_s + 2)),
+                                ("RLIMIT_FSIZE", (1024 * 1024, 1024 * 1024)),
+                                ("RLIMIT_NOFILE", (64, 64))):
+                try:
+                    resource.setrlimit(getattr(resource, name), value)
+                except (ValueError, OSError):
+                    if strict:  # fail closed: the run is refused rather than started without its limits
+                        raise
+
+        posix = resource is not None and hasattr(os, "setsid")
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     cwd=self.run_dir, env=env, close_fds=True,
+                                     preexec_fn=child_setup if posix else None)
+        with open(os.path.join(self.run_dir, "pgid"), "w") as f:
+            f.write(str(self.proc.pid))
+
+    def kill_group(self):
+        proc = self.proc
+        if proc is None:
+            return
+        try:
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, 9)  # the runner is a session leader: its pid is the group id
+            else:
+                proc.kill()
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    # ------------------------------------------------------------------------------------ server -> runner
+
+    def pump_in(self):
+        limit = self.limits["messageBytes"]
+        try:
+            while not self.stop_reading:
+                try:
+                    line = read_line(sys.stdin.buffer, limit)
+                except TooLong:
+                    self.error("too_large", "message above %d bytes" % limit)
+                    self.kill_group()
+                    return
+                if line is None:  # EOF: the server is gone or closed the channel, an implicit kill
+                    with self.state_lock:
+                        if self.kill_deadline is None:
+                            self.kill_deadline = time.monotonic() + 1.0
+                    return
+                self.last_rx = time.monotonic()
+                if b'"kill"' in line:
+                    self.on_possible_kill(line)
+                try:
+                    self.proc.stdin.write(line + b"\n")
+                    self.proc.stdin.flush()
+                except (OSError, ValueError):
+                    return
+        finally:
+            try:
+                self.proc.stdin.close()
+            except (OSError, ValueError):
+                pass
+
+    def on_possible_kill(self, line):
+        try:
+            msg = json.loads(line.decode("utf-8", "replace"))
+        except ValueError:
+            return
+        if not isinstance(msg, dict) or msg.get("type") != "kill":
+            return
+        grace = msg.get("graceMs", 0)
+        if not isinstance(grace, int) or isinstance(grace, bool) or grace <= 0:
+            self.kill_group()
+            return
+        with self.state_lock:
+            self.kill_deadline = time.monotonic() + grace / 1000.0 + 1.0
+
+    # ------------------------------------------------------------------------------------ runner -> server
+
+    def pump_out(self):
+        limit = self.limits["messageBytes"]
+        stream = self.proc.stdout
+        while True:
+            try:
+                line = read_line(stream, limit)
+            except TooLong:
+                self.error("too_large", "runner message above %d bytes" % limit)
+                self.kill_group()
+                return
+            except (OSError, ValueError):
+                return
+            if line is None:
+                return
+            if self.done_sent:
+                continue  # nothing is accepted after done
+            try:
+                msg = json.loads(line.decode("utf-8"))
+            except ValueError:
+                diag("dropped a runner line that is not JSON")
+                continue
+            if not isinstance(msg, dict) or msg.get("run") != self.run:
+                diag("dropped a runner line for another run")
+                continue
+            if msg.get("type") == "done":
+                self.done_sent = True
+                with self.state_lock:  # the runner must leave by itself right after done
+                    self.kill_deadline = time.monotonic() + 2.0
+                changed = self.cap_done(msg)
+                if changed:
+                    self.emit(msg)
+                else:
+                    self.emit_line(line)
+                continue
+            self.emit_line(line)
+
+    def cap_done(self, msg):
+        """Applies the console and result caps to a done message; True when it was modified."""
+        changed = False
+        cap = self.limits["consoleBytes"]
+        console = msg.get("console")
+        if isinstance(console, str):
+            data = console.encode("utf-8")
+            if len(data) > cap:
+                msg["console"] = data[:cap].decode("utf-8", "ignore")
+                msg["consoleTruncated"] = True
+                changed = True
+        elif console is not None:
+            msg["console"] = ""
+            changed = True
+        value = msg.get("value")
+        if isinstance(value, str) and len(value.encode("utf-8")) > self.limits["resultBytes"]:
+            msg.pop("value", None)
+            msg["ok"] = False
+            msg["code"] = "result_too_large"
+            msg["error"] = "Result too large: the returned value exceeds %d bytes" % self.limits["resultBytes"]
+            changed = True
+        return changed
+
+    def pump_err(self):
+        remaining = STDERR_CAP
+        stream = self.proc.stderr
+        while True:
+            try:
+                chunk = stream.read1(4096) if hasattr(stream, "read1") else stream.read(4096)
+            except (OSError, ValueError):
+                return
+            if not chunk:
+                return
+            if remaining > 0:
+                piece = chunk[:remaining]
+                remaining -= len(piece)
+                try:
+                    sys.stderr.buffer.write(piece)
+                    sys.stderr.buffer.flush()
+                except (OSError, ValueError):
+                    pass
+
+    # ------------------------------------------------------------------------------------------ main loop
+
+    def supervise(self):
+        silence = self.limits["silenceMs"] / 1000.0 + SILENCE_SLACK
+        while True:
+            rc = self.proc.poll()
+            if rc is not None:
+                return rc
+            now = time.monotonic()
+            with self.state_lock:
+                deadline = self.kill_deadline
+            if now - self.last_rx > silence and not self.failed:
+                self.error("silence", "no message from the server for %d ms" % self.limits["silenceMs"])
+                self.kill_group()
+            elif deadline is not None and now > deadline:
+                self.kill_group()
+            time.sleep(0.05)
+
+    def cleanup(self):
+        self.kill_group()  # descendants that outlived the runner
+        shutil.rmtree(self.run_dir, ignore_errors=True)
+
+
+def fail_before_start(code, message, run=None, token=None, **extra):
+    msg = {"v": VERSION, "type": "error", "code": code, "message": message}
+    if run:
+        msg["run"] = run
+    if token:
+        msg["token"] = token
+    msg.update(extra)
+    sys.stdout.buffer.write((json.dumps(msg, separators=(",", ":")) + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
+    return 2
+
+
+def clamp_limits(raw):
+    if not isinstance(raw, dict):
+        raw = {}
+    out = {}
+    for name, (default, lo, hi) in LIMITS.items():
+        value = raw.get(name, default)
+        if not isinstance(value, int) or isinstance(value, bool):
+            value = default
+        out[name] = max(lo, min(hi, value))
+    return out
+
+
+def prepare_base(base):
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    if hasattr(os, "getuid"):
+        st = os.stat(base)
+        if st.st_uid != os.getuid() or (st.st_mode & 0o077) != 0:
+            raise RuntimeError("the run directory base %s is not private to this user" % base)
+
+
+def count_live_runs(base):
+    """Counts runs with a live process group; removes the directories of runs that died without cleanup."""
+    live = 0
+    now = time.time()
+    for name in os.listdir(base):
+        path = os.path.join(base, name)
+        if not os.path.isdir(path):
+            continue
+        pgid = None
+        try:
+            with open(os.path.join(path, "pgid")) as f:
+                pgid = int(f.read().strip())
+        except (OSError, ValueError):
+            pass
+        alive = False
+        if pgid is not None:
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(pgid, 0)  # signal 0 only probes (never on Windows: there it would terminate)
+                alive = True
+            except ProcessLookupError:
+                alive = False
+            except OSError:
+                alive = True
+        elif now - os.path.getmtime(path) < STALE_AGE:
+            alive = True  # being started right now
+        if alive:
+            live += 1
+        else:
+            shutil.rmtree(path, ignore_errors=True)
+    return live
+
+
+def main():
+    try:
+        first = read_line(sys.stdin.buffer, LIMITS["messageBytes"][0])
+    except TooLong:
+        return fail_before_start("too_large", "start message above %d bytes" % LIMITS["messageBytes"][0])
+    if first is None:
+        return 1
+    try:
+        start = json.loads(first.decode("utf-8"))
+    except ValueError:
+        return fail_before_start("protocol", "start is not valid JSON")
+    if not isinstance(start, dict):
+        return fail_before_start("protocol", "start is not an object")
+    if start.get("v") != VERSION:
+        return fail_before_start("unsupported_version", "launcher speaks %d" % VERSION, supported=[VERSION])
+    run, token = start.get("run"), start.get("token")
+    if start.get("type") != "start" or not isinstance(run, str) or not RUN_ID.match(run) \
+            or not isinstance(token, str) or not TOKEN.match(token):
+        return fail_before_start("protocol", "the first message must be a start with a valid run id and token")
+
+    limits = clamp_limits(start.get("limits"))
+    launcher = Launcher(start, limits)
+    base = base_dir()
+    try:
+        prepare_base(base)
+        if count_live_runs(base) >= env_int("JSRUN_MAX_RUNS", 8):
+            return fail_before_start("busy", "too many concurrent runs in this container", run, token)
+        launcher.run_dir = os.path.join(base, run)
+        os.mkdir(launcher.run_dir, 0o700)  # fails when the run id is already in use: ids are never reused
+    except FileExistsError:
+        return fail_before_start("protocol", "run id already in use", run, token)
+    except (OSError, RuntimeError) as e:
+        return fail_before_start("internal", "cannot prepare the run directory: %s" % e, run, token)
+
+    try:
+        launcher.spawn()
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        shutil.rmtree(launcher.run_dir, ignore_errors=True)
+        return fail_before_start("internal", "cannot start the runner: %s" % e, run, token)
+
+    try:
+        launcher.proc.stdin.write(first + b"\n")
+        launcher.proc.stdin.flush()
+    except (OSError, ValueError):
+        pass
+    threads = [threading.Thread(target=launcher.pump_out, daemon=True),
+               threading.Thread(target=launcher.pump_err, daemon=True),
+               threading.Thread(target=launcher.pump_in, daemon=True)]
+    for t in threads:
+        t.start()
+    rc = launcher.supervise()
+    threads[0].join(2.0)  # let the last runner lines through
+    if not launcher.done_sent and not launcher.failed:
+        how = "signal %d" % -rc if rc < 0 else "code %d" % rc
+        launcher.error("internal", "the runner ended with %s without a done message" % how)
+    launcher.cleanup()
+    return 0 if launcher.done_sent else 1
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)  # daemon pump threads may still block on stdin

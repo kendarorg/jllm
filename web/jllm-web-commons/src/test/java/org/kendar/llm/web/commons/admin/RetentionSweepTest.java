@@ -63,7 +63,7 @@ class RetentionSweepTest {
     void offByDefaultTouchesNothing() throws Exception {
         AgentHarness h = harness();
         String id = chat(h, "rita", "a.txt");
-        var r = new RetentionSweep(h, java.time.Clock.systemUTC(), 0, 0).sweep(Instant.now().plus(Duration.ofDays(900)));
+        var r = new RetentionSweep(h, java.time.Clock.systemUTC(), 0, 0, org.kendar.llm.cluster.Cluster.memory()).sweep(Instant.now().plus(Duration.ofDays(900)));
         assertTrue(r.chats().isEmpty() && r.workspaces().isEmpty());
         assertTrue(h.sessions().find(id).isPresent());
         assertTrue(Files.exists(h.sandbox().workDir(id).resolve("a.txt")));
@@ -73,7 +73,7 @@ class RetentionSweepTest {
     void anIdleChatIsDeletedWithItsWorkspaceAndAudited() throws Exception {
         AgentHarness h = harness();
         String id = chat(h, "rita", "a.txt");
-        var sweep = new RetentionSweep(h, java.time.Clock.systemUTC(), 30, 0);
+        var sweep = new RetentionSweep(h, java.time.Clock.systemUTC(), 30, 0, org.kendar.llm.cluster.Cluster.memory());
         assertTrue(sweep.sweep(Instant.now().plus(Duration.ofDays(29))).chats().isEmpty(), "not yet idle");
         assertEquals(List.of(id), sweep.sweep(Instant.now().plus(Duration.ofDays(31))).chats());
         assertTrue(h.sessions().find(id).isEmpty());
@@ -82,10 +82,30 @@ class RetentionSweepTest {
     }
 
     @Test
+    void onASharedClusterOneNodeSweepsPerDay() throws Exception {
+        AgentHarness h = harness();
+        var backend = new org.kendar.llm.cluster.SharedTestBackend();
+        var later = java.time.Clock.fixed(Instant.now().plus(Duration.ofDays(31)), java.time.ZoneOffset.UTC);
+        var onA = new RetentionSweep(h, later, 30, 0, backend.node("a"));
+        var onB = new RetentionSweep(h, later, 30, 0, backend.node("b"));
+        String first = chat(h, "rita", "a.txt");
+
+        onA.sweepQuietly();
+        assertTrue(h.sessions().find(first).isEmpty(), "node a swept");
+        String second = chat(h, "rita", "b.txt");
+        onB.sweepQuietly();
+        assertTrue(h.sessions().find(second).isPresent(), "node b skips the day node a swept");
+
+        backend.moving().advance(Duration.ofDays(1));
+        onB.sweepQuietly();
+        assertTrue(h.sessions().find(second).isEmpty(), "the next day node b may sweep");
+    }
+
+    @Test
     void anIdleWorkspaceIsWipedButTheChatStays() throws Exception {
         AgentHarness h = harness();
         String id = chat(h, "rita", "a.txt");
-        var sweep = new RetentionSweep(h, java.time.Clock.systemUTC(), 0, 7);
+        var sweep = new RetentionSweep(h, java.time.Clock.systemUTC(), 0, 7, org.kendar.llm.cluster.Cluster.memory());
         assertTrue(sweep.sweep(Instant.now().plus(Duration.ofDays(6))).workspaces().isEmpty());
         assertEquals(List.of(id), sweep.sweep(Instant.now().plus(Duration.ofDays(8))).workspaces());
         assertTrue(h.sessions().find(id).isPresent(), "the chat is kept");
@@ -101,9 +121,9 @@ class RetentionSweepTest {
         String id = chat(h, "rita", "a.txt");
         Files.setLastModifiedTime(h.sandbox().workDir(id).resolve("a.txt"),
                 java.nio.file.attribute.FileTime.from(Instant.now().minus(Duration.ofDays(20))));
-        var sweep = new RetentionSweep(h, java.time.Clock.systemUTC(), 0, 7);
+        var sweep = new RetentionSweep(h, java.time.Clock.systemUTC(), 0, 7, org.kendar.llm.cluster.Cluster.memory());
         // the chat itself was just updated: the workspace counts as used
         assertTrue(sweep.sweep(Instant.now().plus(Duration.ofDays(1))).workspaces().isEmpty());
-        assertThrows(IllegalArgumentException.class, () -> new RetentionSweep(h, java.time.Clock.systemUTC(), -1, 0));
+        assertThrows(IllegalArgumentException.class, () -> new RetentionSweep(h, java.time.Clock.systemUTC(), -1, 0, org.kendar.llm.cluster.Cluster.memory()));
     }
 }

@@ -142,4 +142,43 @@ class WebPluginHostTest {
         storages.forPlugin("a1").put("../evil", "c/../d", "x y", body);
         assertEquals(List.of("x y"), storages.forPlugin("a1").ids("../evil", "c/../d"), "names are encoded, never paths");
     }
+
+    @Test
+    void onASharedClusterAnEventPushedOnOneNodeReachesTheUsersListenersOnEveryNode() throws Exception {
+        var backend = new org.kendar.llm.cluster.SharedTestBackend();
+        List<String> onA = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> onB = new java.util.concurrent.CopyOnWriteArrayList<>();
+        WebPluginHost a = node(backend.node("a"));
+        WebPluginHost b = node(backend.node("b"));
+        a.events("a1").subscribe("u1", e -> onA.add(e.type() + e.data()));
+        b.events("a1").subscribe("u1", e -> onB.add(e.type() + e.data()));
+        b.events("a1").subscribe("u2", e -> onB.add("u2 " + e.type()));
+
+        a.dispatch("a1", new WebRequest("POST", "/doc", Map.of(), Map.of(), M.createObjectNode().put("x", 1), "u1",
+                false, Set.of()));
+
+        assertEquals(List.of("saved{\"x\":1}"), onA, "once on the node that pushed it");
+        assertEquals(List.of("saved{\"x\":1}"), onB, "the user's listener on the other node, not another user's");
+        a.close();
+        b.close();
+    }
+
+    @Test
+    void whenTheClusterIsDownAnEventStillReachesThisNodesListeners() throws Exception {
+        WebPluginHost h = node(org.kendar.llm.cluster.SharedTestBackend.down("down"));
+        List<String> seen = new ArrayList<>();
+        h.events("a1").subscribe("u1", e -> seen.add(e.type()));
+        h.dispatch("a1", new WebRequest("POST", "/doc", Map.of(), Map.of(), M.createObjectNode(), "u1", false,
+                Set.of()));
+        assertEquals(List.of("saved"), seen);
+    }
+
+    private static WebPluginHost node(org.kendar.llm.cluster.Cluster cluster) throws Exception {
+        ServiceRegistry services = new ServiceRegistry();
+        services.publish(org.kendar.llm.cluster.Cluster.class, cluster);
+        WebPluginHost h = new WebPluginHost(services, id -> new MemoryPluginStorage(),
+                settings("{'a1':{'enabled':true}}".replace('\'', '"')));
+        h.load(List.of(new Echo("a1")));
+        return h;
+    }
 }

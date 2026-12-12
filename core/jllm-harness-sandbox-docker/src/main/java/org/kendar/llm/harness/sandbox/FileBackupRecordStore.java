@@ -11,7 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
-/** {@link BackupRecordStore} in a {@code backup.json} next to the owner's tarball. */
+/** {@link BackupRecordStore} in a {@code backup.json} per owner (in the chat's {@code .jllm}, or {@code .sandbox/<user>}). */
 public final class FileBackupRecordStore implements BackupRecordStore {
 
     static final String FILE = "backup.json";

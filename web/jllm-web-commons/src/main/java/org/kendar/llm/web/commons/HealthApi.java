@@ -29,6 +29,13 @@ public final class HealthApi {
         String run() throws Exception;
     }
 
+    /** A check found its thing down: the message is for the administrator and is shown in the detail. */
+    public static final class CheckFailed extends org.kendar.llm.harness.error.HarnessException {
+        public CheckFailed(String message) {
+            super(message);
+        }
+    }
+
     public record Check(String name, Probe probe) {
     }
 
@@ -147,6 +154,7 @@ public final class HealthApi {
 
     private static String describe(Throwable t) {
         if (t == null) return "failed";
+        if (!(t instanceof org.kendar.llm.harness.error.HarnessFailure)) return t.getClass().getSimpleName();
         String m = t.getMessage();
         return m == null || m.isBlank() ? t.getClass().getSimpleName() : m;
     }

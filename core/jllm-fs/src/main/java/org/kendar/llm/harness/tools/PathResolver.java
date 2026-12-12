@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.tools;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.FileSystemException;
@@ -111,7 +112,7 @@ public final class PathResolver {
         try {
             realRoot = root.toRealPath();
         } catch (IOException e) {
-            throw new IllegalArgumentException("Cannot resolve path: " + path, e);
+            throw new ToolInputException("Cannot resolve path: " + path, e);
         }
         JailedPath jp = new JailedPath(root, realRoot, names(root.relativize(resolved)), resolved, links);
         // early check: the deepest existing ancestor (links resolved) must be inside
@@ -120,7 +121,7 @@ public final class PathResolver {
             while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) existing = existing.getParent();
             if (existing != null && !existing.toRealPath().startsWith(realRoot)) checkExternal(path, links, write);
         } catch (IOException e) {
-            throw new IllegalArgumentException("Cannot resolve path: " + path, e);
+            throw new ToolInputException("Cannot resolve path: " + path, e);
         }
         return jp;
     }
@@ -160,7 +161,7 @@ public final class PathResolver {
             throws IOException {
         Path target = linkTarget(at, shown);
         if (target.equals(at)) return null;
-        if (hops + 1 > MAX_LINK_HOPS) throw new IllegalArgumentException("Too many levels of links: " + shown);
+        if (hops + 1 > MAX_LINK_HOPS) throw new ToolInputException("Too many levels of links: " + shown);
         List<String> inside = insideComponents(target, jp);
         Path nextBase = jp.realRoot();
         if (inside == null) {
@@ -184,10 +185,10 @@ public final class PathResolver {
             try {
                 return at.toRealPath();
             } catch (IOException e2) {
-                throw new IllegalArgumentException(shown + " is a dangling link");
+                throw new ToolInputException(shown + " is a dangling link");
             }
         } catch (IOException e) {
-            throw new IllegalArgumentException("Cannot resolve path: " + shown, e);
+            throw new ToolInputException("Cannot resolve path: " + shown, e);
         }
     }
 

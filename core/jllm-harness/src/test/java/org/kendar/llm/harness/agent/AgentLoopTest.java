@@ -116,7 +116,7 @@ class AgentLoopTest {
     @Test
     void toolExceptionBecomesErrorResult() {
         rig.register(tool("boom", "Misc", ToolKind.READ_ONLY, (c, in) -> {
-            throw new IllegalStateException("kaput");
+            throw new org.kendar.llm.harness.error.ToolRefusedException("kaput");
         }));
         rig.model.enqueue(toolUse("tu1", "boom", "{}"), text("ok"));
 
@@ -267,7 +267,8 @@ class AgentLoopTest {
         Events ev = run("go"); // nothing scripted -> model throws
 
         assertEquals(1, ev.ofType("error").size());
-        assertTrue(ev.ofType("error").get(0).get("message").asText().contains("No scripted"));
+        String shown = ev.ofType("error").get(0).get("message").asText();
+        assertEquals("Unexpected IllegalStateException", shown); // not a HarnessFailure: its message stays in the log
     }
 
     @Test

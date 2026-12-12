@@ -12,7 +12,6 @@ import org.kendar.llm.web.commons.WebAuthentication;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -32,7 +31,7 @@ class HealthControllerTest {
     private static MockMvc mvc(boolean healthy, Principal signedIn) {
         HealthApi.Check store = new HealthApi.Check("store", () -> null);
         HealthApi.Check docker = new HealthApi.Check("docker", () -> {
-            if (!healthy) throw new IOException("tcp://10.1.2.3:2376 refused");
+            if (!healthy) throw new HealthApi.CheckFailed("tcp://10.1.2.3:2376 refused");
             return null;
         });
         HealthApi api = new HealthApi(List.of(store, docker), Duration.ofSeconds(2));

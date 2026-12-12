@@ -145,12 +145,13 @@ One row per user, highest estimated cost first:
 |---|---|---|
 | `estimatedCostUsd`, `unpricedTurns` | the spend ledger ([Spend](../guides/litellm.md)); the same data as the Spend tab | the period |
 | `inputTokens`, `outputTokens`, `chats` | the counters of the chats the user owns now | all time; a deleted chat takes its tokens with it |
-| `runs`, `toolCalls`, `requests`, `sandboxMinutes`, `uploadBytes` | the [rate limit](role-limits.md) counters, counted even for a role without limits | since this node started, in memory |
-| `limitHits`, `limitHitsByKey`, `lastLimitHit` | every refusal by a role limit | since this node started |
-| `lastSeen` | last authenticated request | since this node started |
+| `runs`, `toolCalls`, `requests`, `sandboxMinutes`, `uploadBytes` | the [rate limit](role-limits.md) counters, counted even for a role without limits | `jllm.cluster=redis`: every node, kept 30 days from a user's first count; `memory`: since this node started |
+| `limitHits`, `limitHitsByKey`, `lastLimitHit` | every refusal by a role limit | as the counters above |
+| `lastSeen` | last authenticated request | since this node started, on this node (also on a shared cluster) |
 
-Admin only (403 otherwise). A restart clears the per-node counters; with several nodes each node reports its own (the
-cost and tokens come from the shared stores). The CSV prefixes a text cell that starts with `=`, `+`, `-` or `@` with `'`
+Admin only (403 otherwise). With `jllm.cluster=memory` a restart clears the counters and several nodes each report their
+own; with `jllm.cluster=redis` they are shared in Redis (lost with a Redis restart). The cost and tokens come from the
+shared stores. The CSV prefixes a text cell that starts with `=`, `+`, `-` or `@` with `'`
 so a spreadsheet does not run it. The Usage tab also shows the [warnings](#the-trial-role-preset) and the demo content
 button.
 
@@ -164,8 +165,8 @@ jllm.retention.idleWorkspaceDays=7    # empty the workspace of a chat not touche
 jllm.user-expiry-sweep-minutes=5      # the account expiry sweep (default 5)
 ```
 
-- **Daily sweep**, first run 10 minutes after the start, then every 24 hours, on a daemon thread of the node (a multi-node
-  deployment runs one per node; the delete is idempotent). A chat with a run in progress is never touched.
+- **Daily sweep**, first run 10 minutes after the start, then every 24 hours, on a daemon thread of the node; on a
+  shared cluster one node sweeps per day (leader lease). A chat with a run in progress, on any node, is never touched.
 - **Idle chat** (`idleChatDays`): last update of the chat older than the limit. The chat, its history, sub-agent runs,
   uploaded files and workspace go (`deleteWorkDir` then `deleteChat`, the same as the user's own delete). Audit
   `retention.chat.delete` (target: the chat id; detail: owner and idle since), actor `system`.
@@ -244,7 +245,7 @@ automatically at the first sign-in.
 - [ ] Daemon access: TLS (`allowInsecure=false`), `bindAddress` private, `allowedClients` as CIDRs, firewall on the port.
 - [ ] The web node holds no credentials for anything internal: no internal MCP tokens in the settings, no internal
   `env:` secrets, the model key is the only secret that matters, and it is spend-limited at the provider or LiteLLM.
-- [ ] A user delete or expiry removes the containers, volumes and tarballs on every allowlisted host
+- [ ] A user delete or expiry removes the containers, volumes and workspace snapshots on every allowlisted host
   ([Sandboxes, deleting a user](../guides/sandbox.md#deleting-a-user-userlifecycle)); a host that is down is skipped
   and named in the audit: repeat the delete.
 - [ ] Alerts: [Alerting](alerting.md) (failed sandbox creation is the WARN log and the audit event `sandbox.create.failed`).
@@ -255,10 +256,43 @@ For an incident during the open test; all are admin only, audited, and need no r
 
 | Tool | API | What it does |
 |---|---|---|
-| Runs kill switch (E21) | `GET\|PUT /api/admin/runs` `{"disabled": true, "message": "..."}` | While on, a non-administrator who starts a run gets **503** with `{"error": "Runs are disabled by the administrator: <message>. Your chats stay readable; try again later."}`. Covered start paths: a chat turn (`POST /api/chat/{id}/messages`), a steer that would start one, and every flow or task run (`POST /api/plugins/jllm-workflow-web/runs`, `.../tasks/{name}/run`, `.../runs/{id}/answer`, `.../runs/{id}/requests`, and the `/flow-start`, `/flow-resume`, `/flow-request` slash commands, which answer 503 too: the switch is published to the plugins as `RunStartGate`, and the flows engine asks it on each start, answer, request and walk). Slash commands that are not runs, reading chats and runs, and the UI keep working; `/api/health/ready` is **not** affected (unlike [maintenance mode](backup-and-restore.md), which refuses every non-admin request and makes readiness fail). Runs already walking are not cancelled; a flow run that waits for an answer cannot be resumed by a non-administrator while the switch is on; administrators are never refused. Persisted in the settings store (section `web.runsDisabled`, kept across restarts; not part of a backup); other nodes of a shared SQL store pick it up every `jllm.maintenance.poll-seconds`. Audit `runs.disable` / `runs.enable`. The command line (`jllm-cli`) has no kill switch (single user). Sub-agents and tasks inside a run are part of that run |
+| Runs kill switch (E21) | `GET\|PUT /api/admin/runs` `{"disabled": true, "message": "..."}` | While on, a non-administrator who starts a run gets **503** with `{"error": "Runs are disabled by the administrator: <message>. Your chats stay readable; try again later."}`. Covered start paths: a chat turn (`POST /api/chat/{id}/messages`), a steer that would start one, and every flow or task run (`POST /api/plugins/jllm-workflow-web/runs`, `.../tasks/{name}/run`, `.../runs/{id}/answer`, `.../runs/{id}/requests`, and the `/flow-start`, `/flow-resume`, `/flow-request` slash commands, which answer 503 too: the switch is published to the plugins as `RunStartGate`, and the flows engine asks it on each start, answer, request and walk). Slash commands that are not runs, reading chats and runs, and the UI keep working; `/api/health/ready` is **not** affected (unlike [maintenance mode](backup-and-restore.md), which refuses every non-admin request and makes readiness fail). Runs already walking are not cancelled; a flow run that waits for an answer cannot be resumed by a non-administrator while the switch is on; administrators are never refused. Persisted in the settings store (section `web.runsDisabled`, kept across restarts; not part of a backup); with `jllm.cluster=redis` every node follows at once (settings signal), else the other nodes of a shared SQL store pick it up every `jllm.maintenance.poll-seconds`. Audit `runs.disable` / `runs.enable`. The command line (`jllm-cli`) has no kill switch (single user). Sub-agents and tasks inside a run are part of that run |
 | Disable a user (E27) | `POST /api/admin/users/{id}/disable` `{"reason": "..."}`, `POST .../enable` | One step: the user cannot sign in (password: 403, OIDC: `authError=disabled`), every live session of theirs stops counting (401), their runs are cancelled and killed, and their sandbox containers are stopped on every allowlisted Docker host. These are the `REVOKE`-phase steps of the user delete (`sessions`, `runs`, `sandbox-stop`), run through `UserLifecycle.revoke`; **no data is deleted**, workspaces, chats and backups stay, and `enable` lets the user in again (nothing restarts by itself). The answer lists each step (`steps`, `complete`); a failed step is reported and the call can be repeated. You cannot disable yourself. Persisted as the section `web.disabledUsers`; the flag goes away with the user (delete or expiry). Audit `user.disable`, `user.enable` |
-| Active users (E27) | `GET /api/admin/active-users?limit=100` | Every user, busiest first: `runs` in flight, `lastSeen` (last authenticated request), `limitHits` (`total`, `last`, `byKey`: every refusal by a role limit), `spendDayUsd`, `spendMonthUsd` (estimate of the cost ledger), `disabled`. `lastSeen` and `limitHits` are kept in memory by each node and restart empty |
+| Active users (E27) | `GET /api/admin/active-users?limit=100` | Every user, busiest first: `runs` in flight, `lastSeen` (last authenticated request), `limitHits` (`total`, `last`, `byKey`: every refusal by a role limit), `spendDayUsd`, `spendMonthUsd` (estimate of the cost ledger), `disabled`. `lastSeen` is kept in memory by each node and restarts empty; `limitHits` too with `jllm.cluster=memory`, while `jllm.cluster=redis` shares it over the nodes |
 | Report abuse link | `jllm.web.abuseContact` | An `https:`, `http:` or `mailto:` link, or an email address (turned into `mailto:`); anything else (for example `javascript:`) stops the start. Shown as *Report abuse* in the footer of every page, including the sign-in page, taken from the open `GET /api/auth/config` |
+
+## Two-node test
+
+`scripts/test/cluster_nodes.py` (TEST ONLY, standard-library Python) runs two `jllm-web` nodes as host processes of
+the built jar, `node-a` and `node-b`, on the services of `deploy/compose/test/compose.cluster.yaml`: Redis, PostgreSQL
+and MinIO on loopback ports, plus the Docker host of the script's docker CLI for the sandboxes. The model is the offline
+`fake` provider, so it checks the cluster, not a model.
+
+```
+py scripts/test/cluster_nodes.py [--build] [--keep] [--quick] [--docker-host URL]
+```
+
+Needs docker with compose, a JDK 21 (`JLLM_JAVA`, else `JAVA_HOME`, else `java`), the PostgreSQL driver
+(`scripts/setup/fetch-sql-driver postgres`) and the packaged jar and starters (`--build` runs Maven). `DOCKER_HOST` is
+dropped unless `--docker-host` is given: the local daemon. It checks, in order:
+
+- the session of one node is valid on the other; a provider, the snapshot store (S3 on MinIO), a role and a user stored
+  on one node are in force on the other; both nodes are ready (Redis, SQL, snapshot store);
+- 3 failed sign-ins on one node lock the login on the other, and an unlock on either frees it;
+- the runs kill switch set on one node refuses a run on the other at once;
+- a run sent to one node is streamed to its end from the other;
+- **kill mid-run**: a long run on `node-a`, `node-a` killed (no shutdown); its liveness lease expires, `node-b` takes the
+  run over (`run_failover` from `node-a`), a client that reconnects to `node-b` from its last event id catches up, and the
+  stored chat ends with the answer; `node-a` restarts under the same id;
+- **kill while holding a container**: `node-a` runs `bash` in the chat's container (step snapshot in MinIO, listed from
+  `node-b`), is killed, and `node-b` reaches the same container with the file still there;
+- Redis stopped: no node is ready; Redis back: both are;
+- **sweep leader change** (skipped with `--quick`, up to 3 minutes): the node that leads the user expiry sweep is killed
+  and the leadership moves to the other;
+- the deleted test user leaves no container.
+
+It prints `PASS`/`FAIL` per check and exits 1 on a failure, keeping the node logs. Not covered: more than two nodes, a
+load balancer in front (the script addresses each node), load.
 
 ## Gaps
 
@@ -269,6 +303,6 @@ For an incident during the open test; all are admin only, audited, and need no r
 | Default expiry for auto-provisioned users | `jllm.auth.oidc.expires-after-days` |
 | Scheduled wipe of idle chats and workspaces | `jllm.retention.idleChatDays`, `jllm.retention.idleWorkspaceDays` ([Idle data retention](#idle-data-retention-and-account-expiry)); containers and backups stay with the sandbox `cleanup` policy |
 | Legal pages and acceptance | the mechanism exists ([Legal pages](#legal-pages)); the text does not, and is for legal advisers to write |
-| Per-user usage view | [Usage per user](#usage-per-user); counters since the node started |
+| Per-user usage view | [Usage per user](#usage-per-user); counters shared over the nodes with `jllm.cluster=redis`, else since the node started |
 | GitHub as a sign-in | needs a broker; not tested |
 | Gap list for alerts | see [Alerting](alerting.md) |

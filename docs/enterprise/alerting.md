@@ -70,8 +70,10 @@ curl -fsS -b jllm.cookie "$JLLM/api/admin/audit/verify"   # alert on .ok == fals
 With the Micrometer plugin (and an exporter such as Prometheus on your registry) the counters are `jllm.llm.errors`,
 `jllm.tool.errors`, `jllm.agent.errors`, `jllm.llm.cost`, `jllm.limit.hits` (tag `limit`), `jllm.audit.events` (tag
 `action`: every audit event, for example `budget.blocked` and `sandbox.create.failed`), `jllm.audit.failures`,
-`jllm.sandbox.events` (tag `action`, including `create.failed`), `jllm.sandbox.containers` (gauge); an alert on the rate of
-`jllm.llm.errors` covers provider trouble in general.
+`jllm.sandbox.events` (tag `action`, including `create.failed`), `jllm.sandbox.containers` (gauge, tag `host`); an alert on the rate of
+`jllm.llm.errors` covers provider trouble in general. Several nodes: alert on a rising `jllm.cluster.errors`, any
+`jllm.cluster.fail.open` and any `jllm.runs.failovers`, and on `jllm.snapshot.lag` far above the usual step time
+([Observability](observability.md)).
 
 ## Gaps to close before the open test
 

@@ -11,11 +11,11 @@ import java.util.Set;
 /**
  * {@link BackupRecordStore} on {@code sandbox_backups}: one row per owner key ({@code chat/<id>} or
  * {@code user/<id>}), the record in its columns. A row stays when its chat or user is gone: the sandbox clears it when
- * it deletes the tarball and the image, so none is left behind.
+ * it deletes the snapshots and the image, so none is left behind.
  */
 public final class SqlBackupRecordStore implements BackupRecordStore {
 
-    private static final String COLS = "image, tarball, docker_host, created_at, expires_at, user_id";
+    private static final String COLS = "image, snapshot, docker_host, created_at, expires_at, user_id";
 
     private final Database db;
 
@@ -33,8 +33,8 @@ public final class SqlBackupRecordStore implements BackupRecordStore {
     @Override
     public void put(String ownerKey, BackupRecord r) {
         db.run(tx -> tx.upsert("sandbox_backups", List.of("owner_key"),
-                List.of("image", "tarball", "docker_host", "created_at", "expires_at", "user_id"),
-                ownerKey, r.image(), r.tarball(), r.dockerHost(), r.createdAt(), r.expiresAt(), r.userId()));
+                List.of("image", "snapshot", "docker_host", "created_at", "expires_at", "user_id"),
+                ownerKey, r.image(), r.snapshot(), r.dockerHost(), r.createdAt(), r.expiresAt(), r.userId()));
     }
 
     @Override

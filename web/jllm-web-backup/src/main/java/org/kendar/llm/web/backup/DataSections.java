@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.auth.OAuthToken;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.session.ChatSessionData;
+import org.kendar.llm.harness.session.SubAgentRunData;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -27,7 +28,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
-/** The optional sections: secrets (encrypted), chats, and files (workspaces, uploads, container workspace tarballs). */
+/** The optional sections: secrets (encrypted), chats, their sub-agent runs and state documents, and files (workspaces, uploads, the newest container workspace snapshots). */
 final class DataSections {
 
     private static final JsonNodeFactory F = JsonNodeFactory.instance;
@@ -222,11 +223,117 @@ final class DataSections {
         }
     }
 
+    // =========================================================================================== chat state
+
+    /**
+     * {@code chat-state/<chatId>/runs.json} (the sub-agent run log of the chat) and
+     * {@code chat-state/<chatId>/state/<name>.json} (its state documents: tool grants, todo lists). Taken with the
+     * chats (same option) and restored onto the chats that exist. The mnemonic decisions are not here: they are derived
+     * from the message log and start over from it when missing.
+     */
+    static final class ChatStateSection extends Section {
+        private static final Pattern DOC_NAME = Pattern.compile("[A-Za-z0-9._-]{1,120}");
+        private final Stores s;
+
+        ChatStateSection(Stores s) {
+            this.s = s;
+        }
+
+        @Override
+        String name() {
+            return "chat-state";
+        }
+
+        private List<String> chatIds() {
+            return s.harness().sessions().list().stream().map(ChatSessionData::chatId).filter(i -> CHAT_ID.matcher(i).matches())
+                    .sorted().toList();
+        }
+
+        private static JsonNode runs(List<SubAgentRunData> list) {
+            return Archive.MAPPER.valueToTree(list);
+        }
+
+        @Override
+        int write(Archive.Writer w) throws IOException {
+            int n = 0;
+            for (String id : chatIds()) {
+                var list = s.harness().subAgentRuns().list(id);
+                if (!list.isEmpty()) {
+                    w.json("chat-state/" + id + "/runs.json", runs(list));
+                    n += list.size();
+                }
+                for (String name : s.harness().stateStore().names(id)) {
+                    JsonNode doc = s.harness().stateStore().load(id, name);
+                    if (doc == null || !DOC_NAME.matcher(name).matches()) continue;
+                    w.json("chat-state/" + id + "/state/" + name + ".json", doc);
+                    n++;
+                }
+            }
+            return n;
+        }
+
+        @Override
+        Map<String, String> current() {
+            Map<String, String> out = new LinkedHashMap<>();
+            for (String id : chatIds()) {
+                for (SubAgentRunData r : s.harness().subAgentRuns().list(id)) out.put(id + "/run/" + r.id(), canon(Archive.MAPPER.valueToTree(r)));
+                for (String name : s.harness().stateStore().names(id)) {
+                    JsonNode doc = s.harness().stateStore().load(id, name);
+                    if (doc != null) out.put(id + "/state/" + name, canon(doc));
+                }
+            }
+            return out;
+        }
+
+        @Override
+        Map<String, String> incoming(Archive.Reader r, Ctx ctx) throws IOException {
+            Map<String, String> out = new LinkedHashMap<>();
+            for (String n : r.names("chat-state/")) {
+                String[] p = n.split("/");
+                if (p.length == 3 && p[2].equals("runs.json") && CHAT_ID.matcher(p[1]).matches()) {
+                    for (JsonNode run : r.json(n)) out.put(p[1] + "/run/" + run.path("id").asText(), canon(run));
+                } else if (p.length == 4 && p[2].equals("state") && p[3].endsWith(".json") && CHAT_ID.matcher(p[1]).matches()
+                        && DOC_NAME.matcher(p[3].substring(0, p[3].length() - ".json".length())).matches()) {
+                    out.put(p[1] + "/state/" + p[3].substring(0, p[3].length() - ".json".length()), canon(r.json(n)));
+                } else {
+                    throw new IOException("Unexpected chat state entry " + n);
+                }
+            }
+            return out;
+        }
+
+        @Override
+        void apply(Archive.Reader r, Ctx ctx) throws IOException {
+            Set<String> chats = new LinkedHashSet<>(chatIds());
+            Set<String> touched = new LinkedHashSet<>();
+            for (String n : r.names("chat-state/")) {
+                String id = n.split("/")[1];
+                if (!chats.contains(id)) continue; // the chats of the archive were skipped: nothing to attach to
+                if (ctx.mode() == Mode.REPLACE && touched.add(id)) {
+                    s.harness().subAgentRuns().deleteChat(id);
+                    s.harness().stateStore().delete(id);
+                }
+                if (n.endsWith("/runs.json")) {
+                    for (JsonNode run : r.json(n)) s.harness().subAgentRuns().record(Archive.MAPPER.treeToValue(run, SubAgentRunData.class));
+                } else {
+                    String name = n.substring(n.lastIndexOf('/') + 1, n.length() - ".json".length());
+                    s.harness().stateStore().save(id, name, r.json(n));
+                }
+            }
+            if (ctx.mode() != Mode.REPLACE) return;
+            for (String id : chats) { // chats the archive holds no state for: none either
+                if (touched.contains(id)) continue;
+                s.harness().subAgentRuns().deleteChat(id);
+                s.harness().stateStore().delete(id);
+            }
+        }
+    }
+
     // =========================================================================================== files
 
     /**
      * {@code files/chats/<chatId>/<path>}: the workspace and uploaded files of every chat (streamed, no symbolic
-     * link, never the {@code .jllm} folder), and {@code files/sandbox/}: the workspace tarballs of the container
+     * link, never the {@code .jllm} folder), and {@code files/sandbox/}: the newest workspace snapshots of the container
      * runner, made by its own backup ({@code index.json} names the owner of each).
      */
     static final class FilesSection extends Section {
@@ -285,7 +392,7 @@ final class DataSections {
                 String owner = s.sandbox().backupOwnerOf(c.chatId());
                 if (owner != null && owners.add(owner)) {
                     try {
-                        s.sandbox().backupNow(c.chatId()); // the existing tarball backup of a running container
+                        s.sandbox().backupNow(c.chatId()); // the backup of a running container: a snapshot
                     } catch (RuntimeException ex) { // boundary: a chat with no container has nothing to back up
                         org.slf4j.LoggerFactory.getLogger(BackupService.class).debug("No sandbox backup for {}: {}", c.chatId(), ex.toString());
                     }

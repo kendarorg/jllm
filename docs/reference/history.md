@@ -281,7 +281,7 @@ SQL, can be plugged in without touching controllers or the harness. File impleme
 - Docs: `guides/workflow.md`.
 
 ## 17. Distribution and documentation
-- **Release:** `release/release.sh` and `release.ps1` build a distribution from `release/template` (run scripts,
+- **Release:** `scripts/release/release.sh` and `release.ps1` build a distribution from `scripts/release/template` (run scripts,
   sample settings, users, roles and an example flow). Poms carry the metadata for Maven Central, and signing and
   publishing live in the `deploy` profile (`docs/sign_and_distribute.md`).
 - **Docs reorganized** into `getting-started/`, `guides/`, `reference/`, `enterprise/` and `comparisons/`, with
@@ -380,7 +380,8 @@ signatures changed and callers were fixed.
   in SQL, without it the file stores stay. Chat listing filters by principal in the query (`ChatVisibility`).
   `users.role` is a foreign key to `roles` (`ON DELETE RESTRICT`, `admin` is a seeded row); deleting a role still
   in use is a 409 naming the users, in both the file and the SQL store. The schema is one script per
-  dialect (`schema.sql`); changing it means deleting the database.
+  dialect (`schema.sql`) for a new database; an existing one is brought forward by versioned migration steps
+  (`Schema.STEPS`) applied under the schema lock.
   MySQL and PostgreSQL drivers are downloaded with SHA-256 manifests into `.downloaded-libs/` (checkout, replacing
   `.graal/`) or `lib-ext/` (release), never bundled.
 - **Tests and docs:** eval cases for the SSRF guard, taint across compaction, symlinks, admin approval and web
@@ -494,15 +495,18 @@ evidence for the TLS boundary) and the open limits of issue 31 became a hardenin
   penetration test.
 
 ## 27. LiteLLM, spend control, audit and enterprise readiness
-Branch `15-litellm-integration` (squashed into one commit). No backward compatibility was kept.
+Branch `15-litellm-integration` (two commits, `eb0b7e8a` and `9b8b7d94`). No backward compatibility was kept.
 - **LiteLLM provider:** new module `jllm-harness-llm-litellm` (provider type `litellm`), an OpenAI-compatible client that
   sends attribution fields and reads the cost the proxy reports. JLLM provisions one virtual key per user
   (`LiteLlmAdminClient`, `LiteLlmKeyProvisioner`) with the limits of the user's role (`LiteLlmLimits`: budget, requests
   and tokens per minute, allowed models); the proxy enforces them. The master key is only an `${ENV_VAR}` reference.
   Guide: `guides/litellm.md`.
 - **Pricing and budgets:** `ModelPricing` and `PricingModelClient` price calls; `CostBudget`, `BudgetGuard`,
-  `RoleBudgetGuard` and `UserBudgets` stop a user at the limit; spend is kept per user (`UserSpendRepository`, file and
-  SQL). The web has a Spend panel and `SpendApi`. Per-role rate limits are described in `enterprise/role-limits.md`.
+  `RoleBudgetGuard` and `UserBudgets` stop a user at the limit; spend is kept per user (`SpendingManager`, file and
+  SQL). The web has a Spend panel and `SpendApi`.
+- **Per-role rate limits:** `RoleLimits` and `LimitsPlugin` (web-commons) apply the limits of the user's role;
+  `AnonymousLimitInterceptor` (web-spring-starter) limits unauthenticated requests; `RateLimiter` is wired in
+  `WebAuthConfiguration` (`RateLimitHttpTest` covers it over real HTTP). Guide: `../enterprise/role-limits.md`.
 - **Audit log:** `AuditStore`, `AuditRecord` and a hash-chained `AuditChain` with `AuditVerification`; file store
   (`jllm-audit` plugin) and `SqlAuditStore`; `AuditApi` for administrators.
 - **Backup and restore:** new module `jllm-web-backup`: one zip with a manifest and SHA-256 per entry, sections for
@@ -523,6 +527,32 @@ Branch `15-litellm-integration` (squashed into one commit). No backward compatib
   `InMemoryRateLimiter` (per node, cleared by a restart) is the only implementation and is passed to `RateLimits` at
   construction. A shared Redis implementation is an open evolution on the TODO (together with the other per-node abuse
   state and the kill-switch propagation).
+- **User lifecycle and retention:** `UserLifecycle` and `UserDataSteps` delete a user and export their data;
+  `RetentionSweep` applies retention and removes users whose account has expired (`expires_at`, schema step 10).
+- **Abuse control and run switch:** `AbuseControlApi` and `DisabledUsers` disable users; `RunsSwitch` and
+  `RunStartGate` stop new runs from starting.
+- **Usage, legal, feedback, demo:** `UsageApi` (usage page, CSV); `LegalApi` serves the legal pages (terms, privacy,
+  cookies, acceptable use); `FeedbackApi` (in-app feedback, per user, part of the user's export); `DemoContent`
+  (demo skills, a flow and a getting-started chat).
+- **CLI:** `StoredProviders` (web-commons) with `ProvidersCommand` and `PriceCommand` in `jllm-cli`.
+- **Observability plugins:** `jllm-otel` (OpenTelemetry spans), `jllm-micrometer` (timers and counters) and
+  `jllm-trace` (per-run JSONL trace), with the Spring starters `jllm-otel-spring-starter` and
+  `jllm-micrometer-spring-starter`; `jllm-audit-siem` forwards the audit trail to a SIEM.
+- **Supply chain and tests:** `docker/web/Dockerfile` for the web image; Trivy scans of the sandbox and web images in
+  `.github/workflows/supply-chain.yml`; `scripts/test` (`zap_baseline.py`, `load_test.py`, `litellm_smoke.py`,
+  `stack.py`); issue template `.github/ISSUE_TEMPLATE/pilot-feedback.yml`.
+- **Atomic budget admission:** `SpendingManager` replaces `UserSpendRepository` (`FileSpendingManager`, `SqlSpendingManager`): a turn is
+  begun before the model call (admitted while the spend, turns in flight included, is below the limit; one turn more is
+  allowed), then settled with its cost or released; `BudgetGuard` is `begin`/`settle`/`release`/`add`.
+- **Backup completed:** opt-in whole-archive encryption (AES-256-GCM in 64 KiB chunks, `ArchiveCrypto`; an encrypted
+  archive always needs the passphrase to restore or validate); the `chat-state` section (sub-agent run logs and state
+  documents); after a restore, the per-user LiteLLM keys are synced best effort; the jar's `backup`, `restore` and
+  `maintenance` subcommands (`BackupCli`, passphrase only from an environment variable or stdin); round-trip tests on real
+  PostgreSQL and MySQL in Testcontainers. The CLI gets `/settings export|import` for its settings file.
+- **Failures shown to the model and the user:** every module that ships jllm classes is checked by a
+  `HarnessFailureHierarchyTest`; boundaries (run loop, tool dispatch, workflow steps, REST, health) show a failure's
+  message only when it is a `HarnessFailure`, any other throwable is logged and shown as its type. Tools refuse on
+  purpose with `ToolInputException` and `ToolRefusedException`; a failing health check throws `CheckFailed`.
 - **Plans:** the `backup-restore`, `litellm` and `saml` plans are finished and removed, and the plans now list only open
   work (backup and pilot leftovers, hardening 6 leftovers, the enterprise and secdoc tracks, the eval runners).
 
@@ -569,19 +599,78 @@ tasks one task is 2 points (about ±12 points at 95%), so the result is a tie on
 - **Eval index:** `eval/index.md` holds one row per full run of every harness (date, harness, model, status, passed,
   cost, tokens per task, commit), built by `mainindex.py` from the run reports; the root README quotes the result.
 
+## 30. Several web nodes (`jllm.cluster=redis`)
+`jllm-web` went from one node to several nodes on one SQL store, with no sticky sessions. SQL keeps the durable data;
+Redis holds only coordination (expiring keys, counters, locks, leases, streams, signals) and may be lost. No backward
+compatibility was kept.
+- **Ports:** new module `core/jllm-cluster` with five ports (`ExpiringStore`, `SharedCounters`, `LeaseLock`,
+  `ClusterEvents`, `ClusterSignals`), the `Cluster` facade (`runAsLeader`, `failOpen`, `alive`) and an in-memory
+  implementation, the single-node default. `plugins/jllm-cluster-redis` (Lettuce) and its Spring starter implement them
+  on Redis; the release ships both in `lib-ext/cluster`. `jllm.cluster=memory|redis`; `redis` needs `jllm.store=sql`, else
+  startup fails. One contract suite (`ClusterContractTest`) runs on both.
+- **Outage behaviour per port:** lockouts and approvals fail closed, rate limits fail open (counted), sweeps skip the
+  cycle, the event feed degrades to the owner node's buffer, handshakes fail with a clear error, readiness fails
+  (`RedisOutageTest`).
+- **Shared basics:** OIDC and OAuth handshakes on `ExpiringStore` (a callback may land on any node); `LoginThrottle`
+  and the rate limits on shared counters (`SharedLoginThrottle`, `SharedRateLimiter`, `SharedUsageLedger`, so the
+  admin usage view is cluster-wide); settings changes reach every node through `ClusterSettings` (runs switch, disabled
+  users, maintenance, providers); one node runs the expiry sweep, scheduled backups, retention and snapshot retention
+  (`runAsLeader`); LiteLLM key sync and restores under leases.
+- **Containers from any node:** `sandbox_leases` stays in SQL as the record, with times from the database clock; a stable
+  node id (host name) and a node liveness lease (`NodeLiveness`); the lease is taken before create, start and stop, so a
+  rolling upgrade does not recreate a live container; a dead holder's container is taken over on use or stopped by the
+  host sweep leader; the orphan sweep covers every allowlist host, one leader per host; opt-in `least-loaded`
+  placement; user drop and disable reach every node. `TwoNodeDockerAcceptanceTest` runs two harnesses on one real
+  Docker host.
+- **Workspace snapshot store:** new module `core/jllm-snapshot` (`WorkspaceSnapshotStore`, encrypted with an
+  operator key, retention) with local, S3-compatible (SigV4, no SDK, tested on MinIO) and restic implementations;
+  selected in the admin UI (Snapshots). It replaces every backup tarball and `BigFilesStorage`. A snapshot is taken
+  after each file-changing step and at run end, never while a command runs, and linked to the chat step in SQL
+  (schema 15, `workspace_snapshots`).
+- **Runs from any node:** a run executes on the node that holds its lease (`run:<chat>`); events go to Redis Streams,
+  so any node serves the live feed and a reconnecting client catches up from its last event id; approvals, cancel and
+  steer (sub-agents too) are routed to the owner node; taint and chat grants are re-read at run start; plugin SSE goes
+  through signals.
+- **Failover:** a run whose node died (run lease expired, node not alive) is taken by another node, which restores the
+  snapshot of the last finished step and continues from the stored log. Calls without a result are answered as
+  interrupted, by `ToolKind`, and the model decides; nothing is run again. What run-scoped state is lost or rebuilt is
+  stated per class. Audit `run.failover`, client event `run_failover`.
+- **Lifecycle:** deleting a user also removes their snapshots, step links, lease rows and Redis keys, and waits for
+  their runs on every node; a Docker host can be marked lost, and its users are restored from their newest snapshots on
+  other hosts.
+- **Metrics:** `HarnessMetrics` gained `activeRuns`, `sandboxContainers` per Docker host (`SandboxEvent.containersPerHost`;
+  a host whose containers are gone reports 0), `snapshot` (size, bytes added, time; fed from the step links by
+  `HarnessFactory.measured`) and `snapshotLag` (`RunGuards`: from the first unsaved change to each snapshot attempt,
+  outcome `taken`, `busy` or `failed`). Micrometer: `jllm.runs.active`, `jllm.sandbox.containers{host}`,
+  `jllm.snapshot.size|added|duration{reason}`, `jllm.snapshot.lag{outcome}`, and in `MicrometerPlugin`
+  `jllm.cluster.errors` (`Cluster.errorCount`, counted by `RedisBackend` and the stream and signal readers) and
+  `jllm.cluster.fail.open`. Every node exports its own values.
+- **Two-node test:** `deploy/compose/test/compose.cluster.yaml` (Redis, PostgreSQL, MinIO on loopback; test only) and
+  `scripts/test/cluster_nodes.py` run two node processes of the jar on the `fake` provider and kill nodes on purpose:
+  shared sessions, provider, snapshot store and kill switch; lockout across nodes; a run watched from the other node;
+  kill mid-run (takeover, catch-up from the last event id, restart under the same id); kill while holding a container
+  (the other node reaches it); Redis stopped and back; sweep leader change; a deleted user leaves no container. 40 of 40
+  checks passed on 2026-12-12 (Windows, Docker Desktop).
+- **Docs:** the single-node limit is gone from the enterprise pages, the sandbox guide, the settings hierarchy and the
+  cluster starter README; what stays per node is listed (exec tunnel of a container without network,
+  `serializeRuns`, `maxParallel`, last-seen time, the `shared-local` sandbox); Redis high availability is the operator's
+  choice. Stale statements fixed: the orphan sweep covers the allowlist hosts too.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
-  plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share.
+  plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share, then several web nodes on one
+  SQL store and Redis, with failover of runs and containers.
 - **Model target:** Anthropic, then local llama.cpp/Qwen, then small models, then OpenAI's Responses API (GPT-6.2).
 - **Context management:** three-tier compaction, then opencode-style compaction, then a second strategy that never
   rewrites the log, then a budgeted one with offloading and a task list.
 - **Permissions:** one approval flag, then a mode-by-tool-kind matrix, then sub-agents inheriting the parent's
   permissions, then per-user roles narrowed by each user's own settings, then a sandbox kind per role.
 - **Hardening:** a full review pass closing jail escapes, races and unbounded reads before adding features, then a
-  second one for shared deployments (address guard, fail-closed gate, token key, SQL storage), then one for remote Docker (TLS refused-by-default, certificate rotation, shared sandbox leases).
+  second one for shared deployments (address guard, fail-closed gate, token key, SQL storage), then one for remote Docker (TLS refused-by-default, certificate rotation, shared sandbox leases), then an enterprise pass (audit log, spend budgets, retention, abuse control, supply chain).
 - **Operations:** none, then a LiteLLM proxy with per-user keys, spend budgets, a hash-chained audit log, backup and
-  restore, and health endpoints.
+  restore, and health endpoints, then per-node metrics for runs, containers per host, snapshots, failovers and the
+  cluster backend.
 - **Verification:** scripted fake models, then a live eval suite against real models with a recorded history and
   baselines, whose failures drive the wording of what the model is told, then a SWE-bench run in containers scored
-  by the official harness and compared with mini-swe-agent.
+  by the official harness and compared with mini-swe-agent, then a two-node test that kills nodes on purpose.
 - **Unchanged throughout:** the prompt-cache prefix must stay byte-stable.

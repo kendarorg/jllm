@@ -23,6 +23,10 @@ import java.util.stream.Stream;
 /**
  * Loads web plugins and mounts their neutral handlers. Knows no web framework: a controller turns an HTTP call into a
  * {@link WebRequest} and calls {@link #dispatch}. A plugin can only ever be reached under its own id.
+ * <p>
+ * The events a plugin pushes ({@link PluginEvents}) reach the user's listeners on every node when the host published a
+ * shared {@link org.kendar.llm.cluster.Cluster} in the {@link ServiceRegistry}: they travel as cluster signals
+ * (topic {@value #EVENT_SIGNAL}). While the cluster backend is down they reach this node's listeners only.
  */
 public final class WebPluginHost {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(WebPluginHost.class);
@@ -36,12 +40,32 @@ public final class WebPluginHost {
     private final Map<String, List<Route>> routes = new ConcurrentHashMap<>();
     private final Map<String, Hub> hubs = new ConcurrentHashMap<>();
     private final List<String> warnings = new ArrayList<>();
+    /** Topic of the plugin events shared over the cluster. */
+    static final String EVENT_SIGNAL = "plugin.event";
+    private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
+    /** The shared cluster the plugin events travel on; null on a single node. */
+    private final org.kendar.llm.cluster.Cluster cluster;
+    private final org.kendar.llm.cluster.Subscription clusterEvents;
 
     /** @param pluginsSettings the {@code plugins} object: {@code <id>: {enabled, settings}}; may be null */
     public WebPluginHost(ServiceRegistry services, PluginStorages storages, JsonNode pluginsSettings) {
         this.services = services;
         this.storages = storages;
         this.pluginsSettings = pluginsSettings == null ? JsonNodeFactory.instance.objectNode() : pluginsSettings;
+        this.cluster = services.lookup(org.kendar.llm.cluster.Cluster.class)
+                .filter(org.kendar.llm.cluster.Cluster::shared).orElse(null);
+        this.clusterEvents = cluster == null ? null : cluster.signals().subscribe(EVENT_SIGNAL, this::fromCluster);
+    }
+
+    /** A plugin event pushed on some node: delivered to this node's listeners of the user. */
+    private void fromCluster(org.kendar.llm.cluster.ClusterSignals.Signal s) {
+        try {
+            JsonNode n = MAPPER.readTree(s.payload());
+            Hub hub = hubs.get(n.path("plugin").asText());
+            if (hub != null) hub.deliver(n.path("user").asText(), n.path("type").asText(), n.get("data"));
+        } catch (IOException e) {
+            log.warn("Plugin event from node {} not readable: {}", s.origin(), e.getMessage());
+        }
     }
 
     /** Web plugins on the classpath and in the jars of {@code dir} (may be null). */
@@ -126,7 +150,7 @@ public final class WebPluginHost {
     private void install(WebPlugin p) {
         String id = p.id();
         List<Route> mine = new CopyOnWriteArrayList<>();
-        Hub hub = new Hub();
+        Hub hub = new Hub(id);
         JsonNode settings = pluginsSettings.path(id).path("settings");
         WebContext ctx = new WebContext() {
             @Override
@@ -174,6 +198,7 @@ public final class WebPluginHost {
         loaded.clear();
         routes.clear();
         hubs.clear();
+        if (clusterEvents != null) clusterEvents.close();
     }
 
     public boolean has(String pluginId) {
@@ -220,11 +245,31 @@ public final class WebPluginHost {
         return m;
     }
 
-    private static final class Hub implements PluginEvents {
+    private final class Hub implements PluginEvents {
+        private final String pluginId;
         private final Map<String, List<Consumer<Event>>> listeners = new ConcurrentHashMap<>();
 
+        Hub(String pluginId) {
+            this.pluginId = pluginId;
+        }
+
+        /** On a shared cluster the event goes to every node (this one included); otherwise to this node's listeners. */
         @Override
         public void push(String user, String type, JsonNode data) {
+            if (cluster != null) {
+                var n = MAPPER.createObjectNode().put("plugin", pluginId).put("user", user).put("type", type);
+                n.set("data", data);
+                try {
+                    cluster.signals().publish(EVENT_SIGNAL, n.toString());
+                    return;
+                } catch (org.kendar.llm.cluster.ClusterUnavailableException e) { // boundary: this node's listeners still get it
+                    log.debug("Plugin event of {} for this node only: {}", pluginId, e.getMessage());
+                }
+            }
+            deliver(user, type, data);
+        }
+
+        void deliver(String user, String type, JsonNode data) {
             for (var l : listeners.getOrDefault(user, List.of())) {
                 try {
                     l.accept(new Event(type, data));

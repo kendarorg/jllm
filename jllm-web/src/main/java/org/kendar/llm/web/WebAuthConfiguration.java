@@ -74,9 +74,9 @@ public class WebAuthConfiguration {
     @Bean
     public org.kendar.llm.web.commons.admin.ProviderAdminApi providerAdminApi(ConfigAdminApi unused,
             ObjectProvider<ConfigProvider> config, SettingsSink sink, org.kendar.llm.harness.AgentHarness harness,
-            UserRepository users) {
+            UserRepository users, org.kendar.llm.cluster.Cluster cluster) {
         return new org.kendar.llm.web.commons.admin.ProviderAdminApi((VirtualConfigProvider) config.getObject(), sink,
-                harness, users);
+                harness, users, cluster);
     }
 
     /** Random passwords instead of the default ones when {@code jllm.web.use-real-password=true}. */
@@ -85,9 +85,10 @@ public class WebAuthConfiguration {
         return new RealPasswordInitializer(users, jllm);
     }
 
+    /** Sign-in locks: on this node, or over the cluster when it is shared (then a lock holds on every node). */
     @Bean
-    public LoginThrottle loginThrottle() {
-        return new LoginThrottle();
+    public LoginThrottle loginThrottle(org.kendar.llm.cluster.Cluster cluster) {
+        return cluster.shared() ? new org.kendar.llm.web.commons.auth.SharedLoginThrottle(cluster) : new org.kendar.llm.web.commons.auth.LocalLoginThrottle();
     }
 
     /**
@@ -126,6 +127,15 @@ public class WebAuthConfiguration {
         return new org.kendar.llm.web.commons.admin.DockerHostSettings(sink.getIfAvailable());
     }
 
+    /** The image of the dedicated container of the container script strategy of run_js (stored setting; admin only), published for the dockerjs plugin. */
+    @Bean
+    public org.kendar.llm.harness.sandbox.ScriptImage scriptImage(AgentHarness harness,
+                                                                  org.kendar.llm.web.commons.admin.ImageSettings images) {
+        org.kendar.llm.harness.sandbox.ScriptImage image = images::scriptImage;
+        harness.services().publish(org.kendar.llm.harness.sandbox.ScriptImage.class, image);
+        return image;
+    }
+
     /** The container images roles may use (stored settings; admin only). */
     @Bean
     public org.kendar.llm.web.commons.admin.ImageSettings imageSettings(ObjectProvider<SettingsSink> sink) {
@@ -139,12 +149,14 @@ public class WebAuthConfiguration {
     @Bean
     public org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlmKeys(org.kendar.llm.web.commons.LiteLlmProperties props,
             AgentHarness harness, UserRepository users, Permissions permissions, ObjectMapper mapper,
+            org.kendar.llm.cluster.Cluster cluster,
             @Value("${jllm.admin.provider-env-allow:*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*}") String envAllow) {
         if (!props.configured()) return org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled();
         var providerAllow = java.util.Arrays.stream(envAllow.split(",")).map(String::trim).filter(x -> !x.isEmpty()).toList();
         String master = props.resolveMasterKey(providerAllow, System::getenv);
         var admin = new org.kendar.llm.harness.llm.LiteLlmAdminClient(props.url(), master, mapper, props.timeout());
-        var keys = org.kendar.llm.web.commons.admin.LiteLlmKeys.over(harness, users, permissions, admin, props.limits());
+        var keys = org.kendar.llm.web.commons.admin.LiteLlmKeys.over(harness, users, permissions, admin, props.limits(),
+                cluster);
         keys.installResetLookup();
         return keys;
     }
@@ -152,7 +164,7 @@ public class WebAuthConfiguration {
     /** The clean-up steps of a deleted or expired user: the one the harness built, with the sandbox step registered. */
     @Bean
     public org.kendar.llm.harness.identity.UserLifecycle userLifecycle(AgentHarness harness,
-            org.kendar.llm.harness.identity.UserSpendRepository spend,
+            org.kendar.llm.harness.identity.SpendingManager spend,
             org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm,
             org.kendar.llm.web.commons.limits.RateLimits rateLimits) {
         var lifecycle = harness.services().lookup(org.kendar.llm.harness.identity.UserLifecycle.class).orElseThrow();
@@ -170,22 +182,29 @@ public class WebAuthConfiguration {
     }
 
     /**
-     * The rate limits of the users, from the {@code limits} setting of their role. Counters are per user and per node.
+     * The rate limits of the users, from the {@code limits} setting of their role. Counters are per user, on this node
+     * or, with a shared cluster, over every node (the running runs too: their run leases).
      * {@code jllm.web.rateLimit.anonymousPerMinute}: per address limit of the sign-in endpoints (default 0 = none).
      */
     @Bean
     public org.kendar.llm.web.commons.limits.RateLimits rateLimits(UserRepository users, Permissions permissions,
-            ObjectProvider<AgentHarness> harness,
+            ObjectProvider<AgentHarness> harness, org.kendar.llm.cluster.Cluster cluster,
             @Value("${jllm.web.rate-limit.anonymous-per-minute:${jllm.web.rateLimit.anonymousPerMinute:0}}") int anonymous) {
-        java.util.function.ToIntFunction<String> running = id -> (int) harness.getObject().sessions().list(id).stream()
-                .filter(s -> harness.getObject().isRunning(s.chatId())).count();
+        java.util.function.ToIntFunction<String> running = id -> {
+            var now = harness.getObject().runningChats();
+            return (int) harness.getObject().sessions().list(id).stream().filter(s -> now.contains(s.chatId())).count();
+        };
         java.util.function.ToIntFunction<String> chats = id -> harness.getObject().sessions().list(id).size();
         return new org.kendar.llm.web.commons.limits.RateLimits(
                 id -> users.find(id).flatMap(u -> permissions.role(u.role()))
                         .map(r -> org.kendar.llm.web.commons.limits.RoleLimits.of(r.settings()))
                         .orElse(org.kendar.llm.web.commons.limits.RoleLimits.NONE),
-                running, chats, ctx -> harness.getObject().runHooks(ctx), java.time.Clock.systemUTC(),
-                new org.kendar.llm.web.commons.limits.InMemoryRateLimiter(java.time.Clock.systemUTC()), anonymous);
+                running, chats, ctx -> harness.getObject().runHooks(ctx),
+                cluster.shared() ? new org.kendar.llm.web.commons.limits.SharedRateLimiter(cluster)
+                        : new org.kendar.llm.web.commons.limits.InMemoryRateLimiter(java.time.Clock.systemUTC()),
+                cluster.shared() ? new org.kendar.llm.web.commons.limits.SharedUsageLedger(cluster)
+                        : new org.kendar.llm.web.commons.limits.LocalUsageLedger(java.time.Clock.systemUTC()),
+                anonymous);
     }
 
     /** The limits inside a run: start of a run, tool calls, sandbox time. */
@@ -214,7 +233,7 @@ public class WebAuthConfiguration {
     @Bean
     public org.kendar.llm.web.commons.admin.SpendApi spendApi(UserRepository users,
             org.kendar.llm.web.commons.users.UserBudgets budgets,
-            org.kendar.llm.harness.identity.UserSpendRepository spend, AgentHarness harness) {
+            org.kendar.llm.harness.identity.SpendingManager spend, AgentHarness harness) {
         return new org.kendar.llm.web.commons.admin.SpendApi(users, budgets, spend, harness,
                 java.time.Clock.systemUTC());
     }
@@ -222,7 +241,7 @@ public class WebAuthConfiguration {
     /** Usage per user for administrators: {@code /api/admin/usage} and its CSV. */
     @Bean
     public org.kendar.llm.web.commons.admin.UsageApi usageApi(UserRepository users,
-            org.kendar.llm.harness.identity.UserSpendRepository spend, org.kendar.llm.web.commons.limits.RateLimits limits,
+            org.kendar.llm.harness.identity.SpendingManager spend, org.kendar.llm.web.commons.limits.RateLimits limits,
             org.kendar.llm.web.commons.UserActivity activity, AgentHarness harness) {
         return new org.kendar.llm.web.commons.admin.UsageApi(users, spend, limits, activity, harness,
                 java.time.Clock.systemUTC());
@@ -237,14 +256,15 @@ public class WebAuthConfiguration {
 
     /**
      * Wipes idle chats and workspaces once a day: {@code jllm.retention.idleChatDays} and
-     * {@code jllm.retention.idleWorkspaceDays} (0 = off, the default).
+     * {@code jllm.retention.idleWorkspaceDays} (0 = off, the default). With a shared cluster one node sweeps per day.
      */
     @Bean(destroyMethod = "close")
     public org.kendar.llm.web.commons.admin.RetentionSweep retentionSweep(AgentHarness harness,
+            org.kendar.llm.cluster.Cluster cluster,
             @Value("${jllm.retention.idleChatDays:0}") int chatDays,
             @Value("${jllm.retention.idleWorkspaceDays:0}") int workspaceDays) {
         return new org.kendar.llm.web.commons.admin.RetentionSweep(harness, java.time.Clock.systemUTC(), chatDays,
-                workspaceDays).start(10);
+                workspaceDays, cluster).start(10);
     }
 
     /**
@@ -294,9 +314,9 @@ public class WebAuthConfiguration {
                            LoginSessionRepository sessions, LoginThrottle throttle, RoleMappingSettings roleMapping,
                            Permissions permissions, AgentHarness harness, JllmProperties jllm,
                            org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm,
-                           org.kendar.llm.web.commons.DisabledUsers disabled) {
+                           org.kendar.llm.web.commons.DisabledUsers disabled, org.kendar.llm.cluster.Cluster cluster) {
         return new OidcApi(auth, client, users, sessions, throttle, roleMapping, permissions, harness::runHooks,
-                jllm.sessionMaxAge(), java.time.Clock.systemUTC(), liteLlm)
+                jllm.sessionMaxAge(), java.time.Clock.systemUTC(), liteLlm, cluster)
                 .disabledUsers(disabled).abuseContact(jllm.web() == null ? null : jllm.web().abuseContact());
     }
 
@@ -315,7 +335,7 @@ public class WebAuthConfiguration {
             org.kendar.llm.harness.identity.UserLifecycle lifecycle, AgentHarness harness,
             org.kendar.llm.web.commons.RunsSwitch runs, org.kendar.llm.web.commons.DisabledUsers disabled,
             org.kendar.llm.web.commons.UserActivity activity, org.kendar.llm.web.commons.limits.RateLimits limits,
-            org.kendar.llm.harness.identity.UserSpendRepository spend) {
+            org.kendar.llm.harness.identity.SpendingManager spend) {
         return new org.kendar.llm.web.commons.admin.AbuseControlApi(users, lifecycle, harness, runs, disabled,
                 activity, limits, spend, java.time.Clock.systemUTC());
     }
@@ -329,13 +349,15 @@ public class WebAuthConfiguration {
 
     /**
      * Liveness and readiness ({@code /api/health/*}, {@code /api/admin/health}). Checks: the store, the default
-     * provider, the main Docker host (only when a role uses a docker sandbox) and every {@code HealthApi.Check} bean
+     * provider, the main Docker host and the workspace snapshot store (both only when a role uses a docker sandbox)
+     * and every {@code HealthApi.Check} bean
      * (the maintenance mode of the backup adds one). {@code jllm.health.timeout}: seconds per check (default 2).
      */
     @Bean
     public org.kendar.llm.web.commons.HealthApi healthApi(AgentHarness harness, Permissions permissions,
             ObjectProvider<javax.sql.DataSource> dataSource,
             ObjectProvider<org.kendar.llm.web.commons.HealthApi.Check> extra,
+            org.kendar.llm.web.commons.admin.SnapshotStoreSettings snapshots,
             @Value("${jllm.webauth-dir:webauth}") String webauthDir,
             @Value("${jllm.health.timeout:2}") long timeoutSeconds) {
         java.time.Duration timeout = java.time.Duration.ofSeconds(Math.max(1, timeoutSeconds));
@@ -347,6 +369,8 @@ public class WebAuthConfiguration {
         checks.add(org.kendar.llm.web.commons.HealthChecks.docker(
                 () -> permissions.roles().stream().anyMatch(r -> r.sandbox().kind().docker()),
                 new org.kendar.llm.harness.sandbox.ProcessDockerCommandRunner(), timeout));
+        checks.add(org.kendar.llm.web.commons.HealthChecks.snapshots(
+                () -> permissions.roles().stream().anyMatch(r -> r.sandbox().kind().docker()), snapshots));
         extra.orderedStream().forEach(checks::add);
         return new org.kendar.llm.web.commons.HealthApi(checks, timeout);
     }
@@ -371,11 +395,15 @@ public class WebAuthConfiguration {
                 images, lifecycle, org.kendar.llm.web.commons.users.SandboxBackend.of(harness), liteLlm);
     }
 
-    /** Removes the users whose optional expiry has passed, every {@code jllm.user-expiry-sweep-minutes} (default 5). */
+    /**
+     * Removes the users whose optional expiry has passed, every {@code jllm.user-expiry-sweep-minutes} (default 5); one
+     * node per period.
+     */
     @Bean(destroyMethod = "close")
     public org.kendar.llm.web.commons.admin.UserExpirySweep userExpirySweep(
-            AdminApi admin, @Value("${jllm.user-expiry-sweep-minutes:5}") long minutes) {
-        return new org.kendar.llm.web.commons.admin.UserExpirySweep(admin, minutes);
+            AdminApi admin, org.kendar.llm.cluster.Cluster cluster,
+            @Value("${jllm.user-expiry-sweep-minutes:5}") long minutes) {
+        return new org.kendar.llm.web.commons.admin.UserExpirySweep(admin, minutes, cluster);
     }
 
     /** Both the {@code WebAuthentication} and the {@code ChatAccess} of the web API. */
@@ -397,7 +425,7 @@ public class WebAuthConfiguration {
                                            org.kendar.llm.web.commons.admin.DockerHostSettings dockerHosts,
                                            org.kendar.llm.web.commons.admin.ImageSettings images,
                                            org.kendar.llm.web.commons.users.UserBudgets budgets,
-                                           org.kendar.llm.harness.identity.UserSpendRepository spend,
+                                           org.kendar.llm.harness.identity.SpendingManager spend,
                                            ObjectProvider<AgentHarness> harnessLate,
                                            @Value("${jllm.webauth-dir:webauth}") String webauthDir) {
         // the harness is built from this identity: looked up when a user is blocked, not now
@@ -430,6 +458,16 @@ public class WebAuthConfiguration {
             @Override
             public java.util.List<org.kendar.llm.harness.sandbox.DockerHostSpec> allDockerHosts() {
                 return dockerHosts.all();
+            }
+
+            @Override
+            public java.util.List<org.kendar.llm.harness.sandbox.DockerHostSpec> placementPool() {
+                return dockerHosts.pool();
+            }
+
+            @Override
+            public java.util.Set<String> lostDockerHosts() {
+                return dockerHosts.lostHosts();
             }
 
             @Override

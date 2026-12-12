@@ -8,7 +8,6 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
@@ -34,7 +33,7 @@ public final class RateLimits {
 
     /** Nothing is ever limited. */
     public static final RateLimits NONE = new RateLimits(id -> RoleLimits.NONE, id -> 0, id -> 0, null,
-            Clock.systemUTC(), new InMemoryRateLimiter(Clock.systemUTC()), 0);
+            new InMemoryRateLimiter(Clock.systemUTC()), new LocalUsageLedger(Clock.systemUTC()), 0);
 
     /**
      * @param limit      the key of the limit hit
@@ -51,50 +50,17 @@ public final class RateLimits {
     private final ToIntFunction<String> runningOf;
     private final ToIntFunction<String> chatsOf;
     private final Consumer<HookContext> hooks;
-    private final Clock clock;
     private final int anonymousPerMinute;
     private final RateLimiter limiter;
-    private final Map<String, Long> audited = new ConcurrentHashMap<>();
-    /** Every refusal by owner (not once per window like the audit event): total, last time, count by key. */
-    private final Map<String, Hits> hits = new ConcurrentHashMap<>();
-
-    /** What a user did since the process started (admin usage view): counted when the action was let through. */
-    private static final class Used {
-        final java.util.concurrent.atomic.AtomicLong requests = new java.util.concurrent.atomic.AtomicLong();
-        final java.util.concurrent.atomic.AtomicLong runs = new java.util.concurrent.atomic.AtomicLong();
-        final java.util.concurrent.atomic.AtomicLong toolCalls = new java.util.concurrent.atomic.AtomicLong();
-        final java.util.concurrent.atomic.AtomicLong sandboxMillis = new java.util.concurrent.atomic.AtomicLong();
-        final java.util.concurrent.atomic.AtomicLong uploadBytes = new java.util.concurrent.atomic.AtomicLong();
-    }
-
-    private final Map<String, Used> used = new ConcurrentHashMap<>();
-
-    private Used used(String userId) {
-        if (userId == null) return null;
-        Used u = used.get(userId);
-        if (u != null) return u;
-        return used.size() < RateLimiter.MAX_BUCKETS ? used.computeIfAbsent(userId, k -> new Used()) : null;
-    }
+    private final UsageLedger ledger;
 
     /**
-     * What the user did since this process started, whatever their limits: {@code {requests, runs, toolCalls,
-     * sandboxMillis, uploadBytes}}. Per node and in memory (a restart starts again at zero).
+     * What the user did, whatever their limits: {@code {requests, runs, toolCalls, sandboxMillis, uploadBytes}}, counted
+     * when the action was let through. {@link LocalUsageLedger}: per node since the start; {@link SharedUsageLedger}:
+     * over the cluster.
      */
     public Map<String, Long> usedOf(String userId) {
-        Used u = userId == null ? null : used.get(userId);
-        Map<String, Long> m = new LinkedHashMap<>();
-        m.put("requests", u == null ? 0L : u.requests.get());
-        m.put("runs", u == null ? 0L : u.runs.get());
-        m.put("toolCalls", u == null ? 0L : u.toolCalls.get());
-        m.put("sandboxMillis", u == null ? 0L : u.sandboxMillis.get());
-        m.put("uploadBytes", u == null ? 0L : u.uploadBytes.get());
-        return m;
-    }
-
-    private static final class Hits {
-        final java.util.concurrent.atomic.AtomicLong total = new java.util.concurrent.atomic.AtomicLong();
-        volatile long last;
-        final Map<String, java.util.concurrent.atomic.AtomicLong> byKey = new ConcurrentHashMap<>();
+        return ledger.usedOf(userId);
     }
 
     /**
@@ -102,19 +68,20 @@ public final class RateLimits {
      * @param runningOf          runs in flight of a user id
      * @param chatsOf            chats owned by a user id
      * @param hooks              where {@code limit.hit} is raised; null = logged only
-     * @param limiter            the counters; {@link InMemoryRateLimiter} is per node (see the TODO on a shared one)
+     * @param limiter            the counters: {@link InMemoryRateLimiter} per node, {@link SharedRateLimiter} over the cluster
+     * @param ledger             the usage and hit tallies of the admin views: {@link LocalUsageLedger} or {@link SharedUsageLedger}
      * @param anonymousPerMinute per address, for the sign-in endpoints; 0 = none
      */
     public RateLimits(Function<String, RoleLimits> limitsOf, ToIntFunction<String> runningOf,
-                      ToIntFunction<String> chatsOf, Consumer<HookContext> hooks, Clock clock, RateLimiter limiter,
-                      int anonymousPerMinute) {
+                      ToIntFunction<String> chatsOf, Consumer<HookContext> hooks, RateLimiter limiter,
+                      UsageLedger ledger, int anonymousPerMinute) {
         this.limitsOf = limitsOf;
         this.runningOf = runningOf;
         this.chatsOf = chatsOf;
         this.hooks = hooks;
-        this.clock = clock;
         this.anonymousPerMinute = Math.max(0, anonymousPerMinute);
         this.limiter = limiter;
+        this.ledger = ledger;
     }
 
     private RoleLimits limits(String userId) {
@@ -132,24 +99,15 @@ public final class RateLimits {
     public void forgetUser(String userId) {
         if (userId == null) return;
         limiter.forgetOwner(userId);
-        audited.keySet().removeIf(k -> k.startsWith(userId + '\u0000'));
-        hits.remove(userId);
-        used.remove(userId);
+        ledger.forget(userId);
     }
 
     /**
-     * How often the user was refused by a limit since the process started: {@code {total, last, byKey}} ({@code last} an
-     * ISO instant, null when never). Per node and in memory.
+     * How often the user was refused by a limit: {@code {total, last, byKey}} ({@code last} an ISO instant, null when
+     * never). Every refusal, not once per window like the audit event.
      */
     public Map<String, Object> hitsOf(String userId) {
-        Hits h = userId == null ? null : hits.get(userId);
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("total", h == null ? 0L : h.total.get());
-        m.put("last", h == null ? null : java.time.Instant.ofEpochMilli(h.last).toString());
-        Map<String, Long> by = new java.util.TreeMap<>();
-        if (h != null) h.byKey.forEach((k, v) -> by.put(k, v.get()));
-        m.put("byKey", by);
-        return m;
+        return ledger.hitsOf(userId);
     }
 
     /** Runs in flight of the user now. */
@@ -157,11 +115,9 @@ public final class RateLimits {
         return userId == null ? 0 : runningOf.applyAsInt(userId);
     }
 
-    /** The users with limit hits, most hits first, with their total (the admin list of active users). */
+    /** The users with limit hits, with their total. */
     public Map<String, Long> hitTotals() {
-        Map<String, Long> m = new java.util.TreeMap<>();
-        hits.forEach((k, v) -> m.put(k, v.total.get()));
-        return m;
+        return ledger.hitTotals();
     }
 
     // ---- checks
@@ -171,8 +127,7 @@ public final class RateLimits {
         long n = limits(userId).requestsPerMinute();
         var r = limiter.tryAcquire(userId, "requestsPerMinute", n, MINUTE, 1);
         if (r.allowed()) {
-            Used u = used(userId);
-            if (u != null) u.requests.incrementAndGet();
+            ledger.count(userId, "requests", 1);
             return null;
         }
         return refuse(userId, "requestsPerMinute", n, MINUTE, r.retryAfter(),
@@ -199,8 +154,7 @@ public final class RateLimits {
         if (c != null) return c;
         var r = limiter.tryAcquire(userId, "runsPerHour", l.runsPerHour(), HOUR, 1);
         if (r.allowed()) {
-            Used u = used(userId);
-            if (u != null) u.runs.incrementAndGet();
+            ledger.count(userId, "runs", 1);
             return null;
         }
         return refuse(userId, "runsPerHour", l.runsPerHour(), HOUR, r.retryAfter(),
@@ -220,10 +174,7 @@ public final class RateLimits {
     public Refusal toolCall(String userId, String tool) {
         RoleLimits l = limits(userId);
         var r = limiter.tryAcquire(userId, "toolCallsPerDay", l.toolCallsPerDay(), DAY, 1);
-        if (r.allowed()) {
-            Used u = used(userId);
-            if (u != null) u.toolCalls.incrementAndGet();
-        }
+        if (r.allowed()) ledger.count(userId, "toolCalls", 1);
         if (!r.allowed()) {
             return refuse(userId, "toolCallsPerDay", l.toolCallsPerDay(), DAY, r.retryAfter(),
                     "Tool call limit reached: " + l.toolCallsPerDay() + " per day");
@@ -241,8 +192,7 @@ public final class RateLimits {
     /** A sandbox command ran for {@code millis}. */
     public void sandboxTime(String userId, long millis) {
         long minutes = limits(userId).sandboxMinutesPerDay();
-        Used u = used(userId);
-        if (u != null && millis > 0) u.sandboxMillis.addAndGet(millis);
+        ledger.count(userId, "sandboxMillis", millis);
         limiter.charge(userId, "sandboxMinutesPerDay", ms(minutes), DAY, millis);
     }
 
@@ -255,8 +205,7 @@ public final class RateLimits {
         long n = limits(userId).uploadBytesPerDay();
         var r = limiter.tryAcquire(userId, "uploadBytesPerDay", n, DAY, Math.max(1, bytes));
         if (r.allowed()) {
-            Used u = used(userId);
-            if (u != null && bytes > 0) u.uploadBytes.addAndGet(bytes);
+            ledger.count(userId, "uploadBytes", bytes);
             return null;
         }
         return refuse(userId, "uploadBytesPerDay", n, DAY, r.retryAfter(),
@@ -280,16 +229,8 @@ public final class RateLimits {
     }
 
     private Refusal refuse(String owner, String key, long limit, Duration window, long retryAfter, String message) {
-        if (!ANONYMOUS.equals(key) && hits.size() < RateLimiter.MAX_BUCKETS) {
-            Hits h = hits.computeIfAbsent(owner, k -> new Hits());
-            h.total.incrementAndGet();
-            h.last = clock.millis();
-            h.byKey.computeIfAbsent(key, k -> new java.util.concurrent.atomic.AtomicLong()).incrementAndGet();
-        }
-        long windowId = clock.millis() / window.toMillis();
-        Long previous = audited.put(owner + '\u0000' + key, windowId);
-        if (audited.size() > RateLimiter.MAX_BUCKETS) audited.clear();
-        if (previous == null || previous != windowId) {
+        if (!ANONYMOUS.equals(key)) ledger.hit(owner, key);
+        if (ledger.firstInWindow(owner, key, window)) {
             AdminAudit.raise(hooks, ANONYMOUS.equals(key) ? "anonymous" : owner, "limit.hit", owner,
                     key + " (limit " + limit + ")");
         }

@@ -96,6 +96,22 @@ class MicrometerPluginTest {
     }
 
     @Test
+    void countsClusterErrorsAndFailOpenOfThePublishedCluster() {
+        install(new MicrometerPlugin(registry));
+        assertEquals(0.0, registry.get("jllm.cluster.errors").functionCounter().count());
+        assertEquals(0.0, registry.get("jllm.cluster.fail.open").functionCounter().count());
+        long[] errors = {0};
+        var memory = org.kendar.llm.cluster.Cluster.memory();
+        var cluster = new org.kendar.llm.cluster.Cluster("n", "test", memory.expiring(), memory.counters(),
+                memory.locks(), memory.events(), memory.signals(), null, () -> errors[0], null);
+        services.publish(org.kendar.llm.cluster.Cluster.class, cluster);
+        errors[0] = 4;
+        cluster.failOpen("rate limit", new org.kendar.llm.cluster.ClusterUnavailableException("down", null));
+        assertEquals(4.0, registry.get("jllm.cluster.errors").functionCounter().count());
+        assertEquals(1.0, registry.get("jllm.cluster.fail.open").functionCounter().count());
+    }
+
+    @Test
     void defaultsToTheGlobalRegistry() throws Exception {
         install(new MicrometerPlugin());
         fire(HookContext.postTool("c", "shell", null, "o", false, 1));

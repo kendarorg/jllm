@@ -7,6 +7,7 @@ import org.kendar.llm.harness.sandbox.WorkspaceBackups.Backup;
 import org.kendar.llm.harness.tools.ExternalLinks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.kendar.llm.cluster.Cluster;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -42,7 +43,9 @@ final class ContainerRegistry {
         final DockerEndpoint endpoint;
         final ExecTunnel tunnel;
         final Placement placement;
-        volatile long lastUsed = System.currentTimeMillis();
+        private final java.time.Clock clock;
+        /** Last use on this node, on this node's clock. */
+        volatile long lastUsed;
         /** Last heartbeat on the shared lease store. */
         volatile long beat;
         /** End of the pinned certificate; null when there is none. */
@@ -55,12 +58,12 @@ final class ContainerRegistry {
         /** A command starts: the sweep leaves the container alone until {@link #end}. */
         void begin() {
             running.incrementAndGet();
-            lastUsed = System.currentTimeMillis();
+            lastUsed = clock.millis();
         }
 
         /** The command ended: the idle period starts now. */
         void end() {
-            lastUsed = System.currentTimeMillis();
+            lastUsed = clock.millis();
             running.decrementAndGet();
         }
 
@@ -69,12 +72,15 @@ final class ContainerRegistry {
             return running.get() > 0;
         }
 
-        Container(String name, DaemonClient client, DockerEndpoint endpoint, ExecTunnel tunnel, Placement placement) {
+        Container(String name, DaemonClient client, DockerEndpoint endpoint, ExecTunnel tunnel, Placement placement,
+                  java.time.Clock clock) {
             this.name = name;
             this.client = client;
             this.endpoint = endpoint;
             this.tunnel = tunnel;
             this.placement = placement;
+            this.clock = clock;
+            this.lastUsed = clock.millis();
         }
 
         void close() {
@@ -108,24 +114,67 @@ final class ContainerRegistry {
     private final Consumer<String> warn;
     private final Map<String, DockerEndpoint> endpoints = new ConcurrentHashMap<>();
     private final Map<String, Container> containers = new ConcurrentHashMap<>();
+    /** Docker hosts this node tracked a container on (metrics report 0 for them once empty). */
+    private final java.util.Set<String> trackedHosts = ConcurrentHashMap.newKeySet();
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
     private volatile ScheduledExecutorService sweeper;
     private volatile SandboxLeaseStore leases = new InMemorySandboxLeaseStore();
-    private volatile String nodeId = UUID.randomUUID().toString();
+    private volatile Cluster cluster = Cluster.memory(Cluster.randomNodeId(), java.time.Clock.systemUTC());
+    /** This node's clock: only for what stays on this node (local last use, throttles); leases use the store's. */
+    private volatile java.time.Clock nodeClock = java.time.Clock.systemUTC();
     static final long LEASE_MILLIS = 120_000;
     private static final long BEAT_MILLIS = 15_000;
     private static final long SYNC_WAIT_MILLIS = 10_000;
+    /** How long the leader of a docker host keeps the sweep for itself after a pass. */
+    static final Duration LEADER_HOLD = Duration.ofMinutes(4);
+    /** A container of a dead node unused for this long (store time) is stopped by the leader. */
+    static final long DEAD_HOLDER_IDLE_MILLIS = LEASE_MILLIS;
+    /** How long a shared over-quota flag lives without a quota check renewing it. */
+    private static final Duration QUOTA_FLAG_TTL = Duration.ofMinutes(15);
+    private static final String QUOTA_FLAG = "sandbox:over-quota:";
     /** Owner keys ({@code chat/<id>}, {@code user/<id>}) whose workspace is over its quota: file writes are refused. */
     private final java.util.Set<String> overQuota = ConcurrentHashMap.newKeySet();
+    /** Containers whose differing settings were already reported as used under another node's lease. */
+    private final java.util.Set<String> foreignWarned = ConcurrentHashMap.newKeySet();
     private volatile Consumer<SandboxEvent> events = e -> { };
+    private volatile java.util.function.Supplier<java.util.Set<String>> lost = java.util.Set::of;
 
+    /**
+     * Whether file writes are refused: flagged by the quota check of this node or, on a shared cluster, of the node
+     * that holds the container (the flag is in the cluster's expiring store, renewed by each check).
+     */
     boolean overQuota(String ownerKey) {
-        return overQuota.contains(ownerKey);
+        if (overQuota.contains(ownerKey)) return true;
+        Cluster cl = cluster;
+        if (!cl.shared()) return false;
+        try {
+            return cl.expiring().get(QUOTA_FLAG + ownerKey).isPresent();
+        } catch (RuntimeException e) { // boundary: the cluster backend is down, this node's own flag decides
+            log.debug("Shared quota flag of {} not read: {}", ownerKey, e.toString());
+            return false;
+        }
     }
 
     void flagOverQuota(String ownerKey, boolean over) {
         if (over) overQuota.add(ownerKey);
         else overQuota.remove(ownerKey);
+        Cluster cl = cluster;
+        if (!cl.shared()) return;
+        try {
+            if (over) cl.expiring().put(QUOTA_FLAG + ownerKey, cl.nodeId(), QUOTA_FLAG_TTL);
+            else cl.expiring().remove(QUOTA_FLAG + ownerKey);
+        } catch (RuntimeException e) { // boundary: the next quota check writes it again
+            log.warn("Shared quota flag of {} not written: {}", ownerKey, e.toString());
+        }
+    }
+
+    private String nodeId() {
+        return cluster.nodeId();
+    }
+
+    /** Replaces this node's clock (tests of clock skew). */
+    void nodeClock(java.time.Clock clock) {
+        this.nodeClock = clock;
     }
 
     /** Where lifecycle events go (audit, metrics); default: nowhere. */
@@ -135,10 +184,19 @@ final class ContainerRegistry {
 
     private void emit(String action, String container, String user, String detail) {
         try {
-            events.accept(new SandboxEvent(action, container, user, detail, containers.size()));
+            events.accept(new SandboxEvent(action, container, user, detail, perHost()));
         } catch (RuntimeException e) { // boundary: an audit sink never breaks the sandbox
             log.warn("Sandbox event {} failed: {}", action, e.toString());
         }
+    }
+
+    /** The containers tracked now per docker host; a host that had some and has none left counts 0. */
+    private Map<String, Integer> perHost() {
+        Map<String, Integer> out = new java.util.TreeMap<>();
+        for (Container c : containers.values()) out.merge(hostKey(c.placement), 1, Integer::sum);
+        trackedHosts.addAll(out.keySet());
+        for (String h : trackedHosts) out.putIfAbsent(h, 0);
+        return out;
     }
 
     ContainerRegistry(HarnessConfig config, DockerCommandRunner runner, String envHost, Kind kind, Path startupDir,
@@ -152,10 +210,21 @@ final class ContainerRegistry {
         this.warn = warn;
     }
 
-    /** Shares the containers with other nodes: their leases and last use go to {@code store}. */
-    void share(SandboxLeaseStore store, String node) {
+    /**
+     * Shares the containers with other nodes: their leases and last use go to {@code store}; {@code cluster} names
+     * this node, tells which nodes are alive and elects the leader of each docker host's sweep.
+     */
+    void share(SandboxLeaseStore store, Cluster cluster) {
         this.leases = store;
-        this.nodeId = node;
+        this.cluster = cluster;
+    }
+
+    SandboxLeaseStore leases() {
+        return leases;
+    }
+
+    Cluster cluster() {
+        return cluster;
     }
 
     /** Retries a shared-store call with a short backoff for at most 10 s, then fails clearly. */
@@ -181,19 +250,56 @@ final class ContainerRegistry {
 
     /** This node uses the container: lease renewed (or taken when free), shared last use recorded. */
     private void heartbeat(Container c, boolean force) {
-        long now = System.currentTimeMillis();
-        if (!force && now - c.beat < BEAT_MILLIS) return;
+        long local = nodeClock.millis();
+        if (!force && local - c.beat < BEAT_MILLIS) return;
         Placement p = c.placement;
         sync("lease of " + c.name, () -> {
-            if (!leases.renew(p.key(), nodeId, now, LEASE_MILLIS)) {
-                // lost to a live node: this one serves the container all the same, the holder reaps it
-                leases.tryAcquire(p.key(), c.name, p.dockerHost() == null ? "default" : p.dockerHost(), nodeId, now,
-                        LEASE_MILLIS);
-            }
-            leases.touch(p.key(), now);
+            // lost to a live node: this one serves the container all the same, the holder reaps it
+            if (!leases.renew(p.slotKey(), nodeId(), LEASE_MILLIS)) claim(p);
+            leases.touch(p.slotKey());
             return null;
         });
-        c.beat = now;
+        c.beat = local;
+    }
+
+    /** The docker host key of a lease row: {@code default} for the process's own. */
+    private static String hostKey(Placement p) {
+        return p.dockerHost() == null ? "default" : p.dockerHost();
+    }
+
+    /**
+     * Takes the lease of the placement: free, expired or already this node's, or held by a node that is dead (its
+     * liveness lease expired, shared cluster only). False when a live node holds it.
+     */
+    private boolean claim(Placement p) {
+        String key = p.slotKey();
+        if (leases.tryAcquire(key, p.name(), hostKey(p), nodeId(), LEASE_MILLIS)) return true;
+        Optional<SandboxLeaseStore.Lease> l = leases.get(key);
+        if (l.isEmpty()) return leases.tryAcquire(key, p.name(), hostKey(p), nodeId(), LEASE_MILLIS);
+        String holder = l.get().nodeId();
+        if (!holderDead(holder) || !leases.takeOver(key, holder, nodeId(), LEASE_MILLIS)) return false;
+        log.info("Took over the sandbox container {} from node {}, which is no longer alive", p.name(), holder);
+        return true;
+    }
+
+    /** Whether {@code node} is known to be dead: a shared cluster without its liveness lease. Unknown means alive. */
+    private boolean holderDead(String node) {
+        Cluster cl = cluster;
+        if (!cl.shared() || node.equals(cl.nodeId())) return false;
+        try {
+            return !cl.alive(node);
+        } catch (RuntimeException e) { // boundary: the backend is down, so nothing is taken from anyone
+            log.debug("Liveness of node {} unknown: {}", node, e.toString());
+            return false;
+        }
+    }
+
+    /** The live lease of another (live) node on {@code key}, if any. */
+    private Optional<SandboxLeaseStore.Lease> foreignLease(String key) {
+        Optional<SandboxLeaseStore.Lease> l = leases.get(key);
+        if (l.isEmpty() || l.get().nodeId().equals(nodeId())) return Optional.empty();
+        long now = leases.now();
+        return l.get().live(now) && !holderDead(l.get().nodeId()) ? l : Optional.empty();
     }
 
     // ── hosts ─────────────────────────────────────────────────────────────────
@@ -220,41 +326,43 @@ final class ContainerRegistry {
     }
 
     Container acquire(Placement p) throws IOException {
-        Container c = containers.get(p.key());
+        Container c = containers.get(p.slotKey());
         if (c != null && System.currentTimeMillis() - c.certChecked > 300_000L && tlsMode(c.placement, c.endpoint) == TlsMode.OPERATOR) {
             checkOperatorCert(c);
         }
         if (c != null && !c.certExpiresWithin(CERT_ROTATION_MARGIN)) {
-            c.lastUsed = System.currentTimeMillis();
+            c.lastUsed = nodeClock.millis();
             heartbeat(c, false);
             return c;
         }
-        synchronized (locks.computeIfAbsent(p.key(), k -> new Object())) {
-            c = containers.get(p.key());
+        synchronized (locks.computeIfAbsent(p.slotKey(), k -> new Object())) {
+            c = containers.get(p.slotKey());
             if (c != null && c.certExpiresWithin(CERT_ROTATION_MARGIN) && !rotateInPlace(c) && !c.busy()) {
                 // fallback: start() recreates the container, the volume of a user stays
                 warn.accept("The certificate of sandbox container " + c.name + " expires soon and could not be "
                         + "rotated in place; recreating it. Background processes in it are lost.");
-                containers.remove(p.key());
+                containers.remove(p.slotKey());
                 c.close();
                 c = null;
             }
             if (c == null) {
                 try {
-                    c = start(p);
+                    // the lease first: only its holder creates, recreates or starts over a container
+                    boolean mine = sync("lease of " + p.name(), () -> claim(p));
+                    c = start(p, mine);
                 } catch (IOException | RuntimeException e) { // boundary: reported for the alerts, then it goes on to the caller
                     String why = String.valueOf(e.getMessage() == null ? e.toString() : e.getMessage());
                     if (why.length() > 300) why = why.substring(0, 300) + "...";
-                    log.warn("Sandbox container creation failed for {} (user {}): {}", p.key(), p.userId(), why);
-                    emit("create.failed", p.key(), p.userId(), why);
+                    log.warn("Sandbox container creation failed for {} (user {}): {}", p.slotKey(), p.userId(), why);
+                    emit("create.failed", p.slotKey(), p.userId(), why);
                     throw e;
                 }
-                containers.put(p.key(), c);
+                containers.put(p.slotKey(), c);
                 emit("start", c.name, p.userId(), "scope " + (p.userScope() ? "user" : "chat") + ", profile "
                         + (p.docker().hardened() ? "hardened" : "standard"));
                 scheduleSweep(p.docker().cleanup());
             }
-            c.lastUsed = System.currentTimeMillis();
+            c.lastUsed = nodeClock.millis();
             heartbeat(c, true);
             return c;
         }
@@ -348,17 +456,28 @@ final class ContainerRegistry {
         return new ArrayList<>(containers.values());
     }
 
-    private Container start(Placement p) throws IOException {
+    /**
+     * The container of the placement, reused, started, recreated or created. {@code mine}: this node holds its lease.
+     * Without it the container belongs to a live node: it is used as it is, even when made with other settings or by
+     * another build (a rolling upgrade), and never removed; when it is missing or does not answer, the holder is
+     * waited for (it may be creating it) before this node creates it (Docker's unique name settles a race).
+     */
+    private Container start(Placement p, boolean mine) throws IOException {
         DockerEndpoint ep = endpoint(p.dockerHost());
         ep.require();
         String wanted = configHash(p);
         JsonNode existing = ep.inspect(p.name());
         if (existing != null) {
             String have = existing.path("Config").path("Labels").path("jllm.config").asText("");
-            if (have.equals(wanted)) {
+            if (have.equals(wanted) || !mine) {
+                if (!have.equals(wanted) && foreignWarned.add(p.name())) {
+                    log.info("Sandbox container {} was made with other settings or another build; another node holds "
+                            + "its lease, so it is used as it is", p.name());
+                }
                 if (!existing.path("State").path("Running").asBoolean(false)) ep.docker("start", p.name());
                 Container c = connect(p.name(), p, ep);
                 if (c != null) return c;
+                if (!mine) return waitForHolder(p, ep);
                 warn.accept("Sandbox container " + p.name() + " does not answer (or its certificate expired); "
                         + "recreating it.");
             } else {
@@ -367,8 +486,37 @@ final class ContainerRegistry {
                         + (kind == Kind.CLI ? "; project files are not (they are in the mounted directory)." : "."));
             }
             ep.removeContainer(p.name());
+        } else if (!mine) {
+            Container c = attachWhenReady(p, ep);
+            if (c != null) return c;
         }
         return create(p, ep, wanted);
+    }
+
+    /** Another live node holds the lease of a container that does not answer yet: waits for it, then gives up. */
+    private Container waitForHolder(Placement p, DockerEndpoint ep) throws IOException {
+        Container c = attachWhenReady(p, ep);
+        if (c != null) return c;
+        String holder = leases.get(p.slotKey()).map(SandboxLeaseStore.Lease::nodeId).orElse("?");
+        throw new SandboxUnavailableException("The sandbox container " + p.name() + " does not answer and node " + holder
+                + " holds it; try again shortly");
+    }
+
+    /** Waits up to 10 s for the container to exist and answer; null when it did not. */
+    private Container attachWhenReady(Placement p, DockerEndpoint ep) throws IOException {
+        long end = nodeClock.millis() + SYNC_WAIT_MILLIS;
+        while (true) {
+            JsonNode existing = ep.inspect(p.name());
+            Container c = existing == null ? null : attach(p, existing);
+            if (c != null) return c;
+            if (nodeClock.millis() >= end) return null;
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                throw new SandboxUnavailableException("Interrupted while waiting for " + p.name());
+            }
+        }
     }
 
     /** The daemon of a running container, over its published port or the exec tunnel; null when it does not answer. */
@@ -421,7 +569,7 @@ final class ContainerRegistry {
                     : mode == TlsMode.OPERATOR ? DaemonClient.Tls.OPERATOR : DaemonClient.Tls.AS_SPECIFIED;
             client = new DaemonClient(p.docker(), ep.daemonHost(), ep.hostPort(name), token, tls);
         }
-        Container c = new Container(name, client, ep, tunnel, p);
+        Container c = new Container(name, client, ep, tunnel, p, nodeClock);
         if (mode == TlsMode.PINNED && cred.certificate() != null) c.certExpiry = cred.certificate().getNotAfter().toInstant();
         if (waitHealthy(c, wait)) return c;
         c.close();
@@ -444,7 +592,7 @@ final class ContainerRegistry {
                     + "certificate is read through that channel, so whoever can alter it defeats the pin. Secure the Docker "
                     + "API with TLS (DOCKER_TLS_VERIFY=1) or use ssh://; sandbox.docker.allowInsecure=true accepts it.");
         }
-        String image = backups.usableImage(p, ep);
+        String image = p.slot() != null ? null : backups.usableImage(p, ep);
         if (image != null) log.info("Restoring {} from the image {}", p.name(), image);
         boolean freshVolume = p.volume() == null || !volumeExists(ep, p.volume());
         List<String> a = new ArrayList<>(List.of("create", "--name", p.name(),
@@ -472,6 +620,7 @@ final class ContainerRegistry {
         if (p.project() != null) a.addAll(List.of("--label", "jllm.project=" + p.project()));
         if (p.projectPath() != null) a.addAll(List.of("--label", "jllm.path=" + p.projectPath()));
         if (p.userId() != null) a.addAll(List.of("--label", "jllm.user=" + p.userId()));
+        if (p.slot() != null) a.addAll(List.of("--label", "jllm.slot=" + p.slot()));
         if (d.hardened()) a.addAll(List.of("--label", "jllm.profile=hardened"));
         String runtime = runtimeArg(d);
         if (!runtime.isEmpty()) a.addAll(List.of("--runtime", runtime));
@@ -540,22 +689,10 @@ final class ContainerRegistry {
      */
     private Container attachCreatedByOther(Placement p, DockerEndpoint ep, IOException e) throws IOException {
         if (e.getMessage() == null || !e.getMessage().contains("is already in use")) return null;
-        long end = System.currentTimeMillis() + SYNC_WAIT_MILLIS;
-        while (true) {
-            JsonNode existing = ep.inspect(p.name());
-            Container c = existing == null ? null : attach(p, existing);
-            if (c != null) return c;
-            if (System.currentTimeMillis() >= end) {
-                throw new SandboxUnavailableException("Another node created the sandbox container " + p.name()
-                        + " but it did not answer within 10 s");
-            }
-            try {
-                Thread.sleep(500);
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-                throw new SandboxUnavailableException("Interrupted while waiting for " + p.name());
-            }
-        }
+        Container c = attachWhenReady(p, ep);
+        if (c != null) return c;
+        throw new SandboxUnavailableException("Another node created the sandbox container " + p.name()
+                + " but it did not answer within 10 s");
     }
 
     private static boolean volumeExists(DockerEndpoint ep, String volume) {
@@ -568,10 +705,11 @@ final class ContainerRegistry {
 
     /** Sends the starting workspace to a container that was just created. */
     private void upload(Container c, Placement p) throws IOException {
+        if (p.slot() != null) return; // a dedicated container has no workspace of its own
         WorkspaceBackups.Upload zip = backups.initialWorkspace(p, p.docker().remote());
         if (zip == null) return;
         log.info("Uploading the workspace ({} KB) to {}", zip.size() / 1024, c.name);
-        try {
+        try (zip) {
             DaemonClient.Response r = c.client.post("/setup", () -> {
                 try {
                     return zip.source().open();
@@ -580,6 +718,24 @@ final class ContainerRegistry {
                 }
             }, zip.size(), "application/zip", TRANSFER_TIMEOUT, DaemonClient.MAX_CONTROL_RESPONSE);
             if (r.status() != 200) throw new IOException("Workspace upload failed: " + r.status() + " " + r.text());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted", e);
+        }
+    }
+
+    /**
+     * Puts a workspace archive in place of what the container holds in {@code dir}: {@code ""} the whole workspace,
+     * else one directory right under it (a chat of a {@code user}-scope container). Files made since are removed; the
+     * scratchpad and the history, left out of backups, stay.
+     */
+    void replaceWorkspace(Container c, byte[] zip, String dir) throws IOException {
+        log.info("Restoring the workspace{} of {} ({} KB)", dir.isEmpty() ? "" : " directory " + dir, c.name,
+                zip.length / 1024);
+        try {
+            DaemonClient.Response r = c.client.call("POST", "/setup", Map.of("replace", dir), zip, "application/zip",
+                    TRANSFER_TIMEOUT, DaemonClient.MAX_CONTROL_RESPONSE);
+            if (r.status() != 200) throw new IOException("Workspace restore failed: " + r.status() + " " + r.text());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted", e);
@@ -641,7 +797,7 @@ final class ContainerRegistry {
 
     /** Removes a container (and its anonymous volume) and forgets it; the named volume of a user stays. */
     void remove(Placement p) {
-        forget(p.key());
+        forget(p.slotKey());
         endpoint(p.dockerHost()).removeContainer(p.name());
         emit("remove", p.name(), p.userId(), "container removed");
     }
@@ -689,7 +845,7 @@ final class ContainerRegistry {
             });
             sweeper.scheduleWithFixedDelay(() -> {
                 try {
-                    sweep(System.currentTimeMillis());
+                    sweep();
                 } catch (RuntimeException e) { // boundary: the sweep is best effort
                     log.warn("Sandbox sweep failed: {}", e.toString());
                 }
@@ -706,13 +862,28 @@ final class ContainerRegistry {
      * Applies the clean-up policy of each container to its idleness: stop it, back it up and remove it, or remove it;
      * warns about a workspace over its quota; deletes the backups whose retention is over. Returns what was done.
      */
+    /** {@link #sweep(long)} now, on this node's clock. */
+    List<String> sweep() {
+        return sweep(nodeClock.millis());
+    }
+
     List<String> sweep(long now) {
         List<String> done = new ArrayList<>();
+        // idle times and leases are compared on the store's clock: this node's view of now, moved by the measured
+        // difference between the two clocks (zero when the store cannot be read: no lease decision is taken then)
+        long offset;
+        try {
+            offset = leases.now() - nodeClock.millis();
+        } catch (RuntimeException e) { // boundary: the sweep is best effort
+            log.warn("Sandbox sweep: the lease store does not answer: {}", e.toString());
+            offset = 0;
+        }
+        long storeNow = now + offset;
         for (Container c : all()) {
             if (tlsMode(c.placement, c.endpoint) == TlsMode.OPERATOR) checkOperatorCert(c);
             if (c.certExpiresWithin(CERT_SWEEP_MARGIN)) {
-                synchronized (locks.computeIfAbsent(c.placement.key(), k -> new Object())) {
-                    if (containers.get(c.placement.key()) == c) rotateInPlace(c);
+                synchronized (locks.computeIfAbsent(c.placement.slotKey(), k -> new Object())) {
+                    if (containers.get(c.placement.slotKey()) == c) rotateInPlace(c);
                 }
             }
             HarnessConfig.Cleanup cl = c.placement.docker().cleanup();
@@ -725,7 +896,7 @@ final class ContainerRegistry {
                 }
                 continue;
             }
-            if (cl.idleMinutes() > 0 && mayReap(c, now) && now - lastUsedShared(c) >= cl.idleMinutes() * 60_000L) {
+            if (cl.idleMinutes() > 0 && storeNow - lastUsedShared(c, offset) >= cl.idleMinutes() * 60_000L && mayReap(c)) {
                 String r = reap(c, cl);
                 if (r != null) done.add(r);
             } else if (cl.maxWorkspaceBytes() > 0) {
@@ -737,24 +908,209 @@ final class ContainerRegistry {
         return done;
     }
 
-    /** Whether this node may reap: the lease is free, expired or ours (or the store cannot tell: then not). */
-    private boolean mayReap(Container c, long now) {
+    /**
+     * Takes the lease before stopping or removing: this node may reap when it is free, expired, ours or its holder is
+     * dead (or the store cannot tell: then not).
+     */
+    private boolean mayReap(Container c) {
         try {
-            return leases.get(c.placement.key()).map(l -> l.nodeId().equals(nodeId) || l.leaseUntil() < now)
-                    .orElse(true);
+            return claim(c.placement);
         } catch (RuntimeException e) { // boundary: unknown means keep the container
-            log.warn("Cannot read the lease of {}: {}", c.name, e.toString());
+            log.warn("Cannot take the lease of {}: {}", c.name, e.toString());
             return false;
         }
     }
 
-    /** Last use by any node. */
-    private long lastUsedShared(Container c) {
+    /** Last use by any node, on the store's clock ({@code offset}: store clock minus this node's). */
+    private long lastUsedShared(Container c, long offset) {
+        long local = c.lastUsed + offset;
         try {
-            return leases.get(c.placement.key()).map(l -> Math.max(l.lastUsed(), c.lastUsed)).orElse(c.lastUsed);
+            return leases.get(c.placement.slotKey()).map(l -> Math.max(l.lastUsed(), local)).orElse(local);
         } catch (RuntimeException e) { // boundary: the local value
-            return c.lastUsed;
+            return local;
         }
+    }
+
+    /**
+     * The sweep of the docker hosts, one leader per host ({@link Cluster#runAsLeader} on {@code sandbox-sweep:<host>}):
+     * removes the {@code chat}-scope containers of chats that no longer exist and, when {@code userExists} is given,
+     * the {@code user}-scope ones of users that no longer exist; a container whose lease a live node holds is never
+     * touched. On a shared cluster it also stops the containers whose holder is dead and that nobody used for
+     * {@link #DEAD_HOLDER_IDLE_MILLIS}: the lease is taken over first, so one node does it; data and volume stay.
+     */
+    List<String> sweepHosts(Predicate<String> chatExists, Predicate<String> userExists, Collection<DockerHostSpec> hosts) {
+        List<String> done = new java.util.concurrent.CopyOnWriteArrayList<>();
+        if (kind != Kind.WEB) return done;
+        java.util.Set<String> gone = lostHosts();
+        for (DockerEndpoint ep : targets(hosts, false).values()) {
+            cluster.runAsLeader("sandbox-sweep:" + ep.key(), LEADER_HOLD, () -> {
+                if (gone.contains(ep.key())) {
+                    done.addAll(wipeLostHost(ep));
+                    return;
+                }
+                done.addAll(sweepHost(ep, "chat", chatExists));
+                if (userExists != null) done.addAll(sweepHost(ep, "user", userExists));
+                done.addAll(reapDeadHolders(ep));
+            });
+        }
+        if (!done.isEmpty()) emit("sweep", null, null, String.join("; ", done));
+        return done;
+    }
+
+    /** The main host, each host given once, and (with {@code used}) the ones this node already talked to. */
+    private Map<String, DockerEndpoint> targets(Collection<DockerHostSpec> hosts, boolean used) {
+        Map<String, DockerEndpoint> targets = new java.util.LinkedHashMap<>();
+        DockerEndpoint mainEp = main();
+        targets.put(mainEp.key(), mainEp);
+        for (DockerHostSpec h : hosts == null ? List.<DockerHostSpec>of() : hosts) {
+            DockerEndpoint ep = endpoint(h.host());
+            targets.putIfAbsent(ep.key(), ep);
+        }
+        if (used) for (DockerEndpoint ep : new ArrayList<>(endpoints.values())) targets.putIfAbsent(ep.key(), ep);
+        return targets;
+    }
+
+    /** Stops the idle containers of dead nodes on one docker host (shared cluster only). */
+    private List<String> reapDeadHolders(DockerEndpoint ep) {
+        List<String> done = new ArrayList<>();
+        if (!cluster.shared()) return done;
+        try {
+            long now = leases.now();
+            for (SandboxLeaseStore.Lease l : leases.all()) {
+                if (l.nodeId().equals(nodeId()) || containers.containsKey(l.ownerKey())) continue;
+                if (!endpointOfRecord(l.dockerHost()).key().equals(ep.key())) continue;
+                if (now - l.lastUsed() < DEAD_HOLDER_IDLE_MILLIS || !holderDead(l.nodeId())) continue;
+                if (!leases.takeOver(l.ownerKey(), l.nodeId(), nodeId(), LEASE_MILLIS)) continue;
+                try {
+                    ep.run("stop", "-t", "5", l.container());
+                    leases.release(l.ownerKey());
+                    done.add("stopped " + l.container() + " (node " + l.nodeId() + " is gone)");
+                    emit("stop", l.container(), null, "container of dead node " + l.nodeId() + " stopped");
+                } catch (IOException | RuntimeException e) { // boundary: kept under this node's lease, retried later
+                    log.warn("Cannot stop {} of dead node {}: {}", l.container(), l.nodeId(), e.toString());
+                }
+            }
+        } catch (RuntimeException e) { // boundary: the sweep is best effort
+            log.warn("Dead-node sweep of docker host {} skipped: {}", ep.key(), e.toString());
+        }
+        return done;
+    }
+
+    // ── lost docker hosts ─────────────────────────────────────────────────────
+
+    /** The endpoints of the docker hosts an administrator marked lost (see {@link #recoverHost}). */
+    void lostHosts(java.util.function.Supplier<java.util.Set<String>> lost) {
+        this.lost = lost == null ? java.util.Set::of : lost;
+    }
+
+    private java.util.Set<String> lostHosts() {
+        try {
+            java.util.Set<String> out = new java.util.HashSet<>();
+            for (String h : lost.get()) out.add(endpoint(h).key());
+            return out;
+        } catch (RuntimeException e) { // boundary: unknown means none; the next sweep asks again
+            log.warn("Lost docker hosts unknown: {}", e.toString());
+            return java.util.Set.of();
+        }
+    }
+
+    /**
+     * A docker host is gone: every lease row on it is released and this node forgets its containers there, without a
+     * Docker call (the host does not answer). The next use of each owner creates its container on another host from
+     * the owner's newest snapshot. Returns the rows released.
+     */
+    List<SandboxLeaseStore.Lease> recoverHost(String host) {
+        String key = endpoint(host).key();
+        forgetHost(host);
+        List<SandboxLeaseStore.Lease> released = new ArrayList<>();
+        for (SandboxLeaseStore.Lease l : sync("lease rows of " + key, leases::all)) {
+            if (!endpointOfRecord(l.dockerHost()).key().equals(key)) continue;
+            sync("lease of " + l.container(), () -> {
+                leases.release(l.ownerKey());
+                return null;
+            });
+            released.add(l);
+        }
+        emit("recover", key, null, released.isEmpty() ? "docker host lost: no container on it"
+                : "docker host lost: " + released.size() + " container(s) to start again elsewhere");
+        return released;
+    }
+
+    /** This node closes its connections to the containers on a host (another node recovered it); no Docker call. */
+    List<String> forgetHost(String host) {
+        String key = endpoint(host).key();
+        List<String> gone = new ArrayList<>();
+        containers.values().removeIf(c -> {
+            boolean there = c.endpoint.key().equals(key);
+            if (there) {
+                c.close();
+                gone.add(c.name);
+            }
+            return there;
+        });
+        return gone;
+    }
+
+    /**
+     * A lost host that answers again: its web sandbox containers, the {@code jllm-*} volumes and the backup images go
+     * (their owners were moved to other hosts; what changed on it since their last snapshot is lost). A host that does
+     * not answer is skipped.
+     */
+    private List<String> wipeLostHost(DockerEndpoint ep) {
+        List<String> done = new ArrayList<>();
+        try {
+            if (!answers(ep)) return done;
+            for (String name : lines(ep.docker("ps", "-a", "--filter", "label=jllm.kind=web", "--format", "{{.Names}}"))) {
+                ep.removeContainer(name);
+                done.add("removed " + name + " (lost host " + ep.key() + ")");
+            }
+            for (String v : lines(ep.docker("volume", "ls", "-q", "--filter", "name=jllm-"))) {
+                if (!v.startsWith("jllm-")) continue;
+                ep.removeVolume(v);
+                done.add("removed volume " + v + " (lost host " + ep.key() + ")");
+            }
+            for (String image : lines(ep.docker("images", "--filter", "reference=jllm-backup/*", "--format",
+                    "{{.Repository}}:{{.Tag}}"))) {
+                ep.removeImage(image);
+                done.add("removed image " + image + " (lost host " + ep.key() + ")");
+            }
+        } catch (IOException | RuntimeException e) { // boundary: retried at the next sweep
+            log.info("Clean-up of lost docker host {} skipped: {}", ep.key(), e.getMessage());
+        }
+        if (!done.isEmpty()) emit("sweep", ep.key(), null, String.join("; ", done));
+        return done;
+    }
+
+    /**
+     * Whether a host answers and holds no web sandbox container nor {@code jllm-*} volume (a lost host may be used
+     * again only then: a container or volume left on it would draw its owner back to stale files).
+     */
+    boolean hostEmpty(String host) {
+        DockerEndpoint ep = endpoint(host);
+        try {
+            if (!answers(ep)) return false;
+            if (!lines(ep.docker("ps", "-a", "--filter", "label=jllm.kind=web", "--format", "{{.Names}}")).isEmpty()) {
+                return false;
+            }
+            return lines(ep.docker("volume", "ls", "-q", "--filter", "name=jllm-")).stream()
+                    .noneMatch(v -> v.startsWith("jllm-"));
+        } catch (IOException | RuntimeException e) { // boundary: a host that cannot be listed is not known empty
+            log.debug("Docker host {} not listed: {}", ep.key(), e.toString());
+            return false;
+        }
+    }
+
+    /** A fresh probe (not the endpoint's cached one): a lost host may come back, or stay away. */
+    private static boolean answers(DockerEndpoint ep) throws IOException {
+        DockerCommandRunner.Result r = ep.runWithTimeout(DockerEndpoint.PROBE_TIMEOUT, "version", "--format",
+                "{{.Server.Version}}");
+        return r.exitCode() == 0 && !r.timedOut();
+    }
+
+    private static List<String> lines(String out) {
+        List<String> l = new ArrayList<>();
+        for (String s : out.split("\\R")) if (!s.isBlank()) l.add(s.strip());
+        return l;
     }
 
     private String reap(Container c, HarnessConfig.Cleanup cl) {
@@ -766,7 +1122,7 @@ final class ContainerRegistry {
                     if (kind == Kind.WEB || p.docker().remote()) {
                         Backup b = backup(c);
                         if (!b.ok()) {
-                            c.lastUsed = System.currentTimeMillis(); // retry after another idle period
+                            c.lastUsed = nodeClock.millis(); // retry after another idle period
                             warn.accept(b.message() + " The idle container " + c.name + " was kept.");
                             return null;
                         }
@@ -781,7 +1137,7 @@ final class ContainerRegistry {
                     return "removed " + c.name;
                 }
                 default -> {
-                    forget(p.key());
+                    forget(p.slotKey());
                     c.endpoint.run("stop", "-t", "5", c.name);
                     emit("stop", c.name, p.userId(), "idle container stopped");
                     return "stopped " + c.name;
@@ -829,36 +1185,47 @@ final class ContainerRegistry {
         if (kind != Kind.WEB) return removed;
         // the main host first, then each allowlisted one once (an endpoint is the docker CLI against that DOCKER_HOST;
         // the host's truststore is for the sandbox daemons and plays no part in ps and rm)
-        Map<String, DockerEndpoint> targets = new java.util.LinkedHashMap<>();
-        DockerEndpoint mainEp = main();
-        targets.put(mainEp.key(), mainEp);
-        for (DockerHostSpec h : hosts == null ? List.<DockerHostSpec>of() : hosts) {
-            DockerEndpoint ep = endpoint(h.host());
-            targets.putIfAbsent(ep.key(), ep);
-        }
-        for (DockerEndpoint ep : targets.values()) removed.addAll(sweepHost(ep, scope, exists));
+        for (DockerEndpoint ep : targets(hosts, false).values()) removed.addAll(sweepHost(ep, scope, exists));
         return removed;
     }
 
+    private static String label(String labels, String name) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:^|,)" + java.util.regex.Pattern.quote(name)
+                + "=([^,\\s]*)").matcher(labels);
+        return m.find() ? m.group(1) : null;
+    }
+
+    /**
+     * Removes the containers of {@code scope} whose owner does not exist: the chat id ({@code chat}) or the user id of
+     * the {@code jllm.user} label, else the owner label ({@code user}). A container whose lease a live node holds is
+     * left to that node.
+     */
     private List<String> sweepHost(DockerEndpoint ep, String scope, Predicate<String> exists) {
         List<String> removed = new ArrayList<>();
         try {
             ep.reachable();
             // {{.Labels}} is "a=b,c=d": no quotes in the template, which survive neither wsl.exe nor cmd
             String out = ep.docker("ps", "-a", "--filter", "label=jllm.kind=web", "--format", "{{.Names}} {{.Labels}}");
-            java.util.regex.Pattern owner = java.util.regex.Pattern.compile("jllm\\.owner=([^,\\s]*)");
-            java.util.regex.Pattern sc = java.util.regex.Pattern.compile("jllm\\.scope=([^,\\s]*)");
             for (String line : out.split("\\R")) {
                 String[] f = line.strip().split("\\s+", 2);
                 if (f.length < 2) continue;
-                java.util.regex.Matcher m = owner.matcher(f[1]);
-                if (!m.find()) continue;
-                java.util.regex.Matcher s = sc.matcher(f[1]);
-                String containerScope = s.find() ? s.group(1) : "chat";
-                if (containerScope.equals(scope) && !exists.test(m.group(1))) {
-                    ep.removeContainer(f[0]);
-                    removed.add(f[0]);
+                String owner = label(f[1], "jllm.owner");
+                if (owner == null) continue;
+                String containerScope = Objects.requireNonNullElse(label(f[1], "jllm.scope"), "chat");
+                if (!containerScope.equals(scope)) continue;
+                // the owner of a user container is the user id made safe for a docker name (hashed when it is not):
+                // the jllm.user label keeps the id itself
+                String id = "user".equals(scope) ? Objects.requireNonNullElse(label(f[1], "jllm.user"), owner) : owner;
+                if (exists.test(id)) continue;
+                String slot = label(f[1], "jllm.slot");
+                Optional<SandboxLeaseStore.Lease> held = foreignLease(slot == null ? owner : owner + "#" + slot);
+                if (held.isPresent()) {
+                    log.info("Orphan sandbox container {} kept: node {} holds its lease", f[0], held.get().nodeId());
+                    continue;
                 }
+                ep.removeContainer(f[0]);
+                forgetLease(slot == null ? owner : owner + "#" + slot);
+                removed.add(f[0]);
             }
         } catch (IOException | RuntimeException e) { // boundary: the sweep is best effort, the other hosts go on
             log.info("Orphan sweep of docker host {} skipped: {}", ep.key(), e.getMessage());
@@ -873,14 +1240,7 @@ final class ContainerRegistry {
      */
     List<String> stopUser(String userId, Collection<DockerHostSpec> hosts) {
         List<String> stopped = new ArrayList<>();
-        Map<String, DockerEndpoint> targets = new java.util.LinkedHashMap<>();
-        DockerEndpoint mainEp = main();
-        targets.put(mainEp.key(), mainEp);
-        for (DockerHostSpec h : hosts == null ? List.<DockerHostSpec>of() : hosts) {
-            DockerEndpoint ep = endpoint(h.host());
-            targets.putIfAbsent(ep.key(), ep);
-        }
-        for (DockerEndpoint ep : new ArrayList<>(endpoints.values())) targets.putIfAbsent(ep.key(), ep);
+        Map<String, DockerEndpoint> targets = targets(hosts, true);
         for (Container c : all()) {
             if (userId.equals(c.placement.userId())) stopCommands(c);
         }
@@ -888,7 +1248,7 @@ final class ContainerRegistry {
             boolean mine = userId.equals(c.placement.userId());
             if (mine) {
                 c.close();
-                forgetLease(c.placement.key());
+                forgetLease(c.placement.slotKey());
             }
             return mine;
         });
@@ -911,25 +1271,22 @@ final class ContainerRegistry {
     }
 
     /**
-     * A user was dropped: removes their containers, volumes, backups, tarballs and image records, whatever the scope.
+     * A user was dropped: removes their containers, volumes, backups, snapshots and image records, whatever the scope.
      * Returns what was removed.
      */
     List<String> dropUser(String userId) {
-        return dropUser(userId, List.of());
+        return dropUser(userId, List.of(), List.of());
     }
 
-    /** As {@link #dropUser(String)}, also on every host of the allowlist given (the main host and the ones already used are always covered). */
-    List<String> dropUser(String userId, Collection<DockerHostSpec> hosts) {
+    /**
+     * As {@link #dropUser(String)}, also on every host of the allowlist given (the main host and the ones already used
+     * are always covered), and with the snapshots, step links, quota flags and lease rows of the user's chats
+     * {@code chatIds} (a {@code chat}-scope workspace is kept under its chat, not its user).
+     */
+    List<String> dropUser(String userId, Collection<String> chatIds, Collection<DockerHostSpec> hosts) {
         List<String> removed = new ArrayList<>();
         String safe = Placement.safe(userId);
-        Map<String, DockerEndpoint> targets = new java.util.LinkedHashMap<>();
-        DockerEndpoint mainEp = main();
-        targets.put(mainEp.key(), mainEp);
-        for (DockerHostSpec h : hosts == null ? List.<DockerHostSpec>of() : hosts) {
-            DockerEndpoint ep = endpoint(h.host());
-            targets.putIfAbsent(ep.key(), ep);
-        }
-        for (DockerEndpoint ep : new ArrayList<>(endpoints.values())) targets.putIfAbsent(ep.key(), ep);
+        Map<String, DockerEndpoint> targets = targets(hosts, true);
         for (DockerEndpoint ep : targets.values()) {
             try {
                 ep.reachable();
@@ -948,7 +1305,7 @@ final class ContainerRegistry {
             boolean mine = userId.equals(c.placement.userId());
             if (mine) {
                 c.close();
-                forgetLease(c.placement.key());
+                forgetLease(c.placement.slotKey());
             }
             return mine;
         });
@@ -961,9 +1318,48 @@ final class ContainerRegistry {
                 removed.add("backup " + key);
             }
         }
-        overQuota.removeIf(k -> k.equals("user/" + userId));
+        // the snapshots without a backup record (per-step ones) and their step links: of the user and of each chat
+        List<String> owners = new ArrayList<>();
+        owners.add("user/" + userId);
+        for (String c : chatIds) owners.add("chat/" + c);
+        for (String key : owners) {
+            int n = backups.forgetSnapshots(key);
+            if (n > 0) removed.add(n + " snapshot(s) of " + key);
+            flagOverQuota(key, false);
+        }
+        for (String c : chatIds) backups.snapshots().links().deleteChat(c);
+        // the lease rows of the user's containers, also those another node or no node holds (Docker is done above)
+        java.util.Set<String> keys = new java.util.HashSet<>(chatIds);
+        keys.add(safe);
+        for (SandboxLeaseStore.Lease l : sync("lease rows of " + userId, leases::all)) {
+            int hash = l.ownerKey().indexOf('#');
+            if (keys.contains(hash < 0 ? l.ownerKey() : l.ownerKey().substring(0, hash))) {
+                sync("lease of " + l.container(), () -> {
+                    leases.release(l.ownerKey());
+                    return null;
+                });
+            }
+        }
         emit("drop", userId, userId, removed.isEmpty() ? "nothing left to remove" : String.join("; ", removed));
         return removed;
+    }
+
+    /**
+     * Another node stopped or dropped a user: this node forgets the user's containers (closes its tunnels and
+     * clients) without touching Docker or the leases, which that node already handled. Returns the names forgotten.
+     */
+    List<String> forgetUser(String userId) {
+        List<String> gone = new ArrayList<>();
+        containers.values().removeIf(c -> {
+            boolean mine = userId.equals(c.placement.userId());
+            if (mine) {
+                c.close();
+                gone.add(c.name);
+            }
+            return mine;
+        });
+        overQuota.remove("user/" + userId);
+        return gone;
     }
 
     // ── static clean-up (CLI flags) ───────────────────────────────────────────

@@ -36,6 +36,10 @@ import java.util.regex.Pattern;
  * What cannot be applied live is returned as {@code notices} ({@code restartRequired} is then true). Secrets are never
  * shown and never accepted as literals: {@code apiKey} and {@code oauth.clientSecret} are {@code ${ENV_VAR}}
  * references; a credential of a user is only ever reported as present or absent.
+ * <p>
+ * Several nodes: a change holds the cluster lease {@value #WRITE_LEASE} and starts from a fresh read of the store, so
+ * two administrators on two nodes never overwrite each other's change; every other node applies the stored providers
+ * to its own harness when its settings sink reloads ({@code ClusterSettings}).
  */
 public class ProviderAdminApi {
 
@@ -56,13 +60,89 @@ public class ProviderAdminApi {
     private final Object lock = new Object();
     private final AgentHarness harness;
     private final UserRepository users;
+    private final SettingsSink sink;
+    private final org.kendar.llm.cluster.Cluster cluster;
+    /** The cluster lease of a change of the providers. */
+    static final String WRITE_LEASE = "settings:providers";
+    private static final java.time.Duration WRITE_WAIT = java.time.Duration.ofSeconds(10);
+    private static final ThreadLocal<Boolean> WRITING = ThreadLocal.withInitial(() -> false);
+    /** The stored providers and default provider last applied to the harness (JSON), to apply only a change. */
+    private volatile String applied;
 
-    /** The environment variables an admin may reference are those {@code config.envAllow()} lists. */
-    public ProviderAdminApi(VirtualConfigProvider config, SettingsSink sink, AgentHarness harness, UserRepository users) {
+    /**
+     * The environment variables an admin may reference are those {@code config.envAllow()} lists.
+     *
+     * @param cluster serializes the changes of every node
+     */
+    public ProviderAdminApi(VirtualConfigProvider config, SettingsSink sink, AgentHarness harness, UserRepository users,
+                            org.kendar.llm.cluster.Cluster cluster) {
         this.config = config;
         this.store = new StoredProviders(config, sink);
         this.harness = harness;
         this.users = users;
+        this.sink = sink;
+        this.cluster = cluster;
+        this.applied = storedState();
+        sink.onChange(sections -> applyStored());
+    }
+
+    private String storedState() {
+        return String.valueOf(sink.get(StoredProviders.PROVIDERS).orElse(null)) + "|"
+                + sink.get(StoredProviders.DEFAULT_PROVIDER).orElse(null);
+    }
+
+    /**
+     * Another node changed the providers: applies the stored ones to this harness. Nothing when they did not change or
+     * this node is the writer (it applies its own change).
+     */
+    private void applyStored() {
+        if (WRITING.get()) return;
+        String now = storedState();
+        if (now.equals(applied)) return;
+        applied = now;
+        try {
+            var notices = harness.reloadProviders(effective(store.providers(), store.defaultProvider()), store.defaultProvider())
+                    .notices();
+            if (!notices.isEmpty()) {
+                org.slf4j.LoggerFactory.getLogger(ProviderAdminApi.class)
+                        .warn("Providers changed on another node; not applied live here: {}", notices);
+            }
+        } catch (RuntimeException e) { // boundary: a listener; the stored list was valid where it was written
+            org.slf4j.LoggerFactory.getLogger(ProviderAdminApi.class)
+                    .warn("Providers changed on another node and not applied here: {}", e.toString());
+        }
+    }
+
+    /** Runs a change under the local lock and the cluster lease, on a fresh read of the store. */
+    private <T> T write(java.util.function.Supplier<T> change) {
+        synchronized (lock) {
+            try {
+                long end = System.nanoTime() + WRITE_WAIT.toNanos();
+                while (!cluster.locks().acquire(WRITE_LEASE, cluster.nodeId(), WRITE_WAIT.multipliedBy(3))) {
+                    if (System.nanoTime() > end) throw new ApiException(409, "The providers are being changed on another node; try again");
+                    Thread.sleep(100);
+                }
+            } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+                throw new ApiException(503, "The providers cannot be changed now: the cluster backend is unavailable");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new ApiException(503, "Interrupted");
+            }
+            try {
+                sink.reload(); // another node's last change, applied here too
+                WRITING.set(true);
+                T out = change.get();
+                applied = storedState();
+                return out;
+            } finally {
+                WRITING.remove();
+                try {
+                    cluster.locks().release(WRITE_LEASE, cluster.nodeId());
+                } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+                    // the lease expires by itself
+                }
+            }
+        }
     }
 
     // ---- read
@@ -141,9 +221,7 @@ public class ProviderAdminApi {
      * {@code forgetAll} is true.
      */
     public Map<String, Object> put(String name, Map<String, Object> body, boolean forgetAll) {
-        synchronized (lock) {
-            return doPut(name, body, forgetAll);
-        }
+        return write(() -> doPut(name, body, forgetAll));
     }
 
     private Map<String, Object> doPut(String name, Map<String, Object> body, boolean forgetAll) {
@@ -201,9 +279,10 @@ public class ProviderAdminApi {
      * stop the next start).
      */
     public void delete(String name, boolean forgetAll) {
-        synchronized (lock) {
+        write(() -> {
             doDelete(name, forgetAll);
-        }
+            return null;
+        });
     }
 
     private void doDelete(String name, boolean forgetAll) {
@@ -269,6 +348,8 @@ public class ProviderAdminApi {
             out.put("ok", true);
         } catch (RuntimeException e) { // boundary: any failure of the call is the answer of the test
             out.put("ok", false);
+            if (!(e instanceof org.kendar.llm.harness.error.HarnessFailure))
+                org.slf4j.LoggerFactory.getLogger(ProviderAdminApi.class).warn("Test call to provider {} failed", name, e);
             out.put("error", redact(e, p));
         }
         out.put("latencyMs", (System.nanoTime() - start) / 1_000_000);
@@ -279,7 +360,9 @@ public class ProviderAdminApi {
 
     /** The message of the failure without the key, the header values or anything that looks like a token. */
     private static String redact(Throwable e, ProviderSettings p) {
-        String m = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        // only a deliberate failure shows its message; anything else shows its type (it was logged by the caller)
+        String m = e.getClass().getSimpleName()
+                + (!(e instanceof org.kendar.llm.harness.error.HarnessFailure) || e.getMessage() == null ? "" : ": " + e.getMessage());
         List<String> secrets = new ArrayList<>();
         secrets.add(p.apiKey());
         if (p.headers() != null) secrets.addAll(p.headers().values());
@@ -303,7 +386,7 @@ public class ProviderAdminApi {
      * for the next run. A model set with {@code jllm.provider} differs from the default and stays.
      */
     public Map<String, Object> setDefaultProvider(String name) {
-        synchronized (lock) {
+        return write(() -> {
             String value = name == null || name.isBlank() ? null : name;
             ArrayNode list = store.providers();
             if (value != null && harness.providers().find(value) == null && list.findValuesAsText("name").stream()
@@ -321,7 +404,7 @@ public class ProviderAdminApi {
             out.put("restartRequired", !notices.isEmpty());
             out.put("notices", notices);
             return out;
-        }
+        });
     }
 
     /**
@@ -329,9 +412,7 @@ public class ProviderAdminApi {
      * ... and the others none (never a fallback). An empty list clears every order.
      */
     public Map<String, Object> setOrder(List<String> names) {
-        synchronized (lock) {
-            return doSetOrder(names);
-        }
+        return write(() -> doSetOrder(names));
     }
 
     private Map<String, Object> doSetOrder(List<String> names) {

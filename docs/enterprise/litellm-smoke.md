@@ -39,7 +39,7 @@ Checks, each printed PASS or FAIL (exit code 1 on any FAIL):
 8. User delete removes the LiteLLM key; other users keep theirs.
 
 Not covered: streaming usage from a real vendor, tool calls through the proxy, `/key/delete` for an unknown alias,
-multi-node, a real model's behaviour.
+several nodes (see the [two-node test](open-test-recipes.md#two-node-test), which uses the offline fake provider), a real model's behaviour.
 
 ## Load (`scripts/test/load_test.py`)
 
