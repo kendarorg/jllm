@@ -656,6 +656,22 @@ compatibility was kept.
   `serializeRuns`, `maxParallel`, last-seen time, the `shared-local` sandbox); Redis high availability is the operator's
   choice. Stale statements fixed: the orphan sweep covers the allowlist hosts too.
 
+## 31. `run_js` in the container and plans as issues
+- **`run_js` in the chat's container:** new plugin `plugins/jllm-dockerjs` runs scripts through a native-image
+  GraalJS runner inside the sandbox container (`docker/sandbox/jsrunner`). A launcher (`jsrun`) sets rlimits, a private
+  run directory and a minimal environment, relays a line protocol (`PROTOCOL.md`) and kills the whole process group;
+  `jskill` stops a run. Tool calls from the script go back to the server. The image is checked against a pinned digest,
+  with seccomp and AppArmor profiles. In user scope the script container is shared by the user's chats. Docker ITs run
+  nightly and manually only. A spike on Linux amd64 found that the native image needs about 32 GiB of address space, so
+  the launcher margin became 36 GiB.
+- **macOS launcher fix:** `RLIMIT_NPROC` is applied only on Linux; macOS counts it for the whole user and the runner
+  could not fork.
+- **Cluster test race:** the cross-node cancel test released the blocked tool at once, so the run could end before the
+  cancel arrived through Redis. The tool now waits for the cancel.
+- **Test support split:** Docker test helpers moved to `core/jllm-test-docker`.
+- **Plans:** the old plan files were turned into issue drafts under `plans/` (goal: delete the plans and track
+  everything as issues). Version `3.0.0-jllm`.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share, then several web nodes on one
