@@ -65,6 +65,7 @@
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <spring-boot.version>3.5.16</spring-boot.version>
+        <netty.version>4.1.142.Final</netty.version>
         <spring-ai.version>1.0.0</spring-ai.version>
         <!-- 1.21.4+: tries Docker API 1.44 before 1.32; Docker 29 refuses 1.32 (the Spring Boot 3.5.0 BOM gives 1.21.0) -->
         <testcontainers.version>1.21.4</testcontainers.version>
@@ -171,6 +172,14 @@
                 <groupId>io.opentelemetry</groupId>
                 <artifactId>opentelemetry-bom</artifactId>
                 <version>${opentelemetry-api.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- before spring-boot-dependencies (first BOM wins): Spring Boot manages netty 4.1.135 (via lettuce), which has open CVEs fixed in later 4.1.x -->
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-bom</artifactId>
+                <version>${netty.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
