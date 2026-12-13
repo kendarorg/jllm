@@ -196,10 +196,10 @@ class ClusterRunsTest {
     void cancelAndSteerFromAnotherNodeReachTheNodeThatRunsTheChat() throws Exception {
         Rig a = rig("a");
         CountDownLatch inTool = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
         a.register(tool("block", "G", ToolKind.READ_ONLY, (c, in) -> {
             inTool.countDown();
-            release.await(10, TimeUnit.SECONDS);
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10); // returns only once the cancel from b has reached a
+            while (!c.run().cancelled().getAsBoolean() && System.nanoTime() < end) Thread.sleep(5);
             return "done";
         }));
         a.model.enqueue(toolUse("t1", "block", "{}"), text("should not be asked"));
@@ -216,7 +216,6 @@ class ClusterRunsTest {
         assertThrows(IllegalArgumentException.class, () -> nb.steer(chat, "explore", "x"),
                 "a runs no sub-agent");
         nb.cancel(chat, false);
-        release.countDown();
 
         await(() -> types(seen).contains("run_finished"), "the end of the run");
         off.run();
