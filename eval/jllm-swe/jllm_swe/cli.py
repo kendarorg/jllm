@@ -23,7 +23,7 @@ from .fetch import fetch_rows, write_rows
 from .instances import Instance, load_instances
 from .profile import sha256_file
 from .prompt import FAKE_MODES
-from .runspec import DEFAULT_DATASET, DEFAULT_MAX_TURNS, DEFAULT_SPLIT, DEFAULT_TIMEOUT, RunSpec
+from .runspec import DEFAULT_DATASET, DEFAULT_MAX_TURNS, DEFAULT_SPLIT, DEFAULT_TIMEOUT, THINKING_LEVELS, RunSpec
 from .score import MIN_FREE_GB, score_run
 
 MIN_FREE_RUN_GB = 10  # for the images and containers of a run, not for scoring
@@ -45,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--model")
     ap.add_argument("--base-url")
     ap.add_argument("--key-env", action="append", help="name of one more environment variable to hand to the CLI (e.g. a proxy key)")
+    ap.add_argument("--thinking", choices=THINKING_LEVELS, help="reasoning effort of the agent's requests; default: the provider's own")
     ap.add_argument("--max-turns", type=int, help=f"default {DEFAULT_MAX_TURNS}")
     ap.add_argument("--timeout", type=int, help=f"seconds per instance, default {DEFAULT_TIMEOUT}")
     ap.add_argument("--max-task-cost", type=float, help="opt-in cap; the run is then marked capped, never a benchmark result")
@@ -67,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 # options that fix the result of a run: a resume may repeat them but not change them
 RESUME_FIXED = (
-    "dataset", "split", "trials", "provider", "model", "base_url", "max_turns", "timeout", "max_task_cost", "max_run_cost",
+    "dataset", "split", "trials", "provider", "model", "base_url", "thinking", "max_turns", "timeout", "max_task_cost", "max_run_cost",
     "fake", "backend", "source", "net", "network", "memory", "cpus", "xmx", "system_prompt_file",
 )
 
@@ -132,6 +133,7 @@ def spec_from_args(a: argparse.Namespace, ids: tuple[str, ...], trials: int) -> 
             provider=a.provider,
             model=a.model,
             base_url=a.base_url,
+            thinking=a.thinking,
             max_turns=a.max_turns or DEFAULT_MAX_TURNS,
             timeout=a.timeout or DEFAULT_TIMEOUT,
             max_task_cost=a.max_task_cost,

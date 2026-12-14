@@ -7,7 +7,7 @@ import java.util.Map;
 final class CliArgs {
 
     static final String USAGE = "Usage: Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama|fake] [--model M] [--base-url U] "
-            + "[--api-key K] [--mode plan|edit|auto] [--workdir DIR] [--prompt TEXT] [--timeout SECONDS] [--json-result FILE] "
+            + "[--thinking minimal|low|medium|high] [--api-key K] [--mode plan|edit|auto] [--workdir DIR] [--prompt TEXT] [--timeout SECONDS] [--json-result FILE] "
             + "[--system-prompt TEXT] [--max-turns N] [--context-tokens TOKENS] [--search-api-key BRAVE_KEY] "
             + "[--settings FILE] [--context-strategy compaction|mnemonic|scope] [--max-tokens TOKENS] [--small-model] "
             + "[--resume prompt|no|CHAT_ID] "

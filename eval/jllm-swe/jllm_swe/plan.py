@@ -131,7 +131,7 @@ def summary_text(spec: RunSpec, model: str, estimate_line: str, remaining: int |
         f"  dataset:    {spec.dataset} ({spec.split})",
         f"  instances:  {len(spec.instance_ids)}: {', '.join(spec.instance_ids)}",
         f"  trials:     {spec.trials}" + (f" (to run: {remaining})" if remaining is not None else ""),
-        f"  model:      {model}",
+        f"  model:      {model}   thinking: {spec.thinking or 'provider default'}",
         f"  max turns:  {spec.max_turns}   timeout: {spec.timeout} s   workers: {workers}",
         f"  network:    {spec.network_mode}   backend: {spec.backend}",
         f"  cost caps:  {'task ' + str(spec.max_task_cost) + ' USD, run ' + str(spec.max_run_cost) + ' USD: the run is marked capped and is not a benchmark result' if spec.capped else 'none'}",

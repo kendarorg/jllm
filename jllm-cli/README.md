@@ -18,7 +18,7 @@ The API key comes from `--api-key` or the `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
 ## Flags
 
 ```text
-Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] [--model M] [--base-url U] [--api-key K]
+Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] [--model M] [--base-url U] [--thinking minimal|low|medium|high] [--api-key K]
      [--mode default|plan|edit|auto] [--workdir DIR] [--prompt TEXT] [--timeout SECONDS] [--json-result FILE] [--settings FILE] [--system-prompt TEXT] [--system-prompt-file FILE] [--system-prompt-replace FILE]
      [--max-turns N] [--context-tokens TOKENS] [--max-tokens TOKENS] [--resume prompt|no|CHAT_ID] [--plugin-dir DIR]
      [--context-strategy compaction|mnemonic|scope] [--search-api-key BRAVE_KEY] [--small-model]
@@ -48,6 +48,7 @@ Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] 
 | `--max-tokens` | 32000 | output limit of one response, not the window |
 | `--context-strategy` | `compaction` | `compaction`, `mnemonic` or `scope`; wins over `context.strategy` |
 | `--search-api-key` | `BRAVE_API_KEY` env var | Brave key for `web_search`; without it DuckDuckGo is scraped |
+| `--thinking` | the provider's own | `minimal`, `low`, `medium` or `high`: default reasoning effort of the agent's requests for this session; wins over the provider's `thinking` setting |
 | `--small-model` | off | bare, or `=false`; adds the small-model rules to the system prompt |
 | `--resume` | `prompt` | `prompt` asks to continue the newest saved chat, `no` starts a new one, anything else is a chat id or prefix; `--prompt` and piped input never ask |
 | `--plugin-dir` | `./plugins` if it exists | directory of plugin jars (see Plugins) |

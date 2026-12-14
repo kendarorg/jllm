@@ -11,8 +11,17 @@ from pathlib import Path
 
 
 def tokens(traj: Path) -> dict:
-    """Sum token usage over the messages of a trajectory (fields differ between versions: best effort)."""
+    """Sum token usage over the messages of a trajectory (fields differ between versions: best effort).
+
+    A ``tokens.json`` next to it (opencode runs) already holds the totals."""
     t = {"input": 0, "output": 0, "cache_read": 0, "cache_creation": 0}
+    flat = traj.parent / "tokens.json"
+    if flat.is_file():
+        try:
+            d = json.loads(flat.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return t
+        return {k: int(d.get(k) or 0) for k in t}
     try:
         data = json.loads(traj.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -47,6 +56,7 @@ def main() -> int:
     p.add_argument("--dataset", required=True)
     p.add_argument("--split", default="test")
     p.add_argument("--model", required=True)
+    p.add_argument("--agent", default="mini-SWE-agent", help="name in the summary title")
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--prune", action="store_true", help="remove the instance images after scoring")
     p.add_argument("--prune-only", action="store_true", help="only remove the instance images (no scoring)")
@@ -80,7 +90,7 @@ def main() -> int:
             tot[k] += v
     n = len(rows)
     all_tok = sum(tot.values())
-    lines = [f"# mini-SWE-agent run {run_id}", "", f"- Model: {a.model}", f"- Dataset: {a.dataset} ({a.split})",
+    lines = [f"# {a.agent} run {run_id}", "", f"- Model: {a.model}", f"- Dataset: {a.dataset} ({a.split})",
              f"- Instances with a prediction: {n}", f"- Resolved: {len(resolved)}/{n} ({100 * len(resolved) / max(n, 1):.1f}%)",
              f"- Tokens: {all_tok} total, {all_tok // max(n, 1)} per instance ({tot})", "",
              "| Instance | Result |", "|---|---|"]

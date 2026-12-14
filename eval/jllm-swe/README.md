@@ -21,6 +21,11 @@ batch of instance images; the total is printed at the end. `--limit N` takes the
 `--id`, `--instances` and `--resume` run as one single run: resume a batch with `--resume <timestamp>-bNN`.
 `scripts/run-mini.sh|.ps1` does the same for the mini-SWE-agent reference run (same instances, same limits, same scorer;
 see the header of the script).
+`scripts/run-opencode.sh|.ps1` does the same for opencode (public coding agent): it runs in the instance containers like jllm
+(binary cached on the runner side and copied in, SHA-256 recorded in `run.json`), against any OpenAI-compatible endpoint
+(`--model M --base-url URL`), with file/shell tools allowed and web and sub-agents denied. The container network defaults to
+`bridge` (open): the endpoint is on the LAN and opencode fetches its provider package on first use. Output:
+`eval/results/opencode/<stamp>/batch-NN/`, scored by the same `mini_score.py` (`--agent opencode`).
 
 `run-jllm.ps1` takes the same options. On a terminal without `--limit` / `--id` it asks how many instances (default 3,
 without `--yes` at most 20), how many trials (default 1; fake runs always 1) and the worker counts, prints the plan with

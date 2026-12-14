@@ -9,6 +9,7 @@ DEFAULT_DATASET = "MariusHobbhahn/swe-bench-verified-mini"  # SWE-bench Verified
 DEFAULT_SPLIT = "test"
 DEFAULT_MAX_TURNS = 50
 DEFAULT_TIMEOUT = 1800
+THINKING_LEVELS = ("minimal", "low", "medium", "high")
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class RunSpec:
     provider: str | None = None
     model: str | None = None
     base_url: str | None = None
+    thinking: str | None = None  # minimal|low|medium|high; None: the provider's own default
     max_turns: int = DEFAULT_MAX_TURNS
     timeout: int = DEFAULT_TIMEOUT
     max_task_cost: float | None = None
@@ -41,6 +43,8 @@ class RunSpec:
             raise ValueError("trials must be at least 1")
         if self.fake and self.trials != 1:
             raise ValueError("fake runs have one trial: the fake provider is deterministic")
+        if self.thinking is not None and self.thinking not in THINKING_LEVELS:
+            raise ValueError(f"unknown thinking {self.thinking!r}: {', '.join(THINKING_LEVELS)}")
         if self.backend not in ("container", "host"):
             raise ValueError(f"unknown backend {self.backend!r}")
         if self.backend == "host" and not self.fake:

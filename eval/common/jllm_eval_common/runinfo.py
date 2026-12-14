@@ -100,6 +100,7 @@ class JllmParams:
     context_tokens: int | None = None
     max_tokens: int | None = None
     small_model: bool = False
+    thinking: str | None = None  # --thinking minimal|low|medium|high; None: the provider's own default
     system_prompt_file: str | None = None  # path inside the container
     settings_file: str | None = None  # --settings FILE (path inside the container)
     pricing: dict[str, float] = field(default_factory=dict)  # input/output/cache-read/cache-write per million
@@ -118,6 +119,8 @@ class JllmParams:
             args += ["--context-tokens", str(self.context_tokens)]
         if self.max_tokens:
             args += ["--max-tokens", str(self.max_tokens)]
+        if self.thinking:
+            args += ["--thinking", self.thinking]
         if self.small_model:
             args.append("--small-model")
         if self.system_prompt_file:

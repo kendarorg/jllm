@@ -5,6 +5,7 @@ import org.kendar.llm.harness.auth.OAuthCredentialResolver;
 import org.kendar.llm.harness.llm.ModelPricing;
 import org.kendar.llm.harness.llm.ProviderCatalog;
 import org.kendar.llm.harness.llm.ProviderSettings;
+import org.kendar.llm.harness.llm.ThinkingLevel;
 import org.kendar.llm.harness.settings.HarnessSettings;
 
 import java.util.Map;
@@ -27,8 +28,8 @@ final class ProviderChooser {
     }
 
     /**
-     * {@code --provider} picks a provider of the settings list (or a built-in). {@code --model}, {@code --base-url}
-     * and {@code --api-key} override it for this session only; with an unknown provider name, or {@code --model}
+     * {@code --provider} picks a provider of the settings list (or a built-in). {@code --model}, {@code --base-url},
+     * {@code --api-key} and {@code --thinking} (minimal | low | medium | high) override it for this session only; with an unknown provider name, or {@code --model}
      * alone, they define a {@code custom} entry that is never written to the settings file.
      *
      * @param ask answers a question with one line (null when the input ended); null = nobody to ask. A new custom
@@ -48,7 +49,9 @@ final class ProviderChooser {
             }
         }
         ProviderSettings base = catalog.find(name);
-        boolean overrides = a.containsKey("model") || a.containsKey("base-url") || a.containsKey("api-key");
+        ThinkingLevel thinking = ThinkingLevel.parse(a.get("thinking"));
+        boolean overrides = a.containsKey("model") || a.containsKey("base-url") || a.containsKey("api-key")
+                || thinking != null;
         if (base != null && !overrides) return new ProviderChoice(base.name(), null);
         boolean fromFlag = a.containsKey("provider");
         // a stored default naming an unknown provider is a configuration error, never a session entry
@@ -62,7 +65,8 @@ final class ProviderChooser {
         ProviderSettings from = base != null ? base : new ProviderSettings(name, "openai", null, null, null,
                 maxTokens, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 ask == null ? null : askPricing(ask), null, null);
-        catalog.setCustom(from.overridden(a.get("api-key"), a.get("base-url"), a.get("model"), maxTokens));
+        catalog.setCustom(from.overridden(a.get("api-key"), a.get("base-url"), a.get("model"), maxTokens)
+                .withThinking(thinking));
         return new ProviderChoice(ProviderCatalog.CUSTOM, catalog.find(ProviderCatalog.CUSTOM));
     }
 

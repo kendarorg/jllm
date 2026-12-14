@@ -154,6 +154,14 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
                 null, headers, null, grounding, pricing, latencyMs, null);
     }
 
+    /** This provider with another default reasoning effort; null keeps the current one. */
+    public ProviderSettings withThinking(ThinkingLevel level) {
+        if (level == null) return this;
+        return new ProviderSettings(name, type, baseUrl, apiKey, model, maxTokens, maxRetries, timeoutSeconds,
+                requireApiKey, useMaxCompletionTokens, contextTokens, smallModel, temperature, order, level, stream,
+                userAuth, oauth, allowGlobalFallback, headers, fast, grounding, pricing, latencyMs, provisioned);
+    }
+
     private static boolean blank(String s) {
         return s == null || s.isBlank();
     }
