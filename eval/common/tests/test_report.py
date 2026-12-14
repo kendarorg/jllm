@@ -1,3 +1,4 @@
+from jllm_eval_common.mainindex import record_run
 from jllm_eval_common.report import RunInfo, TaskRow, render_summary, totals, trial_stats, write_summary
 
 
@@ -74,9 +75,12 @@ def test_trial_stats():
 
 
 def test_index_collapses_batches_into_one_row(tmp_path):
+    tmp_path = tmp_path / "results"
     write_summary(tmp_path, info("20261120-100000-b01"), rows()[:2])  # 1/2 (one over cap)
     write_summary(tmp_path, info("20261120-100000-b02"), rows()[2:3])  # 0/1
+    assert not (tmp_path / "swe" / "index.md").exists() and not (tmp_path.parent / "results.json").exists()  # batches write no index
     write_summary(tmp_path, info("other", "2026-11-19T10:00:00"), rows()[:1])
+    record_run(tmp_path, "swe", "20261120-100000")
     data = [line for line in (tmp_path / "swe" / "index.md").read_text(encoding="utf-8").splitlines() if "](" in line]
     assert len(data) == 2
     assert "[20261120-100000](20261120-100000-b01/summary.md) (2 batches)" in data[0] and "| 1/3 |" in data[0]
@@ -87,6 +91,7 @@ def test_tokens_in_summary_and_index(tmp_path):
     rs = [TaskRow("a", True, "completed", tokens_in=10, tokens_out=500, cache_read=20_000, cache_write=1_000),
           TaskRow("b", False, "completed", tokens_in=10, tokens_out=300, cache_read=30_000)]
     write_summary(tmp_path, info("20261120-100000-b01"), rs)
+    record_run(tmp_path, "swe", "20261120-100000")
     assert "- Tokens: 51820 total, 25910 per task (input 20, output 800, cache read 50000, cache write 1000)" in render_summary(info(), rs)
     row = [x for x in (tmp_path / "swe" / "index.md").read_text(encoding="utf-8").splitlines() if "](" in x][0]
     assert "| 51.8k | 25.9k |" in row
@@ -96,6 +101,7 @@ def test_main_index_collapses_harnesses(tmp_path):
     from jllm_eval_common.mainindex import write_main_index
 
     write_summary(tmp_path, info("20261120-100000-b01"), [TaskRow("a", True, "completed", tokens_out=1000)])
+    record_run(tmp_path, "swe", "20261120-100000")
     b = tmp_path / "mini" / "20261121-090000" / "batch-01"
     b.mkdir(parents=True)
     (b / "summary.md").write_text("# x\n\n- Model: m\n- Resolved: 3/5 (60.0%)\n- Tokens: 5000 total, 1000 per instance ({})\n", encoding="utf-8")
@@ -114,3 +120,17 @@ def test_main_index_keeps_notes(tmp_path):
     write_main_index(tmp_path, out)
     out.write_text(out.read_text(encoding="utf-8") + "\n## Notes\n\n- kept\n", encoding="utf-8")
     assert write_main_index(tmp_path, out).read_text(encoding="utf-8").rstrip().endswith("- kept")
+
+
+def test_results_json_is_appended_once_per_finished_run(tmp_path):
+    import json
+
+    results = tmp_path / "results"
+    for n in (1, 2):
+        write_summary(results, info(f"20261120-100000-b0{n}"), rows()[:1])
+    out = tmp_path / "results.json"
+    assert not out.exists() and not (tmp_path / "index.md").exists()  # batches write neither file
+    assert record_run(results, "swe", "20261120-100000")
+    lines = out.read_text(encoding="utf-8").splitlines()
+    rec = json.loads(lines[0])
+    assert len(lines) == 1 and rec["run"] == "20261120-100000" and rec["harness"] == "jllm" and rec["total"] == 2

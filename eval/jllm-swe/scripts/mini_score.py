@@ -87,13 +87,7 @@ def main() -> int:
     lines += [f"| {r_['instance_id']} | {'resolved' if r_['instance_id'] in resolved else 'unresolved'} |" for r_ in rows]
     (out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines[:8]))
-    try:  # the collapsed result of every harness, under eval/ (best effort: never fails the batch)
-        from jllm_eval_common.mainindex import write_main_index
-
-        write_main_index(out.parent.parent.parent)
-    except Exception as e:  # noqa: BLE001
-        print(f"WARN: main index not updated: {e}", file=sys.stderr)
-    return 0
+    return 0  # eval/index.md and eval/results.json are written only when the whole run is done (batch_total.py)
 
 
 if __name__ == "__main__":

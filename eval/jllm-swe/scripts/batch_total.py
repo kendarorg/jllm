@@ -87,7 +87,23 @@ def main() -> int:
         lines += [f"- {c}x {line}" for line, c in logs.most_common()] or ["- Warnings: none"]
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
         print(f"written: {out}")
+        if not missing and args:
+            record(Path(args[0]))
     return 1 if missing else 0
+
+
+def record(first: Path) -> None:
+    """The whole run is done: its aggregate goes to the indexes and to eval/results.json (the only place they are written)."""
+    from jllm_eval_common.mainindex import record_run
+
+    first = first.resolve()
+    if first.name.startswith("batch-"):  # mini: results/mini/<stamp>/batch-NN
+        results, bench, stamp = first.parent.parent.parent, first.parent.parent.name, first.parent.name
+    elif m := re.match(r"^(.+)-b\d+$", first.name):  # jllm: results/<bench>/<stamp>-bNN
+        results, bench, stamp = first.parent.parent, first.parent.name, m[1]
+    else:
+        return
+    print("recorded in eval/results.json and the indexes" if record_run(results, bench, stamp) else "nothing to record")
 
 
 if __name__ == "__main__":

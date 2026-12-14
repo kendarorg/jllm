@@ -258,8 +258,8 @@ def _usage_tokens(run: Path) -> int | None:
     return total if found else None
 
 
-def _collapsed_row(bench: Path, stamp: str) -> str | None:
-    """One index row for all the batches ``<stamp>-bNN`` found on disk (read from their summary.md), or None."""
+def aggregate_batches(bench: Path, stamp: str) -> dict | None:
+    """Raw aggregate of all the batches ``<stamp>-bNN`` found on disk (read from their summary.md), or None."""
     batches = sorted(bench.glob(f"{stamp}-b[0-9]*/summary.md"))
     passed = tasks = 0
     has_tokens = False
@@ -294,12 +294,25 @@ def _collapsed_row(bench: Path, stamp: str) -> str | None:
             not_final[s[1].strip()] = None
     if not tasks:
         return None
-    status = "final" if not not_final else "incomplete (" + "; ".join(not_final) + ")"
     total = bench / f"{stamp}-total.md"
-    link = total.name if total.is_file() else f"{batches[0].parent.name}/summary.md"
+    return {
+        "date": min(dates) if dates else "", "run": stamp, "batches": len(batches), "model": ", ".join(models),
+        "status": "final" if not not_final else "incomplete (" + "; ".join(not_final) + ")",
+        "passed": passed, "total": tasks, "cost_usd": cost, "tokens": tok if has_tokens else None, "commits": list(commits),
+        "link": total.name if total.is_file() else f"{batches[0].parent.name}/summary.md",
+    }
+
+
+def _collapsed_row(bench: Path, stamp: str) -> str | None:
+    """One index row for all the batches ``<stamp>-bNN`` found on disk, or None."""
+    a = aggregate_batches(bench, stamp)
+    if a is None:
+        return None
+    n, tasks, tok = a["passed"], a["total"], a["tokens"]
     return (
-        f"| {min(dates) if dates else ''} | [{_cell(stamp)}]({link}) ({len(batches)} batches) | {_cell(', '.join(models))} "
-        f"| {_cell(status)} | {passed}/{tasks} | {passed / tasks:.1%} | {cost:.2f} | {cost / tasks:.4f} | {human(tok) if has_tokens else '-'} | {human(tok // tasks) if has_tokens else '-'} | {_cell(', '.join(commits))} |"
+        f"| {a['date']} | [{_cell(stamp)}]({a['link']}) ({a['batches']} batches) | {_cell(a['model'])} "
+        f"| {_cell(a['status'])} | {n}/{tasks} | {n / tasks:.1%} | {a['cost_usd']:.2f} | {a['cost_usd'] / tasks:.4f} "
+        f"| {human(tok) if tok is not None else '-'} | {human(tok // tasks) if tok is not None else '-'} | {_cell(', '.join(a['commits']))} |"
     )
 
 
@@ -309,15 +322,9 @@ def _with_token_cells(line: str) -> str:
     return line if len(cells) != 9 else " | ".join(cells[:8] + ["-", "-", cells[8]])
 
 
-def update_index(index: Path, info: RunInfo, rows: list[TaskRow]) -> None:
-    """Inserts or replaces the row of ``info.run_id``; rows stay sorted newest first.
-
-    The batches of one run (``<stamp>-bNN``) are collapsed into one row, ``<stamp>``, holding the final result of all
-    the batches whose summary.md is on disk: the per-batch rows are not kept in the index.
-    """
-    marker = f"[{info.run_id}]("
-    own = _BATCH_ID.match(info.run_id)
-    stamps: dict[str, None] = {own[1]: None} if own else {}
+def _upsert_index(index: Path, benchmark: str, marker: str, stamp: str | None, row: str | None) -> None:
+    """Rewrites ``index``: drops the row of ``marker``, collapses the batch rows (``<stamp>-bNN``) into one row per stamp, adds ``row``; newest first."""
+    stamps: dict[str, None] = {stamp: None} if stamp else {}
     kept: list[str] = []
     if index.is_file():
         for line in index.read_text(encoding="utf-8").splitlines():
@@ -328,27 +335,46 @@ def update_index(index: Path, info: RunInfo, rows: list[TaskRow]) -> None:
                 else:
                     kept.append(_with_token_cells(line))
     existing = [line for line in kept if _row_id(line) not in stamps]
-    for stamp in stamps:
-        if row := _collapsed_row(index.parent, stamp):
-            existing.append(row)
-    if not own:
-        existing.append(index_row(info, rows))
+    for st in stamps:
+        if collapsed := _collapsed_row(index.parent, st):
+            existing.append(collapsed)
+    if row:
+        existing.append(row)
     existing.sort(key=lambda line: (line.split("|")[1].strip(), line), reverse=True)
     index.parent.mkdir(parents=True, exist_ok=True)
-    index.write_text(
-        f"# {info.benchmark} runs\n\n" + INDEX_HEADER + "\n".join(existing) + "\n", encoding="utf-8", newline="\n"
-    )
+    index.write_text(f"# {benchmark} runs\n\n" + INDEX_HEADER + "\n".join(existing) + "\n", encoding="utf-8", newline="\n")
+
+
+def update_index(index: Path, info: RunInfo, rows: list[TaskRow]) -> None:
+    """Inserts or replaces the row of the single run ``info.run_id`` (not a batch: see ``finish_batches``)."""
+    _upsert_index(index, info.benchmark, f"[{info.run_id}](", None, index_row(info, rows))
+
+
+def finish_batches(bench: Path, benchmark: str, stamp: str) -> None:
+    """Writes the one collapsed row of the batches ``<stamp>-bNN`` into ``bench/index.md``: call it when all the batches are done."""
+    _upsert_index(bench / "index.md", benchmark, f"[{stamp}](", stamp, None)
 
 
 def write_summary(results: Path, info: RunInfo, rows: list[TaskRow]) -> Path:
-    """Writes ``<results>/<benchmark>/<run_id>/summary.md`` and updates the benchmark index (fake runs are not indexed); returns the summary."""
+    """Writes ``<results>/<benchmark>/<run_id>/summary.md``; returns it.
+
+    A batch (``<stamp>-bNN``) writes nothing else: the indexes and ``results.json`` are written only when the whole run is
+    finished (``mainindex.record_run``). A single run (fake ones excepted) is finished here.
+    """
     bench = results / info.benchmark
     summary = bench / info.run_id / "summary.md"
     summary.parent.mkdir(parents=True, exist_ok=True)
     summary.write_text(render_summary(info, rows), encoding="utf-8", newline="\n")
-    if not info.fake:
+    if not info.fake and not _BATCH_ID.match(info.run_id):
         update_index(bench / "index.md", info, rows)
         from .mainindex import write_main_index  # the collapsed result of every harness, under eval/
 
+        from .mainindex import append_result
+
         write_main_index(results)
+        t = totals(rows)
+        append_result(results, info.benchmark, {
+            "date": info.date[:10], "run": info.run_id, "model": info.model, "status": info.status, "passed": t.passed,
+            "total": t.tasks, "cost_usd": t.cost_usd, "tokens": t.tokens, "commits": [info.commit[:12]] if info.commit else [],
+        })
     return summary

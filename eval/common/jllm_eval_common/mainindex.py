@@ -10,6 +10,7 @@ Any other harness that keeps a ``<benchmark>/index.md`` in the same format is pi
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -46,38 +47,82 @@ def _index_rows(results: Path, bench: str, harness: str) -> list[list[str]]:
     return out
 
 
+def aggregate_mini(run: Path) -> dict | None:
+    """Raw aggregate of the batches ``batch-NN`` of one mini-SWE-agent run folder, or None without a scored batch."""
+    batches = sorted(p for p in run.glob("batch-*") if p.is_dir())
+    passed = tasks = tok = done = 0
+    models: dict[str, None] = {}
+    for b in batches:
+        f = b / "summary.md"
+        text = f.read_text(encoding="utf-8") if f.is_file() else ""
+        m = re.search(r"^- Resolved: (\d+)/(\d+)", text, re.MULTILINE)
+        if not m:
+            continue
+        done += 1
+        passed, tasks = passed + int(m[1]), tasks + int(m[2])
+        if t := re.search(r"^- Tokens: (\d+) total", text, re.MULTILINE):
+            tok += int(t[1])
+        if mo := re.search(r"^- Model: (.+)$", text, re.MULTILINE):
+            models[mo[1].strip()] = None
+    if not tasks:
+        return None
+    d = re.match(r"(\d{4})(\d{2})(\d{2})", run.name)
+    return {
+        "date": f"{d[1]}-{d[2]}-{d[3]}" if d else "", "run": run.name, "batches": done, "model": ", ".join(models),
+        "status": "final" if done == len(batches) else f"incomplete ({done}/{len(batches)} batches)",
+        "passed": passed, "total": tasks, "cost_usd": None, "tokens": tok, "commits": [],
+        "link": f"results/mini/{run.name}/{batches[0].name}/summary.md",
+    }
+
+
 def _mini_rows(results: Path, harness: str) -> list[list[str]]:
     out: list[list[str]] = []
     for run in sorted((results / "mini").glob("[0-9]*-[0-9]*")):
-        if not run.is_dir():
+        a = aggregate_mini(run) if run.is_dir() else None
+        if a is None:
             continue
-        batches = sorted(p for p in run.glob("batch-*") if p.is_dir())
-        passed = tasks = tok = 0
-        done = 0
-        models: dict[str, None] = {}
-        for b in batches:
-            f = b / "summary.md"
-            text = f.read_text(encoding="utf-8") if f.is_file() else ""
-            m = re.search(r"^- Resolved: (\d+)/(\d+)", text, re.MULTILINE)
-            if not m:
-                continue
-            done += 1
-            passed, tasks = passed + int(m[1]), tasks + int(m[2])
-            if t := re.search(r"^- Tokens: (\d+) total", text, re.MULTILINE):
-                tok += int(t[1])
-            if mo := re.search(r"^- Model: (.+)$", text, re.MULTILINE):
-                models[mo[1].strip()] = None
-        if not tasks:
-            continue
-        d = re.match(r"(\d{4})(\d{2})(\d{2})", run.name)
-        date = f"{d[1]}-{d[2]}-{d[3]}" if d else ""
-        status = "final" if done == len(batches) else f"incomplete ({done}/{len(batches)} batches)"
-        link = f"results/mini/{run.name}/{batches[0].name}/summary.md"
+        n, tasks, tok = a["passed"], a["total"], a["tokens"]
         out.append([
-            date, harness, f"[{run.name}]({link}) ({done} batches)", ", ".join(models), status, f"{passed}/{tasks}",
-            f"{passed / tasks:.1%}", "-", "-", human(tok), human(tok // tasks), "-",
+            a["date"], harness, f"[{a['run']}]({a['link']}) ({a['batches']} batches)", a["model"], a["status"], f"{n}/{tasks}",
+            f"{n / tasks:.1%}", "-", "-", human(tok), human(tok // tasks), "-",
         ])
     return out
+
+
+def append_result(results: Path, bench: str, agg: dict) -> Path:
+    """Appends the aggregate of one finished run as a JSON line to ``<results>/../results.json`` (append only: nothing is rewritten)."""
+    total, tok = agg["total"], agg.get("tokens")
+    cost = agg.get("cost_usd")
+    rec = {
+        "date": agg["date"], "harness": HARNESS.get(bench, bench), "run": agg["run"], "model": agg["model"],
+        "status": agg["status"], "passed": agg["passed"], "total": total, "pass_rate": round(agg["passed"] / total, 4) if total else None,
+        "cost_usd": None if cost is None else round(cost, 4), "cost_per_task": None if cost is None or not total else round(cost / total, 6),
+        "tokens": tok, "tokens_per_task": None if tok is None or not total else tok // total, "commits": agg.get("commits", []),
+    }
+    out = results.parent / "results.json"
+    with out.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+    return out
+
+
+def record_run(results: Path, bench: str, stamp: str) -> bool:
+    """Called once when every batch of a run is done: the benchmark index, ``eval/index.md`` and one line in ``eval/results.json``.
+
+    Returns False (nothing written) when the run has no scored batch.
+    """
+    from .report import aggregate_batches, finish_batches
+
+    if bench == "mini":
+        agg = aggregate_mini(results / "mini" / stamp)
+    else:
+        agg = aggregate_batches(results / bench, stamp)
+    if agg is None:
+        return False
+    if bench != "mini":
+        finish_batches(results / bench, bench, stamp)
+    write_main_index(results)
+    append_result(results, bench, agg)
+    return True
 
 
 def _run_key(row: list[str]) -> tuple[str, str]:
