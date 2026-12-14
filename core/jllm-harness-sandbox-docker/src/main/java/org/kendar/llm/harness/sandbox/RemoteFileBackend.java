@@ -3,6 +3,8 @@ package org.kendar.llm.harness.sandbox;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.kendar.llm.harness.util.BoundedBody;
+
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.time.Duration;
@@ -120,7 +122,7 @@ public final class RemoteFileBackend implements FileBackend {
         try {
             DaemonClient.Response r;
             try {
-                r = client.get().call(method, path, query, body, contentType, TIMEOUT, DaemonClient.MAX_FILE_RESPONSE);
+                r = callWithRetry(method, path, query, body, contentType);
             } catch (javax.net.ssl.SSLHandshakeException e) {
                 // the pinned certificate no longer matches (another node rotated it): nothing ran, connect again
                 stale.run();
@@ -141,6 +143,27 @@ public final class RemoteFileBackend implements FileBackend {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted", e);
+        }
+    }
+
+    /**
+     * A read-only call is repeated a few times when the connection drops with no answer: right after a container
+     * restart the daemon port accepts and closes (or a pooled connection is dead) until the daemon is listening again.
+     * Writes are never repeated here: they may have been applied.
+     */
+    private DaemonClient.Response callWithRetry(String method, String path, Map<String, String> query, byte[] body,
+                                                String contentType) throws IOException, InterruptedException {
+        int attempts = method.equals("GET") ? 10 : 1;
+        for (int i = 1; ; i++) {
+            try {
+                return client.get().call(method, path, query, body, contentType, TIMEOUT,
+                        DaemonClient.MAX_FILE_RESPONSE);
+            } catch (javax.net.ssl.SSLException | BoundedBody.TooLargeException e) {
+                throw e;
+            } catch (IOException e) {
+                if (i >= attempts) throw e;
+                Thread.sleep(500L);
+            }
         }
     }
 
