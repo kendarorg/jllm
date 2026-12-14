@@ -11,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class EnvWhitelistTest {
 
     @Test
-    void defaultIsPathHomeLangTerm() {
-        assertEquals(List.of("PATH", "HOME", "LANG", "TERM"), EnvWhitelist.DEFAULT);
+    void defaultIsPathHomeLangTermJavaHome() {
+        assertEquals(List.of("PATH", "HOME", "LANG", "TERM", "JAVA_HOME"), EnvWhitelist.DEFAULT);
         assertTrue(EnvWhitelist.defaults().containsAll(EnvWhitelist.DEFAULT));
         assertEquals(EnvWhitelist.defaults(), EnvWhitelist.orDefault(null));
         assertEquals(List.of(), EnvWhitelist.orDefault(List.of()));

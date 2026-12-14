@@ -32,7 +32,7 @@ import java.util.List;
  *                         absent = unlimited (default)
  * @param whitelistedEnvVars environment variables of the harness process that shell commands (bash) may inherit;
  *                         patterns with * (any run of characters, case-insensitive: "*key*", "PATH"); default
- *                         PATH, HOME, LANG, TERM; [] = none; JLLM_*, *KEY*, *SECRET*, *PASSWORD* never pass
+ *                         PATH, HOME, LANG, TERM, JAVA_HOME; [] = none; JLLM_*, *KEY*, *SECRET*, *PASSWORD* never pass
  * @param toolsWhitelistedEnvVars the same for the processes of tools (MCP stdio servers); the {@code env} of a server
  *                         in the settings is always added on top
  * @param loop             optional stuck detection and verify-on-stop settings
