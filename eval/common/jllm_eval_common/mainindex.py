@@ -80,6 +80,23 @@ def _mini_rows(results: Path, harness: str) -> list[list[str]]:
     return out
 
 
+def _run_key(row: list[str]) -> tuple[str, str]:
+    """(harness, run id) of a row: the text of the run link."""
+    return row[1], re.sub(r"^\[([^\]]+)\].*$", r"\1", row[2])
+
+
+def _kept_rows(out: Path, generated: list[list[str]]) -> list[list[str]]:
+    """Rows already in ``out`` that no source regenerates (added by hand, or their results are gone): they stay."""
+    if not out.is_file():
+        return []
+    have = {_run_key(r) for r in generated}
+    kept = []
+    for line in out.read_text(encoding="utf-8").splitlines():
+        if line.startswith("| 2") and "](" in line and len(c := _cells(line)) == 12 and _run_key(c) not in have:
+            kept.append(c)
+    return kept
+
+
 def write_main_index(results: Path, out: Path | None = None) -> Path:
     """Rebuilds ``<results>/../index.md`` (or ``out``) from the per-harness results; returns the file."""
     out = out or results.parent / "index.md"
@@ -88,6 +105,7 @@ def write_main_index(results: Path, out: Path | None = None) -> Path:
     for bench in benches:
         harness = HARNESS.get(bench, bench)
         rows += _mini_rows(results, harness) if bench == "mini" else _index_rows(results, bench, harness)
+    rows += _kept_rows(out, rows)
     rows.sort(key=lambda r: (r[0], r[2]), reverse=True)
     body = "".join("| " + " | ".join(r) + " |\n" for r in rows)
     notes = ""  # the hand-written "## Notes" section at the end survives a rebuild

@@ -1,11 +1,11 @@
 <#
-.SYNOPSIS  Reference run: mini-SWE-agent (bash-only, public) on the same SWE-bench instances, scored with the same official harness as jllm-swe, so the two results are comparable. Runs in batches (default 5 instances): each batch is agent + scoring + image pruning before the next starts, so the Docker disk holds only one batch of instance images.
+.SYNOPSIS  Reference run: mini-SWE-agent (bash-only, public) on the same SWE-bench instances, scored with the same official harness as jllm-swe, so the two results are comparable. Runs in batches (default: --workers instances): each batch is agent + scoring + image pruning before the next starts, so the Docker disk holds only one batch of instance images.
 .EXAMPLE   .\run-mini.ps1 --limit 1                                   # dry run
 .EXAMPLE   .\run-mini.ps1 --model anthropic/claude-haiku-5-5 --workers 2
 .EXAMPLE   .\run-mini.ps1 --resume results\mini\20261209-120000       # finish an interrupted run (same environment variables): batches with a summary.md are skipped
 Options: --model M (litellm name, default anthropic/claude-haiku-5-5), --limit N (the first N instances, sorted by id),
 --workers N (2), --dataset D (default MariusHobbhahn/swe-bench-verified-mini), --split S (test), --resume DIR,
---score-workers N (1), --no-score, --max-turns N (50), --memory M (2g), --cpus N (2), --batch-size N (5),
+--score-workers N (1), --no-score, --max-turns N (50), --memory M (2g), --cpus N (2), --batch-size N (default = --workers),
 --no-prune-images (default: images are removed after scoring, or after the agent phase with --no-score).
 Defaults match the jllm-swe run (50 turns, no cost cap, container 2g/2 CPUs); mini-SWE-agent keeps its own 60 s
 per-command timeout (jllm: 1800 s per task). Docker: DOCKER_HOST, else the local daemon. Key from the environment
@@ -14,7 +14,7 @@ per-command timeout (jllm: 1800 s per task). Docker: DOCKER_HOST, else the local
 $ErrorActionPreference = 'Continue'
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { Write-Host 'ERROR: uv not found (https://docs.astral.sh/uv/)' -ForegroundColor Red; exit 1 }
 $Here = Split-Path -Parent $PSScriptRoot
-$o = @{ model = 'anthropic/claude-haiku-5-5'; limit = ''; workers = 2; dataset = 'MariusHobbhahn/swe-bench-verified-mini'; split = 'test'; resume = ''; sw = 1; score = $true; turns = 50; mem = '2g'; cpus = 2; prune = $true; size = 5 }
+$o = @{ model = 'anthropic/claude-haiku-5-5'; limit = ''; workers = 2; dataset = 'MariusHobbhahn/swe-bench-verified-mini'; split = 'test'; resume = ''; sw = 1; score = $true; turns = 50; mem = '2g'; cpus = 2; prune = $true; size = 0 }
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
         '--model' { $o.model = $args[++$i] }
@@ -51,6 +51,7 @@ Set-Location $Here
 uv sync --quiet
 $la = @(); if ($o.limit) { $la = @('--limit', $o.limit) }
 $ids = @(uv run python scripts/list_ids.py --dataset $o.dataset --split $o.split @la | Where-Object { $_ })
+if ($o.size -le 0) { $o.size = [int]$o.workers }  # a batch of exactly --workers instances keeps every worker busy
 Write-Host "mini-SWE-agent: model=$($o.model) dataset=$($o.dataset) $($ids.Count) instances, batches of $($o.size), workers=$($o.workers) out=$Out"
 $batches = @(); $fail = 0
 for ($s = 0; $s -lt $ids.Count; $s += $o.size) {

@@ -47,6 +47,8 @@ USAGE_LIMIT = re.compile(
 # A 429 counts as a quota stop only with these words: a plain per-minute rate limit is not one.
 QUOTA_WORDS = re.compile(r"quota|credit|billing|usage limit|spend|budget|exhausted", re.IGNORECASE)
 SETUP_OUTCOMES = ("setup_failed", "setup_error")
+API_DOWN_STREAK = 3  # consecutive unanswered instances after which a run stops
+API_FAILURE = "API call failed"  # the model clients' text when retries on a network error run out
 
 
 def java_exe(env: dict[str, str] | None = None) -> str:
@@ -290,8 +292,11 @@ class RunState:
 
     @staticmethod
     def is_final(row: dict[str, Any]) -> bool:
-        """A ``setup_failed`` row (Docker, disk, history check) is an infrastructure failure, not a result: a resume runs it again."""
-        return row["outcome"] != "setup_failed"
+        """A ``setup_failed`` row (Docker, disk, history check) is an infrastructure failure, not a result: a resume runs it again.
+        So is a row whose model API never answered and left no patch: a server outage says nothing about the model."""
+        if row["outcome"] == "setup_failed":
+            return False
+        return not (API_FAILURE in (row.get("error") or "") and not row.get("patch_bytes"))
 
     def finished(self) -> set[tuple[int, str]]:
         with self.lock:
@@ -440,6 +445,7 @@ def execute(
     stop = threading.Event()  # usage limit or interrupt: start nothing more
     limit_hit: list[str] = []
     write_lock = threading.Lock()
+    api_streak = [0]  # instances in a row that ended on an unanswered model API (guarded by write_lock)
 
     def job(trial: int, inst: Instance) -> None:
         if stop.is_set() or budget.exhausted:
@@ -459,9 +465,15 @@ def execute(
         with write_lock:
             with (tdir / "predictions.jsonl").open("a", encoding="utf-8", newline="\n") as out:
                 out.write(a.prediction.to_json() + "\n")
-            state.add(make_row(inst, trial, a, over))
+            row = make_row(inst, trial, a, over)
+            state.add(row)
+            # a model server that stays down would burn the whole batch at minutes per instance: stop after a streak
+            api_streak[0] = 0 if state.is_final(row) else api_streak[0] + 1
+            if api_streak[0] >= API_DOWN_STREAK and not stop.is_set():
+                stop.set()
+                print(f"model API unreachable for {API_DOWN_STREAK} instances in a row; run stopped: {row['error']}")
 
-    ex = ThreadPoolExecutor(max_workers=max(1, workers))
+    ex =ThreadPoolExecutor(max_workers=max(1, workers))
     try:
         for t in range(1, spec.trials + 1):
             trial_dir(run_dir, t).mkdir(parents=True, exist_ok=True)

@@ -1,8 +1,8 @@
 <#
-.SYNOPSIS  One command for a SWE-bench run of the jllm harness: runs the agent in the instance containers (never on the host), scores with the official harness. Built for small machines: by default the instances run in batches of 5 (--batch-size N), each batch its own run, scored and pruned (--prune-images) before the next starts, so the Docker disk holds one batch of images.
+.SYNOPSIS  One command for a SWE-bench run of the jllm harness: runs the agent in the instance containers (never on the host), scores with the official harness. Built for small machines: by default the instances run in batches of --workers N instances (5 without --workers; --batch-size N overrides), each batch its own run, scored and pruned (--prune-images) before the next starts, so the Docker disk holds one batch of images.
 .EXAMPLE   .\run-jllm.ps1 --fake                              # gold replay of 3 instances, scored: checks the plumbing
 .EXAMPLE   .\run-jllm.ps1 --fake noop --limit 5               # empty patches: 0 resolved
-.EXAMPLE   .\run-jllm.ps1 --provider anthropic --model claude-haiku-5-5 --net open --workers 2      # all instances, batches of 5
+.EXAMPLE   .\run-jllm.ps1 --provider anthropic --model claude-haiku-5-5 --net open --workers 4      # all instances, batches of 4 (= workers, every worker busy)
 .EXAMPLE   .\run-jllm.ps1 --provider anthropic --model claude-haiku-5-5 --net open --limit 3        # the first 3 (sorted by id)
 .EXAMPLE   .\run-jllm.ps1 --provider anthropic --model claude-haiku-5-5 --net open --batch-size 0   # one single run, no batching
 .EXAMPLE   .\run-jllm.ps1 --resume 20261207-101500-b03        # finish one interrupted run (batches print their run id)
@@ -15,10 +15,11 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { Write-Host 'ERROR: uv
 Set-Location (Split-Path -Parent $PSScriptRoot)
 uv sync --quiet
 if ($LASTEXITCODE) { Write-Host 'ERROR: uv sync failed' -ForegroundColor Red; exit 1 }
-$size = 5; $limit = ''; $dataset = 'MariusHobbhahn/swe-bench-verified-mini'; $split = 'test'; $pass = @(); $single = $false
+$size = 5; $sizeSet = $false; $workers = 0; $limit = ''; $dataset = 'MariusHobbhahn/swe-bench-verified-mini'; $split = 'test'; $pass = @(); $single = $false
 for ($i = 0; $i -lt $args.Count; $i++) {
     switch ($args[$i]) {
-        '--batch-size' { $size = [int]$args[++$i] }
+        '--batch-size' { $size = [int]$args[++$i]; $sizeSet = $true }
+        '--workers' { $workers = [int]$args[++$i]; $pass += '--workers', $workers }
         '--limit' { $limit = $args[++$i] }   # applied here (the first N ids), not by jllm-swe
         '--dataset' { $dataset = $args[++$i]; $pass += '--dataset', $dataset }
         '--split' { $split = $args[++$i]; $pass += '--split', $split }
@@ -26,6 +27,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         default { $pass += $args[$i] }
     }
 }
+if (-not $sizeSet -and $workers -gt 0) { $size = $workers }  # a batch of exactly --workers instances keeps every worker busy
 if ($single -or $size -eq 0) {
     $sp = $pass; if ($limit) { $sp += '--limit', $limit }
     uv run jllm-swe @sp

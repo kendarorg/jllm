@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -91,6 +93,30 @@ def check_keys(spec: RunSpec, env: dict[str, str]) -> dict[str, str]:
     if missing:
         raise SystemExit(f"ERROR: no API key in the environment: set {', '.join(missing)} (or use --fake for a run without a model)")
     return {n: env[n] for n in names}
+
+
+def check_model_server(spec: RunSpec, wait_s: int = 300, pause_s: int = 10, probe=None) -> None:
+    """A run on a server of ours (``--base-url``) starts only when the server answers: it is asked for its models for up to
+    ``wait_s`` seconds (a busy or reloading server may need minutes). No server, no run: instances would end as failures."""
+    if spec.fake or not spec.base_url:
+        return
+    url = spec.base_url.rstrip("/") + "/models"
+
+    def ask() -> None:
+        with urllib.request.urlopen(url, timeout=30) as r:
+            r.read(1)
+
+    probe = probe or ask
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            probe()
+            return
+        except Exception as e:  # any failure to answer: urllib, socket and http errors
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"ERROR: the model server does not answer at {url} ({e}); start it, then run again")
+            print(f"waiting for the model server at {url} ({e})", file=sys.stderr)
+            time.sleep(pause_s)
 
 
 def spec_from_args(a: argparse.Namespace, ids: tuple[str, ...], trials: int) -> RunSpec:
@@ -203,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         state = None
 
     keys = {} if spec.fake else check_keys(spec, env_vars)
+    check_model_server(spec)
     will_score = not a.no_score and (a.score or not a.instances)
     client = None
     if spec.backend == "container":

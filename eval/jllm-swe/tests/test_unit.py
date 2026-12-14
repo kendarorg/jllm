@@ -648,6 +648,54 @@ def test_setup_failed_is_unfinished_and_retried_on_resume(tmp_path, monkeypatch)
     assert ids == ["i0", "i1", "i2"]
 
 
+def test_run_stops_after_a_streak_of_unanswered_model_api(tmp_path, monkeypatch, capsys):
+    from jllm_swe.runner import Attempt
+
+    calls = []
+
+    def down(inst, trial, spec, env, tdir, pricing=None):
+        calls.append(inst.instance_id)
+        return Attempt(Prediction(inst.instance_id, "m", ""), JllmResult(outcome="failed", error="x API call failed: no bytes"))
+
+    runner, state, run_dir, results, env = _execute(tmp_path, monkeypatch, down, n=6)
+    assert runner.execute(state, _insts(6), run_dir, results, env) == runner.EXIT_INCOMPLETE
+    assert calls == ["i0", "i1", "i2"]  # the other three never started
+    assert state.unfinished() == 6  # all of them run again on a resume
+    assert "model API unreachable" in capsys.readouterr().out
+
+
+def test_check_model_server_waits_then_gives_up():
+    from jllm_swe import cli
+
+    spec = RunSpec(instance_ids=("i0",), provider="llamacpp", base_url="http://h:1/v1", net="open")
+    tries = []
+
+    def flaky():
+        tries.append(1)
+        if len(tries) < 3:
+            raise OSError("no bytes")
+
+    cli.check_model_server(spec, wait_s=60, pause_s=0, probe=flaky)
+    assert len(tries) == 3
+
+    def dead():
+        raise OSError("refused")
+
+    with pytest.raises(SystemExit, match="does not answer at http://h:1/v1/models"):
+        cli.check_model_server(spec, wait_s=0, pause_s=0, probe=dead)
+    cli.check_model_server(RunSpec(instance_ids=("i0",), provider="anthropic", net="open"), probe=dead)  # no base url: nothing to ask
+
+
+def test_unanswered_model_api_without_patch_is_unfinished():
+    from jllm_swe.runner import RunState
+
+    down = {"outcome": "failed", "error": "llamacpp API call failed: HTTP/1.1 header parser received no bytes", "patch_bytes": 0}
+    assert not RunState.is_final(down)
+    assert RunState.is_final({**down, "patch_bytes": 120})  # work was done: its result stands
+    assert RunState.is_final({"outcome": "failed", "error": "boom", "patch_bytes": 0})
+    assert RunState.is_final({"outcome": "completed", "error": None, "patch_bytes": 0})
+
+
 def test_check_free_disk_refuses_a_full_docker_root(monkeypatch):
     from jllm_swe import cli
 

@@ -15,7 +15,7 @@ scripts/run-jllm.sh --resume <run-id>           # finish an interrupted or quota
 uv run pytest                              # offline; e2e tests need the jar and Java 21+; the docker test needs a daemon
 ```
 
-Built for small machines: `run-jllm` runs the instances in batches of 5 (`--batch-size N`, `--batch-size 0` = one single run).
+Built for small machines: `run-jllm` runs the instances in batches of `--workers` instances (5 without `--workers`; `--batch-size N` overrides, `--batch-size 0` = one single run).
 Each batch is its own run (`<timestamp>-bNN`), scored and pruned before the next starts, so the Docker disk holds only one
 batch of instance images; the total is printed at the end. `--limit N` takes the first N instances sorted by id. `--fake`,
 `--id`, `--instances` and `--resume` run as one single run: resume a batch with `--resume <timestamp>-bNN`.

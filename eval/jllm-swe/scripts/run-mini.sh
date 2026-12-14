@@ -2,7 +2,7 @@
 # Reference run: mini-SWE-agent (bash-only, public) on the same SWE-bench instances, scored with the same official
 # harness as jllm-swe, so the two results are comparable. Docker: DOCKER_HOST, else the local daemon. Key from the
 # environment (ANTHROPIC_API_KEY), never from options.
-# Runs in batches (default 5 instances): each batch is agent + scoring + image pruning before the next starts, so the
+# Runs in batches (default: --workers instances): each batch is agent + scoring + image pruning before the next starts, so the
 # Docker disk holds only one batch of instance images. Results: <out>/batch-NN/ and a total at the end.
 #   run-mini.sh --limit 1                                  # dry run
 #   run-mini.sh --model anthropic/claude-haiku-5-5 --workers 2
@@ -10,7 +10,7 @@
 #                                                          # batches with a summary.md are skipped
 # Options: --model M (litellm name, default anthropic/claude-haiku-5-5), --limit N (the first N instances, sorted by id),
 #          --workers N (2), --dataset D (default MariusHobbhahn/swe-bench-verified-mini), --split S (test), --resume DIR,
-#          --score-workers N (1), --no-score, --max-turns N (50), --memory M (2g), --cpus N (2), --batch-size N (5),
+#          --score-workers N (1), --no-score, --max-turns N (50), --memory M (2g), --cpus N (2), --batch-size N (default = --workers),
 #          --no-prune-images (default: images are removed after scoring, or after the agent phase with --no-score)
 # Defaults match the jllm-swe run (50 turns, no cost cap, container 2g/2 CPUs); mini-SWE-agent keeps its own 60 s
 # per-command timeout (jllm: 1800 s per task).
@@ -19,7 +19,7 @@ command -v uv >/dev/null || { [ -x "$HOME/.local/bin/uv" ] && export PATH="$HOME
 command -v uv >/dev/null || { echo "ERROR: uv not found (https://docs.astral.sh/uv/)" >&2; exit 1; }
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL="anthropic/claude-haiku-5-5"; LIMIT=""; WORKERS=2; DATASET="MariusHobbhahn/swe-bench-verified-mini"
-SPLIT="test"; RESUME=""; SCORE_WORKERS=1; SCORE=1; MAX_TURNS=50; MEMORY=2g; CPUS=2; PRUNE=1; SIZE=5
+SPLIT="test"; RESUME=""; SCORE_WORKERS=1; SCORE=1; MAX_TURNS=50; MEMORY=2g; CPUS=2; PRUNE=1; SIZE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) MODEL="$2"; shift 2;;
@@ -51,6 +51,7 @@ YAML
 export MSWEA_COST_TRACKING=ignore_errors MSWEA_SILENT_STARTUP=1
 cd "$HERE"; uv sync --quiet
 mapfile -t IDS < <(uv run python scripts/list_ids.py --dataset "$DATASET" --split "$SPLIT" ${LIMIT:+--limit "$LIMIT"} | tr -d '\r')
+[ "$SIZE" -gt 0 ] || SIZE="$WORKERS"  # a batch of exactly --workers instances keeps every worker busy
 echo "mini-SWE-agent: model=$MODEL dataset=$DATASET ${#IDS[@]} instances, batches of $SIZE, workers=$WORKERS out=$OUT"
 BATCHES=(); FAIL=0
 for ((i = 0; i < ${#IDS[@]}; i += SIZE)); do
