@@ -192,7 +192,7 @@ class ThinkingLevelTest {
     @Test
     void helperCallsTurnThinkingOffOverTheDefault() throws Exception {
         new ThinkingModelClient(openAi("llamacpp"), ThinkingLevel.HIGH).simpleComplete(null, "s", "u", 16);
-        assertEquals("minimal", body(0).path("reasoning_effort").asText());
+        assertFalse(body(0).has("reasoning_effort"), "the template rejects enable_thinking=false plus an effort");
         assertFalse(body(0).path("chat_template_kwargs").path("enable_thinking").asBoolean(true));
 
         openAi("openai").simpleComplete(null, "s", "u", 16);

@@ -282,11 +282,12 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
             body.put("temperature", req.temperature());
         }
         if (req.thinkingLevel() != null) {
-            body.put("reasoning_effort", req.thinkingLevel().reasoningEffort(cfg.name()));
             // llama.cpp does not map reasoning_effort for every model: Qwen-style chat templates turn thinking off
-            // through this template variable
+            // through this template variable, and reject it combined with any reasoning_effort
             if (req.thinkingLevel() == ThinkingLevel.MINIMAL && LLAMACPP.equals(cfg.name())) {
                 body.putObject("chat_template_kwargs").put("enable_thinking", false);
+            } else {
+                body.put("reasoning_effort", req.thinkingLevel().reasoningEffort(cfg.name()));
             }
         }
 
