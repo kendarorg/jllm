@@ -408,6 +408,17 @@ public final class ToolExecutor {
                 ? input.get("command").asText() : null;
     }
 
+    /** A typed path (carried in "edited") replaces the offered directory; one outside the work dir is invalid. */
+    private static String typedOrOfferedDir(ApprovalService.ApprovalDecision d, ToolContext ctx, String offered) {
+        boolean typed = d.edited() != null && !d.edited().isBlank();
+        return typed ? ApprovalService.grantDirOf(ctx.workDir(), d.edited()) : offered;
+    }
+
+    private static boolean invalidTypedDir(ApprovalService.ApprovalDecision d, ToolContext ctx) {
+        return d.rememberDir() && d.edited() != null && !d.edited().isBlank()
+                && ApprovalService.grantDirOf(ctx.workDir(), d.edited()) == null;
+    }
+
     private boolean approve(HarnessTool tool, JsonNode input, ToolContext ctx, EventSink sink,
                             BooleanSupplier cancelled, String label) {
         var approvals = deps.approvals();
@@ -427,25 +438,22 @@ public final class ToolExecutor {
             if (writeDir != null) ev.put("writeDir", writeDir);
             sink.emit("approval_request", ev);
         }, cancelled, () -> !protectedWrite && !taint.isTainted(ctx.chatId()) && (approvals.granted(ctx.chatId(), tool.name())
-                || approvals.dirGranted(ctx.chatId(), writeDir)));
-        boolean ok = d.approved();
-        if (ok && d.rememberDir()) {
-            // A typed path (carried in "edited") replaces the offered directory; an invalid one (outside the work
-            // dir, absolute) rejects the call: the user approved a grant that cannot be given
-            boolean typed = d.edited() != null && !d.edited().isBlank();
-            String dir = typed ? ApprovalService.grantDirOf(ctx.workDir(), d.edited()) : writeDir;
-            if (typed && dir == null) {
-                sink.emit("warning", deps.mapper().createObjectNode().put("message",
-                        "Invalid folder '" + d.edited() + "': the call was rejected"));
-                ok = false;
-            } else {
-                approvals.grantDir(ctx.chatId(), dir);
+                || approvals.dirGranted(ctx.chatId(), writeDir)), dec -> {
+            // stored under the dialog lock: the calls queued behind this one see the grant and do not ask again
+            if (invalidTypedDir(dec, ctx)) return;
+            if (dec.rememberDir()) approvals.grantDir(ctx.chatId(), typedOrOfferedDir(dec, ctx, writeDir));
+            // nothing is stored unless the user asked to remember: an approved command is asked again next time
+            if (dec.remember()) {
+                approvals.grant(ctx.chatId(), tool.name());
+                approvals.grantCommand(ctx.chatId(), tool.name(), commandOf(tool.name(), input));
             }
-        }
-        // nothing is stored unless the user asked to remember: an approved command is asked again next time
-        if (ok && d.remember()) {
-            approvals.grant(ctx.chatId(), tool.name());
-            approvals.grantCommand(ctx.chatId(), tool.name(), commandOf(tool.name(), input));
+        });
+        boolean ok = d.approved();
+        if (ok && invalidTypedDir(d, ctx)) {
+            // the user approved a grant that cannot be given
+            sink.emit("warning", deps.mapper().createObjectNode().put("message",
+                    "Invalid folder '" + d.edited() + "': the call was rejected"));
+            ok = false;
         }
         deps.metrics().approval("tool", ok);
         return ok;

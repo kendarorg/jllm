@@ -72,16 +72,18 @@ public class ApprovalService {
      */
     public ApprovalDecision await(String chatId, String type, String title, String preview, String proposed,
                                   Consumer<PendingApproval> onCreated, BooleanSupplier cancelled) {
-        return await(chatId, type, title, preview, proposed, onCreated, cancelled, null);
+        return await(chatId, type, title, preview, proposed, onCreated, cancelled, null, null);
     }
 
     /**
      * As above; {@code alreadyAllowed} is re-checked once this call's turn comes, so a grant given to an earlier
      * dialog of the same chat (e.g. "allow writes in this folder") covers the calls queued behind it.
+     * {@code onApproved} stores such a grant while this chat's dialog lock is still held, so the next queued call
+     * already sees it (it is called only for an approved decision).
      */
     public ApprovalDecision await(String chatId, String type, String title, String preview, String proposed,
                                   Consumer<PendingApproval> onCreated, BooleanSupplier cancelled,
-                                  BooleanSupplier alreadyAllowed) {
+                                  BooleanSupplier alreadyAllowed, Consumer<ApprovalDecision> onApproved) {
         ReentrantLock lock = dialogs.computeIfAbsent(chatId, k -> new ReentrantLock(true));
         try {
             while (!lock.tryLock(500, TimeUnit.MILLISECONDS)) {
@@ -96,7 +98,9 @@ public class ApprovalService {
             if (alreadyAllowed != null && alreadyAllowed.getAsBoolean()) {
                 return new ApprovalDecision(true, null, false, false);
             }
-            return show(chatId, type, title, preview, proposed, onCreated, cancelled);
+            ApprovalDecision d = show(chatId, type, title, preview, proposed, onCreated, cancelled);
+            if (onApproved != null && d.approved()) onApproved.accept(d);
+            return d;
         } finally {
             lock.unlock();
         }

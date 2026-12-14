@@ -46,8 +46,8 @@ public final class ChatHostApprover implements HostApprover {
                     if (label != null) ev.put("agent", label);
                     ev.put("host", h);
                     sink.emit("approval_request", ev);
-                }, cancelled, () -> approvals.hostGranted(chatId, host));
-        if (d.approved() && d.remember()) approvals.grantHost(chatId, host);
+                }, cancelled, () -> approvals.hostGranted(chatId, host),
+                dec -> { if (dec.remember()) approvals.grantHost(chatId, host); });
         metrics.approval("host", d.approved());
         return d.approved();
     }

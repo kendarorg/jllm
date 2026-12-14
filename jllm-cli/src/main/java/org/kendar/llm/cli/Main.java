@@ -768,7 +768,14 @@ public final class Main {
         String id = d.path("id").asText();
         pendingApproval = new String[]{chatId, id};
         try {
-            new ApprovalPrompter(harness::resolveApproval, Main::say, Main::ask, in::take,
+            new ApprovalPrompter(harness::resolveApproval, Main::say, Main::ask, () -> {
+                String a = in.take();
+                // on a terminal the typed line is not part of the history: show what answered the question
+                if (term != null && !a.equals(LineCommands.EOF) && !a.equals(LineCommands.INTERRUPTED)) {
+                    say(Renderer.DIM + "> " + Renderer.clean(a) + Renderer.RESET);
+                }
+                return a;
+            },
                     Path.of("").toAbsolutePath()).prompt(chatId, d);
         } finally {
             pendingApproval = null;
