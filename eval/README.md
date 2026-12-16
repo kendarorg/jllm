@@ -8,6 +8,7 @@ that put the unchanged harness through public agent benchmarks.
 | Folder | What it is | Built with |
 |---|---|---|
 | [`jllm-eval/`](jllm-eval/README.md) | In-process suite: one suite per harness feature, graded by deterministic checks and an LLM judge. | Maven (`eval` profile) |
+| [`jllm-harness-bench/`](jllm-harness-bench/README.md) | harness-bench runner (software-engineering tasks), skeleton. | Python, `uv` |
 | `common/` | Shared helpers for the Python runners: JRE and jar install, reading the CLI `--json-result` file, cost and turn caps, summaries and history index. | Python, `uv` |
 | `results/` | Raw benchmark output. Git-ignored; only Markdown summaries are tracked. | - |
 

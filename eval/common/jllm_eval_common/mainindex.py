@@ -40,6 +40,8 @@ def _index_rows(results: Path, bench: str, harness: str) -> list[list[str]]:
         c = _cells(line)
         if len(c) == 9:  # an index from before the Tokens columns
             c = c[:8] + ["-", "-", c[8]]
+        if len(c) == 12:  # an index with the Duration column: the main index does not carry it
+            del c[10]
         if len(c) != 11:
             continue
         c[1] = _LINK.sub(lambda m: f"](results/{bench}/{m[1]})", c[1])

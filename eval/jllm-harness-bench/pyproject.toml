@@ -1,0 +1,30 @@
+[project]
+name = "jllm-harness-bench"
+version = "0.1.0"
+description = "harness-bench (Qihoo360) runner for the unchanged jllm harness: software-engineering family, one container per task."
+requires-python = ">=3.10"
+dependencies = [
+    "jllm-eval-common",
+    "docker>=7,<8",
+    "PyYAML>=6.0",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.uv.sources]
+jllm-eval-common = { path = "../common", editable = true }
+
+[project.scripts]
+jllm-harness-bench = "jllm_harness_bench.cli:main"
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["jllm_harness_bench"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["docker: needs a docker daemon and network access (skipped without a daemon)"]

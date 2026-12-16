@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 INDEX_HEADER = (
-    "| Date | Run | Model | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | jllm commit |\n"
-    "|---|---|---|---|---|---|---|---|---|---|---|\n"
+    "| Date | Run | Model | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Duration | jllm commit |\n"
+    "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
 )
 
 # Headline label of the result column -> the words of a pass and of a fail in the task table.
@@ -25,6 +25,16 @@ LABELS: dict[str, tuple[str, str]] = {
     "Patch": ("patch", "empty"),  # before scoring: a non-empty patch is not a pass
     "Resolved": ("resolved", "unresolved"),
 }
+
+
+def fmt_duration(seconds: int | float | None) -> str:
+    """``13h 20m``, ``15m 02s``, ``42s``; ``-`` when unknown."""
+    if seconds is None:
+        return "-"
+    s = int(round(seconds))
+    h, rest = divmod(s, 3600)
+    m, sec = divmod(rest, 60)
+    return f"{h}h {m:02d}m" if h else f"{m}m {sec:02d}s" if m else f"{sec}s"
 
 
 @dataclass(frozen=True)
@@ -68,6 +78,7 @@ class RunInfo:
     unfinished: int = 0  # tasks not run (yet): the run is incomplete and is not reported as final
     capped: bool = False  # a cost cap was set: never a benchmark result
     fake: bool = False  # no model: kept out of the benchmark index
+    duration_s: int | None = None  # wall-clock seconds of the whole run; None when not measured
 
     @property
     def status(self) -> str:
@@ -191,6 +202,7 @@ def render_summary(info: RunInfo, rows: list[TaskRow]) -> str:
             if ts
             else []
         ),
+        f"- Duration: {fmt_duration(info.duration_s)} (wall clock)",
         f"- Cost: {t.cost_usd:.4f} USD ({t.cost_per_task:.4f} per task)",
         f"- Tokens: {t.tokens} total, {t.tokens_per_task} per task (input {t.tokens_in}, output {t.tokens_out}, cache read {t.cache_read}, cache write {t.cache_write})",
         f"- Over a cap (scored as failed): {t.over_cap}",
@@ -228,7 +240,7 @@ def index_row(info: RunInfo, rows: list[TaskRow]) -> str:
     t = totals(rows)
     return (
         f"| {info.date[:10]} | [{_cell(info.run_id)}]({info.run_id}/summary.md) | {_cell(info.model)} "
-        f"| {_cell(info.status)} | {t.passed}/{t.tasks} | {t.pass_rate:.1%} | {t.cost_usd:.2f} | {t.cost_per_task:.4f} | {human(t.tokens)} | {human(t.tokens_per_task)} | {_cell(info.commit[:12])} |"
+        f"| {_cell(info.status)} | {t.passed}/{t.tasks} | {t.pass_rate:.1%} | {t.cost_usd:.2f} | {t.cost_per_task:.4f} | {human(t.tokens)} | {human(t.tokens_per_task)} | {fmt_duration(info.duration_s)} | {_cell(info.commit[:12])} |"
     )
 
 
@@ -312,14 +324,18 @@ def _collapsed_row(bench: Path, stamp: str) -> str | None:
     return (
         f"| {a['date']} | [{_cell(stamp)}]({a['link']}) ({a['batches']} batches) | {_cell(a['model'])} "
         f"| {_cell(a['status'])} | {n}/{tasks} | {n / tasks:.1%} | {a['cost_usd']:.2f} | {a['cost_usd'] / tasks:.4f} "
-        f"| {human(tok) if tok is not None else '-'} | {human(tok // tasks) if tok is not None else '-'} | {_cell(', '.join(a['commits']))} |"
+        f"| {human(tok) if tok is not None else '-'} | {human(tok // tasks) if tok is not None else '-'} | - | {_cell(', '.join(a['commits']))} |"
     )
 
 
 def _with_token_cells(line: str) -> str:
-    """A row of an index written before the Tokens columns: add empty cells before the commit."""
+    """A row of an index written before the Tokens / Duration columns: add empty cells before the commit."""
     cells = line.split(" | ")
-    return line if len(cells) != 9 else " | ".join(cells[:8] + ["-", "-", cells[8]])
+    if len(cells) == 9:
+        cells = cells[:8] + ["-", "-", cells[8]]
+    if len(cells) == 11:
+        cells = cells[:10] + ["-", cells[10]]
+    return " | ".join(cells)
 
 
 def _upsert_index(index: Path, benchmark: str, marker: str, stamp: str | None, row: str | None) -> None:
