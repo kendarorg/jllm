@@ -5,6 +5,7 @@
 - Model: fake
 - jllm commit: 4f979b78b2220eba748392f3dc012b3fd533a7fe-dirty
 - Passed: 0/1 (0.0%)
+- Duration: 49s (wall clock, from run start to summary write)
 - Cost: 0.0000 USD (0.0000 per task)
 - Tokens: 1234 total, 1234 per task (input 1234, output 0, cache read 0, cache write 0)
 - Over a cap (scored as failed): 0

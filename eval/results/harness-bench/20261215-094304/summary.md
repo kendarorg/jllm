@@ -5,6 +5,7 @@
 - Model: anthropic/claude-haiku-5-5
 - jllm commit: 4f979b78b2220eba748392f3dc012b3fd533a7fe-dirty
 - Passed: 2/3 (66.7%)
+- Duration: 1m 20s (wall clock, from run start to summary write)
 - Cost: 0.0000 USD (0.0000 per task)
 - Tokens: 357511 total, 119170 per task (input 60, output 26308, cache read 280793, cache write 50350)
 - Over a cap (scored as failed): 0
