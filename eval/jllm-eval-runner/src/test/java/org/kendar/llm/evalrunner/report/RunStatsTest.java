@@ -46,8 +46,6 @@ class RunStatsTest {
         assertEquals("opencode", HarnessName.of("anthropic/haiku [opencode]"));
         assertEquals("anthropic/haiku", HarnessName.model("anthropic/haiku [opencode]"));
         assertEquals("jllm", HarnessName.of("anthropic/haiku"));
-        assertTrue(BenchIndex.withCurrentCells("| d | [r](r) | m [mini] | final | 1/1 | 100% | 0 | 0 | 1k | 1k | 5s | abc |")
-                .startsWith("| d | [r](r) | m | mini | final |"));
     }
 
     private void run(String id, String task1, String task2) throws Exception {

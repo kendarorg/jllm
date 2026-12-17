@@ -90,7 +90,7 @@ class MiniScoreTest {
         assertEquals(3, score.get("instances").size());
         // re-rendered from score.json by the reports
         Files.delete(summary);
-        new Reports(tmp.resolve("eval/results")).renderSummaries(tmp.resolve("eval/results"));
+        new Reports(tmp.resolve("eval/results")).renderSummaries(tmp.resolve("eval/results"), null);
         assertTrue(Files.readString(summary).contains("- Resolved: 2/3 (66.7%)"));
     }
 

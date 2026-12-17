@@ -192,13 +192,13 @@
     "id": "reports",
     "title": "Reports",
     "group": "Results",
-    "summary": "All reports are computed by the runner from the raw run data: run summaries, totals, the per-bench indexes, eval/index.md, eval/results.json (a run is recorded once) and the jllm-eval reports. The runs list shows what is complete and recorded.",
+    "summary": "All reports are computed by the runner from the raw run data: run summaries and totals (git-ignored), the record of a finished run in the store eval/data (the Runs page lists, publishes, notes and deletes the recorded runs) and the jllm-eval reports. The runs list shows the raw runs: what is complete and recorded.",
     "docs": "eval/README.md",
     "workdir": "eval",
     "driver": "reports",
     "fields": [
-      {"key": "action", "label": "Action", "section": "Report", "type": "select", "options": ["summaries", "index", "record", "total", "compare", "jllm-eval"], "default": "summaries",
-        "help": "summaries: render the summary.md of runs with newer data. index: rebuild every index. record: add a finished run to results.json and the indexes. total: rewrite a run's total file. compare: the checked harness-bench runs task by task. jllm-eval: rebuild all jllm-eval reports."},
+      {"key": "action", "label": "Action", "section": "Report", "type": "select", "options": ["summaries", "pages", "record", "total", "compare", "jllm-eval"], "default": "summaries",
+        "help": "summaries: render the summary.md of runs with newer data. pages: rewrite eval/index.md and the pages under eval/data. record: add a finished run to the store (or replace it from its raw output). total: rewrite a run's total file. compare: the checked harness-bench runs task by task. jllm-eval: rebuild the jllm-eval run reports and summary."},
       {"key": "bench", "label": "Bench", "section": "Report", "type": "select", "options": ["swe", "harness-bench", "mini", "opencode"], "default": "swe"},
       {"key": "stamp", "label": "Run", "section": "Report", "type": "text", "placeholder": "yyyyMMdd-HHmmss", "help": "For record and total; pick one in the runs list."},
       {"key": "runs", "label": "Runs to compare", "section": "Report", "type": "list", "help": "For compare: check harness-bench runs in the runs list, or type their ids."}

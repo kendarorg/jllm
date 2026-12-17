@@ -14,7 +14,7 @@
     <artifactId>jllm-eval-report</artifactId>
     <packaging>jar</packaging>
     <name>jllm-eval-report</name>
-    <description>Reports of the jllm-eval runs, built from the files under eval-results: run reports, history recaps and index, cross-model summary. Used by jllm-eval at the end of a run and by jllm-eval-runner to regenerate them. Built only with -Peval.</description>
+    <description>Reports of the jllm-eval runs, built from the files under eval-results: run reports and the cross-model summary. Used by jllm-eval at the end of a run and by jllm-eval-runner to regenerate them. Built only with -Peval.</description>
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>

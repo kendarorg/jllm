@@ -43,6 +43,9 @@ public final class JobManager {
 
     /** What a job script can do: run commands (output to the log), read a command's output, write to the log. */
     public interface JobContext {
+        /** The id of the job: the name of its files under {@code eval/results/_runner}. */
+        String jobId();
+
         /** The environment of every command of the job. */
         Map<String, String> env();
 

@@ -67,6 +67,11 @@ class DriversTest {
         }
 
         @Override
+        public String jobId() {
+            return "20261217-100000-test";
+        }
+
+        @Override
         public Map<String, String> env() {
             return env;
         }
@@ -304,7 +309,8 @@ class DriversTest {
         assertEquals(4, plan.get("batches").get(1).get("units").size());
         assertEquals("[1,\"D-6\"]", plan.get("batches").get(1).get("units").get(0).toString());
         assertEquals("claude-haiku-5-5", plan.get("spec").get("model").asText());
-        assertTrue(r.log.stream().anyMatch(l -> l.contains("recorded in eval/results.json")), r.log.toString());
+        assertTrue(r.log.stream().anyMatch(l -> l.contains("recorded in eval/data")), r.log.toString());
+        assertTrue(Files.isRegularFile(root.resolve("eval/data/harness-bench.jsonl")));
         assertTrue(Files.isRegularFile(bench.resolve(s + "-total.md")));
         assertTrue(Files.isRegularFile(bench.resolve(s + "-b02/summary.md")));
         // the reports see the plan: two batches planned
@@ -447,12 +453,15 @@ class DriversTest {
         Path swe = root.resolve("eval/results/swe");
         for (String batch : List.of("20261214-203617-b01", "20261214-203617-b02")) {
             Files.createDirectories(swe.resolve(batch));
-            Files.writeString(swe.resolve(batch).resolve("summary.md"), "# swe run " + batch + "\n\n- Status: final\n"
-                    + "- Date: 2026-12-14T20:36:17\n- Model: m\n- jllm commit: c\n- Resolved: 1/2 (50.0%)\n- Cost: 0.0000 USD\n");
+            Files.writeString(swe.resolve(batch).resolve("run.json"), "{\"report\": {\"benchmark\": \"swe\", \"run_id\": \"" + batch
+                    + "\", \"date\": \"2026-12-14T20:36:17\", \"model\": \"m\", \"commit\": \"c\", \"label\": \"Resolved\", \"rows\": ["
+                    + "{\"task_id\": \"a\", \"passed\": true, \"outcome\": \"completed\"}, {\"task_id\": \"b\", \"passed\": false, \"outcome\": \"completed\"}]}}");
         }
-        Recorder index = run(plan("reports", Map.of("action", "index")), c -> 0, c -> "");
-        assertTrue(index.commands.isEmpty());
-        assertTrue(Files.isRegularFile(root.resolve("eval/index.md")));
+        Recorder summaries = run(plan("reports", Map.of("action", "summaries")), c -> 0, c -> "");
+        assertTrue(summaries.commands.isEmpty());
+        assertTrue(Files.isRegularFile(swe.resolve("20261214-203617-b02/summary.md")));
+        Recorder pages = run(plan("reports", Map.of("action", "pages")), c -> 0, c -> "");
+        assertTrue(pages.log.contains("exit 0"), pages.log.toString());
 
         assertThrows(RunnerException.class, () -> plan("reports", Map.of("action", "record", "stamp", "../x")));
         Recorder total = run(plan("reports", Map.of("action", "total", "stamp", "20261214-203617")), c -> 0, c -> "");
@@ -461,9 +470,10 @@ class DriversTest {
 
         Recorder first = run(plan("reports", Map.of("action", "record", "stamp", "20261214-203617")), c -> 0, c -> "");
         Recorder again = run(plan("reports", Map.of("action", "record", "stamp", "20261214-203617")), c -> 0, c -> "");
-        assertTrue(first.log.stream().anyMatch(l -> l.contains("recorded in eval/results.json")), first.log.toString());
+        assertTrue(first.log.stream().anyMatch(l -> l.contains("recorded in eval/data")), first.log.toString());
         assertTrue(again.log.stream().anyMatch(l -> l.contains("already recorded")), again.log.toString());
-        assertEquals(1, Files.readAllLines(root.resolve("eval/results.json")).size());
+        assertEquals(2, Files.readAllLines(root.resolve("eval/data/swe-bench.jsonl")).size()); // meta and the run
+        assertTrue(Files.readString(root.resolve("eval/index.md")).contains("| swe-bench | 20261214-203617 |"));
 
         Recorder eval = run(plan("reports", Map.of("action", "jllm-eval")), c -> 0, c -> "");
         assertTrue(eval.log.contains("exit 0"));

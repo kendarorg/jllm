@@ -15,16 +15,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-/**
- * The history index {@code <results>/<bench>/index.md} of a benchmark: one row per run, newest first; the batches
- * {@code <stamp>-bNN} of one run are one row.
- */
+/** The batches {@code <stamp>-bNN} of a benchmark run and their aggregate, read from their summary.md. */
 public final class BenchIndex {
-    public static final String INDEX_HEADER =
-            "| Date | Run | Model | Harness | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Thinking | Duration | jllm commit |\n"
-                    + "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     static final Pattern BATCH_ID = Pattern.compile("^(.+)-b(\\d+)$");
-    private static final Pattern ROW_ID = Pattern.compile("^\\| [^|]*\\| \\[([^\\]]+)\\]\\(");
     private static final int FLAGS = Pattern.MULTILINE | Pattern.UNIX_LINES;
     static final Pattern RESULT = Pattern.compile("^- (?:Passed|Resolved|Patch): (\\d+)/(\\d+)", FLAGS);
     static final Pattern STATUS = Pattern.compile("^- Status: (.+)$", FLAGS);
@@ -73,11 +66,6 @@ public final class BenchIndex {
     static Matcher field(String text, Pattern p) {
         Matcher m = p.matcher(text);
         return m.find() ? m : null;
-    }
-
-    static String rowId(String line) {
-        Matcher m = ROW_ID.matcher(line);
-        return m.lookingAt() ? m.group(1) : null;
     }
 
     /** Tokens of a run folder summed from the {@code usage} of its {@code jllm-result.json} files; null without any. */
@@ -187,99 +175,5 @@ public final class BenchIndex {
                 new ArrayList<>(commits),
                 Files.isRegularFile(total) ? total.getFileName().toString()
                         : batches.get(0).getParent().getFileName() + "/summary.md");
-    }
-
-    /** One index row for all the batches {@code <stamp>-bNN} found on disk, or null. */
-    static String collapsedRow(Path bench, String stamp) {
-        Aggregate a = aggregateBatches(bench, stamp);
-        if (a == null) {
-            return null;
-        }
-        long n = a.passed();
-        long tasks = a.total();
-        Long tok = a.tokens();
-        return "| " + a.date() + " | [" + PyFmt.cell(stamp) + "](" + a.link() + ") (" + a.batches() + " batches) | "
-                + PyFmt.cell(a.model()) + " | " + PyFmt.cell(a.harness()) + " | " + PyFmt.cell(a.status()) + " | " + n + "/" + tasks + " | "
-                + PyFmt.percent((double) n / tasks, 1) + " | " + PyFmt.fixed(a.costUsd(), 2) + " | "
-                + PyFmt.fixed(a.costUsd() / tasks, 4) + " | " + (tok != null ? PyFmt.human(tok) : "-") + " | "
-                + (tok != null ? PyFmt.human(Math.floorDiv(tok, tasks)) : "-") + " | "
-                + (a.thinking() != null ? PyFmt.human(a.thinking()) : "-") + " | - | "
-                + PyFmt.cell(String.join(", ", a.commits())) + " |";
-    }
-
-    /**
-     * A row in the current columns: an index written before the Tokens, Duration or Harness and Thinking columns gets
-     * dashes in them, and its harness from the model name when that has one.
-     */
-    static String withCurrentCells(String line) {
-        List<String> cells = new ArrayList<>(List.of(line.split(" \\| ", -1)));
-        if (cells.size() == 9) {
-            cells.addAll(8, List.of("-", "-"));
-        }
-        if (cells.size() == 11) {
-            cells.add(10, "-");
-        }
-        if (cells.size() == 12) {
-            String model = cells.get(2);
-            String harness = HarnessName.model(model).equals(model) ? "-" : HarnessName.of(model);
-            cells.set(2, HarnessName.model(model));
-            cells.add(3, harness);
-            cells.add(11, "-");
-        }
-        return String.join(" | ", cells);
-    }
-
-    /**
-     * Rewrites {@code index}: drops the row of {@code marker}, collapses the batch rows ({@code <stamp>-bNN}) into one
-     * row per stamp, adds {@code row}; newest first.
-     */
-    static void upsert(Path index, String benchmark, String marker, String stamp, String row) {
-        Set<String> stamps = new LinkedHashSet<>();
-        if (stamp != null) {
-            stamps.add(stamp);
-        }
-        List<String> kept = new ArrayList<>();
-        if (Files.isRegularFile(index)) {
-            for (String line : PyFmt.splitLines(PyFmt.readText(index))) {
-                if (line.startsWith("| ") && line.contains("](") && !line.contains(marker)) {
-                    String rid = rowId(line);
-                    Matcher b = rid == null ? null : BATCH_ID.matcher(rid);
-                    if (b != null && b.matches()) {
-                        stamps.add(b.group(1)); // legacy per-batch row: collapsed below
-                    } else {
-                        kept.add(withCurrentCells(line));
-                    }
-                }
-            }
-        }
-        List<String> existing = new ArrayList<>();
-        for (String line : kept) {
-            if (!stamps.contains(rowId(line))) {
-                existing.add(line);
-            }
-        }
-        for (String st : stamps) {
-            String collapsed = collapsedRow(index.getParent(), st);
-            if (collapsed != null) {
-                existing.add(collapsed);
-            }
-        }
-        if (row != null) {
-            existing.add(row);
-        }
-        Comparator<String> key = Comparator.<String, String>comparing(l -> l.split("\\|", -1)[1].strip(), PyFmt.CODE_POINT_ORDER)
-                .thenComparing(PyFmt.CODE_POINT_ORDER);
-        existing.sort(key.reversed());
-        PyFmt.writeText(index, "# " + benchmark + " runs\n\n" + INDEX_HEADER + String.join("\n", existing) + "\n");
-    }
-
-    /** Inserts or replaces the row of the single run {@code info.runId()} (not a batch: see {@link #finishBatches}). */
-    public static void updateIndex(Path index, RunInfo info, List<TaskRow> rows) {
-        upsert(index, info.benchmark(), "[" + info.runId() + "](", null, SummaryRenderer.indexRow(info, rows));
-    }
-
-    /** Writes the one collapsed row of the batches {@code <stamp>-bNN} into {@code bench/index.md}. */
-    public static void finishBatches(Path bench, String benchmark, String stamp) {
-        upsert(bench.resolve("index.md"), benchmark, "[" + stamp + "](", stamp, null);
     }
 }

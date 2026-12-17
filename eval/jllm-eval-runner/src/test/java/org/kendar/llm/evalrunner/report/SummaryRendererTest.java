@@ -83,15 +83,12 @@ class SummaryRendererTest {
     }
 
     @Test
-    void tokensAndIndexRow() {
+    void tokens() {
         List<TaskRow> rs = List.of(
                 new TaskRow("a", true, "completed", 0, 0, 0, List.of(), null, 1, 0, null, null, 10, 500, 20_000, 1_000, 0, null, 0, 0, 0),
                 new TaskRow("b", false, "completed", 0, 0, 0, List.of(), null, 1, 0, null, null, 10, 300, 30_000, 0, 0, null, 0, 0, 0));
         assertTrue(SummaryRenderer.render(info("Passed", 0), rs)
                 .contains("- Tokens: 51820 total, 25910 per task (input 20, output 800, cache read 50000, cache write 1000)"));
-        RunInfo i = new RunInfo("swe", "r1", "2026-11-20T10:00:00", "m|x", "jllm", "abc123def4567890", null, null, 0, false, false, 902L);
-        assertEquals("| 2026-11-20 | [r1](r1/summary.md) | m\\|x | jllm | final | 1/2 | 50.0% | 0.00 | 0.0000 | 51.8k | 25.9k | - | 15m 02s | abc123def456 |",
-                SummaryRenderer.indexRow(i, rs));
     }
 
     private static TaskRow trial(String id, boolean passed, int trial) {

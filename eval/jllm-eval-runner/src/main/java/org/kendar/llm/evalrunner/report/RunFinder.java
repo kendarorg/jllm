@@ -12,8 +12,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 
+import org.kendar.llm.evalrunner.store.StoreImport;
+import org.kendar.llm.evalrunner.store.StoreService;
+
 /** Every run under {@code eval/results}: batched and single. */
 final class RunFinder {
+    /** Harness name by results folder; other folders keep their name. */
+    static final Map<String, String> HARNESS = Map.of("swe", "jllm", "mini", "mini-swe-agent", "opencode", "opencode");
+    /** Results folders made of {@code <stamp>/batch-NN} batch folders, scored by the official SWE-bench harness. */
+    static final Set<String> BATCH_FOLDER_BENCHES = Set.of("mini", "opencode");
+
     private RunFinder() {
     }
 
@@ -42,16 +50,18 @@ final class RunFinder {
         }
     }
 
-    static List<RunEntry> find(Path results) {
-        Set<String> recorded = MainIndex.recorded(results);
+    static List<RunEntry> find(Path results, StoreService store) {
+        Map<String, Set<String>> stored = new LinkedHashMap<>();
+        java.util.function.BiPredicate<String, String> recorded = (bench, stamp) -> stored.computeIfAbsent(StoreImport.evalOf(bench),
+                e -> new java.util.HashSet<>(store.store(e).read().runs().stream().map(r -> r.id()).toList())).contains(stamp);
         List<RunEntry> runs = new ArrayList<>();
         for (Path bench : BenchIndex.dirs(results)) {
             String name = bench.getFileName().toString();
             if (name.startsWith("_")) {
                 continue;
             }
-            String harness = MainIndex.harness(name);
-            boolean folders = MainIndex.BATCH_FOLDER_BENCHES.contains(name);
+            String harness = HARNESS.getOrDefault(name, name);
+            boolean folders = BATCH_FOLDER_BENCHES.contains(name);
             Map<String, List<Path>> groups = new LinkedHashMap<>();
             List<Path> singles = new ArrayList<>();
             for (Path d : BenchIndex.dirs(bench)) {
@@ -78,13 +88,13 @@ final class RunFinder {
                 int scored = (int) states.stream().filter(s -> s[0]).count();
                 boolean complete = scored == expected;
                 runs.add(new RunEntry(name, harness, stamp, true, g.getValue().size(), plan, scored, complete,
-                        complete && states.stream().allMatch(s -> s[1]), recorded.contains(MainIndex.key(name, stamp))));
+                        complete && states.stream().allMatch(s -> s[1]), recorded.test(name, stamp)));
             }
             for (Path s : singles) {
                 boolean[] st = batchState(s);
                 String stamp = s.getParent().getFileName().toString();
                 runs.add(new RunEntry(name, harness, stamp, false, 0, null, st[0] ? 1 : 0, st[0], st[1],
-                        recorded.contains(MainIndex.key(name, stamp))));
+                        recorded.test(name, stamp)));
             }
         }
         return runs;

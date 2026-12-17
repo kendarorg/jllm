@@ -73,11 +73,6 @@ public final class ReportBuilder {
         return List.of(md, html);
     }
 
-    /** The Markdown report of a summary (summary.json of a run, or the json of a history recap). */
-    static String markdown(JsonNode summary) {
-        return render(summary).markdown();
-    }
-
     static String safe(String model) {
         return model.replaceAll("[^A-Za-z0-9._-]", "_");
     }

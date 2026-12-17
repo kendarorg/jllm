@@ -486,6 +486,190 @@
         }
     });
 
+    // ---- recorded runs (the store eval/data)
+
+    const RunsPage = defineComponent({
+        setup() {
+            const data = ref(null);
+            const evalName = ref('harness-bench');
+            const error = ref('');
+            const message = ref('');
+            const busy = ref(false);
+            const noteEdit = ref(null);      // { eval, run, text, preview }
+            const deletePlan = ref(null);    // the plan of GET /delete
+
+            async function load() {
+                error.value = '';
+                try {
+                    data.value = await api('GET', '/api/store');
+                    const withRuns = data.value.evals.find(e => e.runs.length);
+                    if (!data.value.evals.find(e => e.eval === evalName.value && e.runs.length) && withRuns) evalName.value = withRuns.eval;
+                } catch (e) {
+                    error.value = e.message;
+                }
+            }
+            onMounted(load);
+
+            async function act(method, path, body, done) {
+                busy.value = true;
+                error.value = '';
+                message.value = '';
+                try {
+                    const r = await api(method, '/api/store/' + encodeURIComponent(evalName.value) + path, body);
+                    if (r && r.evals) data.value = r; else await load();
+                    if (done) done(r);
+                } catch (e) {
+                    error.value = e.message;
+                } finally {
+                    busy.value = false;
+                }
+            }
+
+            const runPath = run => '/' + encodeURIComponent(run.id);
+
+            function setDetail(run, on) {
+                act('POST', runPath(run) + '/detail', { on: on ? 'true' : 'false' });
+            }
+
+            function rebuild(run) {
+                act('POST', runPath(run) + '/rebuild', {}, () => { message.value = run.id + ': rebuilt from its raw output.'; });
+            }
+
+            function rebuildAll() {
+                act('POST', '/rebuild', {}, r => {
+                    message.value = 'Rebuilt: ' + (r.rebuilt.length ? r.rebuilt.join(', ') : 'none')
+                        + '. Skipped (no raw output here): ' + (r.skipped.length ? r.skipped.join(', ') : 'none') + '.';
+                });
+            }
+
+            async function askDelete(run) {
+                error.value = '';
+                try {
+                    deletePlan.value = await api('GET', '/api/store/' + encodeURIComponent(evalName.value) + runPath(run) + '/delete');
+                } catch (e) {
+                    error.value = e.message;
+                }
+            }
+
+            function confirmDelete() {
+                const run = deletePlan.value.run;
+                act('POST', runPath(run) + '/delete', {}, () => {
+                    message.value = run.id + ' deleted.';
+                    deletePlan.value = null;
+                });
+            }
+
+            function saveNote() {
+                const n = noteEdit.value;
+                act('POST', runPath(n.run) + '/note', { text: n.text }, () => { noteEdit.value = null; });
+            }
+
+            return () => {
+                const d = data.value;
+                const running = d && d.running;
+                const current = d ? d.evals.find(e => e.eval === evalName.value) : null;
+                const runs = current ? current.runs : [];
+                const fmtCost = v => v === undefined || v === null ? '-' : v.toFixed(2);
+                const fmtTok = v => v === undefined || v === null ? '-' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : String(v);
+                const link = (text, path) => h('a', { href: '#', onClick: e => { e.preventDefault(); openFile(path); } }, text);
+                return h('div', [
+                    h('h2', 'Runs'),
+                    h('p', { class: 'hint' }, 'The recorded runs: eval/data/<eval>.jsonl and the half-year detail files (tracked). '
+                        + 'Detail publishes the run\'s task table as eval/data/<eval>/runs/<id>.md; a note is published as notes/<n>.md. '
+                        + 'Raw output (eval/results, git-ignored) is needed only to rebuild a run.'),
+                    running ? notice('warn', 'A job is running: the runs can be changed when it ends.') : null,
+                    notice('error', error.value),
+                    message.value ? notice('ok', message.value) : null,
+                    d ? h('div', { class: 'row', style: 'margin:8px 0' }, d.evals.map(e => h('button', {
+                        class: 'btn' + (e.eval === evalName.value ? ' primary' : ''), type: 'button',
+                        onClick: () => { evalName.value = e.eval; message.value = ''; }
+                    }, e.eval + ' (' + e.runs.length + ')'))) : h('p', { class: 'hint' }, 'Reading the store…'),
+                    current ? card(null, [
+                        h('div', { class: 'row', style: 'margin-bottom:8px' }, [
+                            link('Runs page', current.index), link('Failure rate per task', current.tasks), link('All evals', 'eval/index.md'),
+                            h('button', { class: 'btn', type: 'button', disabled: busy.value || running || !runs.length, onClick: rebuildAll,
+                                title: 'Rebuild every run whose raw output is on this machine' }, 'Rebuild all'),
+                            h('button', { class: 'btn', type: 'button', onClick: load }, 'Reload')
+                        ]),
+                        runs.length ? h('table', { class: 'list' }, [
+                            h('thead', h('tr', ['Date', 'Run', 'Harness', 'Model', 'Status', 'Passed', 'Cost USD', 'Tokens', 'Detail', 'Note', ''].map(t => h('th', t)))),
+                            h('tbody', runs.map(r => h('tr', [
+                                h('td', r.date.slice(0, 10)),
+                                h('td', r.page ? link(r.id, r.page) : r.id),
+                                h('td', r.harness),
+                                h('td', r.model),
+                                h('td', h('span', { class: 'badge ' + (r.status === 'final' ? 'ok' : '') }, r.status)),
+                                h('td', r.passed + '/' + r.tasks + (r.tasks ? ' (' + (100 * r.passed / r.tasks).toFixed(1) + '%)' : '')),
+                                h('td', fmtCost(r.costUsd)),
+                                h('td', fmtTok(r.tokens)),
+                                h('td', h('input', {
+                                    type: 'checkbox', checked: r.detail, disabled: busy.value || running,
+                                    title: 'Publish the task table of this run as a page', onChange: e => setDetail(r, e.target.checked)
+                                })),
+                                h('td', h('button', {
+                                    class: 'btn', type: 'button', disabled: busy.value || running,
+                                    onClick: () => { noteEdit.value = { run: r, text: r.note ? r.note.text : '', preview: false }; }
+                                }, r.note ? '#' + r.note.n : 'Add')),
+                                h('td', { class: 'row' }, [
+                                    h('button', {
+                                        class: 'btn', type: 'button', disabled: busy.value || running || !r.rawPresent,
+                                        title: r.rawPresent ? 'Read the raw output again and replace the run' : 'The raw output of this run is not on this machine',
+                                        onClick: () => rebuild(r)
+                                    }, 'Rebuild'),
+                                    h('button', { class: 'btn danger', type: 'button', disabled: busy.value || running, onClick: () => askDelete(r) }, 'Delete…')
+                                ])
+                            ])))
+                        ]) : h('p', { class: 'hint' }, 'No recorded run of ' + current.eval + '.')
+                    ]) : null,
+                    noteEdit.value ? h('div', { class: 'dialog-back' }, [
+                        h('div', { class: 'dialog' }, [
+                            h('h3', 'Note of ' + evalName.value + ' run ' + noteEdit.value.run.id
+                                + (noteEdit.value.run.note ? ' (#' + noteEdit.value.run.note.n + ')' : '')),
+                            h('p', { class: 'hint' }, 'Markdown. Published as eval/data/' + evalName.value + '/notes/<n>.md and linked from the run\'s row. '
+                                + 'Saving an empty note removes it; its number is not given out again.'),
+                            h('div', { class: 'row', style: 'margin-bottom:6px' }, [
+                                h('button', { class: 'btn' + (noteEdit.value.preview ? '' : ' primary'), type: 'button', onClick: () => { noteEdit.value.preview = false; } }, 'Edit'),
+                                h('button', { class: 'btn' + (noteEdit.value.preview ? ' primary' : ''), type: 'button', onClick: () => { noteEdit.value.preview = true; } }, 'Preview')
+                            ]),
+                            noteEdit.value.preview
+                                ? h('div', { class: 'md', style: 'min-height:240px', innerHTML: MD.render(noteEdit.value.text, '') })
+                                : h('textarea', {
+                                    value: noteEdit.value.text, rows: 14, style: 'width:100%;font-family:monospace',
+                                    onInput: e => { noteEdit.value.text = e.target.value; }
+                                }),
+                            notice('error', error.value),
+                            h('div', { class: 'row', style: 'margin-top:8px' }, [
+                                h('button', { class: 'btn primary', type: 'button', disabled: busy.value, onClick: saveNote }, 'Save'),
+                                h('button', { class: 'btn', type: 'button', onClick: () => { noteEdit.value = null; } }, 'Cancel')
+                            ])
+                        ])
+                    ]) : null,
+                    deletePlan.value ? h('div', { class: 'dialog-back' }, [
+                        h('div', { class: 'dialog' }, [
+                            h('h3', 'Delete ' + deletePlan.value.eval + ' run ' + deletePlan.value.run.id + '?'),
+                            h('p', [
+                                deletePlan.value.run.date.slice(0, 10) + ', ' + deletePlan.value.run.harness + ', ' + deletePlan.value.run.model + ', '
+                                + deletePlan.value.run.status + ', ' + deletePlan.value.run.totals.passed + '/' + deletePlan.value.run.totals.tasks + '.'
+                            ]),
+                            h('p', 'Everything of this run is deleted and cannot be restored (only git history keeps the tracked lines):'),
+                            h('ul', [
+                                h('li', 'its line in eval/data/' + deletePlan.value.eval + '.jsonl'),
+                                h('li', deletePlan.value.taskLines + ' task line(s) in the detail file of its half-year')
+                            ].concat(deletePlan.value.files.map(f => h('li', h('code', f))))),
+                            deletePlan.value.files.some(f => f.startsWith('eval/results/') && !f.startsWith('eval/results/_runner/')) || deletePlan.value.files.some(f => f.startsWith('eval/jllm-eval/'))
+                                ? null : h('p', { class: 'hint' }, 'No raw output of this run is on this machine.'),
+                            notice('error', error.value),
+                            h('div', { class: 'row' }, [
+                                h('button', { class: 'btn danger', type: 'button', disabled: busy.value, onClick: confirmDelete }, busy.value ? 'Deleting…' : 'Delete'),
+                                h('button', { class: 'btn', type: 'button', onClick: () => { deletePlan.value = null; } }, 'Cancel')
+                            ])
+                        ])
+                    ]) : null
+                ]);
+            };
+        }
+    });
+
     // ---- results
 
     const results = reactive({ path: null, text: '', kind: '', dir: 'eval/results', entries: [], error: '' });
@@ -758,6 +942,8 @@
                     content = store.viewJob ? h(JobPage, { key: store.viewJob, jobId: store.viewJob }) : h('p', 'No job.');
                 } else if (store.page === 'history') {
                     content = h(HistoryPage);
+                } else if (store.page === 'runs') {
+                    content = h(RunsPage);
                 } else if (store.page === 'results') {
                     content = h(ResultsPage);
                 } else if (store.page === 'env') {
@@ -774,6 +960,7 @@
                         groups.map(g => [h('h3', g), byGroup[g].map(b => benchNav(b, byGroup[g]))]),
                         h('h3', 'Output'),
                         nav('history', 'Jobs'),
+                        nav('runs', 'Runs'),
                         nav('results', 'Results'),
                         j ? h('div', { class: 'jobbox' }, [
                             h('div', { class: 'row' }, [badge(j.state), h('strong', j.title)]),

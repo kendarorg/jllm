@@ -66,17 +66,17 @@ final class Steps {
 
     /** Re-renders the summaries the runners left as raw data (run.json / score.json) under a results folder. */
     static void renderSummaries(JobManager.JobContext job, org.kendar.llm.evalrunner.report.Reports reports, Path dir) {
-        for (Path written : reports.renderSummaries(dir)) {
+        for (Path written : reports.renderSummaries(dir, job.jobId())) {
             job.log("summary: " + written);
         }
     }
 
     /** Total and record of a run whose batches are all done. */
     static void finishRun(JobManager.JobContext job, org.kendar.llm.evalrunner.report.Reports reports, String bench, String stamp) {
-        org.kendar.llm.evalrunner.report.Reports.Recorded recorded = reports.finishRun(bench, stamp);
+        org.kendar.llm.evalrunner.report.Reports.Recorded recorded = reports.finishRun(bench, stamp, job.jobId());
         job.log("run " + bench + " " + stamp + ": " + switch (recorded) {
-            case RECORDED -> "total written, recorded in eval/results.json and the indexes";
-            case ALREADY -> "total written, already recorded";
+            case RECORDED -> "total written, recorded in eval/data";
+            case ALREADY -> "total written, replaced in eval/data";
             case NOTHING -> "total written; not recorded (not complete or not final)";
         });
     }

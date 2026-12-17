@@ -27,9 +27,10 @@ java -jar eval/jllm-eval-runner/target/jllm-eval-runner.jar
 | llama.cpp server | `up`, `status` or `down` of the llama.cpp server of `eval/jllm-eval/docker` on a remote Docker host with a GPU. See [Guided server setup](../jllm-eval/README.md#guided-server-setup). |
 | harness-bench | The `jllm-harness-bench` step (Java, in the job's process) in batches. **What to run**: one checkbox each for jllm, opencode, mini, reference and fake. Options: see [jllm-harness-bench](../jllm-harness-bench/README.md). |
 | SWE-bench | One page, the **Agent** select picks jllm (the `jllm-swe` step, Java, in the job's process), mini-SWE-agent or opencode: same instances, same scorer, in batches. See [jllm-swe](../jllm-swe/README.md). |
-| Reports | Lists every run (batches, scored, final, recorded). Actions: render the summaries of runs with newer data, rebuild every index (`eval/index.md`, `eval/results/<bench>/index.md`, the jllm-eval `history/INDEX.md`), record a finished run in `eval/results.json` (once), rewrite a run's total, compare checked harness-bench runs task by task, rebuild all jllm-eval reports. |
+| Reports | Lists every raw run of `eval/results` (batches, scored, final, recorded). Actions: render the summaries of runs with newer data, rewrite `eval/index.md` and the pages under `eval/data`, record a finished run in the store `eval/data` (or replace it from its raw output), rewrite a run's total, compare checked harness-bench runs task by task, rebuild the jllm-eval run reports and summary. |
 | Jobs | Every job with its state, exit code and live log; **Stop**. |
-| Results | `eval/index.md`, the jllm-eval history, the run folders and their `summary.md`. |
+| Runs | The recorded runs of every eval (`eval/data`, see [Results](../README.md#results)): per run a **Detail** checkbox (publishes `eval/data/<eval>/runs/<id>.md`), a Markdown **Note** (`notes/<n>.md`, linked from the run's row), **Rebuild** from the raw output when it is on this machine, **Delete** after a confirmation that lists everything removed: the run's lines and pages, its raw output and the files of the jobs that produced it (raw paths and jobs another run also lists stay). **Rebuild all** rebuilds every run whose raw output is here. Changes are refused while a job runs. |
+| Results | `eval/index.md`, the pages of `eval/data`, the run folders and their `summary.md`. |
 
 Each bench page is a form (blank = the bench's default), shows the exact commands and, for SWE-bench with agent jllm and
 harness-bench, a cost **estimate** (mean cost per task of the earlier final, not capped, not fake runs of the same model
@@ -91,8 +92,8 @@ cached JRE; `run/`: caps, the jllm-cli result, CLI arguments, the `report` objec
 mini-SWE-agent (`uv tool run`), the official SWE-bench harness
 (`uv run --project eval/jllm-swe python -m swebench.harness.run_evaluation`), and what runs inside the containers
 (harness-bench's grader and its mutation report, upstream's `harnessbench.grading` in the grader image). Every
-summary, total, index, `eval/results.json` and the jllm-eval reports (`eval/jllm-eval-report`) are
-computed by the runner in Java (`report/`).
+summary, total, the store `eval/data` with its pages (`store/`) and the jllm-eval reports (`eval/jllm-eval-report`)
+are computed by the runner in Java (`report/`).
 
 ## Behaviour
 
@@ -106,9 +107,11 @@ computed by the runner in Java (`report/`).
   killed with its processes (its containers may stay then: `docker ps`).
 - Output goes to `eval/results/_runner/<job>.log` (git-ignored), the job record to `<job>.json` when it ends.
 - Exit codes of the benches are explained on the job page (3 unfinished and 75 usage limit: resume the run).
-- `eval/index.md` and `eval/results.json` are never written while a run is going: a batched run is recorded when its
-  last batch is done and every batch is final, a single run when its summary is rendered with a final or capped status
-  (fake runs never); the Reports page rebuilds the indexes and records a finished run that is not recorded yet.
+- The store `eval/data` and the pages generated from it (`eval/index.md`, `eval/data/<eval>/`) are never written while a
+  run is going: a batched run is recorded when its last batch is done and every batch is final, a single run when its
+  summary is rendered with a final or capped status (fake runs and runs not yet scored never), a jllm-eval run when
+  Maven ends (every run folder the suite wrote, with the job). The Reports page records a finished run that is not
+  recorded yet.
 - **Keys** (`*KEY*`, `*TOKEN*`, `*SECRET*`, `*PASSWORD*`) entered on the Environment page are held in memory only, for
   the life of the runner, and never written or shown again. Keys in the environment of the shell the runner was started
   from are inherited. Other variables and the last form values are saved in `~/.jllm-eval-runner/settings.json`.

@@ -5,6 +5,8 @@ import org.kendar.llm.evalrunner.RunnerException;
 import org.kendar.llm.evalrunner.Tools;
 import org.kendar.llm.evalrunner.bench.Bench;
 import org.kendar.llm.evalrunner.bench.CommandBuilder;
+import org.kendar.llm.evalrunner.store.StoreImport;
+import org.kendar.llm.evalrunner.store.StoreService;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -26,7 +28,8 @@ import java.util.regex.Pattern;
  * {@code TARGET_API_KEY} / {@code JUDGE_API_KEY}, then the provider's own ({@code ANTHROPIC_API_KEY},
  * {@code NVIDIA_API_KEY}); a judge on the target's provider shares the target key. Ollama and llama.cpp use the key
  * {@code none}. Both endpoints are checked (they answer and serve the model) before Maven starts. The keys reach the
- * JVM only as environment variables of the Maven process.
+ * JVM only as environment variables of the Maven process. The run folders the suite wrote (with a summary.json) are
+ * recorded in the store ({@code eval/data}) when Maven ends.
  */
 final class JllmEvalDriver implements Driver {
 
@@ -255,8 +258,19 @@ final class JllmEvalDriver implements Driver {
             if (!checkModel(job, target) || !checkModel(job, judge)) {
                 return 1;
             }
-            int exit = job.exec(mvnCommand, context.workspace().root(), runEnv);
+            Path repo = context.workspace().root();
+            List<Path> before = StoreImport.jllmEvalRuns(repo);
+            int exit = job.exec(mvnCommand, repo, runEnv);
             job.log("Results: " + context.workspace().relative(context.workspace().resolve("eval/jllm-eval/eval-results")));
+            StoreService store = new StoreService(repo);
+            for (Path run : StoreImport.jllmEvalRuns(repo)) {
+                if (!before.contains(run)) {
+                    StoreImport.fromJllmEval(repo, run, List.of(job.jobId())).ifPresent(r -> {
+                        store.record(r);
+                        job.log("recorded in eval/data: jllm-eval run " + r.run().id());
+                    });
+                }
+            }
             return exit;
         });
     }

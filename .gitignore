@@ -64,10 +64,8 @@ __pycache__/
 .downloaded-libs/
 
 ### eval ###
-# raw benchmark output; only Markdown summaries are tracked
+# raw benchmark output (summaries and totals included): the tracked results are eval/data
 eval/results/**
-!eval/results/**/
-!eval/results/**/*.md
 eval/**/.venv/
 eval/**/*.egg-info/
 eval/**/.pytest_cache/

@@ -1,8 +1,11 @@
 package org.kendar.llm.evalrunner.report;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.kendar.llm.evalrunner.store.EvalStore;
+import org.kendar.llm.evalrunner.store.StoredRun;
+import org.kendar.llm.evalrunner.store.StoredTask;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -26,8 +29,8 @@ class ReportsTest {
         return tmp.resolve("eval").resolve("results");
     }
 
-    private static List<String> dataRows(Path index) throws IOException {
-        return Fixtures.read(index).lines().filter(l -> l.contains("](")).toList();
+    private EvalStore store(String eval) {
+        return new EvalStore(tmp.resolve("eval/data"), eval);
     }
 
     private static List<String> mainRows(Path index) throws IOException {
@@ -36,121 +39,102 @@ class ReportsTest {
 
     private Path single(String id, String date, int rows) throws IOException {
         var all = List.of(Fixtures.row("b", true, "completed"), Fixtures.row("a", false, "completed"));
-        return Fixtures.run(results(), Fixtures.report("swe", id, date, all.subList(0, rows).toArray(new com.fasterxml.jackson.databind.node.ObjectNode[0])));
+        return Fixtures.run(results(), Fixtures.report("swe", id, date, all.subList(0, rows).toArray(new ObjectNode[0])));
     }
 
     @Test
-    void singleRunsUpsertTheIndexNewestFirst() throws IOException {
+    void finalSingleRunsAreRecordedInTheStoreAndReplaced() throws IOException {
         Reports r = new Reports(results());
-        r.renderSummary(single("r1", "2026-11-20T10:00:00", 2));
-        r.renderSummary(single("r2", "2026-11-22T10:00:00", 1));
-        r.renderSummary(single("r1", "2026-11-20T10:00:00", 1));
-        List<String> data = dataRows(results().resolve("swe/index.md"));
-        assertEquals(2, data.size());
-        assertTrue(data.get(0).contains("[r2](r2/summary.md)"));
-        assertTrue(data.get(1).contains("| 1/1 |"));
-        assertTrue(Fixtures.read(results().resolve("swe/index.md")).startsWith("# swe runs\n\n" + BenchIndex.INDEX_HEADER));
-        assertEquals(2, mainRows(tmp.resolve("eval/index.md")).size());
-        // final single runs are appended once
-        assertEquals(2, Files.readAllLines(tmp.resolve("eval/results.json")).size());
+        r.renderSummary(single("20261120-100000", "2026-11-20T10:00:00", 2), "job-1");
+        r.renderSummary(single("20261122-100000", "2026-11-22T10:00:00", 1), "job-2");
+        r.renderSummary(single("20261120-100000", "2026-11-20T10:00:00", 1), "job-3");
+        List<StoredRun> runs = store("swe-bench").read().runs();
+        assertEquals(List.of("20261120-100000", "20261122-100000"), runs.stream().map(StoredRun::id).toList());
+        StoredRun first = runs.get(0);
+        assertEquals(1, first.totals().tasks());
+        assertEquals(List.of("job-1", "job-3"), first.jobs());
+        assertEquals(List.of("eval/results/swe/20261120-100000"), first.raw());
+        assertEquals(1, store("swe-bench").tasks(first).size());
+        List<String> main = mainRows(tmp.resolve("eval/index.md"));
+        assertEquals(2, main.size());
+        assertTrue(main.get(0).startsWith("| 2026-11-22 | swe-bench | 20261122-100000 | jllm | anthropic/claude-sonnet-5-5 | final | 1/1 |"), main.get(0));
+        assertTrue(Files.isRegularFile(tmp.resolve("eval/data/swe-bench/index.md")));
+        assertTrue(Files.isRegularFile(tmp.resolve("eval/data/swe-bench/tasks.md")));
     }
 
     @Test
-    void fakeAndBatchRunsWriteNoIndex() throws IOException {
-        var rep = Fixtures.report("swe", "f", "2026-11-20T10:00:00", Fixtures.row("a", true, "completed"));
+    void fakeAndBatchRunsAreNotRecorded() throws IOException {
+        var rep = Fixtures.report("swe", "20261120-090000", "2026-11-20T10:00:00", Fixtures.row("a", true, "completed"));
         rep.put("fake", true);
         Reports r = new Reports(results());
-        r.renderSummary(Fixtures.run(results(), rep));
+        r.renderSummary(Fixtures.run(results(), rep), null);
         r.renderSummary(Fixtures.run(results(), Fixtures.report("swe", "20261120-100000-b01", "2026-11-20T10:00:00",
-                Fixtures.row("a", true, "completed"))));
-        assertTrue(Files.isRegularFile(results().resolve("swe/f/summary.md")));
+                Fixtures.row("a", true, "completed"))), null);
+        assertTrue(Files.isRegularFile(results().resolve("swe/20261120-090000/summary.md")));
         assertTrue(Files.isRegularFile(results().resolve("swe/20261120-100000-b01/summary.md")));
-        assertFalse(Files.exists(results().resolve("swe/index.md")));
-        assertFalse(Files.exists(tmp.resolve("eval/results.json")));
+        assertFalse(Files.exists(tmp.resolve("eval/data")));
+        assertFalse(Files.exists(tmp.resolve("eval/index.md")));
     }
 
     @Test
-    void incompleteAndPatchRunsAreIndexedButNotRecorded() throws IOException {
-        var inc = Fixtures.report("swe", "inc", "2026-11-20T10:00:00", Fixtures.row("a", true, "completed"));
+    void incompleteAndPatchRunsAreNotRecorded() throws IOException {
+        var inc = Fixtures.report("swe", "20261120-100000", "2026-11-20T10:00:00", Fixtures.row("a", true, "completed"));
         inc.put("unfinished", 2);
-        var patch = Fixtures.report("swe", "patch", "2026-11-21T10:00:00", Fixtures.row("a", true, "completed"));
+        var patch = Fixtures.report("swe", "20261121-100000", "2026-11-21T10:00:00", Fixtures.row("a", true, "completed"));
         patch.put("label", "Patch");
         Reports r = new Reports(results());
-        r.renderSummary(Fixtures.run(results(), inc));
-        r.renderSummary(Fixtures.run(results(), patch));
-        assertEquals(2, dataRows(results().resolve("swe/index.md")).size());
-        assertFalse(Files.exists(tmp.resolve("eval/results.json")));
+        r.renderSummary(Fixtures.run(results(), inc), null);
+        r.renderSummary(Fixtures.run(results(), patch), null);
+        assertEquals(List.of(), store("swe-bench").read().runs());
         patch.put("label", "Resolved");
-        r.renderSummary(Fixtures.run(results(), patch));
-        r.renderSummary(Fixtures.run(results(), patch));
-        List<String> lines = Files.readAllLines(tmp.resolve("eval/results.json"));
-        assertEquals(1, lines.size());
-        assertTrue(lines.get(0).contains("\"run\":\"patch\""));
+        r.renderSummary(Fixtures.run(results(), patch), null);
+        r.renderSummary(Fixtures.run(results(), patch), null);
+        List<StoredRun> runs = store("swe-bench").read().runs();
+        assertEquals(1, runs.size());
+        assertEquals("Resolved", runs.get(0).label());
     }
 
     @Test
-    void batchesCollapseIntoOneRowAndAreRecordedOnce() throws IOException {
+    void batchesAreOneRunRecordedThenReplaced() throws IOException {
         Reports r = new Reports(results());
         Fixtures.run(results(), Fixtures.report("swe", "20261120-100000-b01", "2026-11-20T10:00:00",
                 Fixtures.row("a", true, "completed"), Fixtures.row("b", false, "completed")));
         Fixtures.run(results(), Fixtures.report("swe", "20261120-100000-b02", "2026-11-20T11:00:00",
-                Fixtures.row("c", false, "completed")));
-        r.renderSummary(single("other", "2026-11-19T10:00:00", 1));
-        assertEquals(Reports.Recorded.RECORDED, r.record("swe", "20261120-100000"));
-        assertEquals(Reports.Recorded.ALREADY, r.record("swe", "20261120-100000"));
-        assertEquals(Reports.Recorded.NOTHING, r.record("swe", "20990101-000000"));
-        List<String> data = dataRows(results().resolve("swe/index.md"));
-        assertEquals(2, data.size());
-        assertTrue(data.get(0).contains("[20261120-100000](20261120-100000-b01/summary.md) (2 batches)") && data.get(0).contains("| 1/3 |"), data.get(0));
-        assertTrue(data.get(1).contains("[other](other/summary.md)"));
-        List<String> lines = Files.readAllLines(tmp.resolve("eval/results.json"));
-        assertEquals(2, lines.size()); // other, then the batched run
-        JsonNode rec = Fixtures.JSON.readTree(lines.get(1));
-        assertEquals("20261120-100000", rec.get("run").asText());
-        assertEquals("jllm", rec.get("harness").asText());
-        assertEquals(3, rec.get("total").asInt());
-        assertEquals(0.3333, rec.get("pass_rate").asDouble());
-        assertEquals(List.of("abc123def456"), List.of(rec.get("commits").get(0).asText()));
+                Fixtures.row("c", null, "setup_error")));
+        assertEquals(Reports.Recorded.RECORDED, r.record("swe", "20261120-100000", "job-1"));
+        assertEquals(Reports.Recorded.ALREADY, r.record("swe", "20261120-100000", null));
+        assertEquals(Reports.Recorded.NOTHING, r.record("swe", "20990101-000000", null));
+        StoredRun run = store("swe-bench").run("20261120-100000").orElseThrow();
+        assertEquals("2026-11-20T10:00:00", run.date());
+        assertEquals("jllm", run.harness());
+        assertEquals(List.of("abc123def456"), run.commits());
+        assertEquals(3, run.totals().tasks());
+        assertEquals(1, run.totals().passed());
+        assertEquals(1, run.totals().errors());
+        assertEquals(List.of("eval/results/swe/20261120-100000-b01", "eval/results/swe/20261120-100000-b02"), run.raw());
+        assertEquals(List.of("job-1"), run.jobs());
+        List<StoredTask> tasks = store("swe-bench").tasks(run);
+        assertEquals(List.of("pass", "fail", "error"), tasks.stream().map(StoredTask::result).toList());
+        assertTrue(r.findRuns().stream().anyMatch(e -> e.stamp().equals("20261120-100000") && e.recorded()));
     }
 
     @Test
-    void legacyBatchRowsAndOldIndexesAreRewritten() throws IOException {
-        Fixtures.summaryBatch(results(), "swe", "20261214-203617-b01", 1, 3, "final", "Resolved");
-        Fixtures.summaryBatch(results(), "swe", "20261214-203617-b02", 2, 3, "final", "Resolved");
-        Files.writeString(results().resolve("swe/index.md"), "# swe runs\n\n| Date | Run |\n|---|---|\n"
-                + "| 2026-12-14 | [20261214-203617-b01](20261214-203617-b01/summary.md) | m | final | 1/3 | 33.3% | 0.00 | 0.0000 | x |\n"
-                + "| 2026-12-01 | [old](old/summary.md) | m | final | 1/3 | 33.3% | 0.00 | 0.0000 | abc |\n");
-        BenchIndex.finishBatches(results().resolve("swe"), "swe", "other");
-        List<String> data = dataRows(results().resolve("swe/index.md"));
-        assertEquals(List.of(
-                "| 2026-12-14 | [20261214-203617](20261214-203617-b01/summary.md) (2 batches) | llamacpp/Qwen4-35B-A3B | jllm | final | 3/6 | 50.0% | 1.00 | 0.1667 | 6.0k | 1.0k | - | - | b0b25fc899d4 |",
-                "| 2026-12-01 | [old](old/summary.md) | m | - | final | 1/3 | 33.3% | 0.00 | 0.0000 | - | - | - | - | abc |"), data);
-    }
-
-    @Test
-    void mainIndexCollapsesHarnessesAndKeepsNotesAndHandRows() throws IOException {
+    void miniBatchFoldersAreOneRun() throws IOException {
+        Path b = Files.createDirectories(results().resolve("mini/20261121-090000/batch-01"));
+        Files.writeString(b.resolve("score.json"), """
+                {"agent": "mini-SWE-agent", "run_id": "20261121-090000-batch-01", "model": "m", "dataset": "d", "split": "test",
+                 "instances": ["x__1", "y__2"], "resolved": ["y__2"]}""");
+        Files.createDirectories(b.resolveSibling("batch-02"));
         Reports r = new Reports(results());
-        Fixtures.run(results(), Fixtures.report("swe", "20261120-100000-b01", "2026-11-20T10:00:00", Fixtures.row("a", true, "completed")));
-        r.record("swe", "20261120-100000");
-        for (String bench : List.of("mini", "opencode")) {
-            Path b = results().resolve(bench).resolve("20261121-090000").resolve("batch-01");
-            Files.createDirectories(b);
-            Files.writeString(b.resolve("summary.md"), "# x\n\n- Model: m\n- Resolved: 3/5 (60.0%)\n- Tokens: 5000 total, 1000 per instance ({})\n");
-            Files.createDirectories(b.resolveSibling("batch-02"));
-        }
-        Path out = tmp.resolve("eval/index.md");
-        Files.writeString(out, Fixtures.read(out) + "| 2026-01-01 | hand | [x](y) | m | final | 1/1 | 100.0% | - | - | - | - | - |\n\n## Notes\n\n- kept\n");
-        r.writeMainIndex();
-        List<String> data = mainRows(out);
-        assertEquals(4, data.size(), String.join("\n", data));
-        assertEquals("| 2026-11-21 | opencode | [20261121-090000](results/opencode/20261121-090000/batch-01/summary.md) (1 batches) | m | opencode | incomplete (1/2 batches) | 3/5 | 60.0% | - | - | 5.0k | 1.0k | - |", data.get(0));
-        assertTrue(data.get(1).startsWith("| 2026-11-21 | mini | [20261121-090000](results/mini/"));
-        assertTrue(data.get(2).startsWith("| 2026-11-20 | swe | [20261120-100000](results/swe/20261120-100000-b01/summary.md) (1 batches) |"));
-        assertTrue(data.get(3).contains("| hand |"));
-        assertTrue(Fixtures.read(out).endsWith("\n## Notes\n\n- kept\n"));
-        assertEquals(Reports.Recorded.RECORDED, r.record("opencode", "20261121-090000"));
-        assertTrue(Files.readAllLines(tmp.resolve("eval/results.json")).get(1).startsWith(
-                "{\"date\":\"2026-11-21\",\"bench\":\"opencode\",\"harness\":\"opencode\",\"run\":\"20261121-090000\",\"model\":\"m\",\"status\":\"incomplete (1/2 batches)\",\"passed\":3,\"total\":5,\"pass_rate\":0.6,\"cost_usd\":null,\"cost_per_task\":null,\"tokens\":5000,\"tokens_per_task\":1000,\"thinking_tokens\":null,\"duration_s\":null,\"duration_s_per_task\":null,\"commits\":[]}"));
+        assertEquals(Reports.Recorded.RECORDED, r.record("mini", "20261121-090000", null));
+        StoredRun run = store("swe-bench").run("20261121-090000").orElseThrow();
+        assertEquals("mini-swe-agent", run.harness());
+        assertEquals("Resolved", run.label());
+        assertEquals("incomplete (1/2 batches)", run.status());
+        assertEquals("2026-11-21T09:00:00", run.date());
+        assertEquals(2, run.totals().tasks());
+        assertEquals(1, run.totals().passed());
+        assertEquals(List.of("eval/results/mini/20261121-090000"), run.raw());
     }
 
     private Path fixture() throws IOException {
@@ -181,39 +165,13 @@ class ReportsTest {
     }
 
     @Test
-    void rebuildIndexOnlyFinalBatchedRuns() throws IOException {
-        Path res = fixture();
-        List<Path> written = new Reports(res).rebuildIndex();
-        assertEquals(List.of(res.resolve("swe/index.md"), tmp.resolve("eval/index.md")), written);
-        List<String> rows = dataRows(res.resolve("swe/index.md"));
-        assertEquals(1, rows.size());
-        assertTrue(rows.get(0).contains("[20261214-203617](20261214-203617-b01/summary.md) (2 batches)") && rows.get(0).contains("| 3/6 |"));
-        assertFalse(Files.exists(res.resolve("harness-bench/index.md")));
-        List<String> main = mainRows(tmp.resolve("eval/index.md"));
-        assertEquals(1, main.size());
-        assertTrue(main.get(0).contains("| swe | [20261214-203617](results/swe/"));
-        assertFalse(Files.exists(tmp.resolve("eval/results.json")));
-    }
-
-    @Test
-    void recordIsIdempotentAndMarksTheRun() throws IOException {
-        Reports r = new Reports(fixture());
-        assertEquals(Reports.Recorded.RECORDED, r.record("swe", "20261214-203617"));
-        assertEquals(Reports.Recorded.ALREADY, r.record("swe", "20261214-203617"));
-        List<String> lines = Files.readAllLines(tmp.resolve("eval/results.json"));
-        assertEquals(1, lines.size());
-        assertEquals(3, Fixtures.JSON.readTree(lines.get(0)).get("passed").asInt());
-        assertTrue(r.findRuns().stream().anyMatch(e -> e.stamp().equals("20261214-203617") && e.recorded()));
-    }
-
-    @Test
     void sweTotalWithFindings() throws IOException {
         Path res = fixture();
         Path inst = Files.createDirectories(res.resolve("swe/20261214-203617-b02/trial-1/instances/django__x"));
         Files.writeString(inst.resolve("jllm-result.json"), "{\"outcome\":\"max_turns\",\"toolCalls\":[{\"name\":\"bash\",\"isError\":true},{\"name\":\"bash\",\"isError\":true},{\"name\":\"edit\",\"isError\":false}]}");
         Files.writeString(inst.resolve("cli-output.txt"), "WARN: a\n  ERROR b \nWARN: a\nWARNx c\n");
         Files.createDirectories(res.resolve("swe/20261214-203617-b02/trial-1/instances/django__y"));
-        RunTotal.Written w = new Reports(res).writeTotal("swe", "20261214-203617");
+        RunTotal.Written w = new Reports(res).writeTotal("swe", "20261214-203617", null);
         assertTrue(w.complete());
         assertEquals("""
                 # Total of all batches
@@ -233,7 +191,7 @@ class ReportsTest {
                 - 2x WARN a
                 - 1x ERROR b
                 """, Fixtures.read(res.resolve("swe/20261214-203617-total.md")));
-        RunTotal.Written running = new Reports(res).writeTotal("swe", "20261215-100000");
+        RunTotal.Written running = new Reports(res).writeTotal("swe", "20261215-100000", null);
         assertFalse(running.complete());
         assertTrue(Fixtures.read(running.file()).contains("- No result (rerun or resume): 20261215-100000-b02\n"));
         assertTrue(Fixtures.read(running.file()).contains("- Errors: none\n- Warnings: none\n"));
@@ -248,9 +206,10 @@ class ReportsTest {
         a.put("cost_usd", 0.1);
         Fixtures.run(res, Fixtures.report("harness-bench", "20261216-080000-b01", "2026-12-16T08:00:00", a));
         Reports r = new Reports(res);
-        assertEquals(Reports.Recorded.NOTHING, r.finishRun("harness-bench", "20261216-080000")); // b02 is missing
+        assertEquals(Reports.Recorded.NOTHING, r.finishRun("harness-bench", "20261216-080000", "job-1")); // b02 is missing
+        assertFalse(Files.exists(tmp.resolve("eval/data")));
         Fixtures.run(res, Fixtures.report("harness-bench", "20261216-080000-b02", "2026-12-16T09:00:00", Fixtures.row("b", false, "completed")));
-        assertEquals(Reports.Recorded.RECORDED, r.finishRun("harness-bench", "20261216-080000"));
+        assertEquals(Reports.Recorded.RECORDED, r.finishRun("harness-bench", "20261216-080000", "job-2"));
         String total = Fixtures.read(res.resolve("harness-bench/20261216-080000-total.md"));
         assertTrue(total.startsWith("""
                 # harness-bench run 20261216-080000: all batches
@@ -264,8 +223,11 @@ class ReportsTest {
                 """), total);
         assertTrue(total.contains("\nPer batch: [20261216-080000-b01](20261216-080000-b01/summary.md), [20261216-080000-b02](20261216-080000-b02/summary.md)\n"), total);
         assertTrue(total.contains("## Statistics\n\n### All tasks\n"), total);
-        assertTrue(dataRows(res.resolve("harness-bench/index.md")).get(0)
-                .contains("[20261216-080000](20261216-080000-total.md) (2 batches)"));
+        StoredRun run = store("harness-bench").run("20261216-080000").orElseThrow();
+        assertEquals(List.of("eval/results/harness-bench/20261216-080000-b01", "eval/results/harness-bench/20261216-080000-b02",
+                "eval/results/harness-bench/20261216-080000", "eval/results/harness-bench/20261216-080000-total.md"), run.raw());
+        assertEquals(0.1, run.totals().costUsd(), 1e-9);
+        assertEquals(0L, run.totals().thinking());
     }
 
     @Test
@@ -273,11 +235,11 @@ class ReportsTest {
         Path d = Fixtures.run(results(), Fixtures.report("swe", "20261120-100000-b01", "2026-11-20T10:00:00", Fixtures.row("a", true, "completed")));
         Fixtures.summaryBatch(results(), "swe", "old", 1, 1, "final", "Resolved"); // no report: never rewritten
         Reports r = new Reports(results());
-        assertEquals(List.of(d.resolve("summary.md")), r.renderSummaries(results()));
-        assertEquals(List.of(), r.renderSummaries(results()));
+        assertEquals(List.of(d.resolve("summary.md")), r.renderSummaries(results(), null));
+        assertEquals(List.of(), r.renderSummaries(results(), null));
         Files.setLastModifiedTime(d.resolve("run.json"), FileTime.fromMillis(System.currentTimeMillis() + 60_000));
-        assertEquals(List.of(d.resolve("summary.md")), r.renderSummaries(results().resolve("swe")));
-        assertEquals(List.of(), r.renderSummaries(results().resolve("nothing-here")));
+        assertEquals(List.of(d.resolve("summary.md")), r.renderSummaries(results().resolve("swe"), null));
+        assertEquals(List.of(), r.renderSummaries(results().resolve("nothing-here"), null));
     }
 
     @Test

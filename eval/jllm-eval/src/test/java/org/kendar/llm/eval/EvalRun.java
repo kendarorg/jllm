@@ -5,7 +5,6 @@ import org.kendar.llm.eval.pin.DirtyTree;
 import org.kendar.llm.eval.pin.Fingerprint;
 import org.kendar.llm.eval.pin.JsInfo;
 import org.kendar.llm.eval.report.EvalReports;
-import org.kendar.llm.eval.report.History;
 import org.kendar.llm.eval.report.ReportBuilder;
 
 import java.nio.file.Path;
@@ -135,11 +134,10 @@ public final class EvalRun {
             if (!java.nio.file.Files.isDirectory(outputDir) || !hasResults(outputDir)) return;
             ReportBuilder.build(outputDir, config.updateBaseline(), ReportPricing.fromSystemProperties(),
                     config.secrets());
-            Path history = History.record(outputDir, config.outputDir().resolve("history"));
             EvalReports reports = new EvalReports(outputDir.getParent().getParent());
             reports.rebuildSummary(reports.latestRuns(), config.secrets());
             EvalLog.info("report: " + outputDir.resolve("report.md") + " ; summary: "
-                    + reports.summaryDir().resolve("merged.md") + " ; history: " + history);
+                    + reports.summaryDir().resolve("merged.md"));
         } catch (Exception e) {
             EvalLog.info("summary not written: " + config.secrets().mask(String.valueOf(e)));
         }

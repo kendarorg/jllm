@@ -48,7 +48,7 @@ public final class RunTotal {
         if ("harness-bench".equals(bench)) {
             return writeAggregate(dir, bench, stamp);
         }
-        if (MainIndex.BATCH_FOLDER_BENCHES.contains(bench)) {
+        if (RunFinder.BATCH_FOLDER_BENCHES.contains(bench)) {
             Path run = dir.resolve(stamp);
             List<Path> batches = BenchIndex.dirs(run).stream().filter(p -> p.getFileName().toString().startsWith("batch-")).toList();
             return writeResolved(run.resolve("total.md"), batches);

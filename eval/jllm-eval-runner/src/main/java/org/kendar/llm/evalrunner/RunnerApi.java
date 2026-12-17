@@ -15,6 +15,10 @@ import org.kendar.llm.evalrunner.job.JobFile;
 import org.kendar.llm.evalrunner.report.Reports;
 import org.kendar.llm.evalrunner.report.RunEntry;
 import org.kendar.llm.evalrunner.job.JobManager;
+import org.kendar.llm.evalrunner.store.EvalStore;
+import org.kendar.llm.evalrunner.store.StoreImport;
+import org.kendar.llm.evalrunner.store.StoreService;
+import org.kendar.llm.evalrunner.store.StoredRun;
 
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
@@ -92,6 +96,8 @@ public final class RunnerApi {
                 return ok(MAPPER.valueToTree(jobs.log(params.get("id"), parseLong(params.getOrDefault("from", "0")))));
             case "GET /api/reports/runs":
                 return ok(reportRuns());
+            case "GET /api/store":
+                return ok(storeRuns());
             case "GET /api/files":
                 return ok(MAPPER.createObjectNode().put("path", params.get("path"))
                         .put("text", workspace.readFile(params.get("path"))));
@@ -101,6 +107,10 @@ public final class RunnerApi {
                 break;
         }
         String[] parts = path.split("/");
+        // /api/store/{eval}/rebuild, /api/store/{eval}/{id}/{action}
+        if (parts.length >= 5 && "store".equals(parts[2])) {
+            return store(method, parts, body);
+        }
         // /api/benches/{id}/{action}
         if (parts.length == 5 && "benches".equals(parts[2])) {
             Bench bench = catalog.get(parts[3]);
@@ -258,6 +268,96 @@ public final class RunnerApi {
             }
         }
         return out;
+    }
+
+    /** The recorded runs of every eval, newest first, with what the page needs to act on them. */
+    private ObjectNode storeRuns() {
+        StoreService service = new StoreService(workspace.root());
+        ObjectNode out = MAPPER.createObjectNode();
+        out.put("running", jobs.running());
+        ArrayNode evals = out.putArray("evals");
+        for (String eval : EvalStore.EVALS) {
+            ObjectNode e = evals.addObject().put("eval", eval)
+                    .put("index", StoreService.DATA + "/" + eval + "/index.md")
+                    .put("tasks", StoreService.DATA + "/" + eval + "/tasks.md");
+            ArrayNode list = e.putArray("runs");
+            List<StoredRun> runs = new ArrayList<>(service.store(eval).read().runs());
+            runs.sort((a, b) -> b.id().compareTo(a.id()));
+            for (StoredRun r : runs) {
+                ObjectNode n = list.addObject().put("id", r.id()).put("date", r.date()).put("harness", r.harness())
+                        .put("model", r.model()).put("status", r.status()).put("label", r.label())
+                        .put("passed", r.totals().passed()).put("tasks", r.totals().tasks())
+                        .put("detail", r.detail()).put("rawPresent", StoreImport.rawPresent(workspace.root(), r));
+                if (r.totals().costUsd() != null) {
+                    n.put("costUsd", r.totals().costUsd());
+                }
+                if (r.totals().tokens() != null) {
+                    n.put("tokens", r.totals().tokens());
+                }
+                n.set("commits", MAPPER.valueToTree(r.commits()));
+                if (r.note() != null) {
+                    n.putObject("note").put("n", r.note().n()).put("text", r.note().text());
+                }
+                if (r.detail()) {
+                    n.put("page", StoreService.DATA + "/" + eval + "/runs/" + r.id() + ".md");
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The changes of the store: detail flag, note, delete (plan, then delete), rebuild from the raw output. Refused while
+     * a job runs: the job may be writing the store.
+     */
+    private Response store(String method, String[] parts, String body) {
+        String eval = parts[3];
+        if (!EvalStore.EVALS.contains(eval)) {
+            throw RunnerException.notFound("No eval '" + eval + "'");
+        }
+        StoreService service = new StoreService(workspace.root());
+        boolean write = "POST".equals(method);
+        if (write && jobs.running()) {
+            throw RunnerException.conflict("A job is running: the results can be changed when it ends.");
+        }
+        if (parts.length == 5 && "POST".equals(method) && "rebuild".equals(parts[4])) {
+            return ok(MAPPER.valueToTree(service.rebuildAll(eval)));
+        }
+        if (parts.length != 6) {
+            return error(404, "not_found", "No such endpoint");
+        }
+        String id = parts[4];
+        if (!EvalStore.validId(id) || service.store(eval).run(id).isEmpty()) {
+            throw RunnerException.notFound("No run '" + id + "' in " + eval);
+        }
+        Map<String, String> values = write ? parse(body, STRINGS) : Map.of();
+        try {
+            return storeAction(service, method + " " + parts[5], eval, id, values);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            throw RunnerException.badRequest(e.getMessage());
+        }
+    }
+
+    private Response storeAction(StoreService service, String action, String eval, String id, Map<String, String> values) {
+        switch (action) {
+            case "POST detail":
+                service.setDetail(eval, id, "true".equals(values.get("on")));
+                return ok(storeRuns());
+            case "POST note":
+                service.setNote(eval, id, values.get("text"));
+                return ok(storeRuns());
+            case "GET delete":
+                return ok(MAPPER.valueToTree(service.deletePlan(eval, id)));
+            case "POST delete":
+                return ok(MAPPER.valueToTree(service.delete(eval, id)));
+            case "POST rebuild":
+                if (service.rebuild(eval, id).isEmpty()) {
+                    throw RunnerException.conflict("The raw output of " + id + " is not on this machine (or holds no result): nothing to rebuild from.");
+                }
+                return ok(storeRuns());
+            default:
+                return error(404, "not_found", "No such endpoint");
+        }
     }
 
     private String preset(Bench bench, String fieldKey, String name) {

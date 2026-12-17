@@ -75,7 +75,7 @@ Per role, prefix `TARGET_` or `JUDGE_`:
 |---|---|
 | `*_PROVIDER` | `anthropic`, `nvidia`, `ollama` or `llamacpp`. Target default `anthropic`; judge default = target provider. |
 | `*_MODEL` | Model id. Required. |
-| `*_MODEL_NAME` | Name of the model in results, reports, baselines and history; empty = `*_MODEL`. For a server alias: `TARGET_MODEL=qwen-local`, `TARGET_MODEL_NAME=Qwen3.6-35B` (`eval.target.modelName`, `eval.judge.modelName`). |
+| `*_MODEL_NAME` | Name of the model in results, reports and baselines; empty = `*_MODEL`. For a server alias: `TARGET_MODEL=qwen-local`, `TARGET_MODEL_NAME=Qwen3.6-35B` (`eval.target.modelName`, `eval.judge.modelName`). |
 | `*_BASE` | Machine address, without `/v1`. Required. |
 | `*_CTX_TOKENS` | Context tokens (`anthropic` 200000, others 16000). Must not exceed what the server allocates. |
 | `*_RPM` | Requests per minute; `0` = unpaced (`anthropic` 300, `nvidia` 10, others 0). |
@@ -110,25 +110,15 @@ During the run the log shows the planned number of case runs and, after each one
 `progress <done>/<planned> done, <to do> to do: <passed> passed, <failed> failed`, plus `not run` for cases whose
 group was skipped or stopped early. The count follows the JUnit selection (`TEST_GROUPS`, `TESTS`).
 
-Each run adds a recap to `eval-results/history/` and a row to `eval-results/history/INDEX.md`. The Markdown files
-(`INDEX.md` and each `<date>_<model>.md` recap) are tracked by git; the `.json` recaps are ignored. The index is
-rebuilt from the `.json` recaps present, oldest first, and keeps the rows of recaps whose `.json` is missing (a fresh
-clone has only the Markdown). The `vs baseline` column reads:
-
-| Value | Meaning |
-|---|---|
-| `+1.2 pts` | Overall pass-rate change against the stored baseline of the model. |
-| `+1.2 pts (new baseline)` | As above; this run then replaced the baseline (`UPDATE_BASELINE=1`). |
-| `baseline` | No previous baseline; this run was stored as the first one. |
-| `no baseline` | No baseline stored and this run was not stored either. |
-
-The recap's `Baseline` section says the same in words. The index also shows the short commit (with `(dirty)` when the
-tree had tracked changes) and pass@k and pass^k at the run's largest k, with that k printed in each cell.
+A run started from the eval runner is recorded when Maven ends in the tracked results of all the evals
+(`eval/data/jllm-eval.jsonl`, one line per case in `eval/data/<half-year>.jllm-eval.detail.jsonl`; see
+[Results](../README.md#results)). `eval/index.md` and `eval/data/jllm-eval/index.md` then list the run, and
+`eval/data/jllm-eval/tasks.md` gives the failure rate of every case and feature per model. The run folder itself
+(`report.md` with its `Baseline` section, traces) stays local and git-ignored.
 
 The reports are built by the `eval/jllm-eval-report` module (`report.PassAtK` and the other report classes live
 there). The Reports page of the eval runner uses it to regenerate them from `eval-results` without running the suite:
-the run reports from each `summary.json`, the recaps from their `.json`, `history/INDEX.md`, and the cross-model
-`summary/`.
+the run reports from each `summary.json` and the cross-model `summary/`.
 
 ### Process metrics
 
@@ -156,7 +146,7 @@ coverage in `summary.json` say how many cases had enough trials, and when none h
 trials: not measured" instead of a number. When only some cases had k trials the cell shows the value with
 `(m of n cases)`. Averages are macro averages over cases. Regressions against a baseline still use the per-case pass
 rate with Wilson separation; the baseline also stores the pass@k and pass^k maps. Result files hold `passAtK` and
-`passPowK` maps by k next to the raw per-trial flags. Results, baselines and history written by an earlier format are
+`passPowK` maps by k next to the raw per-trial flags. Results and baselines written by an earlier format are
 not converted: the loader fails with a message, delete them.
 
 ### Pinning a run
@@ -235,7 +225,7 @@ object descriptions, exception messages, connection-check output and `run.json`.
 | Key | Meaning |
 |---|---|
 | `eval.target` | `anthropic`, `remote.<name>` or `local.<strong\|alt\|small>`. |
-| `eval.target.modelName` | Name of the target model in results, reports, baselines, history and the results folder; default the model id. The id is still sent to the server and recorded as `targetModelId` in `run.json`. |
+| `eval.target.modelName` | Name of the target model in results, reports, baselines and the results folder; default the model id. The id is still sent to the server and recorded as `targetModelId` in `run.json`. |
 | `eval.anthropic.baseUrl` | Anthropic API address. |
 | `eval.anthropic.model` | Model identifier. Defaults to `claude-haiku-5-5`. |
 | `eval.anthropic.contextTokens` | Context size used by the harness. |
@@ -276,7 +266,7 @@ object descriptions, exception messages, connection-check output and `run.json`.
 | `eval.systemPrompt.extra` | Text added to the system prompt of every case (empty by default). The runner sets, by default when the target is `nvidia`, a reminder to call tools through the structured interface, because some hosted models write a tool call as plain text; `SYSTEM_PROMPT_EXTRA=none` turns it off. A case's own `systemPrompt` setup replaces it. Because it changes the prompt under test, results with and without it are not comparable. |
 | `eval.updateBaseline` | `true` stores this run as the model baseline (`<model>/baselines/<model>.json`) once the report is written; the report still compares against the previous baseline first. Default `false`: runs are compared with the stored baseline, which stays as it is. Store a baseline only from a full run (all cases, the trial count you will compare with). |
 | `eval.caseTimeoutSeconds` | Cap on each user turn of a case, in seconds. `0` (default) keeps each case's own timeout. The runner sets `300` (`CASE_TIMEOUT_SECONDS`, defaults to `TIMEOUT_SECONDS`), which also caps the `4-strategies` sessions (they declare 1800): on a slow model set `CASE_TIMEOUT_SECONDS=1800` for those runs. |
-| `eval.outputDir` | Results folder (git-ignored, survives `mvn clean`). Layout: `<model>/run-<timestamp>/` with `run.json`, `<feature>/<case>/<strategy>/result.json` and traces, plus `report.md` and `summary.json` written when the run ends; `<model>/baselines/`; `summary/merged.md` compares the latest run of every model; `history/` keeps one compact recap per run, `<date>_<model>.md` and `.json`, plus `INDEX.md` (the `.md` files are not git-ignored: commit them to keep the eval history; the `.json` recaps are). |
+| `eval.outputDir` | Results folder (git-ignored, survives `mvn clean`). Layout: `<model>/run-<timestamp>/` with `run.json`, `<feature>/<case>/<strategy>/result.json` and traces, plus `report.md` and `summary.json` written when the run ends; `<model>/baselines/`; `summary/merged.md` compares the latest run of every model. The tracked record of the runs is `eval/data` (written by the eval runner). |
 
 ## Embedding model
 
@@ -376,8 +366,8 @@ chosen with `LLM_ENV`), follow all the points:
 
    The runner checks the endpoint first; if it stops, the log names the role and the address: unreachable
    (firewall, wrong IP, stack down) or a different model id (fix step 5).
-8. Read the results in `eval-results/qwen3.6-27b/run-<timestamp>/report.md`. The recap is also copied to
-   `eval-results/history/`.
+8. Read the results in `eval-results/qwen3.6-27b/run-<timestamp>/report.md`. The run is also recorded in
+   `eval/data` (listed in `eval/data/jllm-eval/index.md`).
 
 The judge differs from the target here, so the run is not self-graded. A 27B model on one slot is slow: the default
 request timeout is 1800 s, and the `full` and `strategy` groups can take hours.

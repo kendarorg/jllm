@@ -95,18 +95,6 @@ public final class SummaryRenderer {
         return String.join("\n", lines) + "\n";
     }
 
-    /** The row of a single run in {@code <bench>/index.md}. */
-    public static String indexRow(RunInfo info, List<TaskRow> rows) {
-        Totals t = Totals.of(rows);
-        return "| " + head(info.date(), 10) + " | [" + PyFmt.cell(info.runId()) + "](" + info.runId() + "/summary.md) | "
-                + PyFmt.cell(info.model()) + " | " + PyFmt.cell(info.harness()) + " | " + PyFmt.cell(info.status()) + " | "
-                + t.passed() + "/" + t.tasks() + " | "
-                + PyFmt.percent(t.passRate(), 1) + " | " + PyFmt.fixed(t.costUsd(), 2) + " | " + PyFmt.fixed(t.costPerTask(), 4)
-                + " | " + PyFmt.human(t.tokens()) + " | " + PyFmt.human(t.tokensPerTask()) + " | "
-                + ("harness-bench".equals(info.benchmark()) ? PyFmt.human(t.thinking()) : "-") + " | "
-                + PyFmt.duration(info.durationS()) + " | " + PyFmt.cell(head(info.commit(), 12)) + " |";
-    }
-
     /** {@code s[:n]} in code points. */
     static String head(String s, int n) {
         return s.codePointCount(0, s.length()) <= n ? s : s.substring(0, s.offsetByCodePoints(0, n));

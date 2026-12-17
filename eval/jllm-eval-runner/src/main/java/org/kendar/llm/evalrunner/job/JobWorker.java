@@ -38,10 +38,16 @@ public final class JobWorker implements JobManager.JobContext {
 
     private final OutputStream out;
     private final Map<String, String> env;
+    private String jobId;
 
     JobWorker(OutputStream out, Map<String, String> env) {
         this.out = out;
         this.env = env;
+    }
+
+    @Override
+    public String jobId() {
+        return jobId;
     }
 
     public static void main(String[] args) throws Exception {
@@ -97,6 +103,7 @@ public final class JobWorker implements JobManager.JobContext {
     }
 
     int runJob(JobFile job) {
+        jobId = job.id();
         try {
             return script(job).run(this);
         } catch (RunnerException e) {

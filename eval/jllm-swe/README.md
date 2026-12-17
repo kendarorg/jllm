@@ -64,7 +64,8 @@ made the daemon stop answering (setup timeouts, a stuck container); **2 workers*
    first N instances 50, batch size 5.
 3. SWE-bench, agent mini-SWE-agent: model `anthropic/claude-haiku-5-5`, workers 2, score workers 1, first N instances 50,
    batch size 5, max turns 50, memory `2g`, CPUs 2.
-4. Reports page: record the finished runs in `eval/results.json` and regenerate `eval/index.md`.
+4. The runner records each run in `eval/data` when its last batch is final (else: Reports page, action record);
+   `eval/index.md` and `eval/data/swe-bench/` list it.
 
 - Sizing: `min(CPUs / 2, memory GB / 4)` workers (each jllm container 4 GB / 2 CPUs, mini 2 GB / 2 CPUs).
 - A batch that still fails after its retry is listed in the job log; resume it from the page. The totals

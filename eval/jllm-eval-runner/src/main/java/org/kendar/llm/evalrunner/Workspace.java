@@ -23,9 +23,9 @@ public final class Workspace {
     /** Files the results view can open; the runner logs are under {@link #LOG_DIR}. */
     public static final List<String> INDEXES = List.of(
             "eval/index.md",
-            "eval/jllm-eval/eval-results/history/INDEX.md",
-            "eval/results/harness-bench/index.md",
-            "eval/results/swe/index.md",
+            "eval/data/harness-bench/index.md",
+            "eval/data/swe-bench/index.md",
+            "eval/data/jllm-eval/index.md",
             "eval/README.md");
     public static final String LOG_DIR = "eval/results/_runner";
 
