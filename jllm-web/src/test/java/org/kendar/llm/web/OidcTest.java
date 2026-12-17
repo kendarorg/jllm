@@ -895,7 +895,7 @@ class OidcTest {
     private LiteLlmWebTest.FakeProvisioner liteLlmOn() {
         f.harness.reloadProviders(List.of(new org.kendar.llm.harness.llm.ProviderSettings("litellm", "litellm",
                 "http://127.0.0.1:9/v1", null, "m", null, 0, 1, null, null, null, null, null, null, null, null, "token",
-                null, null, null, null, null, null, null, true)), null);
+                null, null, null, null, null, null, null, true, null)), null);
         for (String u : List.of("rita", "ann", "bob")) f.harness.auth().tokenStore().remove(u, "provider:litellm");
         var prov = new LiteLlmWebTest.FakeProvisioner();
         liteLlm = new org.kendar.llm.web.commons.admin.LiteLlmKeys(f.harness, f.users, f.permissions, prov,

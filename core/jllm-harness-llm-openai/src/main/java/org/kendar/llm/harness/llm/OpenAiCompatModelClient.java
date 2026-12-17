@@ -542,6 +542,11 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
         return ResponseHooks.NONE;
     }
 
+    /** The connection settings this client was built with (subclasses only). */
+    protected LlmSettings cfg() {
+        return cfg;
+    }
+
     /**
      * Last look at the request body of one call, after the standard translation; the caller's credentials are
      * bound ({@code auth} is null with the static key). Gateway clients add their own fields here.

@@ -9,10 +9,14 @@ package org.kendar.llm.harness.llm;
  * @param grounding              Gemini only: the native client always adds Google Search grounding (the
  *                               {@code googleSearch} tool) to its requests; off by default
  * @param latencyMs              {@code fake} only: delay in milliseconds before each reply and between stream chunks; 0 = none
+ * @param cacheControl           {@code litellm} only: add an Anthropic {@code cache_control} breakpoint to the
+ *                               system message and the trailing message of every request, for a LiteLLM proxy
+ *                               routed to an Anthropic/Bedrock Claude model; off by default (LiteLLM never adds
+ *                               this itself unless its own proxy config does)
  */
 public record LlmSettings(String name, String baseUrl, String apiKey, String model, int maxTokens,
                           int maxRetries, int timeoutSeconds, boolean requireApiKey,
-                          boolean useMaxCompletionTokens, boolean grounding, int latencyMs) {
+                          boolean useMaxCompletionTokens, boolean grounding, int latencyMs, boolean cacheControl) {
 
     /** Never shows the API key. */
     @Override

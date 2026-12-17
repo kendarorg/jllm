@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shlex
 import tarfile
+import threading
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,24 @@ class Env:
     run_tag: str = "run"
     agent: str = "jllm"  # "opencode" or "mini"
     oc_tar: bytes = b""
+    score_sem: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(2))  # --score-workers
+
+
+# The provider refused for quota or usage reasons (not a plain per-minute rate limit): the run stops, to resume later.
+USAGE_LIMIT = re.compile(
+    r"usage limit|limit reached|insufficient[_ ]quota|exceeded your .{0,40}(quota|limit)|credit balance|"
+    r"quota (exceeded|exhausted|reached)|billing",
+    re.IGNORECASE,
+)
+# A 429 counts as a quota stop only with these words.
+QUOTA_WORDS = re.compile(r"quota|credit|billing|usage limit|spend|budget|exhausted", re.IGNORECASE)
+
+
+def is_usage_limit(cli: JllmResult, stderr: str) -> bool:
+    if cli.completed:
+        return False
+    text = f"{cli.error or ''}\n{stderr[-4000:]}"
+    return bool(USAGE_LIMIT.search(text)) or ("429" in text and bool(QUOTA_WORDS.search(text)))
 
 
 @dataclass
@@ -204,8 +224,9 @@ def run_task(env: Env, task: Task, out_dir: Path, trial: int) -> TrialResult:
         ACTIVE.discard(c)
     (out_dir / "workspace.tar").write_bytes(workspace_tar)
     try:
-        g = grade(env.client, env.grader_image, env.upstream, task, workspace_tar,
-                  manifest_from_tar(seed_tar), manifest_from_tar(workspace_tar), env.run_tag)
+        with env.score_sem:
+            g = grade(env.client, env.grader_image, env.upstream, task, workspace_tar,
+                      manifest_from_tar(seed_tar), manifest_from_tar(workspace_tar), env.run_tag)
     except ct.ContainerError as e:
         return TrialResult(task.task_id, cli, stderr, None, f"grader: {e}")
     (out_dir / "grade.json").write_text(json.dumps(g, indent=2, sort_keys=True), encoding="utf-8")

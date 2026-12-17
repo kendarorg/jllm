@@ -82,12 +82,18 @@ def reachable(uri: str) -> bool:
 
 
 def select(env: Mapping[str, str] | None = None, unix: bool | None = None) -> str:
-    """The first reachable candidate; SystemExit listing the tried ones when none answers."""
-    tried = candidates(os.environ if env is None else env, is_unix() if unix is None else unix, os.name == "nt")
+    """The first reachable candidate. Each skipped one is reported on stderr; SystemExit listing every tried one when none answers."""
+    env = os.environ if env is None else env
+    tried = candidates(env, is_unix() if unix is None else unix, os.name == "nt")
+    skipped: list[str] = []
     for uri in tried:
         if reachable(uri):
+            if skipped:
+                print(f"WARNING: docker daemon not used: {'; '.join(skipped)}; using {uri}", file=sys.stderr, flush=True)
             return uri
-    raise SystemExit("no docker daemon reachable (tried " + ", ".join(tried) + ")")
+        skipped.append(f"{uri} is not reachable")
+    raise SystemExit("ERROR: no docker daemon reachable: " + "; ".join(skipped)
+                     + ". Set DOCKER_HOST, or start Docker (local or on tcp://localhost:2375).")
 
 
 def main() -> int:

@@ -35,4 +35,26 @@ def test_select_falls_through(monkeypatch):
     tried = dockerhost.candidates({"DOCKER_HOST": "tcp://down:2375"}, unix=True, windows=dockerhost.os.name == "nt")
     with pytest.raises(SystemExit) as e:
         dockerhost.select({"DOCKER_HOST": "tcp://down:2375"}, unix=True)
-    assert ", ".join(tried) in str(e.value)
+    assert all(f"{c} is not reachable" in str(e.value) for c in tried)
+
+
+def test_select_warns_when_docker_host_is_skipped(monkeypatch, capsys):
+    monkeypatch.setattr(dockerhost, "reachable", lambda u: u == dockerhost.LOCALHOST_TCP)
+    assert dockerhost.select({"DOCKER_HOST": "tcp://down:2375"}, unix=True) == dockerhost.LOCALHOST_TCP
+    err = capsys.readouterr().err
+    assert "tcp://down:2375 is not reachable" in err and dockerhost.LOCALHOST_TCP in err
+
+
+def test_select_quiet_when_first_candidate_answers(monkeypatch, capsys):
+    monkeypatch.setattr(dockerhost, "reachable", lambda u: True)
+    assert dockerhost.select({"DOCKER_HOST": "tcp://up:2375"}, unix=True) == "tcp://up:2375"
+    assert capsys.readouterr().err == ""
+
+
+def test_select_dies_loudly_listing_every_candidate(monkeypatch):
+    monkeypatch.setattr(dockerhost, "reachable", lambda u: False)
+    with pytest.raises(SystemExit) as e:
+        dockerhost.select({"DOCKER_HOST": "tcp://down:2375"}, unix=True)
+    msg = str(e.value)
+    assert msg.startswith("ERROR: no docker daemon reachable") and "tcp://down:2375 is not reachable" in msg
+    assert dockerhost.UNIX_SOCKET + " is not reachable" in msg

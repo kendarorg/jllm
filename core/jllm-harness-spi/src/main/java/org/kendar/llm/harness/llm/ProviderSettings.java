@@ -41,6 +41,10 @@ import java.util.Map;
  *                       (default 0); rejected for other types
  * @param provisioned    {@code litellm} only: the server makes the key of each user, with the limits of the role;
  *                       users cannot enter one; needs {@code userAuth: token}; rejected for other types
+ * @param cacheControl   {@code litellm} only: add an Anthropic {@code cache_control} breakpoint to the system
+ *                       message and the trailing message of every request; use only when the model behind this
+ *                       proxy entry is an Anthropic or Bedrock Claude model, since other backends may not
+ *                       recognize the field; default false; rejected for other types
  */
 public record ProviderSettings(String name, String type, String baseUrl, String apiKey, String model,
                                Integer maxTokens, Integer maxRetries, Integer timeoutSeconds,
@@ -48,7 +52,7 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
                                Boolean smallModel, Double temperature, Integer order, ThinkingLevel thinking,
                                Boolean stream, String userAuth, OAuthSettings oauth, Boolean allowGlobalFallback,
                                Map<String, String> headers, Boolean fast, Boolean grounding, ModelPricing pricing,
-                               Integer latencyMs, Boolean provisioned) {
+                               Integer latencyMs, Boolean provisioned, Boolean cacheControl) {
 
     public static final String USER_AUTH_TOKEN = "token";
     public static final String USER_AUTH_OAUTH = "oauth";
@@ -115,6 +119,9 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
                 throw new IllegalArgumentException("Provider '" + name + "': provisioned needs userAuth token");
             }
         }
+        if (Boolean.TRUE.equals(cacheControl) && !ProviderNames.LITELLM.equals(effectiveType(type, name))) {
+            throw new IllegalArgumentException("Provider '" + name + "': cacheControl is only supported by type litellm");
+        }
         headers = headers == null ? Map.of() : Map.copyOf(headers);
     }
 
@@ -151,7 +158,7 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
                 blank(newApiKey) ? apiKey : newApiKey, blank(newModel) ? model : newModel,
                 maxTokens != null ? maxTokens : defaultMaxTokens, maxRetries, timeoutSeconds, requireApiKey,
                 useMaxCompletionTokens, contextTokens, smallModel, temperature, null, thinking, stream, null, null,
-                null, headers, null, grounding, pricing, latencyMs, null);
+                null, headers, null, grounding, pricing, latencyMs, null, cacheControl);
     }
 
     /** This provider with another default reasoning effort; null keeps the current one. */
@@ -159,7 +166,8 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
         if (level == null) return this;
         return new ProviderSettings(name, type, baseUrl, apiKey, model, maxTokens, maxRetries, timeoutSeconds,
                 requireApiKey, useMaxCompletionTokens, contextTokens, smallModel, temperature, order, level, stream,
-                userAuth, oauth, allowGlobalFallback, headers, fast, grounding, pricing, latencyMs, provisioned);
+                userAuth, oauth, allowGlobalFallback, headers, fast, grounding, pricing, latencyMs, provisioned,
+                cacheControl);
     }
 
     private static boolean blank(String s) {
@@ -220,6 +228,6 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
                 requireApiKey != null ? requireApiKey : !local,
                 useMaxCompletionTokens != null ? useMaxCompletionTokens
                         : t.equals("openai") || t.equals(ProviderNames.OPENAI_RESPONSES), grounded(),
-                latencyMs != null ? latencyMs : 0);
+                latencyMs != null ? latencyMs : 0, Boolean.TRUE.equals(cacheControl));
     }
 }

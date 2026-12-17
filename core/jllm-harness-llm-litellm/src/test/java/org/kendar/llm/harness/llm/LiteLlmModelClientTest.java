@@ -32,7 +32,7 @@ class LiteLlmModelClientTest {
 
     private LiteLlmModelClient client(int maxRetries) {
         LlmSettings s = new LlmSettings("litellm", server.url() + "/v1", "sk-virtual", "alias", 100, maxRetries, 30,
-                true, false, false, 0);
+                true, false, false, 0, false);
         return new LiteLlmModelClient(s, M, 1);
     }
 
@@ -44,7 +44,7 @@ class LiteLlmModelClientTest {
     @Test
     void providerIsRegisteredAndBuiltIn() {
         assertInstanceOf(LiteLlmModelClient.class,
-                ModelClients.from(new LlmSettings("litellm", "http://x/v1", "k", "m", 10, 0, 5, true, false, false, 0), M));
+                ModelClients.from(new LlmSettings("litellm", "http://x/v1", "k", "m", 10, 0, 5, true, false, false, 0, false), M));
         assertInstanceOf(LiteLlmModelClient.class, ModelClientFactory.create("litellm", "k", null, null, 100, M));
         ProviderSettings p = new ProviderCatalog(List.of(), M, 100,
                 org.kendar.llm.harness.auth.OAuthCredentialResolver.none()).find("litellm");

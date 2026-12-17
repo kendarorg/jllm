@@ -1,0 +1,201 @@
+package org.kendar.llm.setup.probe;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ProbesTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String KEY = "secret-key";
+    private static final String OPENAPI = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"Orders\",\"version\":\"1\"},"
+            + "\"paths\":{\"/orders\":{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}";
+
+    @TempDir
+    Path dir;
+
+    private HttpServer server;
+    private String base;
+    private Probes probes;
+
+    @BeforeEach
+    void start() throws IOException {
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        base = "http://127.0.0.1:" + server.getAddress().getPort();
+        server.createContext("/v1/models", exchange -> {
+            boolean authorized = KEY.equals(exchange.getRequestHeaders().getFirst("x-api-key"))
+                    && exchange.getRequestHeaders().getFirst("anthropic-version") != null;
+            reply(exchange, authorized ? 200 : 401, "{\"data\":[]}");
+        });
+        server.createContext("/mcp", exchange -> {
+            if (!("Bearer " + KEY).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                reply(exchange, 401, "denied");
+                return;
+            }
+            JsonNode request = MAPPER.readTree(exchange.getRequestBody().readAllBytes());
+            if (!request.has("id")) {
+                reply(exchange, 202, "");
+                return;
+            }
+            String body = "{\"jsonrpc\":\"2.0\",\"id\":" + request.get("id").asLong()
+                    + ",\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},"
+                    + "\"serverInfo\":{\"name\":\"docs\",\"version\":\"1\"}}}";
+            reply(exchange, 200, body);
+        });
+        server.createContext("/openapi.json", exchange -> reply(exchange, 200, OPENAPI));
+        server.createContext("/not-openapi", exchange -> reply(exchange, 200, "{\"hello\":true}"));
+        server.start();
+        probes = new Probes(HttpClient.newHttpClient(), Map.of("PROBE_KEY", KEY, "WRONG_KEY", "nope")::get);
+    }
+
+    @AfterEach
+    void stop() {
+        server.stop(0);
+    }
+
+    @Test
+    void providerAnswersItsModelListWithTheKeyFromTheEnvironment() throws Exception {
+        Probes.Probe result = probes.provider(provider("{\"name\":\"claude\",\"type\":\"anthropic\","
+                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${PROBE_KEY}\"}"));
+
+        assertTrue(result.ok(), result.message());
+    }
+
+    @Test
+    void providerRefusedWhenTheKeyIsWrong() throws Exception {
+        Probes.Probe result = probes.provider(provider("{\"name\":\"claude\",\"type\":\"anthropic\","
+                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${WRONG_KEY}\"}"));
+
+        assertFalse(result.ok());
+        assertEquals(401, result.status());
+        assertTrue(result.message().contains("refused the key"), result.message());
+    }
+
+    @Test
+    void providerNamesTheMissingVariableWithoutTouchingTheKey() throws Exception {
+        Probes.Probe result = probes.provider(provider("{\"name\":\"claude\",\"type\":\"anthropic\","
+                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${ABSENT_KEY}\"}"));
+
+        assertFalse(result.ok());
+        assertTrue(result.message().contains("export ABSENT_KEY=<value>"), result.message());
+    }
+
+    @Test
+    void providerUnreachableWhenNothingListens() throws Exception {
+        int closed = freePort();
+        Probes.Probe result = probes.provider(provider("{\"name\":\"local\",\"type\":\"ollama\","
+                + "\"baseUrl\":\"http://127.0.0.1:" + closed + "\"}"));
+
+        assertFalse(result.ok());
+        assertTrue(result.message().startsWith("Cannot reach"), result.message());
+    }
+
+    @Test
+    void mcpServerCompletesInitializeWithTheReferencedHeader() throws Exception {
+        Probes.Probe result = probes.mcp(MAPPER.readTree("{\"name\":\"docs\",\"url\":\"" + base + "/mcp\","
+                + "\"headers\":{\"Authorization\":\"Bearer ${PROBE_KEY}\"}}"));
+
+        assertTrue(result.ok(), result.message());
+    }
+
+    @Test
+    void mcpServerWithOAuthAnswering401IsAcceptedForSignInAtFirstRun() throws Exception {
+        Probes.Probe result = probes.mcp(MAPPER.readTree("{\"name\":\"docs\",\"url\":\"" + base + "/mcp\",\"oauth\":true}"));
+
+        assertTrue(result.ok(), result.message());
+        assertTrue(result.message().contains("sign in"), result.message());
+    }
+
+    @Test
+    void mcpServerWithoutOAuthAnswering401Fails() throws Exception {
+        Probes.Probe result = probes.mcp(MAPPER.readTree("{\"name\":\"docs\",\"url\":\"" + base + "/mcp\"}"));
+
+        assertFalse(result.ok());
+    }
+
+    @Test
+    void stdioServerThatDoesNotExistFailsWithoutHanging() throws Exception {
+        Probes.Probe result = probes.mcp(MAPPER.readTree("{\"name\":\"local\",\"command\":\""
+                + dir.resolve("no-such-mcp-binary") + "\"}"));
+
+        assertFalse(result.ok());
+        assertTrue(result.message().startsWith("The MCP server did not answer initialize"), result.message());
+    }
+
+    @Test
+    void openApiUrlThatParsesIsOk() throws Exception {
+        Probes.Probe result = probes.openApi(MAPPER.readTree("{\"name\":\"orders\",\"openApiUrl\":\"" + base + "/openapi.json\"}"));
+
+        assertTrue(result.ok(), result.message());
+        assertTrue(result.message().contains("1 paths"), result.message());
+    }
+
+    @Test
+    void openApiUrlThatIsNotOpenApiFails() throws Exception {
+        Probes.Probe result = probes.openApi(MAPPER.readTree("{\"name\":\"orders\",\"openApiUrl\":\"" + base + "/not-openapi\"}"));
+
+        assertFalse(result.ok());
+        assertTrue(result.message().startsWith("Not a valid OpenAPI document"), result.message());
+    }
+
+    @Test
+    void openApiUrlThatIsMissingFailsWithTheStatus() throws Exception {
+        Probes.Probe result = probes.openApi(MAPPER.readTree("{\"name\":\"orders\",\"openApiUrl\":\"" + base + "/nothing\"}"));
+
+        assertFalse(result.ok());
+        assertTrue(result.message().contains("HTTP 404"), result.message());
+    }
+
+    @Test
+    void openApiFileIsReadFromDisk() throws Exception {
+        Path file = Files.writeString(dir.resolve("orders.json"), OPENAPI);
+
+        Probes.Probe result = probes.openApi(MAPPER.readTree("{\"name\":\"orders\",\"openApiFile\":\"" + file + "\"}"));
+
+        assertTrue(result.ok(), result.message());
+    }
+
+    @Test
+    void modelsUrlKeepsAnthropicVersionPrefixOnce() {
+        assertEquals("https://api.anthropic.com/v1/models", Probes.modelsUrl("anthropic", "https://api.anthropic.com"));
+        assertEquals("https://api.anthropic.com/v1/models", Probes.modelsUrl("anthropic", "https://api.anthropic.com/v1/"));
+        assertEquals("http://localhost:4000/v1/models", Probes.modelsUrl("litellm", "http://localhost:4000/v1"));
+    }
+
+    private static JsonNode provider(String json) throws IOException {
+        return MAPPER.readTree(json);
+    }
+
+    private static int freePort() throws IOException {
+        try (var socket = new java.net.ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            return socket.getLocalPort();
+        }
+    }
+
+    private static void reply(com.sun.net.httpserver.HttpExchange exchange, int status, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+}

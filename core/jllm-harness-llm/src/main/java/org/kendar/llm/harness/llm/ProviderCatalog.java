@@ -107,7 +107,7 @@ public final class ProviderCatalog {
         String key = name.trim().toLowerCase(Locale.ROOT);
         if (BUILT_INS.contains(key)) {
             return new ProviderSettings(key, key, null, null, null, defaultMaxTokens, null, null, null, null, null,
-                    null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         }
         return null;
     }
@@ -119,7 +119,7 @@ public final class ProviderCatalog {
                 settings.maxRetries(), settings.timeoutSeconds(), settings.requireApiKey(),
                 settings.useMaxCompletionTokens(), settings.contextTokens(), settings.smallModel(),
                 settings.temperature(), settings.order(), settings.thinking(), settings.stream(),
-                null, null, null, settings.headers(), null, settings.grounding(), settings.pricing(), settings.latencyMs(), null); // a session override never keeps a user's login
+                null, null, null, settings.headers(), null, settings.grounding(), settings.pricing(), settings.latencyMs(), null, settings.cacheControl()); // a session override never keeps a user's login
         return CUSTOM;
     }
 

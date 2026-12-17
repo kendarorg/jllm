@@ -95,7 +95,7 @@ class LiteLlmWebTest {
 
     private static ProviderSettings litellm(boolean provisioned) {
         return new ProviderSettings("litellm", "litellm", "http://127.0.0.1:9/v1", null, "m", null, 0, 1, null, null,
-                null, null, null, null, null, null, "token", null, null, null, null, null, null, null, provisioned ? true : null);
+                null, null, null, null, null, null, "token", null, null, null, null, null, null, null, provisioned ? true : null, null);
     }
 
     @BeforeEach
@@ -322,10 +322,10 @@ class LiteLlmWebTest {
     void theProvisionedFlagIsOnlyForLiteLlmWithUserKeys() {
         assertThrows(IllegalArgumentException.class, () -> new ProviderSettings("p", "openai", null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, "token", null, null, null, null, null, null,
-                null, true));
+                null, true, null));
         assertThrows(IllegalArgumentException.class, () -> new ProviderSettings("p", "litellm", null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, true));
+                null, true, null));
         assertTrue(litellm(true).isProvisioned());
     }
 

@@ -1,6 +1,6 @@
 # Plan: `eval/jllm-harness-bench` (Qihoo360/harness-bench)
 
-NO RETROCOMPATIBILITY. Status 2026-12-15: runner written in `eval/jllm-harness-bench/` (agent container, upstream grader via volumes, workers, resume, fake); first smoke run pending. Layout rules: [evalfolder](evalfolder.md); sibling runners: [harborswe](harborswe.md).
+NO RETROCOMPATIBILITY. Status 2026-12-16: runner in `eval/jllm-harness-bench/` complete for this plan (trials, batches with total file, terminal questions and estimate, usage-limit stop exit 75, resume with parameter checks, `--score-workers`); fake smoke **blocked**: the x86_64 remote daemon `192.168.1.96:2375` timed out and the local Docker is aarch64. Layout rules: [evalfolder](evalfolder.md); sibling runners: [harborswe](harborswe.md).
 
 ## What the benchmark is
 
@@ -181,6 +181,27 @@ skipping the build.
 3. `trial.py`: container via `put_archive`, run jllm, read `/workspace` back, then grader via copy-in; parse result.
 4. `runner.py`, `cli.py`: workers, resume, budget, fake mode, report (copy patterns from `jllm-swe`, move shared container code into `eval/common`).
 5. Smoke with fake, then 3 real tasks on Haiku 5.5.
+
+## Build status (2026-12-16)
+
+Done: `plan.py` (terminal questions, estimate, confirm), `cli.py` (run spec in `run.json`, `--trials`, `--all` batches
+`<stamp>-bNN` with `<stamp>-total.md`, one retry per failed batch, exit 75 on usage limit, `--resume` refuses changed
+parameters, `--score-workers`), `trial.py` (`is_usage_limit`, grading semaphore). 30 unit tests pass (`tests/`).
+
+Deviations from the plan, on purpose:
+
+- **No RPM pacer.** The model calls happen inside the containers, so a host-side limiter cannot see them; a pacing proxy
+  was not built. Use fewer workers for a rate-limited key.
+- **Grading stays inline** after each agent trial (its own grader container, from the start), with a semaphore for
+  `--score-workers`; not a separate phase after the batch. Batch pruning removes nothing extra: the agent containers and
+  grader volumes are already removed per trial, and the two images are shared.
+- **Batches only with `--all`.** `--limit`, `--id`, `--fake` and `--resume` run as one run, as the plan says.
+- **Index row for a batched run only when every batch is done** (a partial one has no total yet; its batch summaries
+  keep the status).
+
+Blocked: **fake smoke and the first real Haiku runs on this Mac.** `DOCKER_HOST=tcp://192.168.1.96:2375` timed out, and the
+local daemon is aarch64 (the runner requires x86_64). `ANTHROPIC_API_KEY` is not set in this session. Run:
+`cd eval/jllm-harness-bench; uv run python -m jllm_harness_bench.cli --fake --limit 1` on the x86_64 daemon first.
 
 ## Open questions
 

@@ -37,7 +37,7 @@ class ProvidersCommandTest {
 
     private static ProviderSettings provider(String name, String key, Integer order, String userAuth) {
         return new ProviderSettings(name, "openai", "http://127.0.0.1:9/v1", key, "m1", null, null, null, null, null,
-                null, null, null, order, null, null, userAuth, null, null, null, null, null, null, null, null);
+                null, null, null, order, null, null, userAuth, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
