@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.setup.SetupException;
 import org.kendar.llm.setup.draft.DraftService;
 import org.kendar.llm.setup.draft.DraftStore;
+import org.kendar.llm.setup.draft.SetupFile;
 import org.kendar.llm.setup.draft.StartRequest;
 import org.kendar.llm.setup.draft.WizardChoices;
 
@@ -35,7 +36,7 @@ class RolesAndUsersGroupsTest {
 
     @BeforeEach
     void startDraft() {
-        drafts = new DraftService(new DraftStore(dir.resolve("draft")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
+        drafts = new DraftService(new DraftStore(dir.resolve("draft")), new SetupFile(dir.resolve("setup.json")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
         drafts.start(new StartRequest("empty", null, null, null, null, false));
     }
 
@@ -48,8 +49,8 @@ class RolesAndUsersGroupsTest {
     }
 
     private void chooseInterface(String ui, String authMode) {
-        drafts.saveChoices(new WizardChoices(ui, new WizardChoices.Store("directory", dir.resolve("project").toString()),
-                "standard", authMode, null, null));
+        drafts.saveChoices(new WizardChoices(ui, new WizardChoices.Store("directory", dir.resolve("project").toString(), null),
+                "standard", authMode, null, null, null, null));
     }
 
     @Test

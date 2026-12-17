@@ -3,7 +3,7 @@
 
     const { h, createApp, defineComponent, reactive, ref, onMounted, KeepAlive } = Vue;
     const S = window.JllmSetup;
-    const { field, select, checkbox, button, notice, card, actions } = S.ui;
+    const { field, pathField, select, checkbox, button, notice, card, actions, pickerDialog } = S.ui;
 
     const hashToken = (location.hash.match(/token=([^&]+)/) || [])[1];
     if (hashToken) {
@@ -133,13 +133,12 @@
                         h('label', { class: 'radio-line' }, [
                             h('input', { type: 'radio', name: 'source', checked: source.value === 'directory',
                                 onChange: () => { source.value = 'directory'; } }),
-                            h('span', 'A .jllm folder (project ./.jllm or ~/.jllm)')
+                            h('span', 'A jllm folder: a .jllm folder (project ./.jllm or ~/.jllm), or the webauth folder of a web server')
                         ]),
                         source.value === 'directory' ? h('div', { class: 'grid' }, [
-                            field('Folder', directory.value, (v) => { directory.value = v; }, {
-                                wide: true,
-                                placeholder: '/path/to/project/.jllm',
-                                hint: directories.map((d) => d.path + (d.hasSettings ? ' (settings found)' : ' (none)')).join(' · ')
+                            pathField('Folder', directory.value, (v) => { directory.value = v; }, {
+                                placeholder: '/path/to/project/.jllm or /path/to/server/webauth',
+                                hint: directories.map((d) => d.path + (d.hasSettings ? ' (settings found)' : ' (none)')).join(' Â· ')
                             })
                         ]) : null,
                         h('label', { class: 'radio-line' }, [
@@ -180,6 +179,7 @@
 
             async function refresh() {
                 draft.value = await S.api('GET', '/api/draft');
+                S.setStatus('review', draft.value.applied ? 'done' : 'pending');
             }
 
             onMounted(async () => {
@@ -211,7 +211,7 @@
                     h('h1', 'jllm setup'),
                     STEPS.map((step) => {
                         const status = S.status[step.key];
-                        const mark = status === 'done' ? '✓' : status === 'warn' ? '!' : '';
+                        const mark = status === 'done' ? 'âœ“' : status === 'warn' ? '!' : '';
                         return h('button', {
                             key: step.key,
                             type: 'button',
@@ -246,9 +246,9 @@
                 ]);
             }
 
-            return () => {
+            function page() {
                 if (loading.value) {
-                    return h('p', { class: 'pad' }, 'Loading…');
+                    return h('p', { class: 'pad' }, 'Loadingâ€¦');
                 }
                 if (error.value) {
                     return h('div', { class: 'pad' }, [notice('error', error.value)]);
@@ -259,7 +259,9 @@
                     ]);
                 }
                 return h('div', { class: 'shell' }, [sidebar(), stepView()]);
-            };
+            }
+
+            return () => h('div', [page(), pickerDialog()]);
         }
     });
 

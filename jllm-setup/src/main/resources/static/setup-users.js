@@ -56,7 +56,7 @@
             const adding = computed(() => editing.value === null);
             const oidc = computed(() => authMode.value === 'oidc');
             const passwordHint = computed(() => adding.value
-                ? 'Required for a new account. The user changes it at first sign-in.'
+                ? 'Required for a new account. It is the user\'s password from the first sign-in: jllm does not ask to change it.'
                 : 'Leave empty to keep the current password');
 
             function show(data) {
@@ -189,6 +189,11 @@
                         'Auth mode is OIDC: users sign in with their identity provider, and jllm creates them then. '
                         + 'Users listed here can have their role and expiry changed.')]) : null,
                     listCard(),
+                    !oidc.value && !users.value.some((u) => u.role === 'admin')
+                        ? notice('warn', authMode.value === 'both'
+                            ? 'No user has the role admin: only an OIDC sign-in mapped to admin could administer jllm.'
+                            : 'Add a user with the role admin: apply refuses a setup where nobody can sign in as administrator.')
+                        : null,
                     formCard(),
                     notice('error', error.value),
                     notice('ok', message.value)

@@ -389,3 +389,60 @@ textarea {
 .sidebar-foot {
     margin-top: auto;
 }
+
+.path-row {
+    display: flex;
+    gap: 8px;
+}
+
+.path-row input {
+    flex: 1;
+    min-width: 0;
+}
+
+.picker-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(29, 35, 48, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+}
+
+.picker {
+    background: var(--card);
+    border-radius: 8px;
+    padding: 16px 20px;
+    width: min(720px, 92vw);
+    max-height: 82vh;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.picker-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    min-height: 200px;
+}
+
+.picker-list li {
+    padding: 5px 10px;
+    cursor: pointer;
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 13px;
+}
+
+.picker-list li:hover {
+    background: var(--paper);
+}
+
+.picker-list li.dir::before {
+    content: "▸ ";
+    color: var(--muted);
+}

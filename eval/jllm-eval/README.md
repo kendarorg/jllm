@@ -6,20 +6,22 @@ default build: it is available only through the `eval` Maven profile.
 It provides the shared infrastructure for evaluations: configuration, access to the target, judge and fast models,
 a connection check and run metadata.
 
-## Smoke script
+## Running
 
-`scripts/run-smoke.sh` (bash) and `scripts/run-smoke.ps1` (PowerShell) run the eval through Maven with a tested model
-(target) and a judge that each pick their own provider, model, endpoint and key. The fast model is the target. The
-output goes to the console and to `eval-results/smoke-<target provider>-<timestamp>.log`.
+The **jllm-eval** page of [jllm-eval-runner](../jllm-eval-runner/README.md) runs the eval through Maven with a tested
+model (target) and a judge that each pick their own provider, model, endpoint and key. The fast model is the target.
 
 ```
-./scripts/run-smoke.sh                                   # choose a preset from scripts/envs/
-./scripts/run-smoke.sh llamacpp-qwen-judge-sonnet.env    # use that preset
-./scripts/run-smoke.sh none                              # no preset: environment and defaults only
-.\scripts\run-smoke.ps1 nvidia.env                       # same from PowerShell
+.\eval\jllm-eval-runner\run.ps1          # Windows
+eval/jllm-eval-runner/run.sh             # Linux, macOS
 ```
 
-The script checks that each endpoint answers and serves the model before starting Maven.
+On the page: a preset (or `none`), then the `TARGET_*`, `JUDGE_*` and run settings below as form fields. A field wins
+over the preset; a blank field shows the preset's value. The page shows the Maven command before it starts. The
+runner checks that each endpoint answers and serves the model before starting Maven. The output goes to the job log
+(Jobs page, `eval/results/_runner/<job>.log`).
+
+Without a model: `mvn -Peval -pl eval/jllm-eval -am test -Dgroups=unit`.
 
 ### Providers
 
@@ -30,15 +32,14 @@ The script checks that each endpoint answers and serves the model before startin
 | `ollama` | OpenAI-compatible | always `none` | `http://localhost:11434` |
 | `llamacpp` | OpenAI-compatible (llama.cpp server) | always `none` | `http://localhost:8080` |
 
-`TARGET_BASE`, `TARGET_MODEL`, `JUDGE_BASE` and `JUDGE_MODEL` are required: the script never assumes an address or a
-model and stops naming the missing one. `*_BASE` is the machine address only (`scheme://host[:port]`); the script
-adds the API path `/v1`.
+`TARGET_BASE`, `TARGET_MODEL`, `JUDGE_BASE` and `JUDGE_MODEL` are required: the runner never assumes an address or a
+model and refuses to start naming the missing one. `*_BASE` is the machine address only (`scheme://host[:port]`); the
+runner adds the API path `/v1`.
 
-### Presets (`scripts/envs/*.env`)
+### Presets (`presets/*.env`)
 
-A preset is a file of `NAME=VALUE` lines with the settings below. Without an argument the script lists the presets and
-asks which one to use (`0` = none). A variable already set in the environment wins over the preset. Presets must not
-contain keys: the script refuses any `*API_KEY*` line.
+A preset is a file of `NAME=VALUE` lines with the settings below (`#` starts a comment). A form field wins over the
+preset. Presets must not contain keys: the runner refuses any `*API_KEY*` line.
 
 | Preset | Target | Judge |
 |---|---|---|
@@ -48,6 +49,7 @@ contain keys: the script refuses any `*API_KEY*` line.
 | `nvidia.env` | NVIDIA NIM muse-glimmer-30b | same model (self-graded) |
 | `nvidia-judge-anthropic.env` | NVIDIA NIM muse-glimmer-30b | Haiku 5.5 |
 | `ollama.env` | Ollama qwen3:30b, thinking minimal | same model (self-graded) |
+| `ollama-judge-sonnet.env` | Ollama qwen3:30b, thinking minimal | Sonnet 5.5, minimal thinking |
 | `llamacpp-qwen-judge-sonnet.env` | llama.cpp `qwen-local`, reported as `Qwen3.6-35B`, at `http://192.168.1.96:17001` | Sonnet 5.5, medium effort |
 | `decent-llamacpp-qwen-judge-sonnet.env` | as `llamacpp-qwen-judge-sonnet.env`, 4 trials (max 6) | Sonnet 5.5, medium effort |
 
@@ -55,15 +57,15 @@ To add a setup, copy a preset and change it.
 
 ### Keys
 
-Keys are never stored in a preset. For `anthropic` and `nvidia` the script reads them from the environment and, when
-not set there, asks for them with hidden input:
+Keys are never stored in a preset. For `anthropic` and `nvidia` the runner takes them from its Environment page (held
+in memory only) or from the environment it was started from; a missing key stops the start with a message:
 
 - target: `TARGET_API_KEY`, then `ANTHROPIC_API_KEY` / `NVIDIA_API_KEY`
-- judge: `JUDGE_API_KEY`, then `ANTHROPIC_API_KEY` / `NVIDIA_API_KEY`; when target and judge use the same provider an
-  empty answer reuses the target key
+- judge: `JUDGE_API_KEY`, then `ANTHROPIC_API_KEY` / `NVIDIA_API_KEY`; when target and judge use the same provider
+  the target key is reused
 
-`ollama` and `llamacpp` always use the key `none` (never read, never asked). Keys reach the JVM only through
-environment variables, which the script removes when Maven ends.
+`ollama` and `llamacpp` always use the key `none`. Keys reach the JVM only as environment variables of the Maven
+process.
 
 ### Settings
 
@@ -100,8 +102,7 @@ Shared:
 | `IGNORE_TEST_FAILURES` | `1` | `1`: failed cases never fail the Maven build, so the run always writes its summary. |
 | `SYSTEM_PROMPT_EXTRA` | reminder for `nvidia`, else `none` | `eval.systemPrompt.extra`; `none` turns it off. |
 
-The PowerShell script picks a JDK 21+ by itself (`JAVA_HOME` if it qualifies, else the usual install folders); the
-bash script uses the `mvn` and JDK on the `PATH`.
+Maven runs with the JDK the runner runs on as `JAVA_HOME`, unless `JAVA_HOME` is set on the Environment page.
 
 ### Progress and results
 
@@ -123,6 +124,11 @@ clone has only the Markdown). The `vs baseline` column reads:
 
 The recap's `Baseline` section says the same in words. The index also shows the short commit (with `(dirty)` when the
 tree had tracked changes) and pass@k and pass^k at the run's largest k, with that k printed in each cell.
+
+The reports are built by the `eval/jllm-eval-report` module (`report.PassAtK` and the other report classes live
+there). The Reports page of the eval runner uses it to regenerate them from `eval-results` without running the suite:
+the run reports from each `summary.json`, the recaps from their `.json`, `history/INDEX.md`, and the cross-model
+`summary/`.
 
 ### Process metrics
 
@@ -173,7 +179,7 @@ not converted: the loader fails with a message, delete them.
 - the k list, the dirty-tree policy, and the run_js engine found (`isolated` or `constrained`, edition, version, the
   `jllm.graal.dir` folder (`.downloaded-libs/graal/<version>`, set by `scripts/setup/setup`)).
 
-`eval.dirtyTree` (`DIRTY_TREE` in the smoke scripts): `refuse` stops before the warm-up call and lists the changed
+`eval.dirtyTree` (`DIRTY_TREE` on the runner page): `refuse` stops before the warm-up call and lists the changed
 files; `warn` (default) runs, logs a banner and marks `run.json`, `summary.json` and the report; `allow` runs without a
 banner. A baseline update from a dirty tree is refused under every policy. The report header shows the commit with a
 dirty marker, the version and the short settings hash; the merged report adds a commit row.
@@ -181,10 +187,11 @@ dirty marker, the version and the short settings hash; the merged report adds a 
 ## Quick start
 
 1. Choose a target (see [Targets](#targets)). For a model served by llama.cpp in docker on a remote GPU machine,
-   deploy it with `./docker/llm.sh up strong --host <address>` (bash) or `.\docker\llm.ps1 up strong -DockerHost
-   <address>` (PowerShell): the script checks the remote docker host and GPU, loads the model, waits for it and prints
-   the settings to use (see [Guided server setup](#guided-server-setup)).
-2. Pick or write a preset in `scripts/envs/` and run the smoke script (see [Smoke script](#smoke-script)).
+   deploy it from the runner's **llama.cpp server** page (action `up`, model `strong`, the docker host): it checks the
+   remote docker host and GPU, loads the model, waits for it and prints the settings to use (see
+   [Guided server setup](#guided-server-setup)).
+2. Pick or write a preset in `presets/` and start the run from the runner's **jllm-eval** page (see
+   [Running](#running)).
 
 `TEST_GROUPS` selects the test groups: `smoke`, `full`, `strategy` or `compaction` (the long sessions that force
 compaction; they run with `COMPACTION_CTX_TOKENS`). The extra group `unit` holds the checks that need no model at all.
@@ -200,7 +207,7 @@ Each run evaluates exactly one target, chosen with `eval.target`.
 | Target | Description |
 |---|---|
 | `anthropic` | Claude Haiku 5.5 (`claude-haiku-5-5`) through the Anthropic API. |
-| `remote.<name>` | An OpenAI-compatible server you run yourself, defined by a named entry in the properties file (for example Qwen3.6-27B served natively on a Mac, or in docker on a GPU machine such as `remote.gpu`; `docker/llm.sh` and `docker/llm.ps1` set up the latter). The eval only calls it: it never starts, stops or reloads it. |
+| `remote.<name>` | An OpenAI-compatible server you run yourself, defined by a named entry in the properties file (for example Qwen3.6-27B served natively on a Mac, or in docker on a GPU machine such as `remote.gpu`; the runner's llama.cpp server page sets up the latter). The eval only calls it: it never starts, stops or reloads it. |
 | `local.<strong\|alt\|small>` | A llama.cpp server running in Docker on an NVIDIA GPU, started by you with docker compose. Three models are defined: `strong` (Qwen3.6-27B, 4-bit), `alt` (gpt-oss-20b) and `small` (an 8-12B model, 4-bit, run with the small-model prompt). |
 
 ## Configuration
@@ -245,7 +252,7 @@ object descriptions, exception messages, connection-check output and `run.json`.
 | `eval.judge.anthropic.model` | Judge model when the judge is `anthropic`. It uses the `eval.anthropic.*` address and key. |
 | `eval.judge.openai.baseUrl`, `.model`, `.contextTokens`, `.timeoutSeconds` | Judge endpoint when the judge is `openai`. |
 | `eval.judge.openai.apiKey`, `.name`, `.maxRpm`, `.thinking` | Optional judge endpoint settings (key from the environment or command line). |
-| `eval.<anthropic|remote.<name>|judge.openai>.maxRpm` / `.thinking` | Pacing and thinking effort per endpoint (set by the smoke scripts from `*_RPM` and `*_THINKING`). |
+| `eval.<anthropic|remote.<name>|judge.openai>.maxRpm` / `.thinking` | Pacing and thinking effort per endpoint (set by the runner from `*_RPM` and `*_THINKING`). |
 | `eval.price.*` | Optional prices used by the report cost estimate. |
 | `eval.fast` | Fast model: `target` (default), `anthropic` or `remote.<name>`. |
 | `eval.fast.anthropic.model` | Fast model when `eval.fast=anthropic`. |
@@ -261,14 +268,14 @@ object descriptions, exception messages, connection-check output and `run.json`.
 | `eval.timeout.connect` | Seconds allowed for a reachability probe. |
 | `eval.timeout.warmup` | Seconds allowed for the warm-up call. |
 | `eval.trials` | Default number of trials. |
-| `eval.maxTrials` | Cap on the trials of any case, including cases that set their own count. Default `10`. The smoke script sets it from `MAX_TRIALS` (presets: `2`). |
+| `eval.maxTrials` | Cap on the trials of any case, including cases that set their own count. Default `10`. The runner sets it from `MAX_TRIALS` (default `2`). |
 | `eval.passK` | k values of pass@k and pass^k, comma separated; values above `eval.maxTrials` are clipped to it, duplicates removed. Default `1` and `eval.maxTrials`. Recorded in `run.json`. |
 | `eval.dirtyTree` | `refuse`, `warn` (default) or `allow`: what to do when tracked files differ from HEAD (the results folder excluded). See "Pinning a run". |
-| `eval.compaction.contextTokens` | Context size for the cases tagged `compaction` only; every other case uses the target's `contextTokens`. Default `65536`. The smoke scripts set it from `COMPACTION_CTX_TOKENS`. |
+| `eval.compaction.contextTokens` | Context size for the cases tagged `compaction` only; every other case uses the target's `contextTokens`. Default `65536`. The runner sets it from `COMPACTION_CTX_TOKENS`. |
 | `eval.rateLimit.retries` / `waitSeconds` / `stepSeconds` | On an HTTP 429 from a paced endpoint (one with `maxRpm`) every call to that host pauses for `waitSeconds` (default 10), plus `stepSeconds` (default 5) per further repeat, and the call is repeated, up to `retries` times (default 5: 10 s, 15 s, 20 s, 25 s, 30 s), on top of the harness client's own short retry. |
-| `eval.systemPrompt.extra` | Text added to the system prompt of every case (empty by default). The smoke script sets, by default when the target is `nvidia`, a reminder to call tools through the structured interface, because some hosted models write a tool call as plain text; `SYSTEM_PROMPT_EXTRA=none` turns it off. A case's own `systemPrompt` setup replaces it. Because it changes the prompt under test, results with and without it are not comparable. |
+| `eval.systemPrompt.extra` | Text added to the system prompt of every case (empty by default). The runner sets, by default when the target is `nvidia`, a reminder to call tools through the structured interface, because some hosted models write a tool call as plain text; `SYSTEM_PROMPT_EXTRA=none` turns it off. A case's own `systemPrompt` setup replaces it. Because it changes the prompt under test, results with and without it are not comparable. |
 | `eval.updateBaseline` | `true` stores this run as the model baseline (`<model>/baselines/<model>.json`) once the report is written; the report still compares against the previous baseline first. Default `false`: runs are compared with the stored baseline, which stays as it is. Store a baseline only from a full run (all cases, the trial count you will compare with). |
-| `eval.caseTimeoutSeconds` | Cap on each user turn of a case, in seconds. `0` (default) keeps each case's own timeout. The smoke scripts set `300` (`CASE_TIMEOUT_SECONDS`, defaults to `TIMEOUT_SECONDS`), which also caps the `4-strategies` sessions (they declare 1800): on a slow model set `CASE_TIMEOUT_SECONDS=1800` for those runs. |
+| `eval.caseTimeoutSeconds` | Cap on each user turn of a case, in seconds. `0` (default) keeps each case's own timeout. The runner sets `300` (`CASE_TIMEOUT_SECONDS`, defaults to `TIMEOUT_SECONDS`), which also caps the `4-strategies` sessions (they declare 1800): on a slow model set `CASE_TIMEOUT_SECONDS=1800` for those runs. |
 | `eval.outputDir` | Results folder (git-ignored, survives `mvn clean`). Layout: `<model>/run-<timestamp>/` with `run.json`, `<feature>/<case>/<strategy>/result.json` and traces, plus `report.md` and `summary.json` written when the run ends; `<model>/baselines/`; `summary/merged.md` compares the latest run of every model; `history/` keeps one compact recap per run, `<date>_<model>.md` and `.json`, plus `INDEX.md` (the `.md` files are not git-ignored: commit them to keep the eval history; the `.json` recaps are). |
 
 ## Embedding model
@@ -307,30 +314,32 @@ entry and its address.
 
 ## Guided server setup
 
-`docker/llm.sh` (bash) and `docker/llm.ps1` (PowerShell) deploy the llama.cpp server of `docker/docker-compose.yml`
-step by step. They assume the docker host is a **remote machine** with the GPU: they run on your machine, from this
-folder, and drive the remote docker daemon. Nothing is checked locally except the docker CLI.
+The **llama.cpp server** page of [jllm-eval-runner](../jllm-eval-runner/README.md) deploys the llama.cpp server of
+`docker/docker-compose.yml` step by step. It assumes the docker host is a **remote machine** with the GPU: the runner
+drives the remote docker daemon from your machine. Nothing is checked locally except the docker CLI and
+`docker compose`. There are no interactive prompts: every value comes from the form.
 
-```
-./docker/llm.sh up strong --host 192.168.1.96          .\docker\llm.ps1 up strong -DockerHost 192.168.1.96
-./docker/llm.sh status --host 192.168.1.96             .\docker\llm.ps1 status -DockerHost 192.168.1.96
-./docker/llm.sh down --host 192.168.1.96               .\docker\llm.ps1 down -DockerHost 192.168.1.96
-```
+| Field | Meaning |
+|---|---|
+| Action | `up` (check, deploy, wait, report), `status` (report what the server serves), `down` (remove the container). |
+| Model | `strong`, `alt` or `small`: the settings of `docker/<model>.env`. |
+| Docker host | `192.168.1.96`, `user@192.168.1.96` or `ssh://user@host` reach the daemon over ssh (key-based login; a bare address becomes `ssh://`). `tcp://host:2376` works too. Blank: `LLM_DOCKER_HOST`, else `DOCKER_HOST`. |
+| Models folder | Folder of the `.gguf` files **on the docker host**. Blank: `MODELS_DIR`, else the env file (example paths). |
+| Cache folder | Download cache on the docker host. Blank: the env file's, else `<models folder>/cache`. |
+| Port | Host port of the server (default 8080). |
+| Server address | Address of the docker host as seen from here; blank: taken from the docker host. |
 
-- **Host:** `192.168.1.96`, `user@192.168.1.96` or `ssh://user@host` reach the daemon over ssh (key-based login, and the
-  docker CLI plus `docker compose` installed here). `tcp://host:2376` works too. The script always asks for the host;
-  `--host`/`-DockerHost`, `LLM_DOCKER_HOST` or `DOCKER_HOST` only provide the default, which Enter accepts. Without a
-  terminal the default is used as is.
-- **Model** is `strong`, `alt` or `small` (default asks).
-- **GPU:** checked through docker, by running `nvidia-smi` in a container on the remote host, not on this machine.
-- **Model file:** checked through docker too. `MODELS_DIR` and `CACHE_DIR` in `docker/<k>.env` are paths **on the
-  docker host**, and the `.gguf` must already be there. The env files carry example paths: set `MODELS_DIR` in the
-  environment to override one, or the script asks. If the file is missing it prints a Hugging Face download hint to run
-  on the docker host.
-- **Deploy:** pulls the image (it is not built) and starts the container with one request slot, then waits for the
-  model to load, polling the docker host's address, not `localhost`.
-- **Result:** prints the model id, `n_ctx`, slot count and the `eval.remote.gpu.*` values and Maven command for the eval
-  machine. Open the port (8080 by default) in the docker host's firewall if the eval machine cannot reach it.
+What `up` does:
+
+- **Docker:** `docker info` on the docker host; a warning when the daemon lists no nvidia runtime.
+- **GPU:** checked through docker, by running `nvidia-smi` in the server image on the remote host, not on this machine.
+- **Model file:** checked through docker too; the `.gguf` must already be in the models folder. If it is missing the
+  log has a Hugging Face download hint to run on the docker host.
+- **Deploy:** `docker compose pull` (the image is not built) and `up -d --force-recreate`, one request slot, then waits
+  up to 10 minutes for `/health` on the docker host's address, not `localhost`.
+- **Result:** the model id, `n_ctx` and slot count, with warnings when the id differs from the alias or there is more
+  than one slot, and the `TARGET_*` values for a jllm-eval preset. Open the port in the docker host's firewall if this
+  machine cannot reach it.
 
 For a server on the machine that runs the eval, use the compose commands in [Local models](#local-models) and
 `-Deval.target=local.<k>` instead.
@@ -343,8 +352,8 @@ stops it; you manage the stack there. The target is a named `remote.<name>` entr
 
 All commands below are run from the `eval/jllm-eval` folder.
 
-If the GPU machine runs this repo's `docker/` stack, deploy it from here with `docker/llm.sh` or `docker/llm.ps1` and
-`--host` (see [Guided server setup](#guided-server-setup)) and continue at step 4. If it runs a different compose stack (presets
+If the GPU machine runs this repo's `docker/` stack, deploy it from the runner's llama.cpp server page (see
+[Guided server setup](#guided-server-setup)) and continue at step 4. If it runs a different compose stack (presets
 chosen with `LLM_ENV`), follow all the points:
 
 **On the GPU machine** (docker compose stack with `LLM_ENV` set to the Qwen3.6-27B preset):
@@ -358,20 +367,14 @@ chosen with `LLM_ENV`), follow all the points:
 
 4. Check the server answers and note two values:
    `curl http://192.168.1.96:8080/v1/models` shows the model id; `curl http://192.168.1.96:8080/props` shows `n_ctx`.
-5. Copy `scripts/envs/llamacpp-qwen-judge-sonnet.env` to a new preset and set `TARGET_BASE` to the machine address
+5. Copy `presets/llamacpp-qwen-judge-sonnet.env` to a new preset and set `TARGET_BASE` to the machine address
    (`http://192.168.1.96:8080`, no `/v1`), `TARGET_MODEL` to that id and `TARGET_CTX_TOKENS` not larger than `n_ctx`.
-6. The judge is Sonnet 5.5 through the Anthropic API: the script asks for its key unless `JUDGE_API_KEY` or
-   `ANTHROPIC_API_KEY` is set. The target key is always `none`.
-7. Run, in this order, so a setup mistake costs little (PowerShell; bash takes the same variables):
+6. The judge is Sonnet 5.5 through the Anthropic API: set `JUDGE_API_KEY` or `ANTHROPIC_API_KEY` on the runner's
+   Environment page (or in the shell the runner starts from). The target key is always `none`.
+7. On the runner's jllm-eval page choose the preset and run with the **Test groups** field set, in this order, so a
+   setup mistake costs little: `unit`, then `smoke`, then `full`, then `strategy`.
 
-   ```
-   $env:TEST_GROUPS = "unit";     .\scripts\run-smoke.ps1 <your preset>.env
-   $env:TEST_GROUPS = "smoke";    .\scripts\run-smoke.ps1 <your preset>.env
-   $env:TEST_GROUPS = "full";     .\scripts\run-smoke.ps1 <your preset>.env
-   $env:TEST_GROUPS = "strategy"; .\scripts\run-smoke.ps1 <your preset>.env
-   ```
-
-   The script checks the endpoint first; if it stops, the message names the role and the address: unreachable
+   The runner checks the endpoint first; if it stops, the log names the role and the address: unreachable
    (firewall, wrong IP, stack down) or a different model id (fix step 5).
 8. Read the results in `eval-results/qwen3.6-27b/run-<timestamp>/report.md`. The recap is also copied to
    `eval-results/history/`.
@@ -385,7 +388,7 @@ The local target is a llama.cpp server that you start yourself with docker compo
 server: it never starts, stops or restarts it, and the connection check fails with a clear message if the server is
 down or serves a different model name.
 
-The easiest way is the guided script described in [Guided server setup](#guided-server-setup). The compose file and
+The easiest way is the runner page described in [Guided server setup](#guided-server-setup). The compose file and
 one environment file per model are in `docker/`, to run by hand:
 
 ```
@@ -431,6 +434,6 @@ All classes are under `src/test/java/org/kendar/llm/eval`.
 | `pin.Fingerprint` | Settings, prompts and per-case hashes over canonical JSON. |
 | `pin.DirtyTree` | Applies `eval.dirtyTree` before any model is touched. |
 | `pin.JsInfo` | The GraalJS engine, edition and version the run_js tool had. |
-| `report.PassAtK` | The pass@k and pass^k estimators. |
+| `ReportPricing` | The `eval.price.*` prices of the report. |
 | `EvalRun` | Sets up the run once and shares it with all tests. |
 | `EvalModels` | Entry point for the target, judge and fast clients. |

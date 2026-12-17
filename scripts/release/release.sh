@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds target/release/jllm-<version>.zip: cli + web + plugins + configs (unsafe, webSafe, cliSafe) + runners + an empty lib-ext, and
-# copies setup.sh / setup.ps1 (scripts/release/setup) and jllm-cli.jar / jllm-web.jar next to the zip as separate release files
+# copies setup.sh / setup.ps1 (scripts/release/setup) and jllm-cli.jar / jllm-web.jar / jllm-setup.jar next to the zip as separate release files
 # (direct downloads).
 # Usage: scripts/release/release.sh [--build] [--tests] [--out DIR]
 # No GraalJS jar is shipped: lib-ext/manifests/ holds the manifests of both editions (resolved with scripts/release/graaljs) and
@@ -54,6 +54,7 @@ name="jllm-$version"; stage="$out/$name"
 rm -rf "$stage" "$out/$name.zip"; mkdir -p "$stage/plugins"
 cp "jllm-cli/target/jllm-cli-$version.jar" "$stage/jllm-cli.jar"
 cp "jllm-web/target/jllm-web-$version.jar" "$stage/jllm-web.jar"
+cp "jllm-setup/target/jllm-setup-$version.jar" "$stage/jllm-setup.jar"
 shopt -s nullglob
 plugins=(target/plugins/*.jar)
 [ ${#plugins[@]} -ge 8 ] || { echo "expected 8 plugin jars in target/plugins, found ${#plugins[@]}" >&2; exit 1; }
@@ -76,13 +77,13 @@ cp scripts/setup/fetch-sql-driver.sh scripts/setup/fetch-sql-driver.ps1 scripts/
 chmod +x "$stage"/fetch-sql-driver.sh
 cp LICENSE NOTICE "$stage/"
 chmod +x "$stage"/*.sh
-# neither front end may carry GraalJS (it is provided through lib-ext)
+# neither front end nor the setup may carry GraalJS (it is provided through lib-ext)
 list_zip() { # entry names of a zip, whichever tool exists
   if command -v unzip >/dev/null; then unzip -Z1 "$1"
   elif command -v jar >/dev/null; then jar tf "$1"
   else "$(command -v python3 || command -v python)" -c 'import sys,zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$1"; fi
 }
-for j in "$stage/jllm-cli.jar" "$stage/jllm-web.jar"; do
+for j in "$stage/jllm-cli.jar" "$stage/jllm-web.jar" "$stage/jllm-setup.jar"; do
   if list_zip "$j" | grep -qE '^org/graalvm/|^com/oracle/truffle/|(^|/)(polyglot|truffle-[a-z]+|js-language|js-isolate[a-z0-9-]*|regex|graaljs)-[0-9][^/]*\.jar$'; then
     echo "$j contains GraalJS classes or jars: it must be provided through lib-ext, not bundled" >&2; exit 1
   fi
@@ -96,12 +97,12 @@ for ed in community oracle; do
   cp "$tmped/graaljs-$ed.manifest" "$stage/lib-ext/manifests/"; rm -rf "$tmped"
 done
 cp scripts/release/setup/setup.sh scripts/release/setup/setup.ps1 "$out/"; chmod +x "$out/setup.sh"
-cp "$stage/jllm-cli.jar" "$stage/jllm-web.jar" "$out/"
+cp "$stage/jllm-cli.jar" "$stage/jllm-web.jar" "$stage/jllm-setup.jar" "$out/"
 cd "$out"
 if command -v zip >/dev/null; then zip -qr "$name.zip" "$name"
 elif command -v python3 >/dev/null || command -v python >/dev/null; then
   "$(command -v python3 || command -v python)" -c 'import shutil,sys; shutil.make_archive(sys.argv[1], "zip", ".", sys.argv[1])' "$name"
 else echo "need zip or python to build the archive" >&2; exit 1; fi
-sha256sum "$name.zip" jllm-cli.jar jllm-web.jar > SHA256SUMS
+sha256sum "$name.zip" jllm-cli.jar jllm-web.jar jllm-setup.jar > SHA256SUMS
 echo "built $out/$name.zip"
-echo "publish: gh release create v$version \"$out/$name.zip\" \"$out/SHA256SUMS\" \"$out/setup.sh\" \"$out/setup.ps1\" \"$out/jllm-cli.jar\" \"$out/jllm-web.jar\" --title \"jllm $version\" --notes-file \"$root/scripts/release/template/README.md\""
+echo "publish: gh release create v$version \"$out/$name.zip\" \"$out/SHA256SUMS\" \"$out/setup.sh\" \"$out/setup.ps1\" \"$out/jllm-cli.jar\" \"$out/jllm-web.jar\" \"$out/jllm-setup.jar\" --title \"jllm $version\" --notes-file \"$root/scripts/release/template/README.md\""

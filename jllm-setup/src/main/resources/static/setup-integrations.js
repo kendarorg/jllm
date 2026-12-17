@@ -118,7 +118,6 @@
 
             const commandLine = ref(false);
             const willBeRemoved = ref([]);
-            const removed = ref([]);
             const kinds = computed(() => KINDS.filter(([v]) => v !== 'mcp-stdio' || commandLine.value));
             const isMcp = computed(() => form.kind.startsWith('mcp'));
             const candidate = computed(() => {
@@ -133,7 +132,7 @@
 
             function show(data) {
                 commandLine.value = !!data.commandLineMcp;
-                willBeRemoved.value = data.removedOnSave || [];
+                willBeRemoved.value = data.keptForCli || [];
                 mcp.value = data.mcpServers || [];
                 rest.value = data.restApis || [];
                 S.setStatus('integrations', mcp.value.length + rest.value.length > 0 ? 'done' : 'pending');
@@ -153,7 +152,6 @@
                 try {
                     const state = await S.api('PUT', '/api/groups/integrations', { mcpServers: nextMcp, restApis: nextRest });
                     show(state);
-                    removed.value = state.removedMcpServers || [];
                     return true;
                 } catch (e) {
                     error.value = e.message;
@@ -259,10 +257,9 @@
                 const probeLabel = isMcp.value ? 'Test the MCP server' : 'Test the OpenAPI document';
                 return h('div', [
                     h('h2', 'API and MCP'),
-                    willBeRemoved.value.length ? notice('warn', 'The web interface does not run command-line MCP '
-                        + 'servers. These will be removed automatically when you save: ' + willBeRemoved.value.join(', ')) : null,
-                    removed.value.length ? notice('warn', 'Removed automatically, they need the command-line '
-                        + 'interface: ' + removed.value.join(', ')) : null,
+                    willBeRemoved.value.length ? notice('info', 'The web interface does not run command-line MCP '
+                        + 'servers. These stay in the draft for the command line and are not written for the web: '
+                        + willBeRemoved.value.join(', ')) : null,
                     listCard('MCP servers', 'mcpServers', mcp.value),
                     listCard('REST APIs', 'restApis', rest.value),
                     card(adding ? 'Add an API or MCP server' : 'Modify ' + form.name, [
@@ -292,10 +289,12 @@
                                 (v) => { form.env = v; test.state = 'idle'; },
                                 { multiline: true, wide: true, placeholder: 'DOCS_TOKEN=${DOCS_TOKEN}',
                                     hint: 'One NAME=value per line; secret names must reference ${VARIABLE}' }) : null,
-                            !isMcp.value ? field('OpenAPI address or file', form.openApi,
+                            !isMcp.value && form.kind === 'rest-url' ? field('OpenAPI address', form.openApi,
                                 (v) => { form.openApi = v; test.state = 'idle'; },
-                                { wide: true, placeholder: form.kind === 'rest-url'
-                                        ? 'https://api.example.com/openapi.json' : '/path/to/openapi.yaml' }) : null,
+                                { wide: true, placeholder: 'https://api.example.com/openapi.json' }) : null,
+                            !isMcp.value && form.kind !== 'rest-url' ? S.ui.pathField('OpenAPI file', form.openApi,
+                                (v) => { form.openApi = v; test.state = 'idle'; },
+                                { files: true, placeholder: '/path/to/openapi.yaml' }) : null,
                             !isMcp.value ? field('Base URL', form.baseUrl,
                                 (v) => { form.baseUrl = v; test.state = 'idle'; },
                                 { placeholder: 'optional, taken from the document' }) : null,

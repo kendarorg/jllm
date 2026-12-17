@@ -35,9 +35,10 @@ public final class ProviderGroup {
         ObjectNode in = Fields.object(body, "The providers");
         ArrayNode list = Fields.MAPPER.createArrayNode();
         Set<String> names = new HashSet<>();
-        Set<String> loaded = loadedTypes(drafts.sections().get("providers"));
+        JsonNode stored = drafts.sections().get("providers");
+        Set<String> loaded = loadedTypes(stored);
         for (JsonNode raw : Fields.array(in.get("providers"), "providers")) {
-            ObjectNode checked = check(raw, loaded);
+            ObjectNode checked = check(raw, loaded, stored);
             String name = checked.get("name").asText();
             if (!names.add(name)) {
                 throw SetupException.badRequest("Two providers are named '" + name + "'");
@@ -56,13 +57,19 @@ public final class ProviderGroup {
         drafts.save(sections);
     }
 
-    /** A new provider takes one of {@link #TYPES}; one already in the draft keeps the type it was loaded with. */
-    public static ObjectNode check(JsonNode raw) {
-        return check(raw, Set.of());
+    /**
+     * A provider as the form sends it, for the connection test: values shown masked are taken back from the draft.
+     * A new provider takes one of {@link #TYPES}; one already in the draft keeps the type it was loaded with.
+     */
+    public static ObjectNode check(DraftService drafts, JsonNode raw) {
+        JsonNode stored = drafts.sections().get("providers");
+        return check(raw, loadedTypes(stored), stored);
     }
 
-    private static ObjectNode check(JsonNode raw, Set<String> loaded) {
-        ObjectNode provider = Fields.object(raw, "A provider").deepCopy();
+    private static ObjectNode check(JsonNode raw, Set<String> loaded, JsonNode storedList) {
+        ObjectNode given = Fields.object(raw, "A provider");
+        JsonNode stored = Secrets.named(storedList, Fields.text(given, "name"));
+        ObjectNode provider = Secrets.restoreMasked(given, stored);
         String name = Fields.name("A provider", Fields.text(provider, "name"));
         String type = Fields.text(provider, "type");
         if (type == null || !(TYPES.contains(type) || loaded.contains(name + "|" + type))) {
@@ -71,12 +78,15 @@ public final class ProviderGroup {
         String apiKey = Fields.text(provider, "apiKey");
         if (apiKey == null) {
             provider.remove("apiKey");
-        } else {
+        } else if (stored == null || !apiKey.equals(stored.path("apiKey").asText(null))) {
+            // a literal key already in the draft is kept as it was; the review step lists it
             Secrets.requireRef("Provider '" + name + "' apiKey", apiKey);
             provider.put("apiKey", apiKey);
         }
-        Secrets.checkEntries("Provider '" + name + "' headers", provider.get("headers"));
-        Secrets.checkEntries("Provider '" + name + "' oauth", provider.get("oauth"));
+        Secrets.checkEntries("Provider '" + name + "' headers", provider.get("headers"),
+                stored == null ? null : stored.get("headers"));
+        Secrets.checkEntries("Provider '" + name + "' oauth", provider.get("oauth"),
+                stored == null ? null : stored.get("oauth"));
         Fields.convert(provider, ProviderSettings.class, "Provider '" + name + "'");
         return provider;
     }

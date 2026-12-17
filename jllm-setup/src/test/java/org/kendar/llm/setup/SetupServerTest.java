@@ -9,6 +9,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.kendar.llm.setup.api.SetupApi;
 import org.kendar.llm.setup.draft.DraftService;
 import org.kendar.llm.setup.draft.DraftStore;
+import org.kendar.llm.setup.draft.SetupFile;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -39,7 +40,7 @@ class SetupServerTest {
 
     @BeforeEach
     void start() throws IOException {
-        DraftService drafts = new DraftService(new DraftStore(dir.resolve("draft")), dir, dir.resolve("home"), Clock.systemUTC());
+        DraftService drafts = new DraftService(new DraftStore(dir.resolve("draft")), new SetupFile(dir.resolve("setup.json")), dir, dir.resolve("home"), Clock.systemUTC());
         server = new SetupServer(TOKEN, 0, new SetupApi(drafts));
         client = HttpClient.newHttpClient();
     }

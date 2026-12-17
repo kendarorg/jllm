@@ -3,12 +3,12 @@
 
     const { h, defineComponent, reactive, ref, onMounted, onActivated } = Vue;
     const S = window.JllmSetup;
-    const { field, select, checkbox, button, notice, card } = S.ui;
+    const { field, pathField, select, checkbox, button, notice, card } = S.ui;
 
     const LEVELS = [
-        ['quick', 'Quick start: defaults only, for testing'],
-        ['standard', 'Standard: quick start, with warnings on the review step'],
-        ['hardened', 'Hardened: applies the securing guide settings and links to the guide']
+        ['quick', 'Quick start: jllm defaults, for testing. Review asks only to confirm the level'],
+        ['standard', 'Standard: jllm defaults; review also flags settings weaker than the defaults'],
+        ['hardened', 'Hardened: fills in the hardened configuration guide; review flags every weaker setting']
     ];
     const AUTH = [
         ['password', 'Password'],
@@ -34,9 +34,16 @@
             const error = ref('');
             const saved = ref('');
             const commandMcp = ref([]);
-            const removedMcp = ref([]);
+            const targetPath = ref('');
+            const guide = ref('');
+
+            function markStatus(saved) {
+                S.setStatus('start', saved ? 'done' : 'warn');
+            }
 
             function apply(data) {
+                targetPath.value = data.targetPath || '';
+                guide.value = data.guide || '';
                 form.ui = data.ui;
                 form.store.kind = data.store.kind;
                 form.store.directory = data.store.directory || proposal.value;
@@ -47,7 +54,7 @@
                 form.oidc.publicUrl = data.oidc.publicUrl || '';
                 form.cleanup.idleMinutes = data.cleanup.idleMinutes == null ? '' : data.cleanup.idleMinutes;
                 form.cleanup.retentionDays = data.cleanup.retentionDays == null ? '' : data.cleanup.retentionDays;
-                commandMcp.value = data.commandMcpToRemove || [];
+                commandMcp.value = data.commandMcpKept || [];
             }
 
             async function load() {
@@ -55,11 +62,12 @@
                     const start = await S.api('GET', '/api/start');
                     const first = (start.directories || [])[0];
                     proposal.value = first ? first.path : '';
-                    apply(await S.api('GET', '/api/groups/start'));
+                    const data = await S.api('GET', '/api/groups/start');
+                    apply(data);
                     if (!form.store.directory) {
                         form.store.directory = proposal.value;
                     }
-                    S.setStatus('start', 'done');
+                    markStatus(data.saved);
                 } catch (e) {
                     error.value = e.message;
                 }
@@ -89,9 +97,8 @@
                 try {
                     const state = await S.api('PUT', '/api/groups/start', body());
                     apply(state);
-                    removedMcp.value = state.removedMcpServers || [];
                     saved.value = 'Saved';
-                    S.setStatus('start', 'done');
+                    markStatus(state.saved);
                 } catch (e) {
                     error.value = e.message;
                     S.setStatus('start', 'warn');
@@ -110,25 +117,45 @@
                     card('Interface', [
                         h('div', { class: 'grid' }, [
                             select('Interface', form.ui, [['web', 'Web application'], ['cli', 'Command line']],
-                                (v) => { form.ui = v; save(); }),
-                            select('Where apply writes', form.store.kind, [
-                                ['directory', 'A .jllm folder (files)'],
-                                ['sql', 'SQL database (web only, asked again at apply)']
-                            ], (v) => { form.store.kind = v; save(); },
-                                { hint: 'Files are written first; SQL is loaded from them at apply' }),
+                                (v) => {
+                                    form.ui = v;
+                                    if (v === 'cli') {
+                                        form.store.kind = 'directory';
+                                        if (form.level === 'hardened') {
+                                            form.level = 'standard';
+                                        }
+                                    }
+                                    save();
+                                }),
+                            select('Where apply writes', form.store.kind, web ? [
+                                ['directory', 'Files in a folder'],
+                                ['sql', 'SQL database (the connection is asked at apply)']
+                            ] : [['directory', 'Files in a folder']], (v) => { form.store.kind = v; save(); },
+                                { hint: web ? 'The store the web server will read' : 'The command line reads files only' }),
                             form.store.kind === 'directory'
-                                ? field('Folder', form.store.directory, (v) => { form.store.directory = v; },
-                                    { wide: true, placeholder: proposal.value, onChange: () => save(),
-                                        hint: 'The .jllm folder that apply writes to' })
+                                ? pathField('Folder', form.store.directory, (v) => { form.store.directory = v; }, {
+                                    placeholder: proposal.value, onChange: () => save(),
+                                    hint: web
+                                        ? 'Apply writes the web file store into <folder>/webauth (stored-settings.json, '
+                                            + 'permissions, users, global-skills); the run command passes it as jllm.webauth-dir.'
+                                            + (targetPath.value ? ' Target: ' + targetPath.value : '')
+                                        : 'Apply writes <folder>/settings.json, for example a project .jllm folder or ~/.jllm.'
+                                            + (targetPath.value ? ' Target: ' + targetPath.value : '')
+                                })
                                 : null
                         ])
                     ]),
                     card('Security level', [
-                        select('Main level', form.level, LEVELS, (v) => { form.level = v; save(); },
+                        select('Main level', form.level, web ? LEVELS : LEVELS.filter(([v]) => v !== 'hardened'),
+                            (v) => { form.level = v; save(); },
                             { wide: true, hint: level ? level[1] : '' }),
+                        form.level === 'hardened' && guide.value
+                            ? h('p', { class: 'hint' }, 'Guide: ' + guide.value + ' in the jllm documentation. It also lists '
+                                + 'what must be set outside jllm (TLS proxy, egress firewall, backups).')
+                            : null,
                         h('p', { class: 'hint' },
-                            'The level sets defaults only. Each later step can override them, and the review step ' +
-                            'warns on weaker choices.')
+                            'The level fills in defaults only where nothing is set. Each later step can override them, '
+                            + 'and the review step asks to confirm the weaker choices.')
                     ]),
                     card('Global Docker cleanup', [
                         h('div', { class: 'grid' }, [
@@ -154,10 +181,9 @@
                                 { wide: true, placeholder: 'https://jllm.example.com', onChange: () => save() })
                         ]) : null
                     ]) : null,
-                    commandMcp.value.length ? notice('warn', 'The web interface does not run command-line MCP servers. '
-                        + 'These will be removed automatically when you save: ' + commandMcp.value.join(', ')) : null,
-                    removedMcp.value.length ? notice('warn', 'Removed automatically, they need the command-line '
-                        + 'interface: ' + removedMcp.value.join(', ')) : null,
+                    commandMcp.value.length ? notice('info', 'The web interface does not run command-line MCP servers. '
+                        + 'These stay in the draft for the command line and are not written for the web: '
+                        + commandMcp.value.join(', ')) : null,
                     notice('error', error.value),
                     notice('ok', saved.value),
                     h('div', { class: 'actions' }, [button('Save now', save, { primary: true })])

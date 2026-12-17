@@ -42,6 +42,7 @@ public final class SetupApi {
 
     private final DraftService drafts;
     private final Probes probes;
+    private final FolderBrowser browser;
     private final StartGroup start = new StartGroup();
     private final ProviderGroup providers = new ProviderGroup();
     private final PluginGroup plugins = new PluginGroup();
@@ -57,6 +58,7 @@ public final class SetupApi {
     public SetupApi(DraftService drafts, Probes probes) {
         this.drafts = drafts;
         this.probes = probes;
+        this.browser = new FolderBrowser(drafts.workdir());
     }
 
     public Response handle(String method, String path, String body) {
@@ -84,8 +86,8 @@ public final class SetupApi {
             }
             case "GET /api/groups/start" -> ok(start.get(drafts));
             case "PUT /api/groups/start" -> {
-                List<String> removed = start.put(drafts, parse(body, JsonNode.class));
-                yield ok(withRemoved(start.get(drafts), removed));
+                start.put(drafts, parse(body, JsonNode.class));
+                yield ok(start.get(drafts));
             }
             case "GET /api/groups/providers" -> ok(providers.get(drafts));
             case "PUT /api/groups/providers" -> {
@@ -99,8 +101,8 @@ public final class SetupApi {
             }
             case "GET /api/groups/integrations" -> ok(integrations.get(drafts));
             case "PUT /api/groups/integrations" -> {
-                List<String> removed = integrations.put(drafts, parse(body, JsonNode.class));
-                yield ok(withRemoved(integrations.get(drafts), removed));
+                integrations.put(drafts, parse(body, JsonNode.class));
+                yield ok(integrations.get(drafts));
             }
             case "GET /api/groups/catalog" -> ok(catalog.get(drafts));
             case "PUT /api/groups/catalog" -> {
@@ -110,35 +112,38 @@ public final class SetupApi {
             case "GET /api/groups/roles" -> ok(roles.get(drafts));
             case "PUT /api/groups/roles" -> {
                 roles.put(drafts, parse(body, JsonNode.class));
+                drafts.touch();
                 yield ok(roles.get(drafts));
             }
             case "GET /api/groups/users" -> ok(users.get(drafts));
             case "PUT /api/groups/users" -> {
                 users.put(drafts, parse(body, JsonNode.class));
+                drafts.touch();
                 yield ok(users.get(drafts));
             }
-            case "GET /api/review" -> ok(Review.build(drafts));
+            case "GET /api/review" -> ok(Review.build(drafts, null));
+            case "POST /api/review" -> ok(Review.build(drafts, parse(body, Applier.Request.class)));
+            case "POST /api/fs/list" -> {
+                JsonNode request = parse(body, JsonNode.class);
+                yield ok(browser.list(request.path("path").asText(null), request.path("files").asBoolean(false),
+                        request.path("suffix").asText(null)));
+            }
             case "POST /api/review/apply" -> ok(new Applier(drafts).apply(parse(body, Applier.Request.class)));
             case "GET /api/run" -> ok(RunCommand.compose(drafts));
             case "POST /api/run" -> ok(RunCommand.compose(drafts, parse(body, RunCommand.Options.class)));
             case "POST /api/probe/provider" -> {
                 JsonNode request = parse(body, JsonNode.class);
                 JsonNode testKey = request.get("testKey");
-                yield probe(probes.provider(ProviderGroup.check(request.get("provider")),
+                yield probe(probes.provider(ProviderGroup.check(drafts, request.get("provider")),
                         testKey == null || testKey.isNull() ? null : testKey.asText()));
             }
-            case "POST /api/probe/mcp" -> probe(probes.mcp(
-                    IntegrationGroup.checkMcp(parse(body, JsonNode.class), IntegrationGroup.cliInterface(drafts))));
-            case "POST /api/probe/openapi" -> probe(probes.openApi(restCheck(parse(body, JsonNode.class))));
+            case "POST /api/probe/mcp" -> probe(probes.mcp(IntegrationGroup.checkMcp(drafts, parse(body, JsonNode.class))));
+            case "POST /api/probe/openapi" -> probe(probes.openApi(IntegrationGroup.checkRest(drafts, parse(body, JsonNode.class))));
             case "POST /api/probe/docker" -> probe(probes.dockerImage(CatalogGroup.check(parse(body, JsonNode.class))));
             case "POST /api/plugins/scan" -> ok(scan(parse(body, JsonNode.class)));
             case "POST /api/roles/tools" -> ok(MAPPER.valueToTree(sourceTools(parse(body, JsonNode.class))));
             default -> error(404, "not_found", "No such endpoint");
         };
-    }
-
-    private static JsonNode restCheck(JsonNode body) {
-        return IntegrationGroup.checkRest(body);
     }
 
     /** The tools of one MCP server or REST API of the draft ({@code kind} mcp or api, {@code name}), read now. */
@@ -168,11 +173,6 @@ public final class SetupApi {
         out.set("plugins", MAPPER.valueToTree(found.plugins()));
         out.set("warnings", MAPPER.valueToTree(found.warnings()));
         return out;
-    }
-
-    private static ObjectNode withRemoved(ObjectNode state, List<String> removed) {
-        state.set("removedMcpServers", MAPPER.valueToTree(removed));
-        return state;
     }
 
     private static Response probe(Probes.Probe result) {
@@ -210,6 +210,7 @@ public final class SetupApi {
             out.put("source", found.meta().source());
             out.put("origin", found.meta().origin());
             out.put("savedAt", found.meta().savedAt());
+            out.put("applied", found.meta().applied());
             out.set("sections", MAPPER.valueToTree(found.sections()));
         });
         return out;

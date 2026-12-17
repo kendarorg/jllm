@@ -13,6 +13,8 @@
         ['litellm', 'LiteLLM proxy']
     ];
     const NO_KEY = ['ollama'];
+    /** How the server shows a secret that is stored as plain text, not as a ${VARIABLE} reference. */
+    const MASK = '***';
     const THINKING = [
         ['', 'Default of the client'],
         ['minimal', 'Minimal: no extended reasoning'],
@@ -65,6 +67,9 @@
         }
         if (form.apiKeyEnv.trim() && !NO_KEY.includes(form.type)) {
             provider.apiKey = '${' + form.apiKeyEnv.trim() + '}';
+        } else if (!NO_KEY.includes(form.type) && form.base && form.base.apiKey === MASK) {
+            // a literal key loaded from the source: kept by the server until a variable name replaces it
+            provider.apiKey = MASK;
         }
         if (form.thinking) {
             provider.thinking = form.thinking;
@@ -254,7 +259,10 @@
                                 (v) => { form.apiKeyEnv = v.replace(/[^A-Za-z0-9_]/g, ''); test.state = 'idle'; },
                                 {
                                     wide: true,
-                                    hint: 'jllm stores only ${' + (form.apiKeyEnv || 'NAME') + '}. Export the key '
+                                    hint: (form.base && form.base.apiKey === MASK && !form.apiKeyEnv
+                                        ? 'The source holds this key as plain text; it is kept until you enter a variable name. '
+                                        : '')
+                                        + 'jllm stores only ${' + (form.apiKeyEnv || 'NAME') + '}. Export the key '
                                         + 'in the shell that runs the setup and jllm: export '
                                         + (form.apiKeyEnv || 'NAME') + '=<your key>'
                                 }),

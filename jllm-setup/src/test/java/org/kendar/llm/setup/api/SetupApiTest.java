@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.setup.SetupServer;
 import org.kendar.llm.setup.draft.DraftService;
 import org.kendar.llm.setup.draft.DraftStore;
+import org.kendar.llm.setup.draft.SetupFile;
 
 import java.io.IOException;
 import java.net.URI;
@@ -53,6 +54,28 @@ class SetupApiTest {
         assertTrue(draft.get("exists").asBoolean());
         assertEquals("empty", draft.get("source").asText());
         assertEquals("providers", draft.get("sections").get(0).asText());
+    }
+
+    @Test
+    void folderListingShowsFoldersAndOnlyTheAskedFiles() throws Exception {
+        Path base = Files.createDirectories(dir.resolve("browse"));
+        Files.createDirectories(base.resolve(".jllm"));
+        Files.writeString(base.resolve("jllm-web.jar"), "");
+        Files.writeString(base.resolve("notes.txt"), "");
+        start();
+        String folder = base.toString().replace("\\", "\\\\");
+
+        JsonNode dirs = MAPPER.readTree(send("POST", "/api/fs/list", "{\"path\":\"" + folder + "\"}").body());
+        JsonNode jars = MAPPER.readTree(send("POST", "/api/fs/list",
+                "{\"path\":\"" + folder + "\",\"files\":true,\"suffix\":\".jar\"}").body());
+        JsonNode missing = MAPPER.readTree(send("POST", "/api/fs/list",
+                "{\"path\":\"" + base.resolve("nope").resolve("deeper").toString().replace("\\", "\\\\") + "\"}").body());
+
+        assertEquals(1, dirs.get("entries").size());
+        assertEquals(".jllm", dirs.at("/entries/0/name").asText());
+        assertEquals(2, jars.get("entries").size());
+        assertEquals("jllm-web.jar", jars.at("/entries/1/name").asText());
+        assertEquals(base.toAbsolutePath().normalize().toString(), missing.get("path").asText());
     }
 
     @Test
@@ -140,7 +163,7 @@ class SetupApiTest {
     }
 
     private void start() throws IOException {
-        DraftService drafts = new DraftService(new DraftStore(dir.resolve("draft")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
+        DraftService drafts = new DraftService(new DraftStore(dir.resolve("draft")), new SetupFile(dir.resolve("setup.json")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
         server = new SetupServer(TOKEN, 0, new SetupApi(drafts));
     }
 

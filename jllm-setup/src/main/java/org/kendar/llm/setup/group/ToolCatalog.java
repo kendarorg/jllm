@@ -58,7 +58,9 @@ public final class ToolCatalog {
         standard().forEach(tool -> tools.add(Fields.MAPPER.valueToTree(tool)));
         ArrayNode sources = out.putArray("sources");
         Map<String, JsonNode> sections = drafts.sections();
-        named(sections.get("mcpServers")).forEach(name -> sources.addObject()
+        JsonNode mcp = sections.get("mcpServers");
+        // the web interface does not run command-line MCP servers
+        named(IntegrationGroup.cliInterface(drafts) ? mcp : IntegrationGroup.withoutCommandServers(mcp)).forEach(name -> sources.addObject()
                 .put("kind", "mcp").put("name", name).put("pattern", ToolNames.of("mcp__" + name + "__") + "*"));
         named(sections.get("restApis")).forEach(name -> sources.addObject()
                 .put("kind", "api").put("name", name).put("pattern", ToolNames.of(name + "__") + "*"));

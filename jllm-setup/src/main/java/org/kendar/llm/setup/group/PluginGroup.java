@@ -3,6 +3,7 @@ package org.kendar.llm.setup.group;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.identity.SkillRepository;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
 import org.kendar.llm.harness.plugin.PluginLoader;
 import org.kendar.llm.setup.SetupException;
@@ -47,17 +48,13 @@ public final class PluginGroup {
         ObjectNode in = Fields.object(body, "The plugin settings");
         String pluginDir = pluginDir(Fields.text(in, "pluginDir"));
         ObjectNode plugins = plugins(in.get("plugins"));
-        ArrayNode skills = skills(in.get("skills"));
+        ArrayNode skills = skills(in.get("skills"), !IntegrationGroup.cliInterface(drafts));
 
         Map<String, JsonNode> sections = new LinkedHashMap<>(drafts.sections());
         replaceOrRemove(sections, "plugins", plugins);
         replaceOrRemove(sections, "skills", skills);
         drafts.save(sections);
-        WizardChoices previous = drafts.choices().orElse(null);
-        drafts.saveChoices(previous == null
-                ? new WizardChoices(null, null, null, null, null, pluginDir)
-                : new WizardChoices(previous.ui(), previous.store(), previous.level(), previous.authMode(),
-                previous.oidc(), pluginDir));
+        drafts.saveChoices(drafts.choices().orElse(WizardChoices.NONE).withPluginDir(pluginDir));
     }
 
     /** Lists the plugins a folder holds. Plugin code runs when its class is loaded, so only a folder the user chose is scanned. */
@@ -113,15 +110,26 @@ public final class PluginGroup {
         return out;
     }
 
-    private static ArrayNode skills(JsonNode node) {
+    /**
+     * The global skills: each a markdown file ({@code SKILL.md}). The command line reads the file at run time; the web
+     * interface reads no file of the server, so apply copies each file into the web skill store, whose names are
+     * {@code a-z, 0-9, _, -}.
+     */
+    private static ArrayNode skills(JsonNode node, boolean web) {
         ArrayNode out = Fields.MAPPER.createArrayNode();
         for (JsonNode raw : Fields.array(node, "The skills")) {
             ObjectNode skill = Fields.object(raw, "A skill").deepCopy();
             String name = Fields.name("A skill", Fields.text(skill, "name"));
-            String path = Fields.text(skill, "path");
-            if (path == null || !Files.exists(Path.of(path))) {
-                throw SetupException.badRequest("Skill '" + name + "': the path does not exist");
+            if (web && !SkillRepository.validName(name)) {
+                throw SetupException.badRequest("Skill '" + name + "': the web interface needs a name of 1 to 64 "
+                        + "of a-z, 0-9, '_' or '-'");
             }
+            String path = Fields.text(skill, "path");
+            if (path == null || !Files.isRegularFile(Path.of(path))) {
+                throw SetupException.badRequest("Skill '" + name + "': the path is not a file. Give the skill's "
+                        + "markdown file, for example /path/to/skill/SKILL.md");
+            }
+            skill.put("path", Path.of(path).toAbsolutePath().normalize().toString());
             out.add(skill);
         }
         return out;

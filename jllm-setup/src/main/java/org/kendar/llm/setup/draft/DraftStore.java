@@ -52,29 +52,9 @@ public final class DraftStore {
         return read(file, SECTIONS);
     }
 
-    public Optional<WizardChoices> choices() {
-        Path file = choicesFile();
-        if (!Files.isRegularFile(file)) {
-            return Optional.empty();
-        }
-        return Optional.of(read(file, WizardChoices.class));
-    }
-
     public void write(DraftMeta meta, Map<String, JsonNode> sections) {
         writeAtomically(settingsFile(), sections);
-        writeAtomically(metaFile(), meta);
-    }
-
-    public void writeChoices(WizardChoices choices) {
-        writeAtomically(choicesFile(), choices);
-    }
-
-    public void clearChoices() {
-        try {
-            Files.deleteIfExists(choicesFile());
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot remove " + choicesFile(), e);
-        }
+        writeMeta(meta);
     }
 
     /** The file-store folders of roles and users, in the layout jllm reads ({@code webauth/permissions}, {@code webauth/users}). */
@@ -86,13 +66,46 @@ public final class DraftStore {
         return root.resolve("webauth").resolve("users");
     }
 
-    public void clearPeople() {
+    public void writeMeta(DraftMeta meta) {
+        writeAtomically(metaFile(), meta);
+    }
+
+    /** A new empty folder inside the draft folder, to build roles and users in before they replace the draft's. */
+    public Path newStage() {
+        try {
+            Files.createDirectories(root);
+            return Files.createTempDirectory(root, ".start-stage-");
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot create a staging folder in " + root, e);
+        }
+    }
+
+    /** Replaces the draft's roles and users by the {@code permissions} and {@code users} folders of {@code stage}. */
+    public void replacePeople(Path stage) {
         deleteTree(permissionsDir());
         deleteTree(usersDir());
+        try {
+            Files.createDirectories(permissionsDir().getParent());
+            for (Path[] move : new Path[][]{{stage.resolve("permissions"), permissionsDir()}, {stage.resolve("users"), usersDir()}}) {
+                if (Files.isDirectory(move[0])) {
+                    Files.move(move[0], move[1]);
+                }
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot move the imported roles and users into " + root, e);
+        }
+    }
+
+    public static void deleteQuietly(Path dir) {
+        try {
+            deleteTree(dir);
+        } catch (UncheckedIOException e) {
+            // a leftover staging folder is harmless
+        }
     }
 
     public Optional<Path> backup(Instant now) {
-        Path[] files = {settingsFile(), metaFile(), choicesFile()};
+        Path[] files = {settingsFile(), metaFile()};
         if (Arrays.stream(files).noneMatch(Files::isRegularFile) && !Files.isDirectory(permissionsDir())
                 && !Files.isDirectory(usersDir())) {
             return Optional.empty();
@@ -119,10 +132,6 @@ public final class DraftStore {
 
     private Path metaFile() {
         return root.resolve("draft.json");
-    }
-
-    private Path choicesFile() {
-        return root.resolve("choices.json");
     }
 
     private static <T> T read(Path file, Class<T> type) {

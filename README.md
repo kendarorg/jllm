@@ -100,6 +100,11 @@ This runs `webSafe`: loopback only, random passwords (the administrator's is log
 sandbox without network, approval before writes and commands. Docker must be installed. The first argument, optional,
 names another configuration. See [Configurations](docs/guides/configurations.md).
 
+To configure providers, plugins, MCP servers, roles and users without editing files, run the guided setup
+(`./run-setup.sh` in the release zip, `java -jar jllm-setup/target/jllm-setup-<version>.jar` from source): a local
+browser wizard that writes the configuration and
+composes the start command. See [Guided setup](docs/getting-started/setup-wizard.md).
+
 > `webSafe` is for testing on one trusted machine. Before serving other users or a network (OIDC, MySQL or PostgreSQL,
 > encrypted token store, TLS proxy), follow
 > [Securing a jllm-web deployment](docs/enterprise/securing-and-enterprise-setup.md), with

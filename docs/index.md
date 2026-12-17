@@ -22,6 +22,7 @@ Pick the path that matches your role.
 | [Embed in Java](getting-started/embed-in-java.md) | build a harness, run a chat, add tools |
 | [Spring Boot](getting-started/spring-boot.md) | web API auto-configuration and harness beans (recipes) |
 | [Try the CLI and web app](getting-started/cli-and-web.md) | the two front ends |
+| [Guided setup](getting-started/setup-wizard.md) | jllm-setup: a local browser wizard that writes providers, plugins, roles and users, then the start command |
 | [Tools](guides/tools.md), [MCP and REST](guides/mcp.md), [Skills](guides/skills.md) | what the agent can use |
 | [Provider authentication](guides/provider-auth.md) | a global key, or each user's own key or OAuth login, per LLM provider |
 | [LiteLLM](guides/litellm.md) | one proxy key per user, with budget and rate limits chosen by role |

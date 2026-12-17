@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    const { h, defineComponent, ref, reactive, onMounted } = Vue;
+    const { h, defineComponent, ref, reactive, onMounted, onActivated } = Vue;
     const S = (window.JllmSetup = window.JllmSetup || {});
     S.components = S.components || {};
 
@@ -10,22 +10,48 @@
             const commands = ref([]);
             const error = ref('');
             const copied = ref('');
+            const applied = ref(false);
             const opts = reactive({ port: '', smallModel: false, trustProject: false });
+            const jars = reactive({ web: '', cli: '' });
             const isCli = ref(false);
             const hasWeb = ref(false);
+            const setupFile = ref('');
 
-            async function load() {
+            /**
+             * Without arguments: the command with the options saved in setup.json (shown in the fields).
+             * With 'save' or 'web' / 'cli': saves the fields (and that jar path) as the last options.
+             */
+            async function load(jar) {
                 error.value = '';
                 try {
-                    const port = String(opts.port).trim();
-                    const data = await S.api('POST', '/api/run', {
-                        port: port === '' ? null : Number(port),
-                        smallModel: opts.smallModel,
-                        trustProject: opts.trustProject
-                    });
+                    let data;
+                    if (jar === undefined) {
+                        data = await S.api('GET', '/api/run');
+                        const saved = data.options || {};
+                        opts.port = saved.port == null ? '' : String(saved.port);
+                        opts.smallModel = !!saved.smallModel;
+                        opts.trustProject = !!saved.trustProject;
+                    } else {
+                        const port = String(opts.port).trim();
+                        const body = {
+                            port: port === '' ? null : Number(port),
+                            smallModel: opts.smallModel,
+                            trustProject: opts.trustProject
+                        };
+                        if (jar === 'web') {
+                            body.webJar = jars.web;
+                        } else if (jar === 'cli') {
+                            body.cliJar = jars.cli;
+                        }
+                        data = await S.api('POST', '/api/run', body);
+                    }
                     isCli.value = (data.commands || []).some((c) => c.solution === 'cli');
                     hasWeb.value = (data.commands || []).some((c) => c.solution === 'web');
+                    jars.web = data.webJar || '';
+                    jars.cli = data.cliJar || '';
+                    applied.value = !!data.applied;
                     commands.value = data.commands || [];
+                    setupFile.value = data.setupFile || '';
                     S.setStatus('run', commands.value.length > 0 ? 'done' : 'pending');
                 } catch (e) {
                     error.value = e.message;
@@ -53,19 +79,29 @@
                 URL.revokeObjectURL(url);
             }
 
-            onMounted(load);
+            onMounted(() => load());
+            onActivated(() => load());
 
             return () => h('div', [
                 h('h2', 'Run command'),
-                S.status.review === 'done' ? null : S.ui.notice('warn', 'Nothing has been written yet. The settings '
+                applied.value ? null : S.ui.notice('warn', 'The draft as it is now has not been applied. The settings '
                     + 'are only a draft until you press Apply in step 7 (Review and apply); jllm would start with the '
                     + 'previous settings.'),
                 h('p', { class: 'hint' }, 'Start jllm from a terminal with this command. The wizard does not start it for you.'),
-                hasWeb.value ? S.ui.field('Web port', opts.port, (v) => { opts.port = v; }, {
-                    type: 'number', placeholder: '8080', onChange: load, hint: 'Blank keeps the default.'
+                setupFile.value ? h('p', { class: 'hint' }, 'Jars, options and the other wizard choices are kept in ' + setupFile.value + '.') : null,
+                hasWeb.value ? S.ui.pathField('jllm-web jar', jars.web, (v) => { jars.web = v; }, {
+                    files: true, suffix: '.jar', placeholder: '/path/to/jllm-web.jar', onChange: () => load('web'),
+                    hint: 'The jar on the machine where jllm runs. Pick it, or type the path by hand.'
                 }) : null,
-                isCli.value ? S.ui.checkbox('Small model (--small-model)', opts.smallModel, (v) => { opts.smallModel = v; load(); }) : null,
-                isCli.value ? S.ui.checkbox('Trust project (--trust-project)', opts.trustProject, (v) => { opts.trustProject = v; load(); }) : null,
+                isCli.value ? S.ui.pathField('jllm-cli jar', jars.cli, (v) => { jars.cli = v; }, {
+                    files: true, suffix: '.jar', placeholder: '/path/to/jllm-cli.jar', onChange: () => load('cli'),
+                    hint: 'The jar on the machine where jllm runs. Pick it, or type the path by hand.'
+                }) : null,
+                hasWeb.value ? S.ui.field('Web port', opts.port, (v) => { opts.port = v; }, {
+                    type: 'number', placeholder: '8080', onChange: () => load('save'), hint: 'Blank keeps the default.'
+                }) : null,
+                isCli.value ? S.ui.checkbox('Small model (--small-model)', opts.smallModel, (v) => { opts.smallModel = v; load('save'); }) : null,
+                isCli.value ? S.ui.checkbox('Trust project (--trust-project)', opts.trustProject, (v) => { opts.trustProject = v; load('save'); }) : null,
                 commands.value.map((entry) => h('section', { class: 'card', key: entry.solution }, [
                     h('h3', entry.solution === 'web' ? 'Web interface' : 'Command-line interface'),
                     h('pre', { class: 'command' }, entry.command),

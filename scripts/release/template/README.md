@@ -8,8 +8,13 @@ Requirements: Java 21 or newer (`java -version`).
 |---|---|---|
 | Terminal | `./run-cli.sh` | `run-cli.cmd` |
 | Browser (http://localhost:8080) | `./run-web.sh` | `run-web.cmd` |
+| Guided setup (local browser wizard) | `./run-setup.sh` | `run-setup.cmd` |
 
-Both scripts take the configuration name as an optional first argument (`./run-web.sh unsafe`, `run-cli.cmd unsafe`).
+The guided setup writes providers, plugins, MCP servers, roles and users and shows the command that starts jllm on
+them, with GraalJS from `lib-ext/`; it listens on `127.0.0.1` only and stops with Ctrl+C. `setup.sh` / `setup.ps1` offer
+to start it at the end. Details: [Guided setup](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/setup-wizard.md).
+
+The run-cli and run-web scripts take the configuration name as an optional first argument (`./run-web.sh unsafe`, `run-cli.cmd unsafe`).
 Without it the safe one runs: `webSafe` for the web app, `cliSafe` for the terminal. See [Configurations](#configurations).
 
 Safe web app (`webSafe`): there are no default passwords. Every user gets a random one at start and the administrator's is
@@ -125,10 +130,10 @@ key is set to anything but `none`, so leave it out of the settings file the web 
 
 ```
 Release files (next to each other)         Inside the zip: jllm-<version>/
-jllm-<version>.zip                         ├── jllm-cli.jar, jllm-web.jar
-SHA256SUMS                                 ├── run-cli.sh/.cmd, run-web.sh/.cmd
+jllm-<version>.zip                         ├── jllm-cli.jar, jllm-web.jar, jllm-setup.jar
+SHA256SUMS                                 ├── run-cli.sh/.cmd, run-web.sh/.cmd, run-setup.sh/.cmd
 setup.sh, setup.ps1                        ├── fetch-graaljs.sh/.cmd/.ps1, fetch-sql-driver.sh/.cmd/.ps1
-                                           ├── lib-ext/            GraalJS and SQL drivers: empty until setup / fetch-*
+jllm-cli.jar, jllm-web.jar, jllm-setup.jar ├── lib-ext/            GraalJS and SQL drivers: empty until setup / fetch-*
                                            │   ├── sql/            the SQL store jars (shipped)
                                            │   └── manifests/      graaljs-community / graaljs-oracle, mysql, postgres
                                            ├── plugins/            js, pdf, docs, workflows, workflow-web
@@ -140,6 +145,8 @@ setup.sh, setup.ps1                        ├── fetch-graaljs.sh/.cmd/.ps1,
 | Path | What |
 |---|---|
 | `jllm-cli.jar`, `jllm-web.jar` | the two front ends (they do not contain GraalJS) |
+| `jllm-setup.jar`, `run-setup.sh`, `.cmd` | the guided setup; SQLite is bundled, the MySQL / PostgreSQL drivers come from `lib-ext/` |
+| `setup.json` | written by the guided setup: its last choices, jars, run options and draft folder (paths inside this folder are relative) |
 | `lib-ext/` | the GraalJS libraries of `run_js`: empty in the zip, filled by `setup` / `fetch-graaljs`; holds the manifests of both editions |
 | `fetch-sql-driver.sh`, `.cmd`, `.ps1` | download the MySQL / PostgreSQL JDBC driver into `lib-ext/` (SHA-256 checked; MySQL is GPL and asks to accept). SQLite is bundled. `setup --sql mysql\|postgres\|all\|none` does it too (default all) |
 | `lib-ext/sql/` | the SQL store jars (shipped): with them users, chats and tokens live in SQL (SQLite file under the configuration's `webauth/` by default); `jllm.store=file` keeps the files; see `configs/<name>/application.properties` |

@@ -3,7 +3,7 @@
 
     const { h, defineComponent, reactive, ref, onMounted, onActivated } = Vue;
     const S = window.JllmSetup;
-    const { field, checkbox, button, notice, card, actions } = S.ui;
+    const { field, pathField, checkbox, button, notice, card, actions } = S.ui;
 
     S.components.plugins = defineComponent({
         setup() {
@@ -107,11 +107,12 @@
                 return h('div', [
                     h('h2', 'Plugin list'),
                     card('Plugin folder', [
-                        field('Folder with plugin jars', pluginDir.value, (v) => { pluginDir.value = v; },
+                        pathField('Folder with plugin jars', pluginDir.value, (v) => { pluginDir.value = v; },
                             {
                                 placeholder: '/path/to/plugins',
                                 onChange: () => save(currentBody()),
-                                hint: 'Only plugins already installed in this folder are listed. Nothing is downloaded.'
+                                hint: 'Only plugins already installed in this folder are listed. Nothing is downloaded. '
+                                    + 'The run command passes this folder to jllm.'
                             }),
                         actions([
                             button(scanning.value ? 'Scanning…' : 'Scan folder', scan,
@@ -150,8 +151,11 @@
                         h('div', { class: 'grid' }, [
                             field('Name', skillForm.name, (v) => { skillForm.name = v; }, { placeholder: 'review' }),
                             field('Description', skillForm.description, (v) => { skillForm.description = v; }),
-                            field('Path to the skill', skillForm.path, (v) => { skillForm.path = v; },
-                                { wide: true, placeholder: '/path/to/skill-folder' })
+                            pathField('Skill file', skillForm.path, (v) => { skillForm.path = v; }, {
+                                files: true, suffix: '.md', placeholder: '/path/to/skill/SKILL.md',
+                                hint: 'The skill\'s markdown file. The command line reads it at run time; for the web '
+                                    + 'interface apply copies it into the web skill store (name: a-z, 0-9, _ or -).'
+                            })
                         ]),
                         actions([
                             button('Add skill', addSkill, {

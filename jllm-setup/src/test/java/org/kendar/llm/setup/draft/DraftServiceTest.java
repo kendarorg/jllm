@@ -29,7 +29,7 @@ class DraftServiceTest {
     Path dir;
 
     private DraftService service() {
-        return new DraftService(new DraftStore(dir.resolve("draft")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
+        return new DraftService(new DraftStore(dir.resolve("draft")), new SetupFile(dir.resolve("setup.json")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
     }
 
     private static StartRequest request(String source) {
@@ -150,6 +150,37 @@ class DraftServiceTest {
         Map<String, JsonNode> sections = service().sections();
         assertEquals("openai", sections.get("defaultProvider").asText());
         assertTrue(sections.containsKey("sandbox"));
+    }
+
+    @Test
+    void aWebauthFolderIsReadWithItsBaseConfiguration() throws IOException {
+        Path webauth = dir.resolve("server").resolve("webauth");
+        Files.createDirectories(webauth.resolve("config"));
+        Files.writeString(webauth.resolve("config").resolve("settings.json"), "{\"defaultProvider\":\"anthropic\",\"context\":{}}");
+        Files.writeString(webauth.resolve("stored-settings.json"), "{\"defaultProvider\":\"openai\"}");
+
+        service().start(new StartRequest("directory", webauth.toString(), null, null, null, false));
+
+        Map<String, JsonNode> sections = service().sections();
+        assertEquals("openai", sections.get("defaultProvider").asText());
+        assertTrue(sections.containsKey("context"));
+    }
+
+    @Test
+    void aSourceWhoseUsersDoNotImportLeavesTheDraftAsItWas() throws IOException {
+        DraftService service = service();
+        service.start(request("empty"));
+        service.save(Map.of("providers", providers()));
+        Path webauth = dir.resolve("server").resolve("webauth");
+        Files.createDirectories(webauth.resolve("users"));
+        Files.writeString(webauth.resolve("stored-settings.json"), "{}");
+        Files.writeString(webauth.resolve("users").resolve("Bad Id.json"), "{\"name\":\"x\",\"role\":\"admin\"}");
+        Files.writeString(webauth.resolve("users").resolve("ann.json"), "{\"name\":\"ann\",\"role\":\"ghost\"}");
+
+        assertThrows(SetupException.class,
+                () -> service.start(new StartRequest("directory", webauth.toString(), null, null, null, true)));
+
+        assertEquals(java.util.List.of("providers"), service.summary().orElseThrow().sections());
     }
 
     @Test

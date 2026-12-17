@@ -22,12 +22,14 @@ public final class DraftService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final DraftStore store;
+    private final SetupFile setup;
     private final Path workdir;
     private final Path home;
     private final Clock clock;
 
-    public DraftService(DraftStore store, Path workdir, Path home, Clock clock) {
+    public DraftService(DraftStore store, SetupFile setup, Path workdir, Path home, Clock clock) {
         this.store = store;
+        this.setup = setup;
         this.workdir = workdir;
         this.home = home;
         this.clock = clock;
@@ -51,17 +53,55 @@ public final class DraftService {
             throw SetupException.conflict(OVERWRITE_CODE, overwriteWarning(existing.get()));
         }
         StartSources.Loaded loaded = load(source, request);
-        Instant now = clock.instant();
-        if (existing.isPresent()) {
-            store.backup(now);
+        // roles and users are imported into a staging folder first: a source that fails to import leaves the draft as it was
+        Path stage = store.newStage();
+        try {
+            RoleRepository stagedRoles = new FileRoleRepository(stage.resolve("permissions"), MAPPER);
+            try {
+                PeopleImport.roles(stagedRoles, loaded.roles());
+                PeopleImport.users(new FileUserRepository(stage.resolve("users"), MAPPER, stagedRoles), loaded.users());
+            } catch (IllegalArgumentException | java.util.NoSuchElementException e) {
+                throw SetupException.badRequest("Cannot import the roles and users of the source: " + e.getMessage());
+            }
+            Instant now = clock.instant();
+            if (existing.isPresent()) {
+                store.backup(now);
+            }
+            DraftMeta meta = new DraftMeta(source.key(), loaded.origin(), now.toString(), null);
+            // setup.json keeps the last choices: a new source starts from them, group 0 changes them
+            store.write(meta, loaded.sections());
+            store.replacePeople(stage);
+            return meta;
+        } finally {
+            DraftStore.deleteQuietly(stage);
         }
-        DraftMeta meta = new DraftMeta(source.key(), loaded.origin(), now.toString());
-        store.write(meta, loaded.sections());
-        store.clearChoices();
-        store.clearPeople();
-        PeopleImport.roles(roles(), loaded.roles());
-        PeopleImport.users(users(), loaded.users());
-        return meta;
+    }
+
+    /** Records that the draft changed outside its settings sections (roles, users, choices). */
+    public synchronized void touch() {
+        DraftMeta current = requireDraft();
+        store.writeMeta(new DraftMeta(current.source(), current.origin(), clock.instant().toString(),
+                current.appliedVersion()));
+    }
+
+    /**
+     * Records that apply wrote the draft as it is now.
+     *
+     * @param jdbcUrl the JDBC URL apply wrote to, already without password parameters; null for a file target
+     */
+    public synchronized void markApplied(String jdbcUrl) {
+        DraftMeta current = requireDraft();
+        if (jdbcUrl != null) {
+            WizardChoices choices = setup.choices().orElse(WizardChoices.NONE);
+            WizardChoices.Store target = choices.store();
+            setup.writeChoices(choices.withStore(new WizardChoices.Store(
+                    target == null ? "sql" : target.kind(), target == null ? null : target.directory(), jdbcUrl)));
+        }
+        store.writeMeta(new DraftMeta(current.source(), current.origin(), current.savedAt(), current.savedAt()));
+    }
+
+    public synchronized Optional<DraftMeta> meta() {
+        return store.meta();
     }
 
     public synchronized Map<String, JsonNode> sections() {
@@ -70,6 +110,11 @@ public final class DraftService {
 
     public Path root() {
         return store.root();
+    }
+
+    /** The folder the setup was started in. */
+    public Path workdir() {
+        return workdir;
     }
 
     public Path permissionsDir() {
@@ -91,12 +136,33 @@ public final class DraftService {
     }
 
     public synchronized Optional<WizardChoices> choices() {
-        return store.choices();
+        return setup.choices();
+    }
+
+    /** The file the choices and run options are kept in ({@code setup.json}). */
+    public Path setupFile() {
+        return setup.file();
+    }
+
+    public SetupFile.Run run() {
+        return setup.run();
+    }
+
+    /** Saves the run options of group 8: they do not change what apply writes, so the draft stays applied. */
+    public synchronized void saveRun(SetupFile.Run run) {
+        setup.writeRun(run);
     }
 
     public synchronized void saveChoices(WizardChoices choices) {
         requireDraft();
-        store.writeChoices(choices);
+        setup.writeChoices(choices);
+        touch();
+    }
+
+    /** Saves the jars of the run command: they do not change what apply writes, so the draft stays applied. */
+    public synchronized void saveJars(String webJar, String cliJar) {
+        requireDraft();
+        setup.writeChoices(setup.choices().orElse(WizardChoices.NONE).withJars(webJar, cliJar));
     }
 
     public synchronized DraftMeta save(Map<String, JsonNode> sections) {
@@ -105,7 +171,8 @@ public final class DraftService {
         if (sections.values().stream().anyMatch(value -> value == null || value.isNull())) {
             throw SetupException.badRequest("Every settings section needs a value");
         }
-        DraftMeta updated = new DraftMeta(current.source(), current.origin(), clock.instant().toString());
+        DraftMeta updated = new DraftMeta(current.source(), current.origin(), clock.instant().toString(),
+                current.appliedVersion());
         store.write(updated, new LinkedHashMap<>(sections));
         return updated;
     }

@@ -8,7 +8,8 @@ import java.util.List;
 
 /**
  * Where apply writes, resolved from the group 0 choices. CLI writes {@code <dir>/settings.json}; web writes the
- * file-store layout under {@code <dir>/webauth}; web with SQL writes the SQL store and no files.
+ * file-store layout under {@code <dir>/webauth} (the run command passes it as {@code jllm.webauth-dir}); web with SQL
+ * writes the SQL store and no files.
  */
 record Target(boolean web, Path directory, boolean sql) {
 
@@ -45,7 +46,7 @@ record Target(boolean web, Path directory, boolean sql) {
 
     /** Children of {@link #root()} that apply owns; each is replaced as a whole. */
     List<String> managed() {
-        return web ? List.of(settingsName(), PERMISSIONS, USERS) : List.of(settingsName());
+        return web ? List.of(settingsName(), PERMISSIONS, USERS, Applier.SKILLS) : List.of(settingsName());
     }
 
     String describe() {

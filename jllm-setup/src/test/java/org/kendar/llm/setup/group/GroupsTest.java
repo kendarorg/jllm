@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.kendar.llm.setup.SetupException;
 import org.kendar.llm.setup.draft.DraftService;
 import org.kendar.llm.setup.draft.DraftStore;
+import org.kendar.llm.setup.draft.SetupFile;
 import org.kendar.llm.setup.draft.StartRequest;
 import org.kendar.llm.setup.draft.WizardChoices;
 
@@ -34,7 +35,7 @@ class GroupsTest {
 
     @BeforeEach
     void startDraft() {
-        drafts = new DraftService(new DraftStore(dir.resolve("draft")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
+        drafts = new DraftService(new DraftStore(dir.resolve("draft")), new SetupFile(dir.resolve("setup.json")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
         drafts.start(new StartRequest("empty", null, null, null, null, false));
     }
 
@@ -154,7 +155,8 @@ class GroupsTest {
 
         assertThrows(SetupException.class, () -> new IntegrationGroup().put(drafts, json(stdio)));
 
-        new StartGroup().put(drafts, json("{\"ui\":\"cli\",\"store\":{\"kind\":\"sql\"},\"level\":\"standard\"}"));
+        new StartGroup().put(drafts, json("{\"ui\":\"cli\",\"store\":{\"kind\":\"directory\",\"directory\":\""
+                + esc(dir.resolve("out")) + "\"},\"level\":\"standard\"}"));
         new IntegrationGroup().put(drafts, json(stdio));
 
         assertEquals("node", drafts.sections().get("mcpServers").get(0).get("command").asText());
@@ -162,31 +164,31 @@ class GroupsTest {
     }
 
     @Test
-    void loadedCommandLineServersAreWarnedAndRemovedInWebMode() throws Exception {
+    void loadedCommandLineServersAreHiddenAndKeptInWebMode() throws Exception {
         drafts.save(java.util.Map.of("mcpServers", json("[{\"name\":\"local\",\"command\":\"node\"},"
                 + "{\"name\":\"docs\",\"url\":\"https://mcp.example.com/mcp\"}]")));
 
         JsonNode shown = new IntegrationGroup().get(drafts);
-        assertEquals("local", shown.get("removedOnSave").get(0).asText());
+        assertEquals("local", shown.get("keptForCli").get(0).asText());
         assertEquals(1, shown.get("mcpServers").size());
 
-        List<String> removed = new IntegrationGroup().put(drafts, json("{\"mcpServers\":[{\"name\":\"docs\","
+        new IntegrationGroup().put(drafts, json("{\"mcpServers\":[{\"name\":\"docs\","
                 + "\"url\":\"https://mcp.example.com/mcp\"}]}"));
 
-        assertEquals(List.of("local"), removed);
-        assertEquals(1, drafts.sections().get("mcpServers").size());
+        assertEquals(2, drafts.sections().get("mcpServers").size());
+        assertEquals(1, new IntegrationGroup().get(drafts).get("mcpServers").size());
     }
 
     @Test
-    void switchingToWebInStartRemovesCommandLineServers() throws Exception {
-        drafts.saveChoices(new org.kendar.llm.setup.draft.WizardChoices("cli", null, "standard", null, null, null));
+    void switchingToWebKeepsCommandLineServersForTheCommandLine() throws Exception {
+        drafts.saveChoices(new org.kendar.llm.setup.draft.WizardChoices("cli", null, "standard", null, null, null, null, null));
         drafts.save(java.util.Map.of("mcpServers", json("[{\"name\":\"local\",\"command\":\"node\"}]")));
 
-        List<String> removed = new StartGroup().put(drafts, json("{\"ui\":\"web\",\"store\":{\"kind\":\"sql\"},"
+        new StartGroup().put(drafts, json("{\"ui\":\"web\",\"store\":{\"kind\":\"sql\"},"
                 + "\"level\":\"standard\",\"authMode\":\"password\"}"));
 
-        assertEquals(List.of("local"), removed);
-        assertFalse(drafts.sections().containsKey("mcpServers"));
+        assertEquals("local", new StartGroup().get(drafts).get("commandMcpKept").get(0).asText());
+        assertEquals(1, drafts.sections().get("mcpServers").size());
     }
 
     @Test
@@ -208,11 +210,11 @@ class GroupsTest {
 
     @Test
     void startKeepsPluginFolderAndOtherCleanupKeys() throws Exception {
-        drafts.saveChoices(new org.kendar.llm.setup.draft.WizardChoices("web", null, "standard", "password", null, "/plugins"));
+        drafts.saveChoices(new org.kendar.llm.setup.draft.WizardChoices("web", null, "standard", "password", null, "/plugins", null, null));
         drafts.save(java.util.Map.of("sandbox", json("{\"docker\":{\"cleanup\":{\"action\":\"stop\",\"idleMinutes\":5}}}")));
 
-        new StartGroup().put(drafts, json("{\"ui\":\"cli\",\"store\":{\"kind\":\"sql\"},\"level\":\"quick\","
-                + "\"cleanup\":{\"retentionDays\":3}}"));
+        new StartGroup().put(drafts, json("{\"ui\":\"cli\",\"store\":{\"kind\":\"directory\",\"directory\":\""
+                + esc(dir.resolve("out")) + "\"},\"level\":\"quick\",\"cleanup\":{\"retentionDays\":3}}"));
 
         assertEquals("/plugins", drafts.choices().orElseThrow().pluginDir());
         JsonNode cleanup = drafts.sections().get("sandbox").get("docker").get("cleanup");
@@ -293,10 +295,74 @@ class GroupsTest {
 
     @Test
     void catalogIsRefusedForTheCommandLineInterface() throws Exception {
-        drafts.saveChoices(new WizardChoices("cli", null, "standard", null, null, null));
+        drafts.saveChoices(new WizardChoices("cli", null, "standard", null, null, null, null, null));
 
         assertFalse(new CatalogGroup().get(drafts).get("web").asBoolean());
         assertThrows(SetupException.class, () -> new CatalogGroup().put(drafts,
                 json("{\"images\":[{\"name\":\"tools\",\"image\":\"x/y:1\",\"mode\":\"isolated\"}]}")));
+    }
+
+    @Test
+    void hardenedFillsTheGuideSettingsAndKeepsChosenValues() throws Exception {
+        drafts.save(java.util.Map.of("sandbox", json("{\"docker\":{\"memory\":\"2g\"}}")));
+
+        new StartGroup().put(drafts, json("{\"ui\":\"web\",\"store\":{\"kind\":\"sql\"},\"level\":\"hardened\","
+                + "\"authMode\":\"password\"}"));
+
+        JsonNode docker = drafts.sections().get("sandbox").get("docker");
+        assertEquals("hardened", docker.get("profile").asText());
+        assertEquals("none", docker.get("network").asText());
+        assertEquals("2g", docker.get("memory").asText());
+        assertEquals(30, docker.at("/cleanup/idleMinutes").asInt());
+        assertTrue(drafts.sections().get("web").get("blockLocalHost").asBoolean());
+        assertTrue(drafts.sections().get("permissions").get("deny").toString().contains("web_download"));
+    }
+
+    @Test
+    void commandLineOffersNoHardenedLevelNorSql() {
+        String folder = esc(dir.resolve("out"));
+        assertThrows(SetupException.class, () -> new StartGroup().put(drafts, json("{\"ui\":\"cli\",\"store\":"
+                + "{\"kind\":\"directory\",\"directory\":\"" + folder + "\"},\"level\":\"hardened\"}")));
+        assertThrows(SetupException.class, () -> new StartGroup().put(drafts, json("{\"ui\":\"cli\",\"store\":"
+                + "{\"kind\":\"sql\"},\"level\":\"standard\"}")));
+    }
+
+    @Test
+    void startIsSavedOnlyAfterPut() throws Exception {
+        assertFalse(new StartGroup().get(drafts).get("saved").asBoolean());
+        new StartGroup().put(drafts, json("{\"ui\":\"web\",\"store\":{\"kind\":\"directory\",\"directory\":\""
+                + esc(dir.resolve("out")) + "\"},\"level\":\"standard\",\"authMode\":\"password\"}"));
+        JsonNode state = new StartGroup().get(drafts);
+        assertTrue(state.get("saved").asBoolean());
+        assertEquals(dir.resolve("out").resolve("webauth").toAbsolutePath().normalize().toString(), state.get("targetPath").asText());
+    }
+
+    @Test
+    void importedLiteralSecretStaysEditable() throws Exception {
+        drafts.save(java.util.Map.of("providers", json("[{\"name\":\"p\",\"type\":\"openai\",\"apiKey\":\"sk-literal\","
+                + "\"headers\":{\"Authorization\":\"Bearer literal\"}}]"), "defaultProvider", json("\"p\"")));
+        ProviderGroup group = new ProviderGroup();
+        JsonNode shown = group.get(drafts).get("providers");
+        assertEquals(Secrets.MASK, shown.get(0).get("apiKey").asText());
+
+        ObjectMapper m = new ObjectMapper();
+        com.fasterxml.jackson.databind.node.ObjectNode body = m.createObjectNode();
+        com.fasterxml.jackson.databind.node.ArrayNode list = body.putArray("providers");
+        list.add(shown.get(0));
+        list.add(json("{\"name\":\"q\",\"type\":\"ollama\"}"));
+        body.put("defaultProvider", "q");
+        group.put(drafts, body);
+
+        JsonNode stored = drafts.sections().get("providers").get(0);
+        assertEquals("sk-literal", stored.get("apiKey").asText());
+        assertEquals("Bearer literal", stored.at("/headers/Authorization").asText());
+        assertThrows(SetupException.class, () -> group.put(drafts, json("{\"providers\":[{\"name\":\"r\",\"type\":\"openai\","
+                + "\"apiKey\":\"sk-new\"}]}")));
+    }
+
+    @Test
+    void skillPathMustBeAFile() throws Exception {
+        assertThrows(SetupException.class, () -> new PluginGroup().put(drafts, json("{\"skills\":[{\"name\":\"review\","
+                + "\"path\":\"" + esc(dir) + "\"}]}")));
     }
 }

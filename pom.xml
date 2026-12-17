@@ -310,11 +310,15 @@
                 <module>jacoco</module>
             </modules>
         </profile>
-        <!-- jllm-eval: real-model evaluation, never part of the default build. Use: mvn -Peval -pl eval/jllm-eval -am test -->
+        <!-- jllm-eval: real-model evaluation, never part of the default build. Use: mvn -Peval -pl eval/jllm-eval -am test
+             jllm-eval-report: the reports of the jllm-eval runs, rebuilt from eval-results (used by jllm-eval and jllm-eval-runner)
+             jllm-eval-runner: local web page that runs the evals and benchmarks. Use: eval/jllm-eval-runner/run.ps1 (or run.sh) -->
         <profile>
             <id>eval</id>
             <modules>
+                <module>eval/jllm-eval-report</module>
                 <module>eval/jllm-eval</module>
+                <module>eval/jllm-eval-runner</module>
             </modules>
         </profile>
         <!-- Dependency scan, never part of the default build. Use: mvn -Powasp verify (see CONTRIBUTING.md).

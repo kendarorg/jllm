@@ -15,6 +15,7 @@ for development only.
 
 - [README and Quickstart](https://github.com/kendarorg/jllm/blob/main/README.md): web, terminal and embedded use, from the release zip or from source
 - [CLI and web](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/cli-and-web.md): build, run, permission modes
+- [Guided setup](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/setup-wizard.md): jllm-setup, a local browser wizard that writes providers, plugins, roles and users
 - [Embed in Java](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/embed-in-java.md): build a harness, run a chat, add tools
 - [Spring Boot](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/spring-boot.md): web API auto-configuration and harness beans
 - [Configurations](https://github.com/kendarorg/jllm/blob/main/docs/guides/configurations.md): unsafe, webSafe, cliSafe

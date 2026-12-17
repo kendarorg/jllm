@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    const { h, defineComponent, reactive, ref, onMounted } = Vue;
+    const { h, defineComponent, reactive, ref, onMounted, onActivated } = Vue;
     const S = (window.JllmSetup = window.JllmSetup || {});
     S.components = S.components || {};
 
@@ -38,7 +38,13 @@
                     }
                 });
                 const ready = warnings.every((w) => confirmed[w.id]);
-                S.setStatus('review', warnings.length === 0 || ready ? 'pending' : 'warn');
+                S.setStatus('review', data.applied ? 'done' : (warnings.length === 0 || ready ? 'pending' : 'warn'));
+            }
+
+            const isSql = () => review.value && review.value.target && review.value.target.kind === 'sql';
+
+            function sqlBody() {
+                return { jdbcUrl: sqlConnection.jdbcUrl, user: sqlConnection.user, password: sqlConnection.password };
             }
 
             async function load() {
@@ -50,7 +56,17 @@
                 }
             }
 
-            const isSql = () => review.value && review.value.target && review.value.target.kind === 'sql';
+            async function compare() {
+                error.value = '';
+                busy.value = true;
+                try {
+                    show(await S.api('POST', '/api/review', sqlBody()));
+                } catch (e) {
+                    error.value = e.message;
+                } finally {
+                    busy.value = false;
+                }
+            }
 
             const allConfirmed = () => {
                 const warnings = (review.value && review.value.warnings) || [];
@@ -63,17 +79,18 @@
                 busy.value = true;
                 const body = { confirmed: Object.keys(confirmed).filter((id) => confirmed[id]) };
                 if (isSql()) {
-                    body.jdbcUrl = sqlConnection.jdbcUrl;
-                    body.user = sqlConnection.user;
-                    body.password = sqlConnection.password;
+                    Object.assign(body, sqlBody());
                 }
                 try {
                     const result = await S.api('POST', '/api/review/apply', body);
-                    sqlConnection.password = '';
                     message.value = 'Applied to ' + result.target + '.'
-                        + (result.backup ? ' The previous files are in ' + result.backup + '.' : '');
-                    await load();
-                    S.setStatus('review', 'done');
+                        + (result.backup ? ' The previous content is in ' + result.backup + '.' : '');
+                    if (isSql()) {
+                        show(await S.api('POST', '/api/review', sqlBody()));
+                    } else {
+                        await load();
+                    }
+                    sqlConnection.password = '';
                 } catch (e) {
                     error.value = e.message;
                     S.setStatus('review', 'warn');
@@ -90,30 +107,41 @@
                 if (!data.diffAvailable) {
                     return h('section', { class: 'card' }, [
                         h('h3', 'Changes'),
-                        h('p', { class: 'hint' }, 'The SQL store is not compared before apply. Apply replaces the stored settings, roles and users that the draft has.')
+                        h('p', { class: 'hint' }, 'Give the SQL connection below and press Compare to see what apply '
+                            + 'changes. Apply makes the database hold exactly the draft\'s settings, roles and users: '
+                            + 'what the draft does not have is removed. Global skills are added.')
                     ]);
                 }
                 return h('section', { class: 'card' }, [
                     h('h3', 'Changes against ' + data.target.description),
                     diffRows('Settings sections', data.sections),
                     diffRows('Roles', data.roles),
-                    diffRows('Users', data.users)
+                    diffRows('Users', data.users),
+                    data.skills ? diffRows('Global skills', data.skills) : null
                 ]);
+            }
+
+            function notesCard() {
+                const notes = (review.value && review.value.notes) || [];
+                return notes.length ? h('section', { class: 'card' }, [
+                    h('h3', 'Notes'),
+                    h('ul', { class: 'hint' }, notes.map((note) => h('li', note)))
+                ]) : null;
             }
 
             function warningsCard() {
                 const warnings = (review.value && review.value.warnings) || [];
                 if (warnings.length === 0) {
                     return h('section', { class: 'card' }, [
-                        h('h3', 'Weaker settings'),
-                        h('p', { class: 'hint' }, 'None. Every setting matches the chosen security level.')
+                        h('h3', 'To confirm'),
+                        h('p', { class: 'hint' }, 'Nothing. Every setting matches the chosen security level.')
                     ]);
                 }
                 return h('section', { class: 'card' }, [
-                    h('h3', 'Weaker settings'),
-                    h('p', { class: 'hint' }, 'Some settings are less strict than the security level you chose. '
-                        + 'To apply anyway, tick the box next to each one below. Apply stays disabled until all are ticked.'),
-                    h('ul', { class: 'warnings' }, warnings.map((w) => h('li', [
+                    h('h3', 'To confirm'),
+                    h('p', { class: 'hint' }, 'These settings are weaker than the security level you chose, or apply '
+                        + 'writes them differently from the draft. To apply anyway, tick each one.'),
+                    h('ul', { class: 'warnings' }, warnings.map((w) => h('li', { key: w.id }, [
                         S.ui.checkbox(w.message, !!confirmed[w.id], (value) => { confirmed[w.id] = value; }, { wide: true })
                     ])))
                 ]);
@@ -125,27 +153,34 @@
                 }
                 return h('section', { class: 'card' }, [
                     h('h3', 'SQL connection'),
-                    h('p', { class: 'hint' }, 'Used once for this apply. It is not stored in the draft or in any file.'),
-                    S.ui.field('JDBC URL', sqlConnection.jdbcUrl, (v) => { sqlConnection.jdbcUrl = v; }, { wide: true }),
+                    h('p', { class: 'hint' }, 'Used for Compare and Apply. User and password are not stored; the JDBC '
+                        + 'URL, without any password parameter, is kept for the run command after apply.'),
+                    S.ui.field('JDBC URL', sqlConnection.jdbcUrl, (v) => { sqlConnection.jdbcUrl = v; },
+                        { wide: true, placeholder: 'jdbc:postgresql://host:5432/jllm' }),
                     S.ui.field('User', sqlConnection.user, (v) => { sqlConnection.user = v; }),
-                    S.ui.field('Password', sqlConnection.password, (v) => { sqlConnection.password = v; }, { type: 'password' })
+                    S.ui.field('Password', sqlConnection.password, (v) => { sqlConnection.password = v; }, { type: 'password' }),
+                    S.ui.actions([S.ui.button('Compare', compare, { disabled: busy.value || !sqlConnection.jdbcUrl.trim() })])
                 ]);
             }
 
             onMounted(load);
+            onActivated(load);
 
             return () => h('div', [
                 h('h2', 'Review and apply'),
-                review.value ? h('p', { class: 'hint' }, 'Target: ' + review.value.target.description) : null,
-                diffCard(),
-                warningsCard(),
+                review.value ? h('p', { class: 'hint' }, 'Target: ' + review.value.target.description
+                    + (review.value.applied ? ' Â· the draft as it is now is applied' : '')) : null,
                 sqlCard(),
+                diffCard(),
+                notesCard(),
+                warningsCard(),
                 S.ui.actions([
-                    S.ui.button('Apply', apply, { primary: true, disabled: busy.value || !review.value || !allConfirmed() }),
-                    S.ui.button('Refresh', load, { disabled: busy.value })
+                    S.ui.button('Apply', apply, { primary: true, disabled: busy.value || !review.value || !allConfirmed()
+                        || (isSql() && !sqlConnection.jdbcUrl.trim()) }),
+                    S.ui.button('Refresh', isSql() && sqlConnection.jdbcUrl.trim() ? compare : load, { disabled: busy.value })
                 ]),
                 review.value && !allConfirmed()
-                    ? S.ui.notice('warn', 'Apply is disabled: tick every box under "Weaker settings" above.') : null,
+                    ? S.ui.notice('warn', 'Apply is disabled: tick every box under "To confirm" above.') : null,
                 S.ui.notice('error', error.value),
                 S.ui.notice('ok', message.value)
             ]);

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.setup.api.SetupApi;
 import org.kendar.llm.setup.draft.DraftService;
 import org.kendar.llm.setup.draft.DraftStore;
+import org.kendar.llm.setup.draft.SetupFile;
 import org.kendar.llm.setup.draft.StartRequest;
 import org.kendar.llm.setup.draft.WizardChoices;
 
@@ -31,15 +32,15 @@ class RunCommandTest {
 
     @BeforeEach
     void startDraft() {
-        drafts = new DraftService(new DraftStore(dir.resolve("draft")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
+        drafts = new DraftService(new DraftStore(dir.resolve("draft")), new SetupFile(dir.resolve("setup.json")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
         drafts.start(new StartRequest("empty", null, null, null, null, false));
     }
 
     @Test
     void webOidcCommandUsesSecretEnvReferenceAndNoSecret() {
         Path target = dir.resolve("my app");
-        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", target.toString()), "hardened", "oidc",
-                new WizardChoices.Oidc("https://idp.example.com", "jllm", "https://jllm.example.com"), null));
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", target.toString(), null), "hardened", "oidc",
+                new WizardChoices.Oidc("https://idp.example.com", "jllm", "https://jllm.example.com"), null, null, null));
 
         String command = RunCommand.compose(drafts).at("/commands/0/command").asText();
 
@@ -51,33 +52,38 @@ class RunCommandTest {
 
     @Test
     void cliCommandPointsAtSettingsFile() {
-        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString()), "standard", null, null, null));
+        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString(), null), "standard", null, null, null, null, null));
 
         String command = RunCommand.compose(drafts).at("/commands/0/command").asText();
 
-        assertTrue(command.startsWith("java -jar jllm-cli/target/jllm-cli-3.0.0-jllm.jar --settings "));
+        assertTrue(command.startsWith("java -jar jllm-cli.jar --settings "));
         assertTrue(command.endsWith(RunCommand.quote(dir.resolve("t").resolve(Target.CLI_SETTINGS).toString(), WINDOWS)));
         assertFalse(command.contains("--dangerously-skip-permissions"));
     }
 
     @Test
     void optionsAddOnlyTheChosenFlagsAndRejectABadPort() {
-        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString()), "standard", null, null, null));
-        String cli = RunCommand.compose(drafts, new RunCommand.Options(null, true, false)).at("/commands/0/command").asText();
+        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString(), null), "standard", null, null, null, null, null));
+        String cli = RunCommand.compose(drafts, new RunCommand.Options(null, true, false, null, null)).at("/commands/0/command").asText();
         assertTrue(cli.contains(" --small-model"));
         assertFalse(cli.contains("--trust-project"));
 
-        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", dir.resolve("t").toString()), "standard", "password", null, null));
-        String web = RunCommand.compose(drafts, new RunCommand.Options(9090, false, false)).at("/commands/0/command").asText();
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", dir.resolve("t").toString(), null), "standard", "password", null, null, null, null));
+        String web = RunCommand.compose(drafts, new RunCommand.Options(9090, false, false, null, null)).at("/commands/0/command").asText();
         assertTrue(web.contains("--server.port=9090"));
+        // the last options are kept in setup.json: the plain command reuses them until they change
+        var saved = RunCommand.compose(drafts);
+        assertTrue(saved.at("/commands/0/command").asText().contains("--server.port=9090"));
+        assertEquals(9090, saved.at("/options/port").asInt());
+        RunCommand.compose(drafts, new RunCommand.Options(null, false, false, null, null));
         assertFalse(RunCommand.compose(drafts).at("/commands/0/command").asText().contains("--server.port"));
         assertThrows(org.kendar.llm.setup.SetupException.class,
-                () -> RunCommand.compose(drafts, new RunCommand.Options(70000, false, false)));
+                () -> RunCommand.compose(drafts, new RunCommand.Options(70000, false, false, null, null)));
     }
 
     @Test
     void scriptsAreProducedForEachShell() {
-        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("my dir").toString()), "standard", null, null, null));
+        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("my dir").toString(), null), "standard", null, null, null, null, null));
         var scripts = RunCommand.compose(drafts).at("/commands/0/scripts");
 
         String sh = scripts.get("sh").asText();
@@ -100,5 +106,135 @@ class RunCommandTest {
 
         assertEquals(409, response.status());
         assertTrue(response.body().contains("no_choices"));
+    }
+
+    @Test
+    void chosenJarsAndPluginFolderAreUsedAndKept() {
+        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString(), null),
+                "standard", null, null, "/opt/plugins", null, null));
+
+        String command = RunCommand.compose(drafts, new RunCommand.Options(null, false, false, null, "/opt/jllm/cli.jar"))
+                .at("/commands/0/command").asText();
+
+        assertTrue(command.startsWith("java -jar /opt/jllm/cli.jar --settings "));
+        assertTrue(command.contains(" --plugin-dir /opt/plugins"));
+        assertEquals("/opt/jllm/cli.jar", drafts.choices().orElseThrow().cliJar());
+        assertTrue(RunCommand.compose(drafts).at("/commands/0/command").asText().startsWith("java -jar /opt/jllm/cli.jar "));
+    }
+
+    @Test
+    void jarIsFoundUnderTheStartFolderWhenNotChosen() throws Exception {
+        Path target = java.nio.file.Files.createDirectories(dir.resolve("project").resolve("jllm-web").resolve("target"));
+        java.nio.file.Files.writeString(target.resolve("jllm-web-9.9.9.jar"), "");
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", dir.resolve("t").toString(), null),
+                "standard", "password", null, null, null, null));
+
+        var composed = RunCommand.compose(drafts);
+
+        assertEquals(target.resolve("jllm-web-9.9.9.jar").toString(), composed.get("webJar").asText());
+    }
+
+    @Test
+    void webTargetHasOnlyTheWebCommandWithPluginFolder() {
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", dir.resolve("t").toString(), null),
+                "standard", "password", null, "/opt/plugins", "/opt/web.jar", null));
+
+        var commands = RunCommand.compose(drafts).get("commands");
+
+        assertEquals(1, commands.size());
+        assertEquals("web", commands.get(0).get("solution").asText());
+        assertTrue(commands.get(0).get("command").asText().contains("--jllm.plugin-dir=/opt/plugins"));
+    }
+
+    @Test
+    void sqlCommandNamesTheAppliedDatabaseAndTurnsSeedingOff() {
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("sql", null, "jdbc:postgresql://db:5432/jllm"),
+                "standard", "password", null, null, "/opt/web.jar", null));
+
+        var entry = RunCommand.compose(drafts).at("/commands/0");
+        String command = entry.get("command").asText();
+
+        assertTrue(command.contains("--jllm.store=sql"));
+        assertTrue(command.contains("--jllm.sql.url=jdbc:postgresql://db:5432/jllm"));
+        assertTrue(command.contains("--jllm.sql.seed=false"));
+        assertTrue(entry.get("notes").toString().contains("JLLM_SQL_PASSWORD"));
+    }
+
+    @Test
+    void releaseLayoutJarsAreFoundAndWebLoadsGraalJsFromLibExt() throws Exception {
+        Path release = dir.resolve("project");
+        Path libExt = java.nio.file.Files.createDirectories(release.resolve("lib-ext").resolve("sql"));
+        java.nio.file.Files.writeString(release.resolve("jllm-web.jar"), "");
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", dir.resolve("t").toString(), null),
+                "standard", "password", null, null, null, null));
+
+        var composed = RunCommand.compose(drafts);
+        String command = composed.at("/commands/0/command").asText();
+
+        assertEquals(release.resolve("jllm-web.jar").toString(), composed.get("webJar").asText());
+        Path ext = libExt.getParent();
+        assertTrue(command.contains(RunCommand.quote("-Dloader.path=" + ext, WINDOWS) + " "));
+        assertTrue(command.contains(RunCommand.quote("-Djllm.graal.dir=" + ext, WINDOWS)));
+        assertFalse(command.contains("cluster"));
+        assertFalse(command.contains(ext.resolve("sql").toString()));
+    }
+
+    @Test
+    void sqlTargetAddsTheSqlStoreJarsToTheLoaderPath() throws Exception {
+        Path release = dir.resolve("project");
+        Path sql = java.nio.file.Files.createDirectories(release.resolve("lib-ext").resolve("sql"));
+        java.nio.file.Files.writeString(release.resolve("jllm-web.jar"), "");
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("sql", null, "jdbc:sqlite:/data/jllm.db"),
+                "standard", "password", null, null, null, null));
+
+        var entry = RunCommand.compose(drafts).at("/commands/0");
+
+        assertTrue(entry.get("command").asText().contains(
+                RunCommand.quote("-Dloader.path=" + sql.getParent() + "," + sql, WINDOWS)));
+        assertFalse(entry.get("notes").toString().contains("lib-ext/sql"));
+    }
+
+    @Test
+    void jarIsFoundBesideSetupJsonWhenStartedFromAnotherFolder() throws Exception {
+        // setup.json sits in dir (the release folder); the setup was started in dir/project
+        java.nio.file.Files.writeString(dir.resolve("jllm-cli.jar"), "");
+        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString(), null),
+                "standard", null, null, null, null, null));
+
+        assertEquals(dir.resolve("jllm-cli.jar").toAbsolutePath().normalize().toString(),
+                RunCommand.compose(drafts).get("cliJar").asText());
+        assertNull(drafts.choices().orElseThrow().cliJar());
+    }
+
+    @Test
+    void cliPutsGraalJsOnTheClassPathWhenLibExtIsNextToTheJar() throws Exception {
+        Path release = dir.resolve("project");
+        Path libExt = java.nio.file.Files.createDirectories(release.resolve("lib-ext"));
+        java.nio.file.Files.writeString(release.resolve("jllm-cli.jar"), "");
+        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString(), null),
+                "standard", null, null, null, null, null));
+
+        String command = RunCommand.compose(drafts).at("/commands/0/command").asText();
+
+        String cp = release.resolve("jllm-cli.jar") + (WINDOWS ? ";" : ":") + libExt + java.io.File.separator + "*";
+        assertTrue(command.contains(" -cp " + RunCommand.quote(cp, WINDOWS) + " org.kendar.llm.cli.Main --settings "));
+        assertFalse(command.contains("-jar"));
+    }
+
+    @Test
+    void withoutLibExtTheCommandSaysRunJsIsOff() {
+        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString(), null),
+                "standard", null, null, null, null, null));
+
+        assertTrue(RunCommand.compose(drafts).at("/commands/0/notes").toString().contains("run_js"));
+    }
+
+    @Test
+    void passwordParametersAreStrippedFromTheStoredUrl() {
+        assertEquals("jdbc:postgresql://db/jllm?ssl=true",
+                Applier.withoutPassword("jdbc:postgresql://db/jllm?password=x&ssl=true"));
+        assertEquals("jdbc:postgresql://db/jllm?ssl=true",
+                Applier.withoutPassword("jdbc:postgresql://db/jllm?ssl=true&Password=x"));
+        assertEquals("jdbc:sqlite:/data/jllm.db", Applier.withoutPassword("jdbc:sqlite:/data/jllm.db"));
     }
 }

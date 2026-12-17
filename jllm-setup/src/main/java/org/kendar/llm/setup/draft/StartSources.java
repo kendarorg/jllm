@@ -8,6 +8,8 @@ import org.kendar.llm.harness.identity.Role;
 import org.kendar.llm.harness.identity.RoleRepository;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.settings.AbstractSettingsSink;
+import org.kendar.llm.harness.settings.SettingsLayer;
+import org.kendar.llm.web.sql.SqlSettingsSource;
 import org.kendar.llm.setup.SetupException;
 import org.kendar.llm.web.sql.Database;
 import org.kendar.llm.web.sql.Dialect;
@@ -43,6 +45,7 @@ public final class StartSources {
     private static final String SQLITE_PREFIX = "jdbc:sqlite:";
     private static final String CLI_SETTINGS = "settings.json";
     private static final String WEB_SETTINGS = "stored-settings.json";
+    private static final String WEB_BASE = "config/settings.json";
 
     private StartSources() {
     }
@@ -52,26 +55,51 @@ public final class StartSources {
     }
 
     /**
-     * Whether a folder holds jllm settings in either layout: CLI {@code settings.json}, or the web file store
-     * {@code webauth/stored-settings.json}.
+     * Whether a folder holds jllm settings in any layout: a CLI {@code .jllm} folder ({@code settings.json}), a folder
+     * holding a web file store ({@code webauth/}), or a web file store itself (the folder {@code jllm.webauth-dir}
+     * names, {@code ./webauth} by default).
      */
     public static boolean hasSettings(Path dir) {
-        return Files.isRegularFile(dir.resolve(CLI_SETTINGS)) || Files.isRegularFile(dir.resolve("webauth").resolve(WEB_SETTINGS));
+        return Files.isRegularFile(dir.resolve(CLI_SETTINGS)) || webauth(dir) != null;
+    }
+
+    /** The web file store of {@code dir}: {@code dir} itself, or its {@code webauth} child; null when there is none. */
+    static Path webauth(Path dir) {
+        if (isWebauth(dir)) {
+            return dir;
+        }
+        Path child = dir.resolve("webauth");
+        return isWebauth(child) ? child : null;
+    }
+
+    private static boolean isWebauth(Path dir) {
+        return Files.isRegularFile(dir.resolve(WEB_SETTINGS)) || Files.isRegularFile(dir.resolve(WEB_BASE))
+                || Files.isDirectory(dir.resolve("permissions")) || Files.isDirectory(dir.resolve("users"));
     }
 
     /**
-     * Reads the sections of a jllm folder. The CLI file {@code settings.json} is the base; the web file store
-     * {@code webauth/stored-settings.json} is layered over it, the same order jllm uses at runtime.
+     * Reads the sections of a jllm folder, layered as jllm does: the CLI {@code settings.json} of a {@code .jllm} folder
+     * first, then the web file store's base document ({@code config/settings.json}) and its stored settings
+     * ({@code stored-settings.json}). Roles and users come from the web file store.
      */
     public static Loaded fromDirectory(Path dir) {
         if (!hasSettings(dir)) {
-            throw SetupException.badRequest("No settings.json or webauth/stored-settings.json in " + dir);
+            throw SetupException.badRequest("No jllm settings in " + dir + ": expected settings.json (command line), "
+                    + "a webauth folder, or a web file store (stored-settings.json, permissions/, users/)");
         }
+        Path webauth = webauth(dir);
         Map<String, JsonNode> sections = new LinkedHashMap<>();
-        sections.putAll(readSections(dir.resolve(CLI_SETTINGS)));
-        sections.putAll(readSections(dir.resolve("webauth").resolve(WEB_SETTINGS)));
+        if (!dir.equals(webauth)) {
+            sections.putAll(readSections(dir.resolve(CLI_SETTINGS)));
+        }
+        if (webauth != null) {
+            sections.putAll(readSections(webauth.resolve(WEB_BASE)));
+            sections.putAll(readSections(webauth.resolve(WEB_SETTINGS)));
+        }
         sections.keySet().forEach(StartSources::checkSection);
-        Path webauth = dir.resolve("webauth");
+        if (webauth == null) {
+            return new Loaded("directory:" + dir.toAbsolutePath().normalize(), sections);
+        }
         RoleRepository roles = new FileRoleRepository(webauth.resolve("permissions"), MAPPER);
         List<Role> roleList = roles.all();
         List<User> users = new FileUserRepository(webauth.resolve("users"), MAPPER, roles).all();
@@ -108,7 +136,15 @@ public final class StartSources {
             throw SetupException.badRequest("Cannot open the SQL store: " + e.getMessage());
         }
         try {
-            Map<String, JsonNode> sections = new LinkedHashMap<>(new SqlSettingsSink(db).sections());
+            // the base settings document first, the stored (admin) settings over it, as jllm layers them
+            Map<String, JsonNode> sections = new LinkedHashMap<>();
+            for (SettingsLayer layer : new SqlSettingsSource(db).layers()) {
+                if (layer.tree() != null && layer.tree().isObject()) {
+                    layer.tree().fields().forEachRemaining(entry -> sections.put(entry.getKey(), entry.getValue()));
+                }
+            }
+            sections.putAll(new SqlSettingsSink(db).sections());
+            sections.keySet().forEach(StartSources::checkSection);
             List<Role> roles = new SqlRoleRepository(db).all();
             List<User> users = new SqlUserRepository(db).all();
             return new Loaded("sql:" + config.dialect().name().toLowerCase(), sections, roles, checkedUsers(roles, users));

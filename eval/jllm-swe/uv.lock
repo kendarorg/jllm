@@ -20,10 +20,6 @@ resolution-markers = [
     "python_full_version < '3.11'",
 ]
 
-[options]
-exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
-exclude-newer-span = "P1D"
-
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
@@ -1241,22 +1237,10 @@ wheels = [
 ]
 
 [[package]]
-name = "jllm-eval-common"
-version = "0.1.0"
-source = { editable = "../common" }
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = "==9.2.0" }]
-
-[[package]]
 name = "jllm-swe"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
-    { name = "docker" },
-    { name = "jllm-eval-common" },
     { name = "swebench" },
 ]
 
@@ -1266,11 +1250,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "docker", specifier = ">=7,<8" },
-    { name = "jllm-eval-common", editable = "../common" },
-    { name = "swebench", specifier = ">=4.0,<5" },
-]
+requires-dist = [{ name = "swebench", specifier = ">=4.0,<5" }]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = "==9.2.0" }]

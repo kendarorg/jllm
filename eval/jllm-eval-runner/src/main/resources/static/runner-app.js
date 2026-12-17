@@ -1,0 +1,756 @@
+(function () {
+    'use strict';
+
+    const { h, createApp, defineComponent, reactive, ref, computed, onMounted, onBeforeUnmount, watch, nextTick } = Vue;
+    const MD = window.RunnerMarkdown;
+
+    const hashToken = (location.hash.match(/token=([^&]+)/) || [])[1];
+    if (hashToken) {
+        sessionStorage.setItem('runnerToken', decodeURIComponent(hashToken));
+        history.replaceState(null, '', location.pathname + location.search);
+    }
+    const token = sessionStorage.getItem('runnerToken') || '';
+
+    async function api(method, path, body) {
+        const response = await fetch(path, {
+            method: method,
+            headers: { 'X-Runner-Token': token, 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        });
+        let data = {};
+        try {
+            data = await response.json();
+        } catch (e) {
+            data = {};
+        }
+        if (!response.ok) {
+            throw new Error(response.status === 401
+                ? 'The runner link is no longer valid: open the link printed in the terminal.'
+                : (data.message || data.error || 'HTTP ' + response.status));
+        }
+        return data;
+    }
+
+    const EXIT_CODES = {
+        0: 'ok',
+        1: 'failed (a task not scored, or an error: see the log)',
+        2: 'bad options',
+        3: 'unfinished: resume the run from its bench page',
+        75: 'usage limit of the provider: resume the run when the quota is back',
+        130: 'interrupted'
+    };
+
+    const store = reactive({ state: null, job: null, page: 'checks', viewJob: null, error: '' });
+
+    function go(page, extra) {
+        store.page = page;
+        if (extra && extra.job) store.viewJob = extra.job;
+    }
+
+    const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
+
+    function fmtTime(ms) {
+        if (!ms) return '';
+        const d = new Date(ms);
+        return d.toLocaleString();
+    }
+
+    function elapsed(start, end) {
+        const s = Math.max(0, Math.round(((end || Date.now()) - start) / 1000));
+        const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+        return (hh ? hh + 'h ' : '') + (hh || mm ? mm + 'm ' : '') + ss + 's';
+    }
+
+    function notice(kind, text) {
+        return text ? h('div', { class: 'notice ' + kind }, text) : null;
+    }
+
+    function card(title, children) {
+        return h('div', { class: 'card' }, [title ? h('h4', title) : null].concat(children));
+    }
+
+    function badge(state) {
+        return h('span', { class: 'badge ' + state }, state.toLowerCase());
+    }
+
+    // ---- bench form
+
+    let datalistSeq = 0;
+
+    const FieldInput = defineComponent({
+        props: { field: Object, values: Object, presets: Array, runs: Array, presetValues: Object },
+        emits: ['preset'],
+        setup(props, { emit }) {
+            const listId = 'dl' + (datalistSeq++);
+            return () => {
+                const f = props.field;
+                const v = props.values;
+                const label = [h('span', f.label), f.help ? h('span', { class: 'hint' }, f.help) : null];
+                if (f.type === 'bool') {
+                    return h('label', { class: 'check', title: f.help || '' }, [
+                        h('input', {
+                            type: 'checkbox', checked: v[f.key] === 'true',
+                            onChange: e => { v[f.key] = e.target.checked ? 'true' : 'false'; }
+                        }),
+                        f.label
+                    ]);
+                }
+                let control;
+                const fromPreset = props.presetValues && props.presetValues[f.key] !== undefined ? props.presetValues[f.key] : null;
+                if (f.type === 'select') {
+                    control = h('select', { value: v[f.key], onChange: e => { v[f.key] = e.target.value; } },
+                        f.options.map(o => h('option', { value: o }, o !== '' ? o
+                            : fromPreset !== null ? '(preset: ' + (fromPreset || 'empty') + ')' : '(default)')));
+                } else if (f.type === 'preset') {
+                    const names = ['none'].concat(props.presets || []);
+                    control = h('div', { class: 'row' }, [
+                        h('select', { value: v[f.key] || 'none', onChange: e => { v[f.key] = e.target.value; } },
+                            names.map(o => h('option', { value: o }, o === 'none' ? 'none (environment only)' : o))),
+                        v[f.key] && v[f.key] !== 'none'
+                            ? h('button', { class: 'btn', type: 'button', onClick: () => emit('preset', v[f.key]) }, 'Show')
+                            : null
+                    ]);
+                } else if (f.type === 'run') {
+                    const runs = props.runs || [];
+                    control = h('select', { value: v[f.key], onChange: e => { v[f.key] = e.target.value; } },
+                        [h('option', { value: '' }, '(new run)')].concat(runs.map(r => h('option', { value: r.name },
+                            r.name + (r.model ? '  ' + r.model : '') + (r.scored === true ? '  scored' : r.scored === false ? '  not scored' : '')
+                            + (r.summary ? '' : '  (no summary)')))));
+                } else {
+                    const attrs = {
+                        type: 'text', value: v[f.key],
+                        placeholder: fromPreset !== null ? 'preset: ' + (fromPreset || '(empty)') : (f.placeholder || ''),
+                        onInput: e => { v[f.key] = e.target.value; }
+                    };
+                    if (f.type === 'number' || f.type === 'decimal') attrs.inputmode = 'decimal';
+                    if (f.suggestions && f.suggestions.length) attrs.list = listId;
+                    control = h('div', { style: 'display:flex;flex-direction:column' }, [
+                        h('input', attrs),
+                        f.suggestions && f.suggestions.length
+                            ? h('datalist', { id: listId }, f.suggestions.map(s => h('option', { value: s })))
+                            : null
+                    ]);
+                }
+                return h('label', { class: 'field' }, [label[0], control, label[1]]);
+            };
+        }
+    });
+
+    const BenchPage = defineComponent({
+        props: { bench: Object },
+        setup(props) {
+            const values = reactive(Object.assign({}, props.bench.values));
+            const runs = ref([]);
+            const preview = ref(null);
+            const previewError = ref('');
+            const startError = ref('');
+            const confirming = ref(false);
+            const presetText = ref(null);
+            const presetValues = ref({});
+            const busy = ref(false);
+            let timer = null;
+            const presetField = props.bench.fields.find(f => f.type === 'preset');
+
+            async function loadPresetValues() {
+                const name = presetField ? values[presetField.key] : '';
+                if (!name || name === 'none') { presetValues.value = {}; return; }
+                try {
+                    const r = await api('GET', '/api/benches/' + props.bench.id + '/preset?field=' + encodeURIComponent(presetField.key)
+                        + '&name=' + encodeURIComponent(name));
+                    const parsed = {};
+                    r.text.split(/\r?\n/).forEach(line => {
+                        const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+                        if (m && !/^\s*#/.test(line)) parsed[m[1]] = m[2].replace(/^"(.*)"$|^'(.*)'$/, '$1$2');
+                    });
+                    presetValues.value = parsed;
+                } catch (e) {
+                    presetValues.value = {};
+                }
+            }
+            if (presetField) watch(() => values[presetField.key], loadPresetValues);
+
+            async function loadRuns() {
+                if (!props.bench.runs) return;
+                try {
+                    runs.value = await api('GET', '/api/benches/' + props.bench.id + '/runs');
+                } catch (e) {
+                    previewError.value = e.message;
+                }
+            }
+
+            async function refresh() {
+                try {
+                    preview.value = await api('POST', '/api/benches/' + props.bench.id + '/command', values);
+                    previewError.value = '';
+                    props.bench.values = Object.assign({}, values);
+                } catch (e) {
+                    preview.value = null;
+                    previewError.value = e.message;
+                }
+            }
+
+            watch(values, () => {
+                clearTimeout(timer);
+                timer = setTimeout(refresh, 350);
+            });
+            const reportRuns = ref(null);
+            const reportError = ref('');
+            async function loadReportRuns() {
+                reportError.value = '';
+                reportRuns.value = null;
+                try { reportRuns.value = await api('GET', '/api/reports/runs'); } catch (e) { reportError.value = e.message; }
+            }
+            function pick(run, action) {
+                Object.assign(values, { action: action, bench: run.bench, stamp: run.stamp });
+            }
+
+            onMounted(() => {
+                loadRuns(); refresh(); loadPresetValues();
+                if (props.bench.id === 'reports') loadReportRuns();
+            });
+            onBeforeUnmount(() => clearTimeout(timer));
+
+            async function start() {
+                busy.value = true;
+                startError.value = '';
+                try {
+                    const job = await api('POST', '/api/benches/' + props.bench.id + '/start', values);
+                    confirming.value = false;
+                    store.job = job;
+                    go('job', { job: job.id });
+                } catch (e) {
+                    startError.value = e.message;
+                } finally {
+                    busy.value = false;
+                }
+            }
+
+            async function showPreset(name) {
+                const field = props.bench.fields.find(f => f.type === 'preset');
+                try {
+                    const r = await api('GET', '/api/benches/' + props.bench.id + '/preset?field=' + encodeURIComponent(field.key)
+                        + '&name=' + encodeURIComponent(name));
+                    presetText.value = { name: name, text: r.text };
+                } catch (e) {
+                    previewError.value = e.message;
+                }
+            }
+
+            function reset() {
+                const defaults = {};
+                props.bench.fields.forEach(f => { defaults[f.key] = f.default || (f.type === 'bool' ? 'false' : ''); });
+                Object.assign(values, defaults);
+            }
+
+            return () => {
+                const b = props.bench;
+                const resumeKey = b.runs ? b.runs.resumeField : null;
+                const resuming = resumeKey && values[resumeKey];
+                const sections = [];
+                const bySection = {};
+                b.fields.forEach(f => {
+                    const s = f.section || 'Options';
+                    if (!bySection[s]) { bySection[s] = { basic: [], advanced: [] }; sections.push(s); }
+                    bySection[s][f.advanced ? 'advanced' : 'basic'].push(f);
+                });
+                const input = f => h(FieldInput, {
+                    key: f.key, field: f, values: values, presets: (b.presets || {})[f.key], runs: runs.value,
+                    presetValues: presetValues.value,
+                    onPreset: showPreset
+                });
+                const running = store.job && store.job.state === 'RUNNING';
+                const keys = preview.value ? preview.value.keys : {};
+                const unsetKeys = Object.keys(keys || {}).filter(k => keys[k] === 'unset');
+                return h('div', [
+                    h('h2', b.title),
+                    h('p', { class: 'hint' }, [b.summary, ' ', b.docs ? h('a', { href: '#', onClick: e => { e.preventDefault(); openFile(b.docs); } }, 'README') : null]),
+                    resuming && b.runs.resumeOnly
+                        ? notice('warn', 'Resume: only the run is passed; the runner keeps the original parameters. Set the same environment (keys, DOCKER_HOST) as the original run.')
+                        : null,
+                    sections.map(s => card(s, [
+                        bySection[s].basic.length ? h('div', { class: 'grid' }, bySection[s].basic.map(input)) : null,
+                        bySection[s].advanced.length ? h('details', [
+                            h('summary', 'More ' + s.toLowerCase() + ' options'),
+                            h('div', { class: 'grid' }, bySection[s].advanced.map(input))
+                        ]) : null,
+                        s === 'Resume' ? h('div', { class: 'row', style: 'margin-top:8px' }, [
+                            h('button', { class: 'btn', type: 'button', onClick: loadRuns }, 'Reload runs'),
+                            values[resumeKey] ? h('button', { class: 'btn', type: 'button', onClick: () => openDir(runs.value.find(r => r.name === values[resumeKey]).dir) }, 'Open run folder') : null
+                        ]) : null
+                    ])),
+                    b.id === 'reports' ? card('Runs', [
+                        notice('error', reportError.value),
+                        reportRuns.value === null && !reportError.value ? h('p', { class: 'hint' }, 'Reading the results…') : null,
+                        reportRuns.value ? h('table', { class: 'list' }, [
+                            h('thead', h('tr', ['Bench', 'Run', 'Batches', 'Scored', 'Final', 'Recorded', ''].map(t => h('th', t)))),
+                            h('tbody', reportRuns.value.map(r => h('tr', [
+                                h('td', r.bench), h('td', r.stamp),
+                                h('td', r.batched ? String(r.batches) + (r.planned ? ' / ' + r.planned : '') : 'single'),
+                                h('td', String(r.scored)),
+                                h('td', h('span', { class: 'badge ' + (r.final ? 'ok' : '') }, r.final ? 'final' : r.complete ? 'complete' : 'partial')),
+                                h('td', h('span', { class: 'badge ' + (r.recorded ? 'ok' : '') }, r.recorded ? 'yes' : 'no')),
+                                h('td', { class: 'row' }, [
+                                    r.batched ? h('button', { class: 'btn', type: 'button', onClick: () => pick(r, 'total') }, 'Total') : null,
+                                    r.final && !r.recorded ? h('button', { class: 'btn', type: 'button', onClick: () => pick(r, 'record') }, 'Record') : null
+                                ])
+                            ])))
+                        ]) : null,
+                        h('div', { class: 'row', style: 'margin-top:8px' }, [
+                            h('button', { class: 'btn', type: 'button', onClick: loadReportRuns }, 'Reload runs'),
+                            h('span', { class: 'hint' }, 'A button fills the form; Start runs it. jllm-eval reports: action jllm-eval.')
+                        ])
+                    ]) : null,
+                    card('Command', [
+                        b.keys.length ? h('div', { class: 'row', style: 'margin-bottom:6px' }, b.keys.map(k => h('span', {
+                            class: 'badge ' + (keys && keys[k] && keys[k] !== 'unset' ? 'ok' : ''),
+                            title: keys && keys[k] === 'inherited' ? 'from the shell the runner was started in' : ''
+                        }, k + (keys && keys[k] && keys[k] !== 'unset' ? ' set' : ' not set')))) : null,
+                        unsetKeys.length === b.keys.length && b.keys.length
+                            ? h('div', { class: 'hint' }, ['No key set: fine for fake runs and local endpoints; otherwise set one in ',
+                                h('a', { href: '#', onClick: e => { e.preventDefault(); go('env'); } }, 'Environment'), '.'])
+                            : null,
+                        previewError.value ? notice('error', previewError.value) : null,
+                        preview.value ? h('pre', { class: 'cmd' }, preview.value.display) : null,
+                        h('div', { class: 'row' }, [
+                            h('button', {
+                                class: 'btn primary', type: 'button',
+                                disabled: !preview.value || running,
+                                onClick: () => { startError.value = ''; confirming.value = true; }
+                            }, resuming ? 'Resume…' : 'Start…'),
+                            h('button', { class: 'btn', type: 'button', onClick: reset }, 'Reset to defaults'),
+                            running ? h('span', { class: 'hint' }, 'A job is running: one evaluation at a time.') : null
+                        ])
+                    ]),
+                    confirming.value ? h('div', { class: 'dialog-back', onClick: e => { if (e.target === e.currentTarget) confirming.value = false; } }, [
+                        h('div', { class: 'dialog' }, [
+                            h('h3', (resuming ? 'Resume ' : 'Start ') + b.title + '?'),
+                            h('p', { class: 'hint' }, 'A run with a real model costs money and quota; nothing else may run against the same model or Docker host meanwhile.'),
+                            h('pre', { class: 'cmd' }, preview.value ? preview.value.display : ''),
+                            startError.value ? notice('error', startError.value) : null,
+                            h('div', { class: 'row' }, [
+                                h('button', { class: 'btn primary', type: 'button', disabled: busy.value, onClick: start }, busy.value ? 'Checking…' : 'Run'),
+                                h('button', { class: 'btn', type: 'button', onClick: () => { confirming.value = false; } }, 'Cancel')
+                            ])
+                        ])
+                    ]) : null,
+                    presetText.value ? h('div', { class: 'dialog-back', onClick: e => { if (e.target === e.currentTarget) presetText.value = null; } }, [
+                        h('div', { class: 'dialog' }, [
+                            h('h3', presetText.value.name),
+                            h('pre', { class: 'cmd' }, presetText.value.text),
+                            h('button', { class: 'btn', type: 'button', onClick: () => { presetText.value = null; } }, 'Close')
+                        ])
+                    ]) : null
+                ]);
+            };
+        }
+    });
+
+    // ---- job log
+
+    const JobPage = defineComponent({
+        props: { jobId: String },
+        setup(props) {
+            const info = ref(null);
+            const text = ref('');
+            const error = ref('');
+            const pre = ref(null);
+            let offset = 0;
+            let timer = null;
+            let stopped = false;
+            const MAX = 2 * 1024 * 1024;
+
+            async function loadInfo() {
+                const list = await api('GET', '/api/jobs');
+                info.value = list.find(j => j.id === props.jobId) || null;
+            }
+
+            async function poll() {
+                if (stopped) return;
+                try {
+                    let done = false;
+                    for (let i = 0; i < 20; i++) {
+                        const chunk = await api('GET', '/api/jobs/log?id=' + encodeURIComponent(props.jobId) + '&from=' + offset);
+                        const atBottom = pre.value && pre.value.scrollTop + pre.value.clientHeight >= pre.value.scrollHeight - 30;
+                        if (chunk.text) {
+                            let t = text.value + chunk.text.replace(ANSI, '');
+                            if (t.length > MAX) t = '[… earlier output cut, full log in the log file …]\n' + t.slice(t.length - MAX);
+                            text.value = t;
+                            if (atBottom !== false) nextTick(() => { if (pre.value) pre.value.scrollTop = pre.value.scrollHeight; });
+                        }
+                        offset = chunk.next;
+                        done = chunk.done;
+                        if (chunk.next - chunk.offset < 256 * 1024) break;
+                    }
+                    if (done) {
+                        await loadInfo();
+                        return;
+                    }
+                    if (!info.value || info.value.state !== 'RUNNING') await loadInfo();
+                } catch (e) {
+                    error.value = e.message;
+                }
+                timer = setTimeout(poll, 1500);
+            }
+
+            onMounted(async () => {
+                try { await loadInfo(); } catch (e) { error.value = e.message; }
+                poll();
+            });
+            onBeforeUnmount(() => { stopped = true; clearTimeout(timer); });
+
+            async function stop() {
+                if (!confirm('Stop the job? Processes it started are killed; Docker containers it started may stay (docker ps).')) return;
+                try {
+                    info.value = await api('POST', '/api/job/stop');
+                    store.job = info.value;
+                } catch (e) {
+                    error.value = e.message;
+                }
+            }
+
+            const tick = ref(0);
+            const clock = setInterval(() => { tick.value++; }, 1000);
+            onBeforeUnmount(() => clearInterval(clock));
+
+            return () => {
+                tick.value;
+                const j = info.value;
+                return h('div', [
+                    h('h2', j ? j.title : 'Job'),
+                    j ? h('div', { class: 'row' }, [
+                        badge(j.state),
+                        h('span', { class: 'hint' }, 'started ' + fmtTime(j.startedAt) + ' · ' + elapsed(j.startedAt, j.endedAt)),
+                        j.exitCode !== null && j.exitCode !== undefined
+                            ? h('span', { class: 'hint' }, 'exit ' + j.exitCode + (EXIT_CODES[j.exitCode] ? ': ' + EXIT_CODES[j.exitCode] : ''))
+                            : null,
+                        j.state === 'RUNNING' ? h('button', { class: 'btn danger', type: 'button', onClick: stop }, 'Stop') : null,
+                        h('button', { class: 'btn', type: 'button', onClick: () => openFile(store.state.logDir + '/' + j.log) }, 'Log file')
+                    ]) : null,
+                    j ? h('pre', { class: 'cmd' }, j.display) : null,
+                    notice('error', error.value),
+                    h('pre', { class: 'log', ref: pre }, text.value)
+                ]);
+            };
+        }
+    });
+
+    const HistoryPage = defineComponent({
+        setup() {
+            const jobs = ref([]);
+            const error = ref('');
+            onMounted(async () => {
+                try { jobs.value = await api('GET', '/api/jobs'); } catch (e) { error.value = e.message; }
+            });
+            return () => h('div', [
+                h('h2', 'Jobs'),
+                notice('error', error.value),
+                card(null, [jobs.value.length ? h('table', { class: 'list' }, [
+                    h('thead', h('tr', ['Started', 'Job', 'State', 'Exit', 'Duration'].map(t => h('th', t)))),
+                    h('tbody', jobs.value.map(j => h('tr', { class: 'click', onClick: () => go('job', { job: j.id }) }, [
+                        h('td', fmtTime(j.startedAt)),
+                        h('td', j.title),
+                        h('td', badge(j.state)),
+                        h('td', j.exitCode === null || j.exitCode === undefined ? '' : String(j.exitCode)),
+                        h('td', elapsed(j.startedAt, j.endedAt))
+                    ])))
+                ]) : h('p', { class: 'hint' }, 'No jobs yet.')])
+            ]);
+        }
+    });
+
+    // ---- results
+
+    const results = reactive({ path: null, text: '', kind: '', dir: 'eval/results', entries: [], error: '' });
+
+    async function openFile(path) {
+        go('results');
+        results.error = '';
+        try {
+            const r = await api('GET', '/api/files?path=' + encodeURIComponent(path));
+            results.path = path;
+            results.text = r.text;
+            results.kind = path.endsWith('.md') ? 'md' : 'text';
+            const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+            if (dir && dir !== results.dir) await openDir(dir, true);
+        } catch (e) {
+            results.error = e.message;
+        }
+    }
+
+    async function openDir(path, keepFile) {
+        go('results');
+        results.error = '';
+        try {
+            results.entries = await api('GET', '/api/dir?path=' + encodeURIComponent(path));
+            results.dir = path;
+            if (!keepFile) {
+                const summary = results.entries.find(e => e.name === 'summary.md' || e.name === 'total.md');
+                if (summary) await openFile(summary.path);
+            }
+        } catch (e) {
+            results.error = e.message;
+        }
+    }
+
+    const ResultsPage = defineComponent({
+        setup() {
+            onMounted(() => {
+                if (!results.entries.length) openDir(results.dir, true);
+                if (!results.path && store.state.indexes.length) openFile(store.state.indexes[0]);
+            });
+            function clickMd(e) {
+                const a = e.target.closest('a[data-path]');
+                if (a) {
+                    e.preventDefault();
+                    const p = a.getAttribute('data-path');
+                    if (/\.(md|log|json|jsonl|txt|env)$/i.test(p)) openFile(p); else openDir(p);
+                }
+            }
+            return () => {
+                const parts = results.dir.split('/');
+                return h('div', [
+                    h('h2', 'Results'),
+                    h('div', { class: 'row', style: 'margin:8px 0' }, store.state.indexes.map(p =>
+                        h('button', { class: 'btn', type: 'button', onClick: () => openFile(p) }, p))),
+                    notice('error', results.error),
+                    h('div', { class: 'split' }, [
+                        card(null, [
+                            h('div', { class: 'crumbs' }, parts.map((p, i) => [
+                                i ? ' / ' : '',
+                                h('a', { onClick: () => openDir(parts.slice(0, i + 1).join('/'), true) }, p)
+                            ])),
+                            h('div', { class: 'files' }, h('table', { class: 'list' }, h('tbody', results.entries.map(e =>
+                                h('tr', { class: 'click', onClick: () => e.directory ? openDir(e.path) : openFile(e.path) }, [
+                                    h('td', (e.directory ? '📁 ' : '') + e.name),
+                                    h('td', { class: 'hint' }, e.directory ? '' : (e.size > 1024 ? Math.round(e.size / 1024) + ' KB' : e.size + ' B'))
+                                ])))))
+                        ]),
+                        card(results.path || null, [
+                            results.kind === 'md'
+                                ? h('div', { class: 'md', innerHTML: MD.render(results.text, results.path), onClick: clickMd })
+                                : h('pre', { class: 'log', style: 'height:auto;max-height:75vh' }, results.text.replace(ANSI, ''))
+                        ])
+                    ])
+                ]);
+            };
+        }
+    });
+
+    // ---- environment
+
+    const EnvPage = defineComponent({
+        setup() {
+            const env = ref(null);
+            const edits = reactive({});
+            const custom = reactive({ name: '', value: '' });
+            const message = ref('');
+            const error = ref('');
+
+            async function load() {
+                env.value = await api('GET', '/api/env');
+                Object.keys(edits).forEach(k => delete edits[k]);
+            }
+            onMounted(() => load().catch(e => { error.value = e.message; }));
+
+            async function save(changes) {
+                error.value = '';
+                message.value = '';
+                try {
+                    env.value = await api('PUT', '/api/env', changes);
+                    Object.keys(edits).forEach(k => delete edits[k]);
+                    message.value = 'Saved.';
+                } catch (e) {
+                    error.value = e.message;
+                }
+            }
+
+            function saveAll() {
+                const changes = {};
+                Object.keys(edits).forEach(k => {
+                    if (edits[k] !== undefined && !(isSecret(k) && edits[k] === '')) changes[k] = edits[k];
+                });
+                if (custom.name.trim()) changes[custom.name.trim()] = custom.value;
+                custom.name = '';
+                custom.value = '';
+                save(changes);
+            }
+
+            function isSecret(name) {
+                return env.value.knownSecrets.includes(name) || /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL/i.test(name);
+            }
+
+            return () => {
+                const e = env.value;
+                if (!e) return h('div', [h('h2', 'Environment'), notice('error', error.value)]);
+                const plainNames = Array.from(new Set(e.knownPlain.concat(Object.keys(e.plain)))).sort();
+                const secretNames = Array.from(new Set(e.knownSecrets.concat(e.secretsSet))).sort();
+                return h('div', [
+                    h('h2', 'Environment'),
+                    h('p', { class: 'hint' }, 'Variables given to every job, on top of the environment the runner was started from. '
+                        + 'Plain values are saved in ' + store.state.settingsFile + '; keys stay in the runner\'s memory only and are never shown again.'),
+                    card('Keys (memory only)', [h('table', { class: 'list' }, h('tbody', secretNames.map(n => h('tr', [
+                        h('td', { style: 'width:240px' }, h('code', n)),
+                        h('td', { style: 'width:200px' }, e.secretsSet.includes(n)
+                            ? h('span', { class: 'badge ok' }, 'set in runner')
+                            : e.inherited[n] ? h('span', { class: 'badge ok' }, 'inherited') : h('span', { class: 'hint' }, 'not set')),
+                        h('td', h('input', {
+                            type: 'password', autocomplete: 'off', placeholder: e.secretsSet.includes(n) ? 'replace…' : 'value',
+                            value: edits[n] || '', onInput: ev => { edits[n] = ev.target.value; }, style: 'width:100%'
+                        })),
+                        h('td', { style: 'width:80px' }, e.secretsSet.includes(n)
+                            ? h('button', { class: 'btn', type: 'button', onClick: () => save({ [n]: '' }) }, 'Clear') : null)
+                    ]))))]),
+                    card('Settings (saved)', [h('table', { class: 'list' }, h('tbody', plainNames.map(n => h('tr', [
+                        h('td', { style: 'width:240px' }, h('code', n)),
+                        h('td', { style: 'width:200px' }, e.plain[n] !== undefined ? h('span', { class: 'badge ok' }, 'set')
+                            : e.inherited[n] ? h('span', { class: 'badge ok' }, 'inherited') : h('span', { class: 'hint' }, 'not set')),
+                        h('td', h('input', {
+                            type: 'text', value: edits[n] !== undefined ? edits[n] : (e.plain[n] || ''),
+                            placeholder: n === 'DOCKER_HOST' ? 'tcp://host:2375 (blank: local daemon)' : n.startsWith('PRICE_') ? 'USD per 1M tokens' : '',
+                            onInput: ev => { edits[n] = ev.target.value; }, style: 'width:100%'
+                        })),
+                        h('td', { style: 'width:80px' })
+                    ]))))]),
+                    card('Add a variable', [h('div', { class: 'row' }, [
+                        h('input', { placeholder: 'NAME', value: custom.name, onInput: ev => { custom.name = ev.target.value; } }),
+                        h('input', { placeholder: 'value', value: custom.value, onInput: ev => { custom.value = ev.target.value; }, style: 'flex:1' })
+                    ]), h('p', { class: 'hint' }, 'A name with KEY, TOKEN, SECRET or PASSWORD is a key: memory only. An empty value removes a variable.')]),
+                    h('div', { class: 'row' }, [
+                        h('button', { class: 'btn primary', type: 'button', onClick: saveAll }, 'Save'),
+                        notice('ok', message.value),
+                        notice('error', error.value)
+                    ])
+                ]);
+            };
+        }
+    });
+
+    // ---- checks
+
+    const ChecksPage = defineComponent({
+        setup() {
+            const checks = ref(null);
+            const error = ref('');
+            const busy = ref(false);
+            async function load() {
+                busy.value = true;
+                error.value = '';
+                try { checks.value = await api('GET', '/api/checks'); } catch (e) { error.value = e.message; }
+                busy.value = false;
+            }
+            onMounted(load);
+            async function build() {
+                try {
+                    const job = await api('POST', '/api/build-cli');
+                    store.job = job;
+                    go('job', { job: job.id });
+                } catch (e) {
+                    error.value = e.message;
+                }
+            }
+            return () => {
+                const needs = {};
+                (store.state.benches || []).forEach(b => b.requires.forEach(r => { (needs[r] = needs[r] || []).push(b.title); }));
+                return h('div', [
+                    h('h2', 'Checks'),
+                    h('p', { class: 'hint' }, 'Repository: ' + store.state.repo),
+                    notice('error', error.value),
+                    card(null, [
+                        checks.value ? h('table', { class: 'list' }, h('tbody', Object.values(checks.value).map(c => h('tr', [
+                            h('td', { style: 'width:130px' }, h('strong', c.label)),
+                            h('td', { style: 'width:60px' }, h('span', { class: 'badge ' + (c.ok ? 'ok' : 'bad') }, c.ok ? 'ok' : 'missing')),
+                            h('td', [c.detail, c.fix ? h('div', { class: 'hint' }, c.fix) : null,
+                                needs[c.id] ? h('div', { class: 'hint' }, 'Needed by: ' + needs[c.id].join(', ')) : null])
+                        ])))) : h('p', { class: 'hint' }, 'Checking…'),
+                        h('div', { class: 'row', style: 'margin-top:10px' }, [
+                            h('button', { class: 'btn', type: 'button', disabled: busy.value, onClick: load }, busy.value ? 'Checking…' : 'Check again'),
+                            h('button', {
+                                class: 'btn', type: 'button', disabled: store.job && store.job.state === 'RUNNING', onClick: build
+                            }, 'Build jllm-cli jar')
+                        ])
+                    ])
+                ]);
+            };
+        }
+    });
+
+    // ---- shell
+
+    const App = defineComponent({
+        setup() {
+            const error = ref('');
+            let timer = null;
+
+            async function pollJob() {
+                try {
+                    const j = await api('GET', '/api/job');
+                    store.job = j && j.id ? j : null;
+                } catch (e) {
+                    // shown on the pages
+                }
+                timer = setTimeout(pollJob, 3000);
+            }
+
+            onMounted(async () => {
+                try {
+                    store.state = await api('GET', '/api/state');
+                    store.job = store.state.job;
+                    if (store.job && store.job.state === 'RUNNING') go('job', { job: store.job.id });
+                } catch (e) {
+                    error.value = e.message;
+                }
+                pollJob();
+            });
+            onBeforeUnmount(() => clearTimeout(timer));
+
+            return () => {
+                if (!store.state) return h('main', notice('error', error.value || 'Loading…'));
+                const s = store.state;
+                const groups = [];
+                const byGroup = {};
+                s.benches.forEach(b => {
+                    if (!byGroup[b.group]) { byGroup[b.group] = []; groups.push(b.group); }
+                    byGroup[b.group].push(b);
+                });
+                const nav = (page, label) => h('button', {
+                    class: 'nav' + (store.page === page ? ' active' : ''), type: 'button', onClick: () => go(page)
+                }, label);
+                let content;
+                if (store.page.startsWith('bench:')) {
+                    const bench = s.benches.find(b => 'bench:' + b.id === store.page);
+                    content = h(BenchPage, { key: bench.id, bench: bench });
+                } else if (store.page === 'job') {
+                    content = store.viewJob ? h(JobPage, { key: store.viewJob, jobId: store.viewJob }) : h('p', 'No job.');
+                } else if (store.page === 'history') {
+                    content = h(HistoryPage);
+                } else if (store.page === 'results') {
+                    content = h(ResultsPage);
+                } else if (store.page === 'env') {
+                    content = h(EnvPage);
+                } else {
+                    content = h(ChecksPage);
+                }
+                const j = store.job;
+                return h('div', { class: 'shell' }, [
+                    h('nav', { class: 'sidebar' }, [
+                        h('h1', 'jllm eval runner'),
+                        nav('checks', 'Checks'),
+                        nav('env', 'Environment'),
+                        groups.map(g => [h('h3', g), byGroup[g].map(b => nav('bench:' + b.id, b.title))]),
+                        h('h3', 'Output'),
+                        nav('history', 'Jobs'),
+                        nav('results', 'Results'),
+                        j ? h('div', { class: 'jobbox' }, [
+                            h('div', { class: 'row' }, [badge(j.state), h('strong', j.title)]),
+                            h('div', { class: 'hint' }, elapsed(j.startedAt, j.endedAt)),
+                            h('a', { href: '#', onClick: e => { e.preventDefault(); go('job', { job: j.id }); } }, 'Show log')
+                        ]) : null
+                    ]),
+                    h('main', [notice('error', error.value), content])
+                ]);
+            };
+        }
+    });
+
+    createApp(App).mount('#app');
+})();
