@@ -96,7 +96,9 @@ Prices are set per provider, in `providers[].pricing` of the settings (LiteLLM k
 ```
 
 Reasoning (thinking) tokens are part of the output count; the provider reports them where it can (OpenAI
-`reasoning_tokens`, Gemini `thoughtsTokenCount`; Anthropic does not split them). They are priced as output unless the
+`reasoning_tokens`, Gemini `thoughtsTokenCount`; Anthropic does not split them). When a provider reports none but
+returned reasoning text, the count is estimated from the text (4 characters per token, `estimatedReasoningTokens`);
+an estimate is always priced as output. They are priced as output unless the
 provider sets `output_cost_per_reasoning_token`, in which case that price replaces the output price for them.
 
 An absent key or an absent `pricing` means unpriced; an explicit `0` means free. Unknown keys are rejected. Each turn is

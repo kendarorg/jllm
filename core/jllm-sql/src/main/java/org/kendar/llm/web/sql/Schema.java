@@ -40,7 +40,9 @@ final class Schema {
                     Schema::userSpend),
             new Step(14, "audit_events table and its indexes (the audit trail, hash chained)", Schema::auditEvents),
             new Step(15, "workspace_snapshots table (snapshot of each conversation step); sandbox_backups.tarball "
-                    + "renamed snapshot (the workspace is in the snapshot store)", Schema::workspaceSnapshots));
+                            + "renamed snapshot (the workspace is in the snapshot store)", Schema::workspaceSnapshots),
+                    new Step(16, "reasoning_tokens and estimated_reasoning_tokens columns of chats (thinking tokens per chat)",
+                            Schema::chatReasoning));
 
     /** The version {@code schema.sql} creates: that of the last step. */
     static final int VERSION = STEPS.get(STEPS.size() - 1).version();
@@ -244,6 +246,14 @@ final class Schema {
         }
         if (columnExists(db, "sandbox_backups", "tarball")) {
             db.run(tx -> tx.update("ALTER TABLE sandbox_backups RENAME COLUMN tarball TO snapshot"));
+        }
+    }
+
+    /** Version 16: {@code chats.reasoning_tokens} and {@code chats.estimated_reasoning_tokens} (0 on older chats). */
+    private static void chatReasoning(Database db) {
+        for (String column : List.of("reasoning_tokens", "estimated_reasoning_tokens")) {
+            if (columnExists(db, "chats", column)) continue;
+            db.run(tx -> tx.update("ALTER TABLE chats ADD COLUMN " + column + " BIGINT NOT NULL DEFAULT 0"));
         }
     }
 

@@ -267,13 +267,13 @@ class DriversTest {
     void harnessBenchFakeRunsAsOneRunOnTheListedTasks() throws Exception {
         Path leaf = root.resolve("eval/results/harness-bench/" + stamp());
         runJson(leaf, "fake", 0, false, true, 0.0);
-        Recorder r = run(plan("harness-bench", Map.of("limit", "1", "fake", "true")), c -> 0, c -> "");
-        assertEquals(List.of("jllm-harness-bench --run-id " + stamp() + " --id A-1 --agent jllm --provider anthropic --model claude-haiku-5-5 --fake"),
+        Recorder r = run(plan("harness-bench", Map.of("limit", "1", "run", "fake")), c -> 0, c -> "");
+        assertEquals(List.of("jllm-harness-bench --run-id " + stamp() + " --id A-1 --provider anthropic --model claude-haiku-5-5 --fake"),
                 r.commands);
         assertEquals("tcp://d:2375", r.envs.get(0).get("DOCKER_HOST"));
         assertTrue(Files.readString(leaf.resolve("summary.md")).contains("Passed: 1/1"));
         assertFalse(Files.exists(root.resolve("eval/results.json")), "a fake run is never recorded");
-        assertTrue(plan("harness-bench", Map.of("limit", "1", "fake", "true")).display().contains("# estimate: none (fake model)"));
+        assertTrue(plan("harness-bench", Map.of("limit", "1", "run", "fake")).display().contains("# estimate: none (fake model)"));
     }
 
     @Test
@@ -370,17 +370,17 @@ class DriversTest {
     void costEstimateFromEarlierFinalRunsOfTheModel() throws Exception {
         Path bench = root.resolve("eval/results/harness-bench");
         String model = "anthropic/claude-haiku-5-5";
-        assertEquals("# estimate: no earlier run of this model (" + model + ")", CostEstimate.line(bench, model, false, 4));
+        assertEquals("# estimate: no earlier run of this model (" + model + ")", CostEstimate.line(bench, model, "jllm", false, 4));
         runJson(bench.resolve("run-a"), model, 0, false, false, 0.25, 0.75);
         runJson(bench.resolve("run-other"), "other/m", 0, false, false, 5.0);
         runJson(bench.resolve("run-open"), model, 1, false, false, 5.0);
         runJson(bench.resolve("run-fake"), model, 0, false, true, 5.0);
         runJson(bench.resolve("run-capped"), model, 0, true, false, 5.0);
         runJson(bench.resolve("run-free"), model, 0, false, false, 0.0, 0.0);
-        assertEquals(new CostEstimate.Mean(0.5, 2), CostEstimate.mean(bench, model).orElseThrow());
-        assertTrue(CostEstimate.line(bench, model, false, 4).startsWith("# estimate: ~2.00 USD for 4 task trial(s)"),
-                CostEstimate.line(bench, model, false, 4));
-        assertTrue(CostEstimate.line(bench, model, false, null).contains("0.5000 USD per task"));
+        assertEquals(new CostEstimate.Mean(0.5, 2), CostEstimate.mean(bench, model, "jllm").orElseThrow());
+        assertTrue(CostEstimate.line(bench, model, "jllm", false, 4).startsWith("# estimate: ~2.00 USD for 4 task trial(s)"),
+                CostEstimate.line(bench, model, "jllm", false, 4));
+        assertTrue(CostEstimate.line(bench, model, "jllm", false, null).contains("0.5000 USD per task"));
         // the plan: 2 tasks x 3 trials
         String display = plan("harness-bench", Map.of("limit", "2", "trials", "3")).display();
         assertTrue(display.contains("# estimate: ~3.00 USD for 6 task trial(s)"), display);

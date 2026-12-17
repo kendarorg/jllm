@@ -2,10 +2,13 @@
 
 Runner for [Qihoo360/harness-bench](https://github.com/Qihoo360/harness-bench) (pin in `UPSTREAM`) with the unchanged
 jllm harness as one more harness image. Scope: the **Software Engineering** domain (88 of the 274 general tasks, 71 of them
-runnable here). Other agents for the same tasks: `--agent opencode`, `--agent mini`.
+runnable here). Other agents for the same tasks: `--agent opencode`, `--agent mini`. On the page, **What to run** has
+one checkbox per agent plus `reference` and `fake`; each checked box is one run over the same tasks.
 
-**Status:** the runner covers trials, batches (planned by the eval runner) with a total file, usage-limit stop
-(exit 75) and resume. Real Haiku runs exist from 2026-12-15 (see `eval/index.md`). The runner is Java
+**Status:** trials, batches (planned by the eval runner) with a total file, usage-limit stop (exit 75), resume, the model
+proxy, the reference mode and the task-by-task comparison are implemented and unit tested. They have not yet been
+validated on a Docker daemon or against a real model; runs recorded before them (see `eval/index.md`) used other
+settings (50 turns, each harness's own defaults and token counts). The runner is Java
 (`org.kendar.llm.evalrunner.harness` in [jllm-eval-runner](../jllm-eval-runner/README.md)); this folder holds the pin,
 the benchmark profile (`settings.json`) and `docker/` (the harness image files of upstream's OCI contract).
 
@@ -18,6 +21,19 @@ process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one 
   (size, all tasks, batch size, the cost estimate from earlier final runs of the same model).
 - **Trials:** `--trials N` (fake runs: 1). Summary has mean, pass@k and pass^k.
 - **Fake:** `--fake`, no model: canned reply, scored (an untouched workspace scores 0); proves the plumbing.
+- **Reference:** `--reference`, no model and no agent: the task's seed with its `tests/reference` laid over it (without
+  `setup_reference.py`) is graded as the final workspace. Every task is expected to pass; a failure points to the runner.
+- **Compare:** Reports page, action `compare`: check two or more harness-bench runs; the result
+  (`eval/results/harness-bench/_compare/`) separates the tasks that fail in every run from those that fail in some.
+- **Settings, the same for every agent:** `--max-turns` (150 model calls), `--max-output` (32768 tokens per call),
+  `--context` (200000), `--temperature` (1.0), `--thinking` (high; Qwen and Gemma: the chat template switch),
+  `--max-model-len` (default: the context). `--model-version`, `--reasoning-parser`, `--server-thinking on|off` describe
+  the server and are recorded with the run. A Qwen server needs the Qwen reasoning parser and thinking on.
+- **Model proxy:** each trial starts a proxy inside the agent container and points the agent at it. It refuses calls
+  over the turn limit, sets temperature and thinking, clamps the output tokens and counts calls and tokens
+  (`proxy-calls.jsonl`, `proxy-summary.json` in the trial folder; no credentials). Thinking tokens are the provider's
+  count, else counted with the server's `/tokenize`, else estimated from the text; they are part of output. The provider
+  needs a default endpoint (anthropic, openai, grok, qwen) or `--base-url`.
 - **Batches** (eval runner): **Batch size** tasks per batch with all their trials (default 5; `0` or a fake model = one
   run). Batch `k` is the run `<stamp>-bNN`; the plan is `<stamp>/run.json` (`spec`, `batches` with `run` and `units`). A
   failed batch is resumed once, exit 75 stops; `<stamp>-total.md` and the index row are written when every batch is done.
@@ -36,10 +52,10 @@ process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one 
 - **Prices:** `PRICE_INPUT`, `PRICE_OUTPUT`, `PRICE_CACHE_READ`, `PRICE_CACHE_WRITE` (USD per million tokens) give the cost.
 - **Daemon:** the `DOCKER_HOST` the eval runner selects, through the docker CLI; it must be x86_64 (the benchmark images are).
   Not implemented: a requests-per-minute pacer in front of the model endpoint (use fewer workers for a rate-limited key).
-- **Images:** `jllm-hb-agent:1` (Python, git, node, ripgrep, pytest; the jar and the JRE are copied into each container),
-  `jllm-hb-mini:1` (plus mini-SWE-agent), `jllm-hb-grader:<commit>` (upstream's `docker/grader/Dockerfile` unchanged),
+- **Images:** `jllm-hb-agent:2` (Python with upstream's task toolchain, git, node, ripgrep; the jar and the JRE are copied into each container),
+  `jllm-hb-mini:2` (plus mini-SWE-agent), `jllm-hb-grader:<commit>` (upstream's `docker/grader/Dockerfile` unchanged),
   built once with `docker build` from a context on stdin.
-- **Grading:** the final workspace goes to named volumes; upstream's grader runs read-only, without network or
+- **Grading:** the final workspace and the agent's `/runtime` go to named volumes; upstream's grader runs read-only, without network or
   capabilities. The mutation report (protected paths, undeclared changes) is upstream's `oracle_contract`, run in the
   grader image on the manifests of the seed and the final workspace.
 

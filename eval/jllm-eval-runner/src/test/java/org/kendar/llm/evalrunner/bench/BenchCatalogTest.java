@@ -40,10 +40,10 @@ class BenchCatalogTest {
     void refusesBadDefinitions() {
         Bench.Field field = new Bench.Field("a", "A", null, "colour", null, null, "--a", null,
                 null, false, false, null, null, null);
-        Bench badType = new Bench("x", "X", null, null, null, "eval", "harness-bench",
+        Bench badType = new Bench("x", "X", null, null, null, null, null, "eval", "harness-bench",
                 null, null, null, null, List.of(field));
         assertThrows(IllegalArgumentException.class, () -> new BenchCatalog(List.of(badType)));
-        Bench badDriver = new Bench("x", "X", null, null, null, "eval", "bash",
+        Bench badDriver = new Bench("x", "X", null, null, null, null, null, "eval", "bash",
                 null, null, null, null, List.of());
         assertThrows(IllegalArgumentException.class, () -> new BenchCatalog(List.of(badDriver)));
     }

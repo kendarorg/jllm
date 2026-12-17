@@ -392,7 +392,10 @@ the character-based size estimate; the per-agent calibration against measured us
     thinking off. `max_tokens` is raised to fit the budget. Opus/Sonnet 4.6 and later, every 5.x (the default), Fable and Mythos think adaptively:
     the level is sent as `output_config.effort` (`minimal` and `low` both `low`), thinking cannot be turned off, and a forced `toolChoice` is ignored.
   - `openaiGpt62`: sent as `reasoning.effort`; `minimal` is `low`.
-  - OpenAI-compatible (openai, gemini, grok, qwen, llamacpp, ollama): sent as `reasoning_effort`; `minimal` is `minimal`, or `none`
+  - OpenAI-compatible, a model whose name contains `qwen` or `gemma`: sent as
+    `chat_template_kwargs: {"enable_thinking": true}` (`false` for `minimal`, except on `ollama`, which gets
+    `reasoning_effort: none`), without a `reasoning_effort`.
+  - OpenAI-compatible (openai, gemini, grok, qwen, llamacpp, ollama), other models: sent as `reasoning_effort`; `minimal` is `minimal`, or `none`
     on Ollama. A server that rejects it gets a retry: `minimal`/`none` steps down to `low`, anything else is
     dropped, and a warning is logged. The run continues.
 

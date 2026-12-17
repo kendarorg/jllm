@@ -75,6 +75,42 @@ class HarnessTest {
         assertEquals(List.of("T-1"), Catalog.ids(up, "", List.of(), null));
     }
 
+    @Test
+    void thePromptHasTheChangeContractOnlyWhenTheTaskDeclaresOne() throws IOException {
+        Path dir = Files.createDirectories(tmp.resolve("plain"));
+        Files.writeString(dir.resolve("instruction.md"), "Do it in $WORKSPACE.\n");
+        Task plain = new Task("p", "", "d", "easy", dir, Catalog.YAML.readTree("prompt_file: instruction.md\n"));
+        assertEquals("Do it in /workspace.\n", plain.prompt());
+    }
+
+    @Test
+    void theReferenceIsLaidOverTheSeedWithoutItsSetupScript() throws IOException {
+        Path seed = Files.createDirectories(tmp.resolve("seed/repo")).getParent();
+        Files.writeString(seed.resolve("repo/a.py"), "broken");
+        Files.writeString(seed.resolve("repo/keep.txt"), "kept");
+        Path ref = Files.createDirectories(tmp.resolve("ref/repo")).getParent();
+        Files.writeString(ref.resolve("repo/a.py"), "fixed!!");
+        Files.writeString(ref.resolve("setup_reference.py"), "nope");
+        ObjectNode m = Tars.manifest(Tars.overlayTar(seed, ref, "workspace"), "workspace");
+        assertEquals(List.of("repo/", "repo/a.py", "repo/keep.txt"), iterator(m));
+        assertEquals(7, m.get("repo/a.py").get("size").asInt());
+    }
+
+    @Test
+    void aProxyLogThatDoesNotMatchIsReported() throws IOException {
+        JsonNode summary = PyJson.MAPPER.readTree("{\"forwarded\": 2}");
+        String two = "{\"path\": \"a\"}\n{\"path\": \"b\"}\n{\"refused\": true}\n";
+        assertEquals(null, ModelProxy.mismatch(summary, two));
+        assertEquals("proxy: 1 calls recorded, 2 forwarded", ModelProxy.mismatch(summary, "{\"path\": \"a\"}\n"));
+    }
+
+    @Test
+    void theProxyKeepsThePathOfTheEndpoint() {
+        assertEquals("http://127.0.0.1:8787", ModelProxy.harnessUrl(ModelProxy.upstream("anthropic", null)));
+        assertEquals("http://127.0.0.1:8787/v1", ModelProxy.harnessUrl(ModelProxy.upstream("llamacpp", "http://gpu:8080/v1/")));
+        assertThrows(IllegalArgumentException.class, () -> ModelProxy.upstream("gemini", null));
+    }
+
     private static List<String> iterator(ObjectNode m) {
         List<String> out = new ArrayList<>();
         m.fieldNames().forEachRemaining(out::add);
@@ -118,9 +154,10 @@ class HarnessTest {
         assertEquals(7, taskIds(HarnessCli.newSpec(opts("--limit", "30"), catalog())).size());
         ObjectNode spec = HarnessCli.newSpec(opts("--limit", "1"), catalog());
         assertEquals("{\"domain\": \"Software Engineering\", \"task_ids\": [\"A-1\"], \"trials\": 1, \"agent\": \"jllm\", "
-                + "\"opencode_version\": \"latest/download\", \"provider\": \"p\", \"model\": \"m\", \"base_url\": null, \"thinking\": null, "
-                + "\"max_turns\": 50, \"timeout\": null, \"memory\": \"4g\", \"cpus\": 2.0, \"xmx\": \"1g\", \"max_task_cost\": null, "
-                + "\"max_run_cost\": null, \"fake\": false}", PyJson.dumps(spec));
+                + "\"opencode_version\": \"latest/download\", \"provider\": \"p\", \"model\": \"m\", \"base_url\": null, \"thinking\": \"high\", "
+                + "\"max_turns\": 150, \"max_output\": 32768, \"context\": 200000, \"temperature\": 1.0, \"max_model_len\": 200000, "
+                + "\"model_version\": \"unknown\", \"reasoning_parser\": \"unknown\", \"server_thinking\": \"unknown\", \"timeout\": null, \"memory\": \"4g\", \"cpus\": 2.0, \"xmx\": \"1g\", \"max_task_cost\": null, "
+                + "\"max_run_cost\": null, \"fake\": false, \"reference\": false}", PyJson.dumps(spec));
     }
 
     @Test
@@ -191,13 +228,13 @@ class HarnessTest {
             grade.put("task_success", t.taskId().equals("A-1"));
             grade.put("outcome_score", t.taskId().equals("A-1") ? 1.0 : 0.0);
             return new Trial.Result(t.taskId(), new JllmResult("completed", null, 2, 0, JllmResult.Usage.NONE, 0.5, List.of(), 0, null),
-                    "", grade, null);
+                    "", grade, null, 0, null);
         };
         HarnessCli cli = new HarnessCli(tmp, tmp.resolve("results"), e -> null, runner);
         ObjectNode s = spec(List.of("A-1", "A-2"), 1);
         ObjectNode params = JsonNodeFactory.instance.objectNode().put("agent", "jllm");
         HarnessCli.Ctx ctx = new HarnessCli.Ctx(s, null, Map.of("A-1", catalog().get(0), "A-2", catalog().get(1)), 1,
-                new HarnessCli.Shared(new RunBudget(new Limits(50, 600, null, null))), "anthropic/claude-haiku-5-5", params, false);
+                new HarnessCli.Shared(new RunBudget(new Limits(50, 600, null, null))), "anthropic/claude-haiku-5-5", "jllm", params, false);
         List<String> log = new ArrayList<>();
         HarnessCli.Leaf leaf = cli.runLeaf(ctx, "r1", List.of(new HarnessCli.Unit(1, "A-1"), new HarnessCli.Unit(1, "A-2")), "c0ffee", log::add);
         assertEquals(0, leaf.unfinished());
@@ -236,10 +273,10 @@ class HarnessTest {
     @Test
     void usageLimitStopsAndLeavesTheTrialUnrecorded() throws Exception {
         Trial.Runner runner = (env, t, out, trial) -> new Trial.Result(t.taskId(), JllmResult.of("error", "429 insufficient_quota"), "",
-                null, null);
+                null, null, 0, null);
         HarnessCli cli = new HarnessCli(tmp, tmp.resolve("results"), e -> null, runner);
         HarnessCli.Ctx ctx = new HarnessCli.Ctx(spec(List.of("A-1", "A-2"), 1), null, Map.of("A-1", catalog().get(0), "A-2",
-                catalog().get(1)), 1, new HarnessCli.Shared(new RunBudget(new Limits(50, 600, null, null))), "m", JsonNodeFactory.instance.objectNode(),
+                catalog().get(1)), 1, new HarnessCli.Shared(new RunBudget(new Limits(50, 600, null, null))), "m", "jllm", JsonNodeFactory.instance.objectNode(),
                 false);
         HarnessCli.Leaf leaf = cli.runLeaf(ctx, "r2", List.of(new HarnessCli.Unit(1, "A-1"), new HarnessCli.Unit(1, "A-2")), "c", s -> { });
         assertEquals(2, leaf.unfinished());

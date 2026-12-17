@@ -1,207 +1,174 @@
-# Plan: `eval/jllm-harness-bench` (Qihoo360/harness-bench)
 
-NO RETROCOMPATIBILITY. Status 2026-12-16: runner in `eval/jllm-harness-bench/` complete for this plan (trials, batches with total file, terminal questions and estimate, usage-limit stop exit 75, resume with parameter checks, `--score-workers`); fake smoke **blocked**: the x86_64 remote daemon `192.168.1.96:2375` timed out and the local Docker is aarch64. Layout rules: [evalfolder](evalfolder.md); sibling runners: [harborswe](harborswe.md).
+Enrico DR <enrico.daros@gmail.com>
+Wed, Dec 16, 10:16 AM (1 day ago)
+to enrico.daros
 
-## What the benchmark is
+# jllm-harness-bench: correction plan
 
-300 offline workflow tasks (274 general `standard274`, 26 multimodal), six families (software engineering, business
-operations, ...). Per task: instruction, seed workspace, environment, hidden evaluators. Graders read only the final
-workspace/artifacts; score = weighted modules (a module counts only if all its checks pass) times safety gates.
-Each harness runs in its own Docker image selected by `--harness`; grading runs in an offline grader container.
-Trial output: `transactions.jsonl`, `trajectory.jsonl`, `session-summary.json`, `result.json`.
+Branch reviewed: reorganize261210, folder eval/jllm-harness-bench, against upstream Qihoo360/harness-bench at the pinned commit b8d8963.
 
-## Harness contract (from `docker/README.md`)
+## Why
 
-One entrypoint, one agent turn, exit code forwarded. Mounts: `/workspace` (rw), `/runtime` (rw), `/state` (rw, fresh
-harness home), `/run/harness` (ro: rendered prompt + config), `/trace` (rw: events, stdout, stderr). Env:
-`HARNESSBENCH_PROMPT`, `HARNESSBENCH_CONFIG` (paths). The wrapper must not install packages or reach another model
-endpoint at runtime; the model endpoint is a no-secret one over a Docker bridge network (variable name not documented).
-Existing harness images: `docker/harnesses/{claude-code,codex,goose,hermes,nanobot,opencode}`, OpenClaw separate.
+All harnesses with all models pass about 40% (±10) of the 71 runnable Software Engineering tasks, and Haiku scores the same as Qwen.
 
-## Approach
+- **What is correct.** The grading path is a faithful copy of upstream: the same workspace snapshot, the same change report, the same way of calling the grader, and the same pass/fail rule. The workspace seeding and the prompt text also match.
+- **What the paper shows.** It reports, for Software Engineering, about 23% of tasks fully passed and about 39% scoring 0.8 or more. Models differ very little from one another. So a result around 40% that hardly changes with the model is largely what this benchmark produces.
+- **What is still wrong.** The run conditions differ from upstream and from one harness to another: turn limit, output limit, context, temperature, thinking, the agent image, and the grader's runtime folder. Tokens are counted separately by each harness, and thinking tokens are read but then thrown away.
+- **Not covered here.** The known bug in the bench data provider (the "negate bug") is outside this review.
 
-Add `jllm` as one more harness in the upstream runner, driven from our own module, upstream untouched:
+## Run settings (paper values, the same for every harness)
 
-1. `eval/jllm-harness-bench/` (Python, `uv`, pinned upstream commit as dependency or git checkout under
-   `.downloaded-libs`; same shape as `jllm-swe`: `pyproject.toml`, package, `scripts/*.sh|.ps1`, `envs/` presets without
-   keys, `tests/` with no network/Docker/LLM).
-2. Harness image `jllm`: JRE + shaded `jllm-cli` jar, entrypoint runs
-   `jllm-cli --mode auto --sandbox none --workdir /workspace --settings <fixed profile> --prompt "$(cat $HARNESSBENCH_PROMPT)" --max-turns N --timeout T --json-result /trace/jllm-result.json`
-   with an empty jllm home (`-Djllm.home`) under `/state`. The container is the sandbox.
-3. Fixed settings profile like `jllm-swe/settings.json` (no web/MCP/REST/sub-agents unless a task needs them; decide per
-   task family, see open questions). Hash of settings, jar, JRE, system prompt recorded in run info.
-4. Map `/trace` output: the jllm result file becomes `session-summary.json`; also emit a `trajectory.jsonl` if the
-   upstream grader or reports need it.
-5. Reporting through `eval/common` (`result.py`, `budget.py`, `report.py`, `runinfo.py`): summary in
-   `eval/results/harness-bench/<run>/`, row in `eval/index.md`, raw output git-ignored. Cost caps opt-in only, capped
-   run never a benchmark result.
-6. Fake mode (no model): a stub provider answering scripted tool calls, to prove plumbing end to end, scored, marked
-   `fake`, kept out of the index.
+- Turns: 150 model calls per task.
+- Output: at most 32768 tokens per call. For each call the proxy lowers this so that prompt plus output always fits within the model's maximum length.
+- Context: 200000 tokens.
+- Temperature: 1.0.
+- Thinking: high. For Qwen and Gemma this simply means thinking is switched on.
+- Timeout: each task's own timeout.
+- Container: 4 GB memory, 2 CPUs, 512 processes.
+- Server side, recorded with every run: model and version, reasoning parser, whether thinking is on by default, and the maximum model length. The Qwen server must run with the Qwen reasoning parser and with thinking on.
 
-## Steps
+## Phase 0: prove the grading path first
 
-1. Read upstream: `docker/README.md`, `tools/harness_runtime.py`, `tools/run_benchmark.py`, `docs/PROVIDER_TRACE.md`,
-   `docs/TASK_AUTHORING_AND_ACCEPTANCE.md`, `docs/CPU_DOCKER_GPU_VLLM_RUNBOOK.md`, `docs/EVALUATION_AND_SCORING.md`;
-   record harness registry location, model-endpoint protocol (OpenAI vs Anthropic), how the budget proxy and
-   provider trace work. Also check the per-task time, memory and CPU limits against the JVM (startup, JRE in the
-   image, heap such as `-Xmx1g`); confirm in the first smoke runs. Also check whether any SWE task needs web access:
-   the tasks are offline, so web tools stay off unless one does.
-2. Decide integration: (a) patch/extend upstream registry from a fork, or (b) own runner reusing their task packages and
-   grader image. Prefer (b) if the registry is closed.
-3. Provider access: jllm needs an endpoint it speaks. If upstream forces OpenAI-compatible only, use LiteLLM (already
-   integrated) as the bridge; keep keys out of images and results.
-4. Build image, smoke 1 task with fake mode, then 3-5 real tasks, then a sampled subset, then the 274. Never next to a
-   `jllm-eval` or SWE run.
-5. Compare with a reference harness from upstream (e.g. opencode or claude-code) on the same model and tasks; report
-   pass rate, score, cost per task, with the task-count error bars as in `eval/index.md` notes.
-6. Docs: row in `eval/README.md` parts table, tasks in `harborswe.md`, notes in `eval/index.md`.
+This phase decides whether anything else needs fixing before money is spent on model runs.
 
-## Decisions (2026-12-15)
+- Add a reference mode. It skips the agent, takes the task's seed plus the known-good solution shipped with every task (leaving out its setup script), and grades that as the final workspace. All 71 tasks must pass; any task that fails points to a runner bug.
+- Keep the fake mode as the opposite check: an untouched workspace must score zero.
+- Add a comparison of runs task by task. It shows which tasks fail in every run (a setup or environment cause) and which fail only for some models or harnesses.
+- Tests: the reference mode on a small bundled example task, and the task-by-task comparison.
 
-- Scope: **software-engineering family only** of the 274 general tasks. The 26 multimodal tasks are out (no Playwright,
-  no vision model). Size: Software Engineering is **88 of the 274 general tasks** (`catalog/task_catalog.csv`, domain column; upstream commit `b8d8963`, pinned in `eval/jllm-harness-bench/UPSTREAM`). Other families stay out until the SWE family is scored; the task filter is part of the run spec and
-  recorded in the run info.
-- Web fetch/search tools **may be on, only where a task needs them**: per-task switch in the settings profile (off by
-  default, on for tasks that require it), recorded per task. A run with web on is marked not isolated, as in `jllm-swe`.
-- Docker: daemon chosen as usual by `eval/common` `jllm_eval_common.dockerhost` (reuse, nothing new): `DOCKER_HOST`
-  when set, then the local docker (Windows named pipe, `tcp://localhost:2375`), then the Linux/macOS socket files. The
-  run scripts export the choice as `DOCKER_HOST`. For this test it is the remote daemon from `DOCKER_HOST`, **no WSL**.
-  Runs go from PowerShell (`.ps1` scripts first-class).
-- **Security is not a goal of this test**: open network (default bridge), no `--internal` network, no egress proxy, no
-  daemon hardening. Web tools therefore need no special handling. The run info still records `isolated: false` so the
-  result is never presented as an isolated run. Keys still stay out of images and committed results (cheap, kept).
+## Phase 1: a proxy in each trial (same budget and same counting for every harness)
 
-## Model budget (same as `jllm-swe` and `jllm-eval`)
+- A small proxy, using only the Python standard library, is copied into the agent container and started there before the agent. This keeps everything working with the remote Docker daemon. Each harness is pointed at the proxy, which forwards calls to the real model endpoint. It handles OpenAI chat completions, the OpenAI Responses API and Anthropic Messages.
+- **Settings it enforces:**
+    - It refuses the 151st call and records the refusal.
+    - It sets the temperature.
+    - It lowers the output limit per call as described above.
+    - It applies the thinking setting the way upstream does:
+        - Qwen and Gemma on chat completions get the template switch that turns thinking on, and no effort level;
+        - other chat models get effort high;
+        - the Responses API gets effort high and keeps the encrypted reasoning;
+        - Anthropic gets adaptive thinking with effort high.
+- **What it records:**
+    - one line per model call, never including credentials;
+    - a session summary with input, cache read, cache write, output and thinking tokens, the number of calls, and token coverage (the share of calls that came back with usage data).
+- **Thinking tokens:**
+    - The provider's own reported number is used first.
+    - If it is missing, the reasoning text is counted with the model server's tokenize endpoint.
+    - If that is not possible, it is estimated from the text length.
+    - Each count says which of the three it was.
+    - Thinking is part of output and is never added on top of it.
+- For streamed chat calls the proxy asks the server to include usage data. A call cut off before its usage arrives is shown as partial, not estimated.
+- The runner copies both files out of the container into the task's result folder. If the number of recorded calls does not match the number forwarded, the task is reported as an infrastructure error.
+- Tests: the proxy against a fake model server for each of the three API styles, covering usage reading, the turn limit, the output clamp, and the thinking switch for Qwen and for other models.
 
-Reuse `eval/common/budget.py` (`Limits`, `RunBudget`), no new mechanism; `jllm-cli` stays unchanged.
+## Phase 2: harness settings and environment
 
-- **Turns and time:** already in the harness, nothing to build. `HarnessConfig.maxTurns` (jllm-cli `--max-turns`, default
-  40, model calls per user turn; `jllm-swe` passes 50, `jllm-eval` cases default to 40) and the CLI `--timeout` (default
-  1800 s per task in `jllm-swe`). Pass both explicitly and record them in the run info. Turn extension
-  (`HarnessConfig.TurnExtension`, `RunLimits`) stays off in the benchmark profile so the cap is fixed.
-- **Cost caps opt-in only:** `--max-task-cost` and `--max-run-cost`. A task over its cap is scored failed after the fact,
-  a run over its cap starts no more tasks. A run with a cap is marked **capped** and is never a benchmark result.
-  No cap by default.
-- **Prices:** the CLI has no price option, so a cost of 0 with tokens used is computed in the runner from `PRICE_INPUT`,
-  `PRICE_OUTPUT`, `PRICE_CACHE_READ`, `PRICE_CACHE_WRITE` (USD per million tokens, environment). Cost and tokens per task
-  come from `--json-result`.
-- **Size set before the run:** tasks x trials is chosen up front. On a terminal the runner asks how many tasks (default
-  3, at most 20 without `--yes`), trials and workers, prints the plan with a cost **estimate**, and asks `Continue? [y/N]`
-  (default No). Without a terminal, in CI or with `--yes`, `--limit` or `--id` is required: a run never takes all tasks
-  by default.
-- **Usage limit or quota** (a 429 with quota/credit/billing words, not a plain per-minute limit): stop without retrying,
-  leave the remaining tasks unfinished, print the resume command, exit 75. `--resume RUN_ID` runs only unfinished tasks
-  with the original parameters.
-- **Rate limit (from `jllm-eval`):** a per-host requests-per-minute pacer in front of the model endpoint, shared by all
-  workers, so parallel tasks stay under the provider's RPM. In the Python runner this means either a pacing LiteLLM proxy
-  between harness and provider (preferred, one place for all containers) or a small shared limiter; decide in step 3.
-- **Model:** no default, ever. `--provider` and `--model` are required (a run without them fails with a usage error), set
-  through the same `scripts/envs/` preset style and options as the other runners; the reference harness is given the
-  same model explicitly. Budget and API credit are not a concern for this test: no caps, no account check.
-  Nothing large starts by default (the run-size question stays).
-- Never run next to a `jllm-eval` or `jllm-swe` run (shared rate limits).
+- Runner options:
+    - the turn limit defaults to 150 and thinking defaults to high;
+    - new options for output limit, context, temperature and the model's maximum length;
+    - every value is recorded in the run's parameters.
+- opencode:
+    - gets the turn limit, temperature, context, output limit and thinking effort in its configuration;
+    - runs with its build agent and the workspace as its folder, as upstream runs it;
+    - uses the OpenAI provider package for GPT models, as upstream does.
+- mini: gets temperature, output limit and thinking settings, and talks to the model through the proxy.
+- jllm: gets the output limit and temperature passed through.
+- Agent image: install the same Python task toolchain as upstream's harness images (office document, PDF, image and slug libraries, among others). Give the image a new version so old images are not reused.
+- Grader: copy the agent's runtime folder out of the agent container and hand it to the grader, instead of an empty folder.
+- Prompt: add the workspace change contract only when the task actually declares one, as upstream does.
 
-## Parallelism and batching (same options as `jllm-swe`)
+## Phase 3: jllm itself
 
-- `--workers N`: N task containers in parallel (default 2; on a terminal it is asked, with the proposal
-  `min(CPUs/2, memory GB/4)` read from `docker info`). Each container gets a memory and CPU limit (`--memory`, `--cpus`,
-  `--xmx`, recorded). Never next to a `jllm-eval` or `jllm-swe` run.
-- No model-slot option: with a local server, set `--workers` and the server's parallel slots yourself, and keep jllm's
-  `--context-tokens` within the per-slot context. MoE models gain total throughput from 2-4 workers; a dense model on
-  one GPU gains little.
-- `--score-workers N`: size of the upstream grader (default `min(2, proposal)`); grading runs in the offline grader
-  container, after the batch, never inside the agent container.
-- `--batch-size N` (default 5, `0` = one single run): each batch is its own run (`<timestamp>-bNN`), scored and pruned
-  before the next starts, so the Docker host holds one batch of images and workspaces; a total file
-  (`<stamp>-total.md`) is written at the end; a failed batch is retried once and then listed with its resume command.
-  `--limit`, `--id`, `--fake` and `--resume` run as one single run, as in `jllm-swe`.
-- `--trials N`: one result per trial, scored separately; summary has mean score, pass@k and pass^k (reuse
-  `eval/common/report.py`).
-- `--resume RUN_ID`: runs only unfinished tasks and trials with the original parameters (a change is refused); exit codes
-  as in `jllm-swe` (0 ok, 1 failed, 2 bad options, 3 unfinished, 75 usage limit, 130 interrupted).
-- Same per-run questions on a terminal (tasks, trials, workers, estimate, `Continue? [y/N]`).
+- **Thinking for Qwen and Gemma.** The OpenAI-compatible client must switch thinking on through the chat template switch when the thinking level is above off, on every server and not only llama.cpp, and must not send an effort level together with it. Today it sends an effort level that vLLM serving Qwen ignores, so whether Qwen thinks depends on how the server happens to be started.
+- **Thinking tokens.** The clients already read the thinking count from the provider, but it is lost in four places:
+    - the stored chat totals have no field for it;
+    - the headless run sets it to zero when it writes its result file;
+    - the result file has no field for it;
+    - sub-agent usage sets it to zero.
 
-## Docker host check (PowerShell, 2026-12-15)
+  Fix all four. Old stored chats read as zero thinking.
+- **Missing thinking count.** When the provider reports no thinking count but reasoning text was streamed, estimate the count from that text and mark it as estimated.
+- **Tests:** the thinking switch for Qwen, the estimate fallback, and the thinking field in the result file.
 
-`DOCKER_HOST=tcp://192.168.1.96:2375`; daemon 20.10.24 linux/amd64, 8 CPUs, about 107 GiB RAM, root `/var/lib/docker`.
-`docker run --rm alpine:3 echo ...` returned its output (so the empty-output `wslrelay` problem in
-[harborswe](harborswe.md) does not apply to this host). Only `bridge`-type networks exist, which is what the runs use.
-Disk free on the host not checked yet.
+## Phase 4: results and report
 
-Risks that follow from a remote daemon:
+### Kept as today
 
-- **Bind mounts resolve on the daemon host, not on the Windows machine.** Upstream mounts `/workspace`, `/runtime`,
-  `/state`, `/run/harness`, `/trace` from host paths, so its runner cannot work from Windows against this daemon as is.
-  Options: (a) our own runner copies files in/out with `put_archive`/`get_archive` as `jllm-swe` does (preferred, also
-  fits step 2 option b); (b) run upstream's runner on the Docker host itself (needs shell access there); (c) named
-  volumes filled via a helper container. Decide in step 1-2.
-- Upstream's runner is Python with `docker` calls and likely Linux-oriented; check it runs on Windows at all.
-- Daemon 20.10 is old: check upstream image features (BuildKit, `--mount`, compose version) against it.
+- Run header:
+    - status, date, model and jllm commit;
+    - passed count and pass rate;
+    - trial statistics when there are several trials;
+    - wall-clock duration of the whole run;
+    - cost in total and per task;
+    - token total and per task, with input, output, cache read and cache write;
+    - tasks over a cost cap, tasks not scored, and the list of setup errors.
+- The parameters table.
+- The per-task table: result, outcome, turns, cost, duration, patch, denied calls and note.
+- The runs index: date, run, model, status, passed, pass rate, cost, cost per task, tokens, tokens per task, duration and commit.
+- The overall results file with its current fields.
 
-## Findings of steps 1-3 (2026-12-15, upstream `b8d8963`)
+### Harness name
 
-**Decision: own runner (option b)**, `put_archive`/`get_archive` as in `jllm-swe`, upstream untouched. Reasons: upstream's
-controller binds host paths (`--mount type=bind`) that resolve on the daemon host, calls `os.getuid()` (no Windows), and
-reaches its model proxy through `host.docker.internal`. Fallback if ever needed: run upstream's controller on the Docker host
-(needs shell access there) with `SPECS["jllm"]` registered and `render_harness_config` patched from a wrapper, `--harness-image`
-skipping the build.
+- The harness (jllm, opencode or mini) is recorded as its own value with every run. The model field holds only the model, with no harness tag in it.
+- The run header gets a harness line right after the model.
+- The runs index and the combined index of all benchmarks get a harness column next to the model column.
+- The overall results file gets a harness field.
+- Older rows and records have the harness inside the model name. They are read back by taking the bracketed name out of the model; when there is none, the harness is jllm.
+- For a run split into batches, the combined row shows the harness the same way as the model, and lists every harness if batches ever differ.
 
-- **Trial (agent):** image entrypoint `/opt/harness/bin/run`, user 1000:1000, read-only rootfs, `/tmp` tmpfs **noexec** (JVM:
-  `-Djava.io.tmpdir=/state/tmp`), 4 GB, 2 CPUs, pids 512, bridge network. Env: `HARNESSBENCH_{PROMPT,CONFIG,WORKSPACE,STATE,TRACE}`,
-  `GIT_CONFIG_GLOBAL=/state/gitconfig`. Prompt = `instruction.md` with `$WORKSPACE`->`/workspace` and an appended "Enforced
-  workspace change contract" (from `mutation_contract`); `workspace/` seed copied to `/workspace`. Timeout `timeout_sec` per task
-  (1800-7200 s; no in-container timeout upstream, we use jllm `--timeout`). Exit 124 = timeout; error strings like "stream stalled"
-  in output are fatal upstream: avoid them. At least one file in `/trace`.
-- **Model endpoint:** upstream proxy forwards to any base URL and injects the key; Anthropic direct is possible
-  (`--base-url https://api.anthropic.com`), `--thinking off` needed (else it injects adaptive thinking, Haiku may reject).
-  jllm speaks Anthropic Messages natively (`--provider anthropic`), so no bridge; the key goes in per exec, as in `jllm-swe`.
-  Our runner has no proxy, so cost and turns come from `--json-result` (as in `jllm-swe`).
-- **Grading standalone is feasible:** build `docker/grader/Dockerfile` (context = upstream repo; git must be 2.39.5), then
-  `docker run --network none --read-only --user 1000:1000 --memory 512m --cpus 1 --pids-limit 128`, workspace `:ro` at `/workspace`,
-  runtime `:ro` at `/runtime`, task dir `:ro` at `/hidden`, env `HARNESSBENCH_TASK_ID`, `_REQUIRED_ARTIFACTS` (JSON list from
-  task.yaml), `_OUTCOME_TEST`, `_CASES_JSON` (cases.yaml as JSON), `_MUTATION_REPORT`. Remote daemon: fill a volume or a
-  helper container via `put_archive` instead of binds. Stdout is one JSON object: `outcome_score`, `task_success`
-  (score >= 0.8, no failed gate or core case), `checks[]`, `failed_gates`. Workspace must be a plain tree (no symlinks or special
-  files); the mutation report (before/after manifests) is needed for the protected-path gates, else skipped (record that).
-- **SWE set (88):** 83 need only Python 3.12 stdlib, git, sqlite3 (264 also node 22). Agent image needs: python 3.12, git 2.39+,
-  sqlite3, node 22, pytest 8.3.5, ripgrep, plus the JRE and jar. **Not runnable by a custom harness:** 262-265 (trusted tool
-  service + docker verdicts via hooks), 273 (Dockerfile overlay, unclear); 003 and 241 need the git repo/remote built by their
-  hooks into `/runtime` (re-implement or exclude). Default selection excludes these 7 plus the 10 semantic-judge SWE tasks -> **71 runnable tasks** (`--list`).
-- **Semantic judge tasks** (e.g. 001, 004, 006; `semantic_judge` in task.yaml) call `/v1/chat/completions` with a fixed dummy
-  key: not usable with Anthropic. Exclude (grep the SWE set for `semantic_judge`) or grade with the judge off and mark it.
-- **No task needs web access** (instructions say offline); web tools stay off, so the per-task web switch is unused for now.
-- **Rules to keep:** timeouts and model errors are graded from the final workspace, never dropped; only real infrastructure failure
-  (auth failure, container setup, missing trace) is rerun and quarantined. Report completed-only means never.
-- **Haiku 5.5:** `--provider anthropic --model claude-haiku-5-5`, key `ANTHROPIC_API_KEY`, `--net open`.
+### Per-task measurements
 
-## Next steps (build)
+- Every task records how long the agent worked. The runner times this itself, the same way for all three harnesses (today opencode and mini report none).
+- Every task records its tokens from the proxy: input, output, thinking, cache read and cache write. Each harness's own figures are kept for comparison.
+- Thinking is part of output and is never added twice; it is shown on its own beside the total.
+- Each task notes how its thinking count was obtained: reported, counted from the reasoning text, or estimated from its length.
 
-1. `catalog.py`: exclusion list (003, 241, 262-265, 273, semantic-judge tasks), manifest of task.yaml fields.
-2. `image.py`: build agent image (python 3.12 + git + sqlite3 + node 22 + pytest + JRE + jar) and the grader image on the remote daemon.
-3. `trial.py`: container via `put_archive`, run jllm, read `/workspace` back, then grader via copy-in; parse result.
-4. `runner.py`, `cli.py`: workers, resume, budget, fake mode, report (copy patterns from `jllm-swe`, move shared container code into `eval/common`).
-5. Smoke with fake, then 3 real tasks on Haiku 5.5.
+### Statistics in the run summary
 
-## Build status (2026-12-16)
+- A thinking total next to the existing token total in the header. The header keeps its current wording, so the code that combines batches can still read it.
+- A statistics section giving total, average, minimum and maximum for:
+    - duration;
+    - tokens with thinking included;
+    - each token part: input, output, thinking, cache read, cache write;
+    - turns;
+    - cost.
+- Each minimum and maximum names its task, and each line says how many tasks it covers.
+- Tasks that never ran because of infrastructure or setup errors are left out, so a crashed task cannot show up as a false minimum of zero.
+- The statistics are given three times: for all tasks, for passed tasks, and for failed tasks. This separates tasks that fail quickly from tasks that run out of turns or time.
+- One line gives the thinking sources (how many tasks reported, counted or estimated) and the share of model calls that came back with usage data.
+- The per-task table adds three columns: total tokens, thinking tokens, and where the thinking number came from.
 
-Done: `plan.py` (terminal questions, estimate, confirm), `cli.py` (run spec in `run.json`, `--trials`, `--all` batches
-`<stamp>-bNN` with `<stamp>-total.md`, one retry per failed batch, exit 75 on usage limit, `--resume` refuses changed
-parameters, `--score-workers`), `trial.py` (`is_usage_limit`, grading semaphore). 30 unit tests pass (`tests/`).
+### Index and batches
 
-Deviations from the plan, on purpose:
+- The runs index also gets a thinking column. Old rows get a dash in both new columns, harness and thinking, unless the harness can be read from the model name.
+- For runs split into batches, totals are added up across the batches. Averages, minimums and maximums are computed again from all the task results together, because they cannot be combined from per-batch summaries.
+- The overall results file also gets thinking tokens, total duration, and average duration and tokens per task.
 
-- **No RPM pacer.** The model calls happen inside the containers, so a host-side limiter cannot see them; a pacing proxy
-  was not built. Use fewer workers for a rate-limited key.
-- **Grading stays inline** after each agent trial (its own grader container, from the start), with a semaphore for
-  `--score-workers`; not a separate phase after the batch. Batch pruning removes nothing extra: the agent containers and
-  grader volumes are already removed per trial, and the two images are shared.
-- **Batches only with `--all`.** `--limit`, `--id`, `--fake` and `--resume` run as one run, as the plan says.
-- **Index row for a batched run only when every batch is done** (a partial one has no total yet; its batch summaries
-  keep the status).
+### Checks
 
-Blocked: **fake smoke and the first real Haiku runs on this Mac.** `DOCKER_HOST=tcp://192.168.1.96:2375` timed out, and the
-local daemon is aarch64 (the runner requires x86_64). `ANTHROPIC_API_KEY` is not set in this session. Run:
-`cd eval/jllm-harness-bench; uv run python -m jllm_harness_bench.cli --fake --limit 1` on the x86_64 daemon first.
+- Everything shown today is still shown, unchanged.
+- The harness is right for new runs and for old rows: the bracketed name when there is one, otherwise jllm.
+- A task with an infrastructure error is left out of the statistics, and its task count goes down by one.
+- When no task passed, the passed-tasks section says "none".
+- The task named next to each minimum and maximum is correct.
+- Thinking is never added on top of output.
+- Old index rows and batch summaries without a thinking line still read correctly.
 
-## Open questions
+## Phase 5: validation runs
 
+- Run the reference mode (expect 71 of 71) and the fake mode (expect zero).
+- Run Haiku and Qwen on jllm, opencode and mini, all 71 tasks, with the settings above.
+- Check that:
+    - token coverage is complete, or each gap is explained;
+    - every Qwen call shows thinking switched on in the call log;
+    - no task ends as truncated because of the output limit;
+    - the task-by-task comparison shows which differences come from the model and which from the setup.
+- Update the folder's README status and the harness-bench plan in the plans folder.
+
+## Order
+
+Phase 0 comes first. Phase 1 follows. Phases 2, 3 and 4 can then be built at the same time; Phase 4 needs only the new per-task fields, not the proxy. Phase 5 comes last.
+
+## What to expect
+
+If Haiku and Qwen still end up within a few points of each other after these fixes, the cause is the benchmark itself, which separates models only narrowly in the paper too, not the runner.

@@ -69,12 +69,12 @@ public final class Reports {
             BenchIndex.updateIndex(bench.resolve("index.md"), info, rows);
             MainIndex.write(results);
             String status = info.status();
-            String harness = MainIndex.harness(info.benchmark());
             if ((status.equals("final") || status.startsWith("capped")) && !"Patch".equals(info.label())
-                    && !MainIndex.recorded(results).contains(MainIndex.key(harness, info.runId()))) {
+                    && !MainIndex.recorded(results).contains(MainIndex.key(info.benchmark(), info.runId()))) {
                 Totals t = Totals.of(rows);
                 MainIndex.appendResult(results, info.benchmark(), new Aggregate(SummaryRenderer.head(info.date(), 10),
-                        info.runId(), 0, info.model(), status, t.passed(), t.tasks(), t.costUsd(), t.tokens(),
+                        info.runId(), 0, info.model(), info.harness(), status, t.passed(), t.tasks(), t.costUsd(), t.tokens(),
+                        "harness-bench".equals(info.benchmark()) ? t.thinking() : null, t.durationMs() / 1000,
                         info.commit().isEmpty() ? List.of() : List.of(SummaryRenderer.head(info.commit(), 12)),
                         info.runId() + "/summary.md"));
             }
@@ -176,7 +176,7 @@ public final class Reports {
     public Recorded record(String bench, String stamp) {
         renderSummaries(results.resolve(bench));
         boolean folders = MainIndex.BATCH_FOLDER_BENCHES.contains(bench);
-        if (!MainIndex.recorded(results).contains(MainIndex.key(MainIndex.harness(bench), stamp))) {
+        if (!MainIndex.recorded(results).contains(MainIndex.key(bench, stamp))) {
             Aggregate agg = folders ? MainIndex.aggregateMini(results.resolve(bench).resolve(stamp))
                     : BenchIndex.aggregateBatches(results.resolve(bench), stamp);
             if (agg == null) {

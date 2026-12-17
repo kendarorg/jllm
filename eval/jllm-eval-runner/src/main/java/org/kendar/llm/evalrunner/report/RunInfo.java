@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
  * The header of one run, as the producers write it in {@code run.json} {@code report}.
  *
  * @param date       ISO date-time of the start
+ * @param model      the model only
+ * @param harness    the agent that ran the tasks: jllm, opencode, mini
  * @param params     nested parameters (an object)
  * @param label      Passed, Patch or Resolved
  * @param unfinished tasks not run (yet): the run is incomplete and not final
@@ -14,7 +16,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
  * @param fake       no model: kept out of the benchmark index
  * @param durationS  wall-clock seconds of the whole run; null when not measured
  */
-public record RunInfo(String benchmark, String runId, String date, String model, String commit, JsonNode params,
+public record RunInfo(String benchmark, String runId, String date, String model, String harness, String commit, JsonNode params,
                       String label, long unfinished, boolean capped, boolean fake, Long durationS) {
 
     public RunInfo {

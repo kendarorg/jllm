@@ -86,7 +86,7 @@ public final class RunState {
     }
 
     public synchronized RunInfo runInfo() {
-        return new RunInfo("swe", path.getParent().getFileName().toString(), info.path("date").asText(), SweRunner.modelName(spec),
+        return new RunInfo("swe", path.getParent().getFileName().toString(), info.path("date").asText(), SweRunner.modelName(spec), "jllm",
                 info.path("commit").asText(), info.get("params"), scored ? "Resolved" : "Patch", unfinishedLocked(), spec.capped(),
                 spec.fake() != null, null);
     }
@@ -153,7 +153,7 @@ public final class RunState {
                     r.hasNonNull("patch_bytes") ? r.get("patch_bytes").asLong() : null,
                     r.hasNonNull("patch_files") ? r.get("patch_files").asLong() : null,
                     r.path("tokens_in").asLong(0), r.path("tokens_out").asLong(0), r.path("cache_read").asLong(0),
-                    r.path("cache_write").asLong(0)));
+                    r.path("cache_write").asLong(0), 0, null, 0, 0, 0));
         }
         return out;
     }

@@ -20,7 +20,7 @@ final class ReportPricing {
                 price("cacheWrite"), price("reasoning"));
         if (pricing.isEmpty()) return null;
         return (input, output, cacheRead, cacheWrite) ->
-                pricing.estimate(new Usage(input, output, cacheRead, cacheWrite, 0, 0, 0));
+                pricing.estimate(new Usage(input, output, cacheRead, cacheWrite, 0, 0, 0, 0));
     }
 
     /** The override in USD per 1M tokens; null (unpriced) when not given or 0. */

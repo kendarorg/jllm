@@ -259,7 +259,7 @@ class ScriptEngineSelectionTest {
         content.addObject().put("type", "tool_use").put("id", "t1").put("name", "run_js").putObject("input")
                 .put("code", "return 1+1;");
         ScriptedModel model = new ScriptedModel().enqueue(new org.kendar.llm.harness.llm.ModelResponse(content,
-                "tool_use", new org.kendar.llm.harness.llm.Usage(10, 5, 0, 0, 0, 0, 0)), text("ok"));
+                "tool_use", new org.kendar.llm.harness.llm.Usage(10, 5, 0, 0, 0, 0, 0, 0)), text("ok"));
         AgentHarness h = new AgentHarnessBuilder().modelClient(model).config(config(base)).settings(settings)
                 .plugin(new JsPlugin()).build();
         String chat = h.sessions().create(null).chatId();

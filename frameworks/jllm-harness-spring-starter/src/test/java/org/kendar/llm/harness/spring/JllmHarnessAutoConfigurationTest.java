@@ -165,7 +165,7 @@ class JllmHarnessAutoConfigurationTest {
             public ModelResponse complete(org.kendar.llm.harness.llm.ModelRequest request) {
                 var content = JsonNodeFactory.instance.arrayNode();
                 content.addObject().put("type", "text").put("text", "hi");
-                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
+                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0, 0));
             }
 
             @Override

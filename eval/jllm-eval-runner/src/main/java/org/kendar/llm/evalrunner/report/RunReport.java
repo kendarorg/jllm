@@ -36,8 +36,9 @@ public record RunReport(RunInfo info, List<TaskRow> rows) {
     }
 
     public static RunReport parse(JsonNode r) {
+        String model = text(r, "model", "");
         RunInfo info = new RunInfo(text(r, "benchmark", ""), text(r, "run_id", ""), text(r, "date", ""),
-                text(r, "model", ""), text(r, "commit", ""), r.get("params"), text(r, "label", "Passed"),
+                HarnessName.model(model), text(r, "harness", HarnessName.of(model)), text(r, "commit", ""), r.get("params"), text(r, "label", "Passed"),
                 r.path("unfinished").asLong(0), r.path("capped").asBoolean(false), r.path("fake").asBoolean(false),
                 nullableLong(r.get("duration_s")));
         List<TaskRow> rows = new ArrayList<>();
@@ -50,7 +51,9 @@ public record RunReport(RunInfo info, List<TaskRow> rows) {
                     x.path("duration_ms").asLong(0), over, x.hasNonNull("error") ? PyFmt.str(x.get("error")) : null,
                     x.path("trial").asLong(1), x.path("denied").asLong(0), nullableLong(x.get("patch_bytes")),
                     nullableLong(x.get("patch_files")), x.path("tokens_in").asLong(0), x.path("tokens_out").asLong(0),
-                    x.path("cache_read").asLong(0), x.path("cache_write").asLong(0)));
+                    x.path("cache_read").asLong(0), x.path("cache_write").asLong(0), x.path("thinking").asLong(0),
+                    x.hasNonNull("thinking_source") ? x.get("thinking_source").asText() : null, x.path("calls").asLong(0),
+                    x.path("calls_with_usage").asLong(0), x.path("harness_tokens").asLong(0)));
         }
         return new RunReport(info, rows);
     }

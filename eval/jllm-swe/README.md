@@ -9,8 +9,8 @@ a Linux JRE copied in under `/jllm`, `jllm-cli --mode auto --sandbox none --work
 `run.json`.
 
 The runner is Java, part of [jllm-eval-runner](../jllm-eval-runner/README.md) (package
-`org.kendar.llm.evalrunner.swe`, the `jllm-swe` and `opencode-swe` steps of the pages **SWE-bench: jllm** and
-**SWE-bench: opencode**; Docker through the docker CLI, package `org.kendar.llm.evalrunner.docker`). This folder keeps
+`org.kendar.llm.evalrunner.swe`, the `jllm-swe` and `opencode-swe` steps of the page **SWE-bench**, agents jllm and
+opencode; Docker through the docker CLI, package `org.kendar.llm.evalrunner.docker`). This folder keeps
 what is not Java: `settings.json` (the benchmark profile), `prompts/`, and the Python project of the **official
 harness** (`uv run --project eval/jllm-swe python -m swebench.harness.run_evaluation`, called by the runner to score;
 `winshim/` makes it import on Windows). mini-SWE-agent runs with `uv tool run`. `uv run pytest` checks the shim.
@@ -24,7 +24,7 @@ from the Hugging Face datasets-server API (rows cached in `eval/results/_cache/d
 
 The step asks nothing: `--limit` or `--id` is required (fake runs have one trial). The eval runner page is the UI: size (with an **All instances** box), batches and a cost estimate from earlier final runs of the same model.
 
-### SWE-bench: jllm page
+### Agent jllm
 
 Built for small machines: the instances run in batches (**Batch size**, default the workers, 5 without workers; `0` =
 one single run). Each batch is its own run (`<timestamp>-bNN`, the instance ids passed as `--id`), scored and pruned
@@ -34,7 +34,7 @@ At the end the eval runner writes `eval/results/swe/<timestamp>-total.md`. A fak
 resume run as one single run; the **Resume run** list resumes a batch with only `--resume` (the run keeps its own
 parameters).
 
-### SWE-bench: mini-SWE-agent and opencode pages
+### Agents mini-SWE-agent and opencode
 
 Reference runs on the same instances with the same limits and the same scorer (the official harness, called by the eval runner), in batches
 (default: the workers): per batch the agent, scoring and image pruning, each step retried once; exit 75 stops the job;
@@ -60,9 +60,9 @@ made the daemon stop answering (setup timeouts, a stuck container); **2 workers*
 1. Environment page: `DOCKER_HOST` (e.g. `tcp://192.168.1.45:2375`), `ANTHROPIC_API_KEY`, and `PRICE_INPUT` `0.10`,
    `PRICE_OUTPUT` `0.50`, `PRICE_CACHE_READ` `0.01`, `PRICE_CACHE_WRITE` `0.125` (USD per 1M tokens, for the cost
    figures). The Checks page shows the daemon and the suggested workers.
-2. SWE-bench: jllm: provider `anthropic`, model `claude-haiku-5-5`, network `open`, workers 2, score workers 1, trials 1,
+2. SWE-bench, agent jllm: provider `anthropic`, model `claude-haiku-5-5`, network `open`, workers 2, score workers 1, trials 1,
    first N instances 50, batch size 5.
-3. SWE-bench: mini-SWE-agent: model `anthropic/claude-haiku-5-5`, workers 2, score workers 1, first N instances 50,
+3. SWE-bench, agent mini-SWE-agent: model `anthropic/claude-haiku-5-5`, workers 2, score workers 1, first N instances 50,
    batch size 5, max turns 50, memory `2g`, CPUs 2.
 4. Reports page: record the finished runs in `eval/results.json` and regenerate `eval/index.md`.
 

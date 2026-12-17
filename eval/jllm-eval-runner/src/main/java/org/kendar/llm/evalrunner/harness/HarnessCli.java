@@ -65,16 +65,21 @@ public final class HarnessCli implements JobManager.Step {
     static final int EXIT_UNFINISHED = 3;
     static final int EXIT_USAGE_LIMIT = 75;
     static final int EXIT_INTERRUPTED = 130;
-    static final int DEFAULT_MAX_TURNS = 50;
+    static final int DEFAULT_MAX_TURNS = 150;
+    static final String DEFAULT_THINKING = "high";
+    static final int DEFAULT_MAX_OUTPUT = 32768;
+    static final int DEFAULT_CONTEXT = 200000;
+    static final double DEFAULT_TEMPERATURE = 1.0;
     static final int DEFAULT_TIMEOUT_CAP = 7200;
     static final int DEFAULT_TRIALS = 1;
     static final int DEFAULT_WORKERS = 2;
     static final int DEFAULT_SCORE_WORKERS = 2;
     /** Options that fix the result of a run: a resume may repeat them but not change them (value kept in the spec). */
     static final List<String> RESUME_FIXED = List.of("domain", "trials", "agent", "opencode_version", "provider", "model", "base_url",
-            "thinking", "max_turns", "timeout", "memory", "cpus", "xmx", "max_task_cost", "max_run_cost");
+            "thinking", "max_turns", "max_output", "context", "temperature", "max_model_len", "model_version", "reasoning_parser",
+            "server_thinking", "timeout", "memory", "cpus", "xmx", "max_task_cost", "max_run_cost");
     static final List<String> AGENTS = List.of("jllm", "opencode", "mini");
-    static final List<String> THINKING = List.of("minimal", "low", "medium", "high");
+    static final List<String> THINKING = List.of("off", "minimal", "low", "medium", "high");
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     private static final DateTimeFormatter ISO_SECONDS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
@@ -102,6 +107,14 @@ public final class HarnessCli implements JobManager.Step {
         String runId;
         String resume;
         boolean fake;
+        boolean reference;
+        Integer maxOutput;
+        Integer context;
+        Double temperature;
+        Integer maxModelLen;
+        String modelVersion;
+        String reasoningParser;
+        String serverThinking;
         String agent;
         String opencodeVersion;
         String provider;
@@ -130,6 +143,13 @@ public final class HarnessCli implements JobManager.Step {
                 case "base_url" -> baseUrl;
                 case "thinking" -> thinking;
                 case "max_turns" -> maxTurns;
+                case "max_output" -> maxOutput;
+                case "context" -> context;
+                case "temperature" -> temperature;
+                case "max_model_len" -> maxModelLen;
+                case "model_version" -> modelVersion;
+                case "reasoning_parser" -> reasoningParser;
+                case "server_thinking" -> serverThinking;
                 case "timeout" -> timeout;
                 case "memory" -> memory;
                 case "cpus" -> cpus;
@@ -153,7 +173,8 @@ public final class HarnessCli implements JobManager.Step {
     }
 
     /** One run: its spec, the trial environment, the tasks, the workers, the run info fields. */
-    record Ctx(ObjectNode spec, Trial.Env env, Map<String, Task> tasks, int workers, Shared shared, String model, ObjectNode params,
+    record Ctx(ObjectNode spec, Trial.Env env, Map<String, Task> tasks, int workers, Shared shared, String model, String harness,
+               ObjectNode params,
                boolean capped) {
     }
 
@@ -208,6 +229,10 @@ public final class HarnessCli implements JobManager.Step {
                 o.fake = true;
                 continue;
             }
+            if ("--reference".equals(name)) {
+                o.reference = true;
+                continue;
+            }
             String v;
             if (inline != null) {
                 v = inline;
@@ -238,6 +263,13 @@ public final class HarnessCli implements JobManager.Step {
                 case "--base-url" -> o.baseUrl = v;
                 case "--thinking" -> o.thinking = choice(name, v, THINKING);
                 case "--max-turns" -> o.maxTurns = Integer.valueOf(v);
+                case "--max-output" -> o.maxOutput = Integer.valueOf(v);
+                case "--context" -> o.context = Integer.valueOf(v);
+                case "--temperature" -> o.temperature = Double.valueOf(v);
+                case "--max-model-len" -> o.maxModelLen = Integer.valueOf(v);
+                case "--model-version" -> o.modelVersion = v;
+                case "--reasoning-parser" -> o.reasoningParser = v;
+                case "--server-thinking" -> o.serverThinking = choice(name, v, List.of("on", "off"));
                 case "--timeout" -> o.timeout = Integer.valueOf(v);
                 case "--max-task-cost" -> o.maxTaskCost = Double.valueOf(v);
                 case "--max-run-cost" -> o.maxRunCost = Double.valueOf(v);
@@ -294,6 +326,9 @@ public final class HarnessCli implements JobManager.Step {
         if (a.fake && !spec.path("fake").asBoolean(false)) {
             bad.add("--fake");
         }
+        if (a.reference && !spec.path("reference").asBoolean(false)) {
+            bad.add("--reference");
+        }
         List<String> ids = new ArrayList<>();
         spec.path("task_ids").forEach(x -> ids.add(x.asText()));
         if (!a.ids.isEmpty() && !a.ids.equals(ids)) {
@@ -306,9 +341,9 @@ public final class HarnessCli implements JobManager.Step {
     }
 
     static int trialsOf(Options a) {
-        if (a.fake) {
+        if (a.fake || a.reference) {
             if (a.trials != null && a.trials != 1) {
-                throw new Exit(EXIT_BAD, "ERROR: fake runs have one trial: the fake provider is deterministic");
+                throw new Exit(EXIT_BAD, "ERROR: fake and reference runs have one trial: they are deterministic");
             }
             return 1;
         }
@@ -344,11 +379,20 @@ public final class HarnessCli implements JobManager.Step {
         s.put("trials", trials);
         s.put("agent", a.agent != null && !a.agent.isEmpty() ? a.agent : "jllm");
         s.put("opencode_version", a.opencodeVersion != null && !a.opencodeVersion.isEmpty() ? a.opencodeVersion : Agents.DEFAULT_OPENCODE_VERSION);
-        s.put("provider", a.fake ? null : a.provider);
-        s.put("model", a.fake ? null : a.model);
+        boolean noModel = a.fake || a.reference;
+        s.put("provider", noModel ? null : a.provider);
+        s.put("model", noModel ? null : a.model);
         s.put("base_url", a.baseUrl);
-        s.put("thinking", a.thinking);
+        s.put("thinking", a.thinking != null ? a.thinking : DEFAULT_THINKING);
         s.put("max_turns", a.maxTurns == null ? DEFAULT_MAX_TURNS : a.maxTurns);
+        int context = a.context == null ? DEFAULT_CONTEXT : a.context;
+        s.put("max_output", a.maxOutput == null ? DEFAULT_MAX_OUTPUT : a.maxOutput);
+        s.put("context", context);
+        s.put("temperature", a.temperature == null ? DEFAULT_TEMPERATURE : a.temperature);
+        s.put("max_model_len", a.maxModelLen == null ? context : a.maxModelLen);
+        s.put("model_version", a.modelVersion != null ? a.modelVersion : "unknown");
+        s.put("reasoning_parser", a.reasoningParser != null ? a.reasoningParser : "unknown");
+        s.put("server_thinking", a.serverThinking != null ? a.serverThinking : "unknown");
         s.put("timeout", a.timeout);
         s.put("memory", a.memory != null && !a.memory.isEmpty() ? a.memory : "4g");
         s.put("cpus", a.cpus == null ? 2.0 : a.cpus);
@@ -356,6 +400,7 @@ public final class HarnessCli implements JobManager.Step {
         s.put("max_task_cost", a.maxTaskCost);
         s.put("max_run_cost", a.maxRunCost);
         s.put("fake", a.fake);
+        s.put("reference", a.reference);
         return s;
     }
 
@@ -369,12 +414,49 @@ public final class HarnessCli implements JobManager.Step {
         return rows.stream().anyMatch(r -> r.passed() == null) ? EXIT_FAILED : EXIT_OK;
     }
 
-    static TaskRow rowOf(Trial.Result r, int trial) {
+    /**
+     * The row of a trial: duration timed by the runner; tokens, thinking and calls from the model proxy when there is one,
+     * with the harness's own token figures kept beside them.
+     */
+    static TaskRow rowOf(Trial.Result r, int trial, JllmResult measured) {
+        JllmResult.Usage u = measured.usage();
+        JllmResult.Usage own = r.cli().usage();
+        JsonNode p = r.proxy();
+        long thinking = 0;
+        String source = null;
+        long calls = 0;
+        long withUsage = 0;
+        if (p != null) {
+            thinking = p.path("thinking").asLong(0);
+            calls = p.path("calls").asLong(0);
+            withUsage = p.path("calls_with_usage").asLong(0);
+            for (String s : List.of("estimated", "counted", "reported")) {
+                if (source == null && p.path("sources").path(s).asLong(0) > 0) {
+                    source = s;
+                }
+            }
+        }
+        return new TaskRow(r.taskId(), r.passed(), r.error() == null ? measured.outcome() : "infrastructure_error", measured.turns(),
+                measured.costUsd(), measured.durationMs(), List.of(), r.error() != null ? r.error() : measured.error(), trial,
+                measured.deniedCount(), null, null, u.input(), u.output(), u.cacheRead(), u.cacheCreation(), thinking, source,
+                calls, withUsage, own.input() + own.output() + own.cacheRead() + own.cacheCreation());
+    }
+
+    /** The agent's result with what the runner measured itself: its time and, with a proxy, turns, tokens and cost. */
+    static JllmResult measured(Trial.Result r, Map<String, Double> pricing) {
         JllmResult c = r.cli();
-        JllmResult.Usage u = c.usage();
-        return new TaskRow(r.taskId(), r.passed(), r.error() == null ? c.outcome() : "infrastructure_error", c.turns(), c.costUsd(),
-                c.durationMs(), List.of(), r.error() != null ? r.error() : c.error(), trial, c.deniedCount(), null, null, u.input(),
-                u.output(), u.cacheRead(), u.cacheCreation());
+        JsonNode p = r.proxy();
+        if (p == null) {
+            return new JllmResult(c.outcome(), c.chatId(), c.turns(), r.agentMs(), c.usage(), c.costUsd(), c.denied(), c.deniedCount(),
+                    c.error());
+        }
+        JllmResult.Usage u = new JllmResult.Usage(p.path("input").asLong(0), p.path("output").asLong(0), p.path("cache_read").asLong(0),
+                p.path("cache_write").asLong(0));
+        double cost = pricing.isEmpty() ? c.costUsd() : (u.input() * pricing.getOrDefault("input", 0.0)
+                + u.output() * pricing.getOrDefault("output", 0.0) + u.cacheRead() * pricing.getOrDefault("cache-read", 0.0)
+                + u.cacheCreation() * pricing.getOrDefault("cache-write", 0.0)) / 1_000_000.0;
+        return new JllmResult(c.outcome(), c.chatId(), p.path("calls").asLong(0), r.agentMs(), u, cost, c.denied(), c.deniedCount(),
+                c.error());
     }
 
     private static Double dbl(JsonNode v) {
@@ -415,15 +497,23 @@ public final class HarnessCli implements JobManager.Step {
                 throw new Exit(EXIT_BAD, "ERROR: a resume keeps the original parameters; differing: " + String.join("; ", bad));
             }
         } else {
-            if (!a.fake && (a.provider == null || a.provider.isEmpty() || a.model == null || a.model.isEmpty())) {
+            if (!a.fake && !a.reference && (a.provider == null || a.provider.isEmpty() || a.model == null || a.model.isEmpty())) {
                 throw new Exit(EXIT_BAD, "ERROR: --provider and --model are required (there is no default model)");
             }
             spec = newSpec(a, catalog);
             runId = a.runId != null ? a.runId : STAMP.format(LocalDateTime.now());
         }
+        boolean reference = spec.path("reference").asBoolean(false);
         boolean fake = spec.path("fake").asBoolean(false);
         String provider = str(spec.get("provider"));
-        List<String> keyNames = fake ? List.of() : SweRunner.keyEnvNames(provider, List.of());
+        if (!fake && !reference) {
+            try {
+                ModelProxy.upstream(provider, str(spec.get("base_url")));
+            } catch (IllegalArgumentException e) {
+                throw new Exit(EXIT_BAD, "ERROR: " + e.getMessage());
+            }
+        }
+        List<String> keyNames = fake || reference ? List.of() : SweRunner.keyEnvNames(provider, List.of());
         Map<String, String> keys = new LinkedHashMap<>();
         keyNames.forEach(n -> {
             if (env.containsKey(n)) {
@@ -447,9 +537,8 @@ public final class HarnessCli implements JobManager.Step {
             throw new Exit(EXIT_BAD, "ERROR: " + e.getMessage());
         }
         int scoreWorkers = a.scoreWorkers != null && a.scoreWorkers != 0 ? a.scoreWorkers : Math.min(DEFAULT_SCORE_WORKERS, proposal);
-        String agent = spec.path("agent").asText("jllm");
-        String suffix = "jllm".equals(agent) ? "" : " [" + agent + "]";
-        String model = fake ? "fake" : provider + "/" + str(spec.get("model")) + suffix;
+        String agent = reference ? "reference" : spec.path("agent").asText("jllm");
+        String model = reference ? "reference" : fake ? "fake" : provider + "/" + str(spec.get("model"));
         Map<String, Double> pricing = RunEnv.pricing(env);
         int tasks = spec.path("task_ids").size();
         int trials = spec.path("trials").asInt();
@@ -469,13 +558,12 @@ public final class HarnessCli implements JobManager.Step {
             }
             commit = Upstream.commit(upstream, env);
             Jre jre = "jllm".equals(agent) ? Jre.ensure(cache) : null;
-            String agentImage = "mini".equals(agent) ? Images.ensureMini(docker, log) : Images.ensureAgent(docker, log);
+            String agentImage = reference ? null : "mini".equals(agent) ? Images.ensureMini(docker, log) : Images.ensureAgent(docker, log);
             String graderImage = Images.ensureGrader(docker, upstream, commit, log);
             JsonNode timeout = spec.get("timeout");
             trialEnv = new Trial.Env(docker, jar, repo.resolve("eval").resolve("jllm-harness-bench").resolve("settings.json"), jre,
-                    agentImage, graderImage, keys, provider, str(spec.get("model")), str(spec.get("base_url")), str(spec.get("thinking")),
-                    spec.path("max_turns").asInt(DEFAULT_MAX_TURNS), timeout == null || timeout.isNull() ? null : timeout.asInt(),
-                    spec.path("memory").asText("4g"), spec.path("cpus").asDouble(2.0), spec.path("xmx").asText("1g"), fake, pricing,
+                    agentImage, graderImage, keys, provider, str(spec.get("model")), str(spec.get("base_url")), tuning(spec), timeout == null || timeout.isNull() ? null : timeout.asInt(),
+                    spec.path("memory").asText("4g"), spec.path("cpus").asDouble(2.0), spec.path("xmx").asText("1g"), fake, reference, pricing,
                     runId.replace(":", "-"), agent, opencode, new Semaphore(scoreWorkers));
         } catch (IOException | ContainerError e) {
             throw new Exit(EXIT_FAILED, "ERROR: " + e.getMessage());
@@ -485,7 +573,17 @@ public final class HarnessCli implements JobManager.Step {
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("upstream", commit);
         params.put("domain", spec.path("domain").asText());
-        params.put("max_turns", spec.path("max_turns").asInt());
+        Tuning tuning = tuning(spec);
+        params.put("max_turns", tuning.maxTurns());
+        params.put("thinking", tuning.thinking());
+        params.put("max_output", tuning.maxOutput());
+        params.put("context", tuning.context());
+        params.put("temperature", tuning.temperature());
+        ObjectNode server = params.putObject("server");
+        server.put("model_version", spec.path("model_version").asText("unknown"));
+        server.put("reasoning_parser", spec.path("reasoning_parser").asText("unknown"));
+        server.put("thinking_default", spec.path("server_thinking").asText("unknown"));
+        server.put("max_model_len", tuning.maxModelLen());
         if (timeout == null || timeout.isNull() || timeout.asInt() == 0) {
             params.put("timeout", "task");
         } else {
@@ -510,7 +608,7 @@ public final class HarnessCli implements JobManager.Step {
         Ctx ctx = new Ctx(spec, trialEnv, byId, workers,
                 new Shared(new RunBudget(new Limits(spec.path("max_turns").asInt(), timeoutCap,
                         maxTask == null || maxTask == 0 ? null : maxTask, maxRun == null || maxRun == 0 ? null : maxRun))),
-                model, params, (maxTask != null && maxTask != 0) || (maxRun != null && maxRun != 0));
+                model, agent, params, (maxTask != null && maxTask != 0) || (maxRun != null && maxRun != 0));
         long t0 = System.nanoTime();
         Leaf leaf;
         try (Cleanups.Registration containers = Cleanups.register(() -> Trial.removeActive(docker))) {
@@ -529,6 +627,13 @@ public final class HarnessCli implements JobManager.Step {
             log.accept("run is incomplete (" + leaf.unfinished() + " unfinished). Resume with: jllm-harness-bench --resume " + runId);
         }
         return exitCode(!ctx.shared().usage.isEmpty(), leaf.unfinished(), leaf.rows());
+    }
+
+    static Tuning tuning(JsonNode spec) {
+        int context = spec.path("context").asInt(DEFAULT_CONTEXT);
+        return new Tuning(spec.path("max_turns").asInt(DEFAULT_MAX_TURNS), spec.path("thinking").asText(DEFAULT_THINKING),
+                spec.path("max_output").asInt(DEFAULT_MAX_OUTPUT), context, spec.path("temperature").asDouble(DEFAULT_TEMPERATURE),
+                spec.path("max_model_len").asInt(context));
     }
 
     /** The rows of a run and how many of its units have none. */
@@ -562,8 +667,8 @@ public final class HarnessCli implements JobManager.Step {
             ObjectNode params = ctx.params().deepCopy();
             params.put("tasks", taskIds.size());
             params.put("trials", ctx.spec().path("trials").asInt());
-            RunInfo info = new RunInfo(BENCH, runId, date, ctx.model(), commit, params, "Passed", unfinished, ctx.capped(),
-                    ctx.spec().path("fake").asBoolean(false), (System.nanoTime() - started) / 1_000_000_000L);
+            RunInfo info = new RunInfo(BENCH, runId, date, ctx.model(), ctx.harness(), commit, params, "Passed", unfinished, ctx.capped(),
+                    ctx.spec().path("fake").asBoolean(false) || ctx.spec().path("reference").asBoolean(false), (System.nanoTime() - started) / 1_000_000_000L);
             ObjectNode o = JsonNodeFactory.instance.objectNode();
             o.set("spec", ctx.spec());
             ArrayNode us = o.putArray("units");
@@ -594,13 +699,15 @@ public final class HarnessCli implements JobManager.Step {
                         }
                         return null;
                     }
-                    TaskRow row = rowOf(r, u.trial());
+                    JllmResult measured = measured(r, ctx.env() == null ? Map.of() : ctx.env().pricing());
+                    TaskRow row = rowOf(r, u.trial(), measured);
                     synchronized (lock) {
-                        List<String> over = ctx.shared().budget.record(u.taskId(), r.cli());
+                        List<String> over = ctx.shared().budget.record(u.taskId(), measured);
                         if (!over.isEmpty()) {
                             row = new TaskRow(row.taskId(), row.passed(), row.outcome(), row.turns(), row.costUsd(), row.durationMs(),
                                     over, row.error(), row.trial(), row.denied(), row.patchBytes(), row.patchFiles(), row.tokensIn(),
-                                    row.tokensOut(), row.cacheRead(), row.cacheWrite());
+                                    row.tokensOut(), row.cacheRead(), row.cacheWrite(), row.thinking(), row.thinkingSource(), row.calls(),
+                                    row.callsWithUsage(), row.harnessTokens());
                         }
                         rows.add(row);
                         save.run();

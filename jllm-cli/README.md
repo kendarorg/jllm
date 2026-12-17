@@ -20,7 +20,7 @@ The API key comes from `--api-key` or the `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
 ```text
 Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] [--model M] [--base-url U] [--thinking minimal|low|medium|high] [--api-key K]
      [--mode default|plan|edit|auto] [--workdir DIR] [--prompt TEXT] [--timeout SECONDS] [--json-result FILE] [--settings FILE] [--system-prompt TEXT] [--system-prompt-file FILE] [--system-prompt-replace FILE]
-     [--max-turns N] [--context-tokens TOKENS] [--max-tokens TOKENS] [--resume prompt|no|CHAT_ID] [--plugin-dir DIR]
+     [--max-turns N] [--context-tokens TOKENS] [--max-tokens TOKENS] [--temperature N] [--resume prompt|no|CHAT_ID] [--plugin-dir DIR]
      [--context-strategy compaction|mnemonic|scope] [--search-api-key BRAVE_KEY] [--small-model]
      [--sandbox local|docker|none] [--docker-image IMAGE] [--sandbox-scope chat|user] [--sandbox-profile standard|hardened]
      [--docker-remote] [--docker-remote-host ADDRESS]
@@ -46,6 +46,7 @@ Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] 
 | `--max-turns` | 40 (0 or less: default) | model calls per user turn |
 | `--context-tokens` | 100000 | the model's context window; wins over `context.maxTokens` |
 | `--max-tokens` | 32000 | output limit of one response, not the window |
+| `--temperature` | the provider's own | sampling temperature (0 to 2, decimal) of the model calls of this session; wins over the provider's `temperature` setting. An agent type with its own `temperature` keeps it. Not sent to `anthropic` and `openaiGpt62`, which reject it |
 | `--context-strategy` | `compaction` | `compaction`, `mnemonic` or `scope`; wins over `context.strategy` |
 | `--search-api-key` | `BRAVE_API_KEY` env var | Brave key for `web_search`; without it DuckDuckGo is scraped |
 | `--thinking` | the provider's own | `minimal`, `low`, `medium` or `high`: default reasoning effort of the agent's requests for this session; wins over the provider's `thinking` setting |
@@ -106,7 +107,7 @@ is null and `outcome` is `failed`):
   "outcome": "completed",
   "turns": 2,
   "durationMs": 1830,
-  "usage": {"input": 2410, "output": 312, "cacheRead": 0, "cacheCreation": 0},
+  "usage": {"input": 2410, "output": 312, "cacheRead": 0, "cacheCreation": 0, "thinking": 120, "thinkingSource": "reported"},
   "costUsd": 0.0119,
   "toolCalls": [{"name": "write_file", "input": {"path": "out.txt", "content": "..."}, "isError": false}],
   "error": null
@@ -120,6 +121,8 @@ is null and `outcome` is `failed`):
 | `turns` | model calls of the main agent |
 | `durationMs` | wall time from the CLI start |
 | `usage` | tokens of this run, sub-agents included (a resumed chat's earlier turns are not counted) |
+| `usage.thinking` | the part of `usage.output` spent on thinking (reasoning); already counted in `output`, never add it |
+| `usage.thinkingSource` | `reported` when the count comes from the provider (also when it is 0), `estimated` when the provider of any call reported none and it was estimated from the reasoning text (4 characters per token) |
 | `costUsd` | estimate from the `pricing` of the providers that answered; 0 when unpriced |
 | `toolCalls` | the main agent's calls in order (script calls included); `isError` true also for a call that got no result |
 | `error` | the last error message, `timeout after N s`, or null |

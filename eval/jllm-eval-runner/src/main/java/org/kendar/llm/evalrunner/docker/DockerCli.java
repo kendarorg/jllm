@@ -41,7 +41,7 @@ public final class DockerCli {
      *
      * @param network null: {@code --network none}
      */
-    public record ContainerSpec(String image, String name, String memory, double cpus, String network, Map<String, String> labels) {
+    public record ContainerSpec(String image, String name, String memory, double cpus, int pids, String network, Map<String, String> labels) {
     }
 
     private final List<String> docker;
@@ -247,7 +247,7 @@ public final class DockerCli {
     public void runDetached(ContainerSpec spec) {
         List<String> args = new ArrayList<>(List.of("run", "-d", "--name", spec.name(), "--user", "root",
                 "--memory", spec.memory(), "--memory-swap", spec.memory(), "--cpus", decimal(spec.cpus()),
-                "--pids-limit", "4096", "--network", spec.network() == null ? "none" : spec.network()));
+                "--pids-limit", Integer.toString(spec.pids()), "--network", spec.network() == null ? "none" : spec.network()));
         spec.labels().forEach((k, v) -> args.addAll(List.of("--label", k + "=" + v)));
         args.addAll(List.of(spec.image(), "tail", "-f", "/dev/null"));
         Processes.Result r = run(args, Map.of(), null, DEFAULT_TIMEOUT);

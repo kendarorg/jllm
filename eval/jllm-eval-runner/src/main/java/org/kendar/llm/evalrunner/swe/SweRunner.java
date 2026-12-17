@@ -248,7 +248,7 @@ public final class SweRunner {
         Map<String, String> labels = Map.of("jllm-swe", "1");
         Container c = new Container(env.docker(), new DockerCli.ContainerSpec(image,
                 Container.safeName("jllm-swe", instDir.getParent().getParent().getParent().getFileName().toString(), "t" + trial,
-                        inst.instanceId()), spec.memory(), spec.cpus(), spec.containerNetwork(), labels));
+                        inst.instanceId()), spec.memory(), spec.cpus(), 4096, spec.containerNetwork(), labels));
         ACTIVE.add(c);
         Exec ran;
         byte[] resultJson;

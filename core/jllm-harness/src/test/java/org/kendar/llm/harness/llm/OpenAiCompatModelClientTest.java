@@ -146,10 +146,35 @@ class OpenAiCompatModelClientTest {
         assertEquals("tool_use", tu.get("type").asText());
         assertEquals("c1", tu.get("id").asText());
         assertEquals("x", tu.get("input").get("path").asText());
-        assertEquals(new Usage(60, 7, 40, 0, 3, 0, 0), r.usage());
+        assertEquals(new Usage(60, 7, 40, 0, 3, 0, 0, 0), r.usage());
         assertEquals(100, r.usage().contextTokens());
     }
 
+    @Test
+    void reasoningTextWithoutAReportedCountIsEstimated() throws Exception {
+        for (String field : List.of("reasoning_content", "reasoning")) {
+            okBody = "{\"choices\":[{\"message\":{\"content\":\"x\",\"" + field + "\":\"" + "a".repeat(400)
+                    + "\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":150}}";
+            ModelResponse r = client("k", 0, true).complete(new ModelRequest(null, "p", "", messages("[{\"role\":\"user\",\"content\":\"q\"}]"), List.of(), 0));
+            assertEquals(new Usage(10, 150, 0, 0, 100, 100, 0, 0), r.usage(), field);
+        }
+    }
+    
+    @Test
+    void aReportedReasoningCountWinsOverTheText() throws Exception {
+        okBody = "{\"choices\":[{\"message\":{\"content\":\"x\",\"reasoning_content\":\"" + "a".repeat(400)
+                + "\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":150,"
+                + "\"completion_tokens_details\":{\"reasoning_tokens\":7}}}";
+        ModelResponse r = client("k", 0, true).complete(new ModelRequest(null, "p", "", messages("[{\"role\":\"user\",\"content\":\"q\"}]"), List.of(), 0));
+        assertEquals(new Usage(10, 150, 0, 0, 7, 0, 0, 0), r.usage());
+    }
+    
+    @Test
+    void theEstimateNeverExceedsTheOutput() {
+        assertEquals(20, new Usage(1, 20, 0, 0, 0, 0, 0, 0).withReasoningText(4000).reasoningTokens());
+        assertEquals(Usage.ZERO, Usage.ZERO.withReasoningText(0));
+    }
+    
     @Test
     void tolerantParsing() throws Exception {
         // arguments as object, missing id, missing usage, finish_reason stop with tool calls, text + call

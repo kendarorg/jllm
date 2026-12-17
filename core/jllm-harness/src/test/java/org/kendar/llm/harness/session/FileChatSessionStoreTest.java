@@ -30,7 +30,7 @@ class FileChatSessionStoreTest {
     @Test
     void savedChatSurvivesANewStoreWithRowAndLog() {
         ChatSessionData c = chat("c1", "Fix login").withToolGroups("a,b").withMode("PLAN")
-                .withUsageAdded(new org.kendar.llm.harness.llm.Usage(1, 2, 3, 4, 0, 0.5, 2)).withMessagesJson(msg("user", "hi") + "\n" + msg("assistant", "yo"));
+                .withUsageAdded(new org.kendar.llm.harness.llm.Usage(1, 2, 3, 4, 0, 0, 0.5, 2)).withMessagesJson(msg("user", "hi") + "\n" + msg("assistant", "yo"));
         store().save(c);
 
         ChatSessionData back = store().find("c1").orElseThrow();
@@ -47,6 +47,26 @@ class FileChatSessionStoreTest {
         assertEquals(c.createdAt(), back.createdAt());
     }
 
+    @Test
+    void thinkingTokensSurviveANewStoreAndARowWithoutThemReadsAsZero() throws Exception {
+        store().save(chat("c1", "t").withUsageAdded(new org.kendar.llm.harness.llm.Usage(1, 20, 0, 0, 12, 7, 0, 0)));
+        ChatSessionData back = store().find("c1").orElseThrow();
+        assertEquals(12, back.reasoningTokens());
+        assertEquals(7, back.estimatedReasoningTokens());
+    
+        Path row;
+        try (var files = Files.walk(root)) {
+            row = files.filter(p -> p.getFileName().toString().equals("session.json")).findFirst().orElseThrow();
+        }
+        var json = (com.fasterxml.jackson.databind.node.ObjectNode) MAPPER.readTree(row.toFile());
+        json.remove(List.of("reasoningTokens", "estimatedReasoningTokens"));
+        MAPPER.writeValue(row.toFile(), json);
+        ChatSessionData old = store().find("c1").orElseThrow();
+        assertEquals(20, old.outputTokens());
+        assertEquals(0, old.reasoningTokens());
+        assertEquals(0, old.estimatedReasoningTokens());
+    }
+    
     @Test
     void listFiltersByVisibilityAcrossANewStore() {
         FileChatSessionStore s1 = store();

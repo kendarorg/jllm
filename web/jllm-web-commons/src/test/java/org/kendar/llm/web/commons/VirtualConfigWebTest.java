@@ -160,7 +160,7 @@ class VirtualConfigWebTest {
             requests.add(request);
             ArrayNode content = MAPPER.createArrayNode();
             content.addObject().put("type", "text").put("text", "ok");
-            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
+            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0, 0));
         }
 
         @Override

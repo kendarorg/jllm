@@ -28,7 +28,7 @@ final class CostEstimate {
     }
 
     /** The mean over the final real runs of {@code model} under {@code benchDir}; empty without any. */
-    static Optional<Mean> mean(Path benchDir, String model) {
+    static Optional<Mean> mean(Path benchDir, String model, String harness) {
         if (!Files.isDirectory(benchDir)) {
             return Optional.empty();
         }
@@ -52,7 +52,7 @@ final class CostEstimate {
             }
             RunInfo info = report.get().info();
             List<TaskRow> rows = report.get().rows();
-            if (!model.equals(info.model()) || info.unfinished() != 0 || info.capped() || info.fake() || rows.isEmpty()) {
+            if (!model.equals(info.model()) || !harness.equals(info.harness()) || info.unfinished() != 0 || info.capped() || info.fake() || rows.isEmpty()) {
                 continue;
             }
             double cost = rows.stream().mapToDouble(TaskRow::costUsd).sum();
@@ -69,11 +69,11 @@ final class CostEstimate {
      *
      * @param taskTrials the task trials the run will run; null when not known before the start
      */
-    static String line(Path benchDir, String model, boolean fake, Integer taskTrials) {
+    static String line(Path benchDir, String model, String harness, boolean fake, Integer taskTrials) {
         if (fake) {
             return "# estimate: none (fake model)";
         }
-        Optional<Mean> mean = mean(benchDir, model);
+        Optional<Mean> mean = mean(benchDir, model, harness);
         if (mean.isEmpty()) {
             return "# estimate: no earlier run of this model (" + model + ")";
         }
@@ -91,6 +91,7 @@ final class CostEstimate {
      */
     static String resume(Path benchDir, List<String> runs) {
         String model = null;
+        String harness = null;
         boolean fake = false;
         Integer left = 0;
         for (String run : runs) {
@@ -105,11 +106,12 @@ final class CostEstimate {
                 continue;
             }
             model = report.get().info().model();
+            harness = report.get().info().harness();
             fake = report.get().info().fake();
             if (left != null) {
                 left += (int) report.get().info().unfinished();
             }
         }
-        return model == null ? "# estimate: no report of the run yet" : line(benchDir, model, fake, left);
+        return model == null ? "# estimate: no report of the run yet" : line(benchDir, model, harness, fake, left);
     }
 }

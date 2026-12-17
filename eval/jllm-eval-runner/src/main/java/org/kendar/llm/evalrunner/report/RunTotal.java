@@ -118,10 +118,23 @@ public final class RunTotal {
             String name = p.getParent().getFileName().toString();
             links.add("[" + name + "](" + name + "/summary.md)");
         }
-        List<String> lines = List.of("# " + benchmark + " run " + stamp + ": all batches", "",
+        List<String> lines = new ArrayList<>(List.of("# " + benchmark + " run " + stamp + ": all batches", "",
                 "- Batches: " + a.batches(), "- Status: " + a.status(), "- Passed: " + a.passed() + "/" + a.total(),
-                "- Cost: " + PyFmt.fixed(a.costUsd(), 4) + " USD", "- Model: " + a.model(), "",
-                "Per batch: " + String.join(", ", links));
+                "- Cost: " + PyFmt.fixed(a.costUsd(), 4) + " USD", "- Model: " + a.model(), "- Harness: " + a.harness()));
+        if (a.tokens() != null) {
+            lines.add("- Tokens: " + a.tokens() + " total");
+        }
+        if (a.thinking() != null) {
+            lines.add("- Thinking tokens: " + a.thinking() + " (part of output)");
+        }
+        lines.addAll(List.of("", "Per batch: " + String.join(", ", links)));
+        List<TaskRow> rows = new ArrayList<>();
+        for (Path p : BenchIndex.batchSummaries(bench, stamp)) {
+            RunReport.read(p.getParent()).ifPresent(r -> rows.addAll(r.rows()));
+        }
+        if (!rows.isEmpty()) {
+            lines.addAll(RunStats.lines(rows));
+        }
         Path out = bench.resolve(stamp + "-total.md");
         PyFmt.writeText(out, String.join("\n", lines) + "\n");
         return new Written(out, "final".equals(a.status()));

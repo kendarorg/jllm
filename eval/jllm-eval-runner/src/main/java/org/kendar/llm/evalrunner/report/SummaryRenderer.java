@@ -36,6 +36,7 @@ public final class SummaryRenderer {
                 "- Status: " + info.status(),
                 "- Date: " + info.date(),
                 "- Model: " + info.model(),
+                "- Harness: " + info.harness(),
                 "- jllm commit: " + info.commit(),
                 "- " + info.label() + ": " + t.passed() + "/" + t.tasks() + " (" + PyFmt.percent(t.passRate(), 1) + ")"));
         if (ts != null) {
@@ -48,6 +49,10 @@ public final class SummaryRenderer {
         lines.add("- Cost: " + PyFmt.fixed(t.costUsd(), 4) + " USD (" + PyFmt.fixed(t.costPerTask(), 4) + " per task)");
         lines.add("- Tokens: " + t.tokens() + " total, " + t.tokensPerTask() + " per task (input " + t.tokensIn()
                 + ", output " + t.tokensOut() + ", cache read " + t.cacheRead() + ", cache write " + t.cacheWrite() + ")");
+        boolean measured = "harness-bench".equals(info.benchmark());
+        if (measured) {
+            lines.add("- Thinking tokens: " + t.thinking() + " (part of output)");
+        }
         lines.add("- Over a cap (scored as failed): " + t.overCap());
         lines.add("- Not scored (errors): " + t.errors());
         List<TaskRow> bad = rows.stream().filter(r -> SETUP_OUTCOMES.contains(r.outcome())).sorted(TASK_ORDER).toList();
@@ -65,9 +70,13 @@ public final class SummaryRenderer {
         for (Map.Entry<String, JsonNode> p : params) {
             lines.add("| " + PyFmt.cell(p.getKey()) + " | " + PyFmt.cell(PyFmt.str(p.getValue())) + " |");
         }
+        if (measured) {
+            lines.addAll(RunStats.lines(rows));
+        }
         lines.addAll(List.of("", "## Tasks", "",
-                "| Task | Result | Outcome | Turns | Cost USD | Duration s | Patch | Denied | Note |",
-                "|---|---|---|---|---|---|---|---|---|"));
+                "| Task | Result | Outcome | Turns | Cost USD | Duration s | Patch | Denied | Note |"
+                        + (measured ? " Tokens | Thinking | Thinking source |" : ""),
+                "|---|---|---|---|---|---|---|---|---|" + (measured ? "---|---|---|" : "")));
         String[] w = words(info.label());
         boolean many = ts != null;
         for (TaskRow r : rows.stream().sorted(TASK_ORDER).toList()) {
@@ -80,7 +89,8 @@ public final class SummaryRenderer {
             String name = many ? r.taskId() + "#" + r.trial() : r.taskId();
             lines.add("| " + PyFmt.cell(name) + " | " + result + " | " + PyFmt.cell(r.outcome()) + " | " + r.turns() + " | "
                     + PyFmt.fixed(r.costUsd(), 4) + " | " + PyFmt.fixed(r.durationMs() / 1000.0, 0) + " | " + patch + " | "
-                    + r.denied() + " | " + PyFmt.cell(String.join("; ", notes)) + " |");
+                    + r.denied() + " | " + PyFmt.cell(String.join("; ", notes)) + " |"
+                    + (measured ? " " + r.tokens() + " | " + r.thinking() + " | " + (r.thinkingSource() == null ? "-" : r.thinkingSource()) + " |" : ""));
         }
         return String.join("\n", lines) + "\n";
     }
@@ -89,9 +99,11 @@ public final class SummaryRenderer {
     public static String indexRow(RunInfo info, List<TaskRow> rows) {
         Totals t = Totals.of(rows);
         return "| " + head(info.date(), 10) + " | [" + PyFmt.cell(info.runId()) + "](" + info.runId() + "/summary.md) | "
-                + PyFmt.cell(info.model()) + " | " + PyFmt.cell(info.status()) + " | " + t.passed() + "/" + t.tasks() + " | "
+                + PyFmt.cell(info.model()) + " | " + PyFmt.cell(info.harness()) + " | " + PyFmt.cell(info.status()) + " | "
+                + t.passed() + "/" + t.tasks() + " | "
                 + PyFmt.percent(t.passRate(), 1) + " | " + PyFmt.fixed(t.costUsd(), 2) + " | " + PyFmt.fixed(t.costPerTask(), 4)
                 + " | " + PyFmt.human(t.tokens()) + " | " + PyFmt.human(t.tokensPerTask()) + " | "
+                + ("harness-bench".equals(info.benchmark()) ? PyFmt.human(t.thinking()) : "-") + " | "
                 + PyFmt.duration(info.durationS()) + " | " + PyFmt.cell(head(info.commit(), 12)) + " |";
     }
 

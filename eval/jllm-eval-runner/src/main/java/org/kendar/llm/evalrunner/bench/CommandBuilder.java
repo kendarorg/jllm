@@ -122,6 +122,13 @@ public final class CommandBuilder {
                         }
                     }
                 }
+                case "checks" -> {
+                    for (String item : LIST_SEPARATOR.split(value)) {
+                        if (!item.isEmpty() && !field.options().contains(item)) {
+                            throw RunnerException.badRequest(field.label() + ": '" + item + "' is not one of " + field.options());
+                        }
+                    }
+                }
                 case "preset" -> {
                     if (!value.isEmpty() && !"none".equals(value) && !workspace.presets(field).contains(value)) {
                         throw RunnerException.badRequest(field.label() + ": no preset '" + value + "'");

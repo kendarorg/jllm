@@ -9,6 +9,7 @@ import org.kendar.llm.evalrunner.report.PyJson;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -40,35 +41,57 @@ public final class Agents {
 
     // ---- opencode
 
-    static String modelId(String provider, String model, String baseUrl) {
-        return present(baseUrl) ? ENDPOINT_ID + "/" + model : (present(provider) ? provider : "anthropic") + "/" + model;
+    static String modelId(String model) {
+        return ENDPOINT_ID + "/" + model;
     }
 
     private static boolean present(String s) {
         return s != null && !s.isEmpty();
     }
 
-    /** Benchmark profile as the jllm one: file/shell tools allowed, no web, no sub-agents, no updates, no sharing. */
-    static ObjectNode opencodeConfig(String provider, String model, String baseUrl) {
+    static boolean templateThinking(String model) {
+        String m = model.toLowerCase(Locale.ROOT);
+        return m.contains("qwen") || m.contains("gemma");
+    }
+
+    static boolean anthropic(String provider) {
+        return !present(provider) || "anthropic".equals(provider);
+    }
+
+    /**
+     * Benchmark profile as the jllm one: file/shell tools allowed, no web, no sub-agents, no updates, no sharing; the
+     * run's turns, temperature, context, output limit and thinking effort. {@code baseUrl}: the trial's model proxy.
+     */
+    static ObjectNode opencodeConfig(String provider, String model, String baseUrl, Tuning t) {
         ObjectNode cfg = JsonNodeFactory.instance.objectNode();
         cfg.put("$schema", "https://opencode.ai/config.json");
         cfg.put("autoupdate", false);
         cfg.put("share", "disabled");
-        cfg.put("model", modelId(provider, model, baseUrl));
+        cfg.put("model", modelId(model));
         cfg.putObject("permission").put("edit", "allow").put("bash", "allow").put("webfetch", "deny").put("task", "deny");
-        if (present(baseUrl)) {
-            ObjectNode p = cfg.putObject("provider").putObject(ENDPOINT_ID);
-            p.put("npm", "@ai-sdk/openai-compatible");
-            p.put("name", "endpoint");
-            p.putObject("options").put("baseURL", baseUrl).put("apiKey", "{env:" + KEY_ENV + "}");
-            ObjectNode m = p.putObject("models").putObject(model);
-            m.put("name", model);
-            m.putObject("limit").put("context", 131072).put("output", 16384);
+        ObjectNode p = cfg.putObject("provider").putObject(ENDPOINT_ID);
+        String url = baseUrl;
+        if (anthropic(provider)) {
+            p.put("npm", "@ai-sdk/anthropic");
+            url = baseUrl.endsWith("/v1") ? baseUrl : baseUrl + "/v1";
+        } else {
+            p.put("npm", model.toLowerCase(Locale.ROOT).contains("gpt-") ? "@ai-sdk/openai" : "@ai-sdk/openai-compatible");
         }
+        p.put("name", "endpoint");
+        p.putObject("options").put("baseURL", url).put("apiKey", "{env:" + KEY_ENV + "}");
+        ObjectNode m = p.putObject("models").putObject(model);
+        m.put("name", model);
+        m.putObject("limit").put("context", t.context()).put("output", t.maxOutput());
+        ObjectNode options = m.putObject("options");
+        options.put("temperature", t.temperature());
+        if (!templateThinking(model) && !"off".equals(t.thinking())) {
+            options.put("reasoningEffort", t.thinking());
+        }
+        cfg.putObject("agent").putObject("build").put("steps", t.maxTurns()).put("temperature", t.temperature());
         return cfg;
     }
 
-    static Map<String, String> opencodeEnv(ObjectNode cfg, Map<String, String> keys, String baseUrl) {
+    static Map<String, String> opencodeEnv(ObjectNode cfg, Map<String, String> keys) {
         Map<String, String> env = new LinkedHashMap<>();
         env.put("OPENCODE_CONFIG_CONTENT", PyJson.dumps(cfg));
         env.put("HOME", OC_HOME);
@@ -80,35 +103,43 @@ public final class Agents {
         env.put("PYTHONDONTWRITEBYTECODE", "1");
         env.put("GIT_TERMINAL_PROMPT", "0");
         env.put("PATH", OC_DIR + ":/usr/local/bin:/usr/bin:/bin");
-        if (present(baseUrl)) {
-            env.put(KEY_ENV, keys.values().stream().findFirst().orElse("none"));
-        } else {
-            env.putAll(keys);
-        }
+        env.put(KEY_ENV, keys.values().stream().findFirst().orElse("none"));
         return env;
     }
 
-    /** The prompt is read from a file (no quoting, no command-line size limit). */
-    static String opencodeCommand(String provider, String model, String baseUrl) {
-        return "exec " + OC_DIR + "/opencode run --format json -m '" + modelId(provider, model, baseUrl) + "' \"$(cat " + OC_PROMPT
-                + ")\" > " + OC_EVENTS;
+    /** The build agent in the workspace, as upstream runs it; the prompt is read from a file (no quoting). */
+    static String opencodeCommand(String model) {
+        return "exec " + OC_DIR + "/opencode run --format json --agent build --dir /workspace -m " + Container.quote(modelId(model))
+                + " \"$(cat " + OC_PROMPT + ")\" > " + OC_EVENTS;
     }
 
     // ---- mini-SWE-agent
 
+    /** The litellm name: Anthropic Messages or an OpenAI-compatible endpoint. */
     static String miniModel(String provider, String model) {
-        return model.contains("/") ? model : (present(provider) ? provider : "anthropic") + "/" + model;
+        return (anthropic(provider) ? "anthropic/" : "openai/") + model;
     }
 
-    static String miniCommand(String provider, String model, int maxTurns, String baseUrl) {
-        return "exec mini -y --exit-immediately -m " + Container.quote(miniModel(provider, model))
-                + " -c mini.yaml -c agent.step_limit=" + maxTurns + " -c agent.cost_limit=0"
-                + (present(baseUrl) ? " -c model.model_kwargs.api_base=" + Container.quote(baseUrl) : "")
-                + " -o " + MINI_TRAJ + " -t \"$(cat " + MINI_PROMPT + ")\"";
+    static String miniCommand(String provider, String model, String baseUrl, Tuning t) {
+        StringBuilder cmd = new StringBuilder("exec mini -y --exit-immediately -m ").append(Container.quote(miniModel(provider, model)))
+                .append(" -c mini.yaml -c agent.step_limit=").append(t.maxTurns()).append(" -c agent.cost_limit=0")
+                .append(" -c model.model_kwargs.api_base=").append(Container.quote(baseUrl))
+                .append(" -c model.model_kwargs.drop_params=true")
+                .append(" -c model.model_kwargs.temperature=").append(t.temperature())
+                .append(" -c model.model_kwargs.max_tokens=").append(t.maxOutput());
+        if (templateThinking(model)) {
+            cmd.append(" -c model.model_kwargs.extra_body.chat_template_kwargs.enable_thinking=").append(!"off".equals(t.thinking()));
+        } else if (!"off".equals(t.thinking())) {
+            cmd.append(" -c model.model_kwargs.reasoning_effort=").append(t.thinking());
+        }
+        return cmd.append(" -o ").append(MINI_TRAJ).append(" -t \"$(cat ").append(MINI_PROMPT).append(")\"").toString();
     }
 
-    static Map<String, String> miniEnv(Map<String, String> keys) {
+    static Map<String, String> miniEnv(String provider, Map<String, String> keys) {
         Map<String, String> env = new LinkedHashMap<>(keys);
+        if (!anthropic(provider)) {
+            env.put("OPENAI_API_KEY", keys.values().stream().findFirst().orElse("none"));
+        }
         env.put("HOME", MINI_HOME);
         env.put("MSWEA_CONFIGURED", "true");
         env.put("MSWEA_SILENT_STARTUP", "1");

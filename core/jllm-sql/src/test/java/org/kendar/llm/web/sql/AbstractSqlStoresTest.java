@@ -693,7 +693,7 @@ abstract class AbstractSqlStoresTest {
     void chats() throws InterruptedException {
         var chats = s.chats();
         var base = ChatSessionData.create("c1", "agent", "T", "bob");
-        chats.save(base.withMessagesJson("{\"a\":1}\n{\"b\":2}").withUsageAdded(new org.kendar.llm.harness.llm.Usage(1, 2, 3, 4, 0, 0.5, 2))
+        chats.save(base.withMessagesJson("{\"a\":1}\n{\"b\":2}").withUsageAdded(new org.kendar.llm.harness.llm.Usage(1, 2, 3, 4, 0, 0, 0.5, 2))
                 .withChatTools("{\"t\":1}").withTaintedToolUses("x,y").withToolGroups("*"));
         Thread.sleep(5); // the list is newest first: two saves in one millisecond would tie
         chats.save(ChatSessionData.create("c2", "agent", "Later").withMessagesJson("{\"z\":1}"));
@@ -1063,6 +1063,28 @@ abstract class AbstractSqlStoresTest {
         assertEquals(0, got.unpricedTurns());
     }
 
+    @Test
+    void chatThinkingColumnsRoundTripAndAreAddedToAnOlderDatabase() throws Exception {
+        s.chats().save(ChatSessionData.create("t", "agent", "T")
+                .withUsageAdded(new org.kendar.llm.harness.llm.Usage(1, 20, 0, 0, 12, 7, 0, 0)));
+        var saved = s.chats().find("t").orElseThrow();
+        assertEquals(12, saved.reasoningTokens());
+        assertEquals(7, saved.estimatedReasoningTokens());
+        s.database().run(tx -> {
+            tx.update("ALTER TABLE chats DROP COLUMN reasoning_tokens");
+            tx.update("ALTER TABLE chats DROP COLUMN estimated_reasoning_tokens");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (?)", 15 /* the version before the thinking columns */);
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        var got = s.chats().find("t").orElseThrow();
+        assertEquals(20, got.outputTokens());
+        assertEquals(0, got.reasoningTokens());
+        assertEquals(0, got.estimatedReasoningTokens());
+    }
+    
     @Test
     void snapshotLinksFollowChatsAndOwners() {
         var l = s.snapshotLinks();

@@ -15,7 +15,7 @@ import java.util.Set;
 /** The benches of {@code benches.json}, checked when loaded. */
 public final class BenchCatalog {
 
-    static final Set<String> TYPES = Set.of("text", "number", "decimal", "select", "bool", "list", "preset", "run");
+    static final Set<String> TYPES = Set.of("text", "number", "decimal", "select", "checks", "bool", "list", "preset", "run");
 
     private final List<Bench> benches;
 

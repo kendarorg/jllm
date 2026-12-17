@@ -3,16 +3,12 @@ package org.kendar.llm.evalrunner.report;
 import java.util.List;
 
 /**
- * The aggregate of one whole run (all its batches) as it goes to the indexes and {@code eval/results.json}.
+ * The totals of one run, batched or single, as they are indexed and recorded.
  *
- * @param costUsd null when the harness does not measure cost
- * @param tokens  null when no batch reported tokens
- * @param link    the link of the run row, relative to the benchmark folder (jllm / harness-bench) or to {@code eval/}
+ * @param thinking  thinking tokens (part of the output tokens); null when the run has no such count
+ * @param durationS the sum of the task durations in seconds; null when not known
  */
-public record Aggregate(String date, String run, int batches, String model, String status, long passed, long total,
-                        Double costUsd, Long tokens, List<String> commits, String link) {
-
-    public Aggregate {
-        commits = List.copyOf(commits);
-    }
+public record Aggregate(String date, String run, int batches, String model, String harness, String status, long passed,
+                        long total, Double costUsd, Long tokens, Long thinking, Long durationS, List<String> commits,
+                        String link) {
 }

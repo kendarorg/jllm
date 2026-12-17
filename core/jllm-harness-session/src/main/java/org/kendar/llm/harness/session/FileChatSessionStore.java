@@ -143,6 +143,8 @@ public class FileChatSessionStore implements ChatSessionStore {
         n.put("outputTokens", s.outputTokens());
         n.put("cacheReadTokens", s.cacheReadTokens());
         n.put("cacheCreationTokens", s.cacheCreationTokens());
+        n.put("reasoningTokens", s.reasoningTokens());
+        n.put("estimatedReasoningTokens", s.estimatedReasoningTokens());
         n.put("createdAt", s.createdAt().toString());
         n.put("updatedAt", s.updatedAt().toString());
         n.put("messageCount", s.messageCount());
@@ -175,7 +177,8 @@ public class FileChatSessionStore implements ChatSessionStore {
             return new ChatSessionData(chatId, agentId, n.path("title").asText("New chat"),
                     n.path("mode").asText("DEFAULT"), "", n.hasNonNull("toolGroups") ? n.get("toolGroups").asText() : null,
                     n.path("inputTokens").asLong(), n.path("outputTokens").asLong(), n.path("cacheReadTokens").asLong(),
-                    n.path("cacheCreationTokens").asLong(), Instant.parse(req(n, "createdAt")),
+                    n.path("cacheCreationTokens").asLong(), n.path("reasoningTokens").asLong(),
+                    n.path("estimatedReasoningTokens").asLong(), Instant.parse(req(n, "createdAt")),
                     Instant.parse(req(n, "updatedAt")), n.path("messageCount").asInt(),
                     n.path("qualifierInputTokens").asLong(), n.path("qualifierOutputTokens").asLong(),
                     n.hasNonNull("principal") ? n.get("principal").asText() : null,

@@ -92,7 +92,7 @@ public record ModelPricing(@JsonProperty("input_cost_per_token") Double inputCos
     /** Estimated cost in USD of the usage; an unset price counts as 0. */
     public double estimate(Usage u) {
         if (u == null) return 0;
-        long reasoning = Math.min(Math.max(u.reasoningTokens(), 0), u.outputTokens());
+        long reasoning = Math.min(Math.max(u.reasoningTokens() - u.estimatedReasoningTokens(), 0), u.outputTokens());
         double reasoningPrice = outputCostPerReasoningToken != null ? outputCostPerReasoningToken
                 : nz(outputCostPerToken);
         return u.inputTokens() * nz(inputCostPerToken) + (u.outputTokens() - reasoning) * nz(outputCostPerToken)

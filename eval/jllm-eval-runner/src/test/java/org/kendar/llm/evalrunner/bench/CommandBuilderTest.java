@@ -99,7 +99,7 @@ class CommandBuilderTest {
     @Test
     void listRepeatsTheFlag() {
         CommandBuilder.Command command = build("harness-bench", Map.of("ids", "a-1, b-2  c-3"));
-        assertEquals(List.of("--agent", "jllm", "--provider", "anthropic", "--model", "claude-haiku-5-5",
+        assertEquals(List.of("--provider", "anthropic", "--model", "claude-haiku-5-5",
                 "--id", "a-1", "--id", "b-2", "--id", "c-3"), command.args());
         assertEquals(List.of("a-1", "b-2", "c-3"), command.list("ids"));
     }

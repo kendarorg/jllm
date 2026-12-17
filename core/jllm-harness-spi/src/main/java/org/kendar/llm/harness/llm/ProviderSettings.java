@@ -170,6 +170,15 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
                 cacheControl);
     }
 
+    /** This provider with another sampling temperature; null keeps the current one. */
+    public ProviderSettings withTemperature(Double value) {
+        if (value == null) return this;
+        return new ProviderSettings(name, type, baseUrl, apiKey, model, maxTokens, maxRetries, timeoutSeconds,
+                requireApiKey, useMaxCompletionTokens, contextTokens, smallModel, value, order, thinking, stream,
+                userAuth, oauth, allowGlobalFallback, headers, fast, grounding, pricing, latencyMs, provisioned,
+                cacheControl);
+    }
+
     private static boolean blank(String s) {
         return s == null || s.isBlank();
     }

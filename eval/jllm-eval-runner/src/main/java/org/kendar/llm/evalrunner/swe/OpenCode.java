@@ -212,7 +212,7 @@ public final class OpenCode implements JobManager.Step {
         Cleanups.Registration cleanup = null;
         try {
             c = new Container(docker, new DockerCli.ContainerSpec(SweRunner.ensureImage(docker, inst.instanceId()),
-                    Container.safeName("opencode", tag, inst.instanceId()), spec.memory(), spec.cpus(), spec.network(),
+                    Container.safeName("opencode", tag, inst.instanceId()), spec.memory(), spec.cpus(), 4096, spec.network(),
                     Map.of("jllm-swe", "1")));
             cleanup = Cleanups.register(c::remove);
             c.start();

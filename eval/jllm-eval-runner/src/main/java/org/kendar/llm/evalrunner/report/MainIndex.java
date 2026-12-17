@@ -30,8 +30,8 @@ public final class MainIndex {
     /** Results folders made of {@code <stamp>/batch-NN} batch folders, scored by the official SWE-bench harness. */
     public static final Set<String> BATCH_FOLDER_BENCHES = Set.of("mini", "opencode");
     static final String HEADER =
-            "| Date | Harness | Run | Model | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Commit |\n"
-                    + "|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+            "| Date | Bench | Run | Model | Harness | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Commit |\n"
+                    + "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     private static final Pattern LINK = Pattern.compile("\\]\\(([^)]+)\\)");
     private static final Pattern RUN_KEY = Pattern.compile("^\\[([^\\]]+)\\].*$");
     private static final Pattern MINI_RESOLVED = Pattern.compile("^- Resolved: (\\d+)/(\\d+)", Pattern.MULTILINE | Pattern.UNIX_LINES);
@@ -64,8 +64,8 @@ public final class MainIndex {
         return out;
     }
 
-    /** Rows of {@code <bench>/index.md} with the harness column added. */
-    static List<List<String>> indexRows(Path results, String bench, String harness) {
+    /** Rows of {@code <bench>/index.md} with the bench column added, without the thinking and duration columns. */
+    static List<List<String>> indexRows(Path results, String bench) {
         Path index = results.resolve(bench).resolve("index.md");
         List<List<String>> out = new ArrayList<>();
         if (!Files.isRegularFile(index)) {
@@ -75,22 +75,15 @@ public final class MainIndex {
             if (!(line.startsWith("| 2") && line.contains("]("))) {
                 continue;
             }
-            List<String> c = new ArrayList<>(cells(line));
-            if (c.size() == 9) { // an index from before the Tokens columns
-                c.addAll(8, List.of("-", "-"));
-            }
-            if (c.size() == 12) { // an index with the Duration column: the main index does not carry it
-                c.remove(10);
-            }
-            if (c.size() != 11) {
+            List<String> c = new ArrayList<>(cells(BenchIndex.withCurrentCells(line)));
+            if (c.size() != 14) {
                 continue;
             }
+            c.remove(12);
+            c.remove(11);
             c.set(1, LINK.matcher(c.get(1)).replaceAll(m -> Matcher.quoteReplacement("](results/" + bench + "/" + m.group(1) + ")")));
-            List<String> row = new ArrayList<>();
-            row.add(c.get(0));
-            row.add(harness);
-            row.addAll(c.subList(1, c.size()));
-            out.add(row);
+            c.add(1, bench);
+            out.add(c);
         }
         return out;
     }
@@ -129,13 +122,13 @@ public final class MainIndex {
         Matcher d = STAMP_DATE.matcher(name);
         String date = d.lookingAt() ? d.group(1) + "-" + d.group(2) + "-" + d.group(3) : "";
         String bench = run.getParent().getFileName().toString();
-        return new Aggregate(date, name, done, String.join(", ", models),
+        return new Aggregate(date, name, done, String.join(", ", models), harness(bench),
                 done == batches.size() ? "final" : "incomplete (" + done + "/" + batches.size() + " batches)",
-                passed, tasks, null, tok, List.of(),
+                passed, tasks, null, tok, null, null, List.of(),
                 "results/" + bench + "/" + name + "/" + batches.get(0).getFileName() + "/summary.md");
     }
 
-    static List<List<String>> batchFolderRows(Path results, String bench, String harness) {
+    static List<List<String>> batchFolderRows(Path results, String bench) {
         List<List<String>> out = new ArrayList<>();
         for (Path run : BenchIndex.dirs(results.resolve(bench))) {
             if (!STAMP_DIR.matcher(run.getFileName().toString()).matches()) {
@@ -148,8 +141,8 @@ public final class MainIndex {
             long n = a.passed();
             long tasks = a.total();
             long tok = a.tokens();
-            out.add(new ArrayList<>(List.of(a.date(), harness, "[" + a.run() + "](" + a.link() + ") (" + a.batches() + " batches)",
-                    a.model(), a.status(), n + "/" + tasks, PyFmt.percent((double) n / tasks, 1), "-", "-", PyFmt.human(tok),
+            out.add(new ArrayList<>(List.of(a.date(), bench, "[" + a.run() + "](" + a.link() + ") (" + a.batches() + " batches)",
+                    a.model(), a.harness(), a.status(), n + "/" + tasks, PyFmt.percent((double) n / tasks, 1), "-", "-", PyFmt.human(tok),
                     PyFmt.human(Math.floorDiv(tok, tasks)), "-")));
         }
         return out;
@@ -162,7 +155,8 @@ public final class MainIndex {
         Double cost = agg.costUsd();
         Map<String, Object> rec = new LinkedHashMap<>();
         rec.put("date", agg.date());
-        rec.put("harness", harness(bench));
+        rec.put("bench", bench);
+        rec.put("harness", agg.harness());
         rec.put("run", agg.run());
         rec.put("model", agg.model());
         rec.put("status", agg.status());
@@ -173,6 +167,9 @@ public final class MainIndex {
         rec.put("cost_per_task", cost == null || total == 0 ? null : PyFmt.round(cost / total, 6));
         rec.put("tokens", tok);
         rec.put("tokens_per_task", tok == null || total == 0 ? null : Math.floorDiv(tok, total));
+        rec.put("thinking_tokens", agg.thinking());
+        rec.put("duration_s", agg.durationS());
+        rec.put("duration_s_per_task", agg.durationS() == null || total == 0 ? null : Math.floorDiv(agg.durationS(), total));
         rec.put("commits", agg.commits());
         Path out = results.getParent().resolve("results.json");
         try {
@@ -184,7 +181,17 @@ public final class MainIndex {
         return out;
     }
 
-    /** (harness, run) of every line of {@code eval/results.json}. */
+    /** The results folder of a record's or an old row's harness value. */
+    static String benchOf(String harness) {
+        for (Map.Entry<String, String> e : HARNESS.entrySet()) {
+            if (e.getValue().equals(harness)) {
+                return e.getKey();
+            }
+        }
+        return harness;
+    }
+
+    /** (bench, run) of every line of {@code eval/results.json}. */
     static Set<String> recorded(Path results) {
         Path f = results.getParent().resolve("results.json");
         Set<String> out = new HashSet<>();
@@ -195,7 +202,8 @@ public final class MainIndex {
             try {
                 var rec = RunReport.JSON.readTree(line);
                 if (rec != null && rec.isObject()) {
-                    out.add(key(PyFmt.str(rec.get("harness")), PyFmt.str(rec.get("run"))));
+                    String bench = rec.hasNonNull("bench") ? rec.get("bench").asText() : benchOf(PyFmt.str(rec.get("harness")));
+                    out.add(key(bench, PyFmt.str(rec.get("run"))));
                 }
             } catch (IOException e) {
                 // not a JSON line: skipped
@@ -204,8 +212,8 @@ public final class MainIndex {
         return out;
     }
 
-    static String key(String harness, String run) {
-        return harness + "\u0000" + run;
+    static String key(String bench, String run) {
+        return bench + "\u0000" + run;
     }
 
     private static String runKey(List<String> row) {
@@ -223,7 +231,15 @@ public final class MainIndex {
         for (String line : PyFmt.splitLines(PyFmt.readText(out))) {
             if (line.startsWith("| 2") && line.contains("](")) {
                 List<String> c = cells(line);
-                if (c.size() == 12 && !have.contains(runKey(c))) {
+                if (c.size() == 12) { // a row from before the Harness column: the second cell was the harness
+                    c = new ArrayList<>(c);
+                    String model = c.get(3);
+                    String harness = "harness-bench".equals(c.get(1)) ? HarnessName.of(model) : c.get(1);
+                    c.set(1, benchOf(c.get(1)));
+                    c.set(3, HarnessName.model(model));
+                    c.add(4, harness);
+                }
+                if (c.size() == 13 && !have.contains(runKey(c))) {
                     kept.add(c);
                 }
             }
@@ -244,8 +260,7 @@ public final class MainIndex {
             if (bench.startsWith("_")) {
                 continue;
             }
-            String h = harness(bench);
-            rows.addAll(BATCH_FOLDER_BENCHES.contains(bench) ? batchFolderRows(results, bench, h) : indexRows(results, bench, h));
+            rows.addAll(BATCH_FOLDER_BENCHES.contains(bench) ? batchFolderRows(results, bench) : indexRows(results, bench));
         }
         rows.addAll(keptRows(out, rows));
         Comparator<List<String>> order = Comparator.<List<String>, String>comparing(r -> r.get(0), PyFmt.CODE_POINT_ORDER)

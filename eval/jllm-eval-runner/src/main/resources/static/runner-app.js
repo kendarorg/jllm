@@ -40,10 +40,12 @@
         130: 'interrupted'
     };
 
-    const store = reactive({ state: null, job: null, page: 'checks', viewJob: null, error: '' });
+    const store = reactive({ state: null, job: null, page: 'checks', viewJob: null, error: '', combo: {} });
 
     function go(page, extra) {
         store.page = page;
+        const bench = store.state && store.state.benches.find(b => 'bench:' + b.id === page);
+        if (bench && bench.combo) store.combo[bench.combo] = bench.id;
         if (extra && extra.job) store.viewJob = extra.job;
     }
 
@@ -94,6 +96,16 @@
                         }),
                         f.label
                     ]);
+                }
+                if (f.type === 'checks') {
+                    const on = (v[f.key] || '').split(',').filter(x => x);
+                    return h('div', { class: 'field' }, [label[0]].concat(f.options.map(o => h('label', { class: 'check' }, [
+                        h('input', {
+                            type: 'checkbox', checked: on.includes(o),
+                            onChange: e => { v[f.key] = f.options.filter(x => x === o ? e.target.checked : on.includes(x)).join(','); }
+                        }),
+                        o
+                    ])), [label[1]]));
                 }
                 let control;
                 const fromPreset = props.presetValues && props.presetValues[f.key] !== undefined ? props.presetValues[f.key] : null;
@@ -203,6 +215,13 @@
             function pick(run, action) {
                 Object.assign(values, { action: action, bench: run.bench, stamp: run.stamp });
             }
+            function compared() {
+                return (values.runs || '').split(/[\s,]+/).filter(x => x);
+            }
+            function compare(run, on) {
+                const rest = compared().filter(x => x !== run.stamp);
+                Object.assign(values, { action: 'compare', runs: (on ? rest.concat(run.stamp) : rest).join(' ') });
+            }
 
             onMounted(() => {
                 loadRuns(); refresh(); loadPresetValues();
@@ -262,7 +281,12 @@
                 const keys = preview.value ? preview.value.keys : {};
                 const unsetKeys = Object.keys(keys || {}).filter(k => keys[k] === 'unset');
                 return h('div', [
-                    h('h2', b.title),
+                    h('h2', b.combo || b.title),
+                    b.combo ? card(null, [h('label', { class: 'field' }, [
+                        h('span', 'Agent'),
+                        h('select', { value: b.id, onChange: e => go('bench:' + e.target.value) },
+                            store.state.benches.filter(o => o.combo === b.combo).map(o => h('option', { value: o.id }, o.agent)))
+                    ])]) : null,
                     h('p', { class: 'hint' }, [b.summary, ' ', b.docs ? h('a', { href: '#', onClick: e => { e.preventDefault(); openFile(b.docs); } }, 'README') : null]),
                     resuming && b.runs.resumeOnly
                         ? notice('warn', 'Resume: only the run is passed; the runner keeps the original parameters. Set the same environment (keys, DOCKER_HOST) as the original run.')
@@ -282,8 +306,12 @@
                         notice('error', reportError.value),
                         reportRuns.value === null && !reportError.value ? h('p', { class: 'hint' }, 'Reading the results…') : null,
                         reportRuns.value ? h('table', { class: 'list' }, [
-                            h('thead', h('tr', ['Bench', 'Run', 'Batches', 'Scored', 'Final', 'Recorded', ''].map(t => h('th', t)))),
+                            h('thead', h('tr', ['Compare', 'Bench', 'Run', 'Batches', 'Scored', 'Final', 'Recorded', ''].map(t => h('th', t)))),
                             h('tbody', reportRuns.value.map(r => h('tr', [
+                                h('td', r.bench === 'harness-bench' ? h('input', {
+                                    type: 'checkbox', checked: compared().includes(r.stamp),
+                                    onChange: e => compare(r, e.target.checked)
+                                }) : null),
                                 h('td', r.bench), h('td', r.stamp),
                                 h('td', r.batched ? String(r.batches) + (r.planned ? ' / ' + r.planned : '') : 'single'),
                                 h('td', String(r.scored)),
@@ -712,9 +740,16 @@
                     if (!byGroup[b.group]) { byGroup[b.group] = []; groups.push(b.group); }
                     byGroup[b.group].push(b);
                 });
-                const nav = (page, label) => h('button', {
-                    class: 'nav' + (store.page === page ? ' active' : ''), type: 'button', onClick: () => go(page)
+                const nav = (page, label, active) => h('button', {
+                    class: 'nav' + (active || store.page === page ? ' active' : ''), type: 'button', onClick: () => go(page)
                 }, label);
+                const benchNav = (b, list) => {
+                    if (!b.combo) return nav('bench:' + b.id, b.title);
+                    const members = list.filter(o => o.combo === b.combo);
+                    if (members[0] !== b) return null;
+                    return nav('bench:' + (store.combo[b.combo] || b.id), b.combo,
+                        members.some(o => 'bench:' + o.id === store.page));
+                };
                 let content;
                 if (store.page.startsWith('bench:')) {
                     const bench = s.benches.find(b => 'bench:' + b.id === store.page);
@@ -736,7 +771,7 @@
                         h('h1', 'jllm eval runner'),
                         nav('checks', 'Checks'),
                         nav('env', 'Environment'),
-                        groups.map(g => [h('h3', g), byGroup[g].map(b => nav('bench:' + b.id, b.title))]),
+                        groups.map(g => [h('h3', g), byGroup[g].map(b => benchNav(b, byGroup[g]))]),
                         h('h3', 'Output'),
                         nav('history', 'Jobs'),
                         nav('results', 'Results'),

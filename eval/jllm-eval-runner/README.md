@@ -25,14 +25,13 @@ java -jar eval/jllm-eval-runner/target/jllm-eval-runner.jar
 | Environment | Variables given to every job: `DOCKER_HOST`, `PRICE_INPUT`, `PRICE_OUTPUT`, `PRICE_CACHE_READ`, `PRICE_CACHE_WRITE`, `JLLM_CLI_JAR`, and the provider keys. |
 | jllm-eval | The feature suite through Maven: a preset of `eval/jllm-eval/presets/*.env` plus the `TARGET_*`, `JUDGE_*` and run settings as form fields. See [jllm-eval](../jllm-eval/README.md#running). |
 | llama.cpp server | `up`, `status` or `down` of the llama.cpp server of `eval/jllm-eval/docker` on a remote Docker host with a GPU. See [Guided server setup](../jllm-eval/README.md#guided-server-setup). |
-| harness-bench | The `jllm-harness-bench` step (Java, in the job's process) in batches, with the options of [jllm-harness-bench](../jllm-harness-bench/README.md). |
-| SWE-bench: jllm | The `jllm-swe` step (Java, in the job's process) in batches. See [jllm-swe](../jllm-swe/README.md). |
-| SWE-bench: mini-SWE-agent, SWE-bench: opencode | The reference agents on the same instances, same scorer, in batches. |
-| Reports | Lists every run (batches, scored, final, recorded). Actions: render the summaries of runs with newer data, rebuild every index (`eval/index.md`, `eval/results/<bench>/index.md`, the jllm-eval `history/INDEX.md`), record a finished run in `eval/results.json` (once), rewrite a run's total, rebuild all jllm-eval reports. |
+| harness-bench | The `jllm-harness-bench` step (Java, in the job's process) in batches. **What to run**: one checkbox each for jllm, opencode, mini, reference and fake. Options: see [jllm-harness-bench](../jllm-harness-bench/README.md). |
+| SWE-bench | One page, the **Agent** select picks jllm (the `jllm-swe` step, Java, in the job's process), mini-SWE-agent or opencode: same instances, same scorer, in batches. See [jllm-swe](../jllm-swe/README.md). |
+| Reports | Lists every run (batches, scored, final, recorded). Actions: render the summaries of runs with newer data, rebuild every index (`eval/index.md`, `eval/results/<bench>/index.md`, the jllm-eval `history/INDEX.md`), record a finished run in `eval/results.json` (once), rewrite a run's total, compare checked harness-bench runs task by task, rebuild all jllm-eval reports. |
 | Jobs | Every job with its state, exit code and live log; **Stop**. |
 | Results | `eval/index.md`, the jllm-eval history, the run folders and their `summary.md`. |
 
-Each bench page is a form (blank = the bench's default), shows the exact commands and, for SWE-bench: jllm and
+Each bench page is a form (blank = the bench's default), shows the exact commands and, for SWE-bench with agent jllm and
 harness-bench, a cost **estimate** (mean cost per task of the earlier final, not capped, not fake runs of the same model
 times tasks times trials; "no earlier run of this model" otherwise), and starts them after a confirmation. The runners
 ask nothing. A **Resume run** list shows the bench's earlier run folders; choosing one resumes it (for jllm-swe and
@@ -60,8 +59,8 @@ nvidia runtime), the GPU (`nvidia-smi` in the server image, on the docker host) 
 
 The selected task ids come from the catalog of the upstream checkout (`.downloaded-libs/harness-bench`, cloned at the
 pinned commit when missing; domain, ids, first N; **All** = every runnable task of the domain). Batches of **Batch
-size** tasks with all their trials (default 5; `0` or a fake model = one run), each its own
-run `<stamp>-bNN`; the plan is written to `eval/results/harness-bench/<stamp>/run.json`. A failed batch is resumed once,
+size** tasks with all their trials (default 5; `0`, reference and fake = one run), each its own
+run `<stamp>-bNN` (with several boxes checked the stamp of each is `<stamp>-<box>`); the plan is written to `eval/results/harness-bench/<stamp>/run.json`. A failed batch is resumed once,
 exit 75 stops the job; summaries after each batch, `<stamp>-total.md` and the record at the end.
 
 ### SWE-bench
@@ -121,6 +120,6 @@ computed by the runner in Java (`report/`).
 Benches are declared in `src/main/resources/benches.json`: title, group, working folder, driver (`jllm-eval`,
 `llama-server`, `harness-bench`, `swe-jllm`, `swe-mini`, `swe-opencode`, `reports`, in `driver/`), required checks,
 key variables, run folders and resume rules, and the fields (`text`, `number`, `decimal`, `select`, `bool`, `list`,
-`preset`, `run`; with a `flag` the field is a command-line option, otherwise the driver
+`checks`, `preset`, `run`; with a `flag` the field is a command-line option, otherwise the driver
 reads its value). Drivers are Java classes in `driver/`; jobs run in `job/JobWorker`.
 `BenchCatalogTest` checks every bench loads and its folders exist.

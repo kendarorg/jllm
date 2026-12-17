@@ -18,7 +18,7 @@ import java.util.Map;
  * The headless result of a {@code --prompt} run: built from the run's events, mapped to the process exit code and
  * written as the {@code --json-result} file.
  * <pre>
- * {"chatId", "outcome", "turns", "durationMs", "usage": {"input", "output", "cacheRead", "cacheCreation"},
+ * {"chatId", "outcome", "turns", "durationMs", "usage": {"input", "output", "cacheRead", "cacheCreation", "thinking", "thinkingSource"},
  *  "costUsd", "toolCalls": [{"name", "input", "isError"}], "dangerouslySkipPermissions",
  *  "denied": [{"tool", "reason"}], "deniedCount", "error"}
  * </pre>
@@ -151,6 +151,8 @@ final class RunReport {
         u.put("output", used.outputTokens());
         u.put("cacheRead", used.cacheReadTokens());
         u.put("cacheCreation", used.cacheCreationTokens());
+        u.put("thinking", used.reasoningTokens()); // part of output
+        u.put("thinkingSource", used.estimatedReasoningTokens() > 0 ? "estimated" : "reported");
         r.put("costUsd", used.costUsd());
         ArrayNode calls = r.putArray("toolCalls");
         toolCalls.values().forEach(calls::add);

@@ -7,7 +7,7 @@ import java.util.Map;
 
 /** Totals of the rows of a run. */
 public record Totals(int tasks, int passed, double costUsd, int overCap, int errors, long tokensIn, long tokensOut,
-                     long cacheRead, long cacheWrite) {
+                     long cacheRead, long cacheWrite, long thinking, long durationMs) {
 
     public static Totals of(List<TaskRow> rows) {
         int passed = 0;
@@ -18,6 +18,8 @@ public record Totals(int tasks, int passed, double costUsd, int overCap, int err
         long out = 0;
         long read = 0;
         long write = 0;
+        long thinking = 0;
+        long duration = 0;
         for (TaskRow r : rows) {
             passed += r.countedPass() ? 1 : 0;
             over += r.overCap().isEmpty() ? 0 : 1;
@@ -27,8 +29,10 @@ public record Totals(int tasks, int passed, double costUsd, int overCap, int err
             out += r.tokensOut();
             read += r.cacheRead();
             write += r.cacheWrite();
+            thinking += r.thinking();
+            duration += r.durationMs();
         }
-        return new Totals(rows.size(), passed, cost.value(), over, errors, in, out, read, write);
+        return new Totals(rows.size(), passed, cost.value(), over, errors, in, out, read, write, thinking, duration);
     }
 
     public long tokens() {

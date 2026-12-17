@@ -43,7 +43,10 @@ class HarnessContainerTest {
         state = Files.createDirectories(tmp.resolve("docker"));
         Files.writeString(state.resolve("info.json"), "{\"Architecture\":\"x86_64\",\"NCPU\":8,\"MemTotal\":34359738368}");
         Files.writeString(state.resolve("rules.json"), """
-                [{"match":"jllm-cli.jar","out":"cli out","err":"cli err","rc":0,
+                [{"match":"_proxy/finish","rc":0,
+                  "files":{"/jllm/proxy/out/summary.json":"{\\"forwarded\\":1,\\"calls\\":1}",
+                           "/jllm/proxy/out/calls.jsonl":"{}"}},
+                 {"match":"jllm-cli.jar","out":"cli out","err":"cli err","rc":0,
                   "files":{"/jllm/out/result.json":"{\\"outcome\\":\\"completed\\",\\"turns\\":2,\\"usage\\":{\\"input\\":7,\\"output\\":3}}",
                            "/workspace/out.txt":"done",
                            "/workspace/.jllm/history.json":"{}"}},
@@ -84,8 +87,9 @@ class HarnessContainerTest {
         Path jar = Files.writeString(tmp.resolve("jllm-cli.jar"), "jar");
         Path settings = Files.writeString(tmp.resolve("settings.json"), "{}");
         Jre jre = new Jre(Files.write(tmp.resolve("jre.tar.gz"), new byte[]{1}), "sha", Jre.VERSION);
-        Trial.Env env = new Trial.Env(docker, jar, settings, jre, Images.AGENT_TAG, "grader:1", Map.of(), null, null, null, null, 50, null,
-                "4g", 2.0, "1g", true, Map.of("input", 1.0), "run1", "jllm", null, new Semaphore(1));
+        Trial.Env env = new Trial.Env(docker, jar, settings, jre, Images.AGENT_TAG, "grader:1", Map.of(), null, null, null,
+                new Tuning(50, "high", 32768, 200000, 1.0, 200000), null,
+                "4g", 2.0, "1g", true, false, Map.of("input", 1.0), "run1", "jllm", null, new Semaphore(1));
         Task task = Catalog.load(upstream).get(0);
         Path out = tmp.resolve("results/harness-bench/run1/tasks/T-1/trial-1");
 
@@ -118,7 +122,7 @@ class HarnessContainerTest {
         List<String> run = calls.stream().filter(c -> c.get(0).equals("run") && c.contains("-d") && c.contains(Images.AGENT_TAG))
                 .findFirst().orElseThrow();
         assertTrue(String.join(" ", run).contains("--name jllm-hb-run1-t1-T-1 --user root --memory 4g --memory-swap 4g --cpus 2 "
-                + "--pids-limit 4096 --network bridge --label jllm-harness-bench=1"), run.toString());
+                + "--pids-limit 512 --network bridge --label jllm-harness-bench=1"), run.toString());
         String cli = calls.stream().filter(c -> c.get(0).equals("exec") && String.join(" ", c).contains("jllm-cli.jar"))
                 .map(c -> String.join(" ", c)).findFirst().orElseThrow();
         assertTrue(cli.contains("-u 1000 -w /workspace"), cli);
@@ -139,6 +143,27 @@ class HarnessContainerTest {
         assertTrue(Grading.ACTIVE.isEmpty());
     }
 
+    @Test
+    void referenceModeGradesTheKnownGoodSolutionWithoutAnAgent() throws Exception {
+        Task task = Catalog.load(upstream).get(0);
+        Path solution = Files.createDirectories(task.dir().resolve("tests/reference"));
+        Files.writeString(solution.resolve("out.txt"), "solved");
+        Files.writeString(solution.resolve("setup_reference.py"), "not part of the solution");
+        Trial.Env env = new Trial.Env(docker, null, null, null, null, "grader:1", Map.of(), null, null, null,
+                new Tuning(150, "high", 32768, 200000, 1.0, 200000), null, "4g", 2.0, "1g", false, true, Map.of(), "run3",
+                "reference", null, new Semaphore(1));
+        Path out = tmp.resolve("t3");
+
+        Trial.Result r = Trial.run(env, task, out, 1);
+
+        assertNull(r.error(), r.error());
+        assertEquals("reference", r.cli().outcome());
+        List<String> ws = names(Files.readAllBytes(out.resolve("workspace.tar")));
+        assertTrue(ws.contains("workspace/out.txt") && ws.contains("workspace/src/a.py"), ws.toString());
+        assertTrue(ws.stream().noneMatch(n -> n.contains("setup_reference")), ws.toString());
+        assertTrue(calls().stream().noneMatch(c -> c.get(0).equals("exec")), "no agent container");
+    }
+
     private static List<String> fields(JsonNode o) {
         List<String> out = new ArrayList<>();
         o.fieldNames().forEachRemaining(out::add);
@@ -150,7 +175,8 @@ class HarnessContainerTest {
         Files.writeString(state.resolve("grader-rc"), "2");
         Files.writeString(state.resolve("grader-err"), "Traceback: boom");
         Trial.Env env = new Trial.Env(docker, null, null, null, Images.MINI_TAG, "grader:1", Map.of("ANTHROPIC_API_KEY", "k"), "anthropic",
-                "claude-haiku-5-5", null, null, 7, 60, "4g", 2.0, "1g", false, Map.of(), "run2", "mini", null, new Semaphore(1));
+                "claude-haiku-5-5", null,
+                new Tuning(7, "high", 32768, 200000, 1.0, 200000), 60, "4g", 2.0, "1g", false, false, Map.of(), "run2", "mini", null, new Semaphore(1));
         Trial.Result r = Trial.run(env, Catalog.load(upstream).get(1), tmp.resolve("t2"), 1);
         assertEquals("grader: grader exited 2: Traceback: boom", r.error());
         assertEquals(1, r.cli().turns(), "one assistant step in the trajectory");
@@ -183,8 +209,8 @@ class HarnessContainerTest {
         int exit = cli.main(HarnessCli.parse(List.of("--fake", "--agent", "mini", "--limit", "2", "--run-id", "fk", "--upstream",
                 upstream.toString(), "--workers", "2")), System.getenv(), log::add);
         assertEquals(0, exit, String.join("\n", log));
-        assertTrue(log.contains("building image jllm-hb-agent:1 (first time only)"), log.toString());
-        assertTrue(log.contains("building image jllm-hb-mini:1 (first time only)"), log.toString());
+        assertTrue(log.contains("building image jllm-hb-agent:2 (first time only)"), log.toString());
+        assertTrue(log.contains("building image jllm-hb-mini:2 (first time only)"), log.toString());
         String commit = git(upstream, "rev-parse", "HEAD").strip();
         String graderTag = Images.graderTag(commit);
         assertTrue(log.contains("building image " + graderTag + " (first time only)"), log.toString());
@@ -193,7 +219,7 @@ class HarnessContainerTest {
                 "src/harnessbench/__init__.py", "src/harnessbench/grading/oracle_contract.py"), context);
         assertTrue(calls().stream().anyMatch(c -> String.join(" ", c).equals("build -t " + graderTag + " -f docker/grader/Dockerfile -")));
         // docker build recognizes a tar on stdin from its first 512 bytes: no PAX header before the first file
-        byte[] agentContext = Files.readAllBytes(state.resolve("builds").resolve("jllm-hb-agent_1.tar"));
+        byte[] agentContext = Files.readAllBytes(state.resolve("builds").resolve("jllm-hb-agent_2.tar"));
         assertEquals("Dockerfile\0", new String(agentContext, 0, 11, StandardCharsets.US_ASCII));
         JsonNode run = PyJson.read(tmp.resolve("results/harness-bench/fk/run.json"));
         JsonNode rep = run.get("report");

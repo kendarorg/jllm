@@ -41,7 +41,7 @@ class MicrometerPluginTest {
     @Test
     void recordsTimersAndCounters() throws Exception {
         install(new MicrometerPlugin(registry));
-        fire(HookContext.afterLlm("c", "main", "t", false, 250, new Usage(100, 20, 5, 0, 0, 0, 0)));
+        fire(HookContext.afterLlm("c", "main", "t", false, 250, new Usage(100, 20, 5, 0, 0, 0, 0, 0)));
         fire(HookContext.afterLlm("c", "main", "", true, 10, null));
         fire(HookContext.postTool("c", "shell", null, "o", false, 40));
         fire(HookContext.postTool("c", "shell", null, "o", true, 60));
@@ -66,9 +66,9 @@ class MicrometerPluginTest {
     @Test
     void recordsReasoningTokensCostAndUnpricedCalls() throws Exception {
         install(new MicrometerPlugin(registry));
-        fire(HookContext.afterLlm("c", "main", "t", false, 1, new Usage(10, 20, 0, 0, 8, 0.5, 0)));
-        fire(HookContext.afterLlm("c", "main", "t", false, 1, new Usage(10, 20, 0, 0, 0, 0.25, 0)));
-        fire(HookContext.afterLlm("c", "main", "t", false, 1, new Usage(10, 20, 0, 0, 0, 0, 1)));
+        fire(HookContext.afterLlm("c", "main", "t", false, 1, new Usage(10, 20, 0, 0, 8, 0, 0.5, 0)));
+        fire(HookContext.afterLlm("c", "main", "t", false, 1, new Usage(10, 20, 0, 0, 0, 0, 0.25, 0)));
+        fire(HookContext.afterLlm("c", "main", "t", false, 1, new Usage(10, 20, 0, 0, 0, 0, 0, 1)));
         assertEquals(8.0, registry.get("jllm.llm.tokens").tags("type", "reasoning").counter().count());
         assertEquals(0.75, registry.get("jllm.llm.cost").tags("agent", "main").counter().count(), 1e-12);
         assertEquals(1.0, registry.get("jllm.llm.unpriced").tags("agent", "main").counter().count());

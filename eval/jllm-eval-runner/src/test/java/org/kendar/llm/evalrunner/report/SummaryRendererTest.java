@@ -11,16 +11,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SummaryRendererTest {
     static List<TaskRow> rows() {
         return List.of(
-                new TaskRow("b", true, "completed", 3, 0.5, 60000, List.of(), null, 1, 0, null, null, 0, 0, 0, 0),
-                new TaskRow("a", true, "completed", 9, 2.5, 0, List.of("cost 2.5 > cap 2"), null, 1, 0, null, null, 0, 0, 0, 0),
-                new TaskRow("c", false, "max_turns", 50, 1.0, 0, List.of(), null, 1, 0, null, null, 0, 0, 0, 0),
-                new TaskRow("d", null, "missing", 0, 0, 0, List.of(), "container failed | x", 1, 0, null, null, 0, 0, 0, 0));
+                new TaskRow("b", true, "completed", 3, 0.5, 60000, List.of(), null, 1, 0, null, null, 0, 0, 0, 0, 0, null, 0, 0, 0),
+                new TaskRow("a", true, "completed", 9, 2.5, 0, List.of("cost 2.5 > cap 2"), null, 1, 0, null, null, 0, 0, 0, 0, 0, null, 0, 0, 0),
+                new TaskRow("c", false, "max_turns", 50, 1.0, 0, List.of(), null, 1, 0, null, null, 0, 0, 0, 0, 0, null, 0, 0, 0),
+                new TaskRow("d", null, "missing", 0, 0, 0, List.of(), "container failed | x", 1, 0, null, null, 0, 0, 0, 0, 0, null, 0, 0, 0));
     }
 
     static RunInfo info(String label, long unfinished) {
         var params = Fixtures.JSON.createObjectNode();
         params.putObject("limits").put("max_turns", 50);
-        return new RunInfo("swe", "r1", "2026-11-20T10:00:00", "anthropic/claude-sonnet-5-5", "abc123def4567890", params, label,
+        return new RunInfo("swe", "r1", "2026-11-20T10:00:00", "anthropic/claude-sonnet-5-5", "jllm", "abc123def4567890", params, label,
                 unfinished, false, false, null);
     }
 
@@ -50,9 +50,9 @@ class SummaryRendererTest {
     @Test
     void labelStatusAndSetupErrors() {
         List<TaskRow> rs = List.of(
-                new TaskRow("a", true, "completed", 0, 0, 0, List.of(), null, 1, 0, 120L, 2L, 0, 0, 0, 0),
-                new TaskRow("b", false, "completed", 0, 0, 0, List.of(), null, 1, 0, 0L, 0L, 0, 0, 0, 0),
-                new TaskRow("c", null, "setup_error", 0, 0, 0, List.of(), "denied: web_fetch", 1, 2, null, null, 0, 0, 0, 0));
+                new TaskRow("a", true, "completed", 0, 0, 0, List.of(), null, 1, 0, 120L, 2L, 0, 0, 0, 0, 0, null, 0, 0, 0),
+                new TaskRow("b", false, "completed", 0, 0, 0, List.of(), null, 1, 0, 0L, 0L, 0, 0, 0, 0, 0, null, 0, 0, 0),
+                new TaskRow("c", null, "setup_error", 0, 0, 0, List.of(), "denied: web_fetch", 1, 2, null, null, 0, 0, 0, 0, 0, null, 0, 0, 0));
         String md = SummaryRenderer.render(info("Patch", 1), rs);
         assertTrue(md.contains("- Status: incomplete (1 unfinished)"));
         assertTrue(md.contains("- Patch: 1/3") && md.contains("| a | patch |") && md.contains("| b | empty |"));
@@ -62,8 +62,8 @@ class SummaryRendererTest {
     @Test
     void statusOfFakeAndCapped() {
         var base = info("Passed", 0);
-        assertTrue(new RunInfo("s", "f", "d", "m", "c", null, null, 0, false, true, null).status().startsWith("fake"));
-        assertTrue(new RunInfo("s", "f", "d", "m", "c", null, null, 0, true, false, null).status().startsWith("capped"));
+        assertTrue(new RunInfo("s", "f", "d", "m", "jllm", "c", null, null, 0, false, true, null).status().startsWith("fake"));
+        assertTrue(new RunInfo("s", "f", "d", "m", "jllm", "c", null, null, 0, true, false, null).status().startsWith("capped"));
         assertEquals("final", base.status());
     }
 
@@ -85,16 +85,16 @@ class SummaryRendererTest {
     @Test
     void tokensAndIndexRow() {
         List<TaskRow> rs = List.of(
-                new TaskRow("a", true, "completed", 0, 0, 0, List.of(), null, 1, 0, null, null, 10, 500, 20_000, 1_000),
-                new TaskRow("b", false, "completed", 0, 0, 0, List.of(), null, 1, 0, null, null, 10, 300, 30_000, 0));
+                new TaskRow("a", true, "completed", 0, 0, 0, List.of(), null, 1, 0, null, null, 10, 500, 20_000, 1_000, 0, null, 0, 0, 0),
+                new TaskRow("b", false, "completed", 0, 0, 0, List.of(), null, 1, 0, null, null, 10, 300, 30_000, 0, 0, null, 0, 0, 0));
         assertTrue(SummaryRenderer.render(info("Passed", 0), rs)
                 .contains("- Tokens: 51820 total, 25910 per task (input 20, output 800, cache read 50000, cache write 1000)"));
-        RunInfo i = new RunInfo("swe", "r1", "2026-11-20T10:00:00", "m|x", "abc123def4567890", null, null, 0, false, false, 902L);
-        assertEquals("| 2026-11-20 | [r1](r1/summary.md) | m\\|x | final | 1/2 | 50.0% | 0.00 | 0.0000 | 51.8k | 25.9k | 15m 02s | abc123def456 |",
+        RunInfo i = new RunInfo("swe", "r1", "2026-11-20T10:00:00", "m|x", "jllm", "abc123def4567890", null, null, 0, false, false, 902L);
+        assertEquals("| 2026-11-20 | [r1](r1/summary.md) | m\\|x | jllm | final | 1/2 | 50.0% | 0.00 | 0.0000 | 51.8k | 25.9k | - | 15m 02s | abc123def456 |",
                 SummaryRenderer.indexRow(i, rs));
     }
 
     private static TaskRow trial(String id, boolean passed, int trial) {
-        return new TaskRow(id, passed, "c", 0, 0, 0, List.of(), null, trial, 0, null, null, 0, 0, 0, 0);
+        return new TaskRow(id, passed, "c", 0, 0, 0, List.of(), null, trial, 0, null, null, 0, 0, 0, 0, 0, null, 0, 0, 0);
     }
 }

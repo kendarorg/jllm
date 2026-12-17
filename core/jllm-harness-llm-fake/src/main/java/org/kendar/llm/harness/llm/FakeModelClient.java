@@ -139,6 +139,6 @@ public final class FakeModelClient implements ModelClient {
                 + (request.messages() == null ? 0 : request.messages().toString().length());
         int out = reply.text().length();
         for (FakeReply.ToolUse u : reply.toolUses()) out += u.name().length() + u.input().toString().length();
-        return new Usage(in / 4, out / 4, 0, 0, 0, 0, 0);
+        return new Usage(in / 4, out / 4, 0, 0, 0, 0, 0, 0);
     }
 }

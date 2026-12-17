@@ -133,6 +133,59 @@ public final class Tars {
         return buf.toByteArray();
     }
 
+    /**
+     * The seed with the files of {@code overlay} laid over it, under {@code prefix}; a top-level
+     * {@code setup_reference.py} of the overlay is left out. {@code root} may be null (no seed).
+     */
+    static byte[] overlayTar(Path root, Path overlay, String prefix) throws IOException {
+        TreeMap<String, byte[]> entries = new TreeMap<>(PyFmt.CODE_POINT_ORDER);
+        for (byte[] layer : List.of(dirTar(root, prefix), dirTar(overlay, prefix))) {
+            try (TarArchiveInputStream in = new TarArchiveInputStream(new ByteArrayInputStream(layer))) {
+                TarArchiveEntry e;
+                while ((e = in.getNextEntry()) != null) {
+                    String n = name(e);
+                    if (!n.equals(prefix + "/setup_reference.py")) {
+                        entries.put(n, e.isDirectory() ? null : in.readAllBytes());
+                    }
+                }
+            }
+        }
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        Date now = new Date(System.currentTimeMillis() / 1000 * 1000);
+        try (TarArchiveOutputStream tar = open(buf)) {
+            for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+                if (e.getValue() == null) {
+                    dir(tar, e.getKey(), 0777, OWNER, now);
+                } else {
+                    file(tar, e.getKey(), e.getValue(), 0666, OWNER, now);
+                }
+            }
+            tar.finish();
+        }
+        return buf.toByteArray();
+    }
+
+    /** The agent's runtime folder for the grader: the plain files and folders of the archive, nothing else. */
+    static byte[] plainTree(byte[] data) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        try (TarArchiveInputStream in = new TarArchiveInputStream(new ByteArrayInputStream(data));
+             TarArchiveOutputStream out = open(buf)) {
+            TarArchiveEntry e;
+            while ((e = in.getNextEntry()) != null) {
+                if (!e.isDirectory() && !regular(e)) {
+                    continue;
+                }
+                out.putArchiveEntry(e);
+                if (regular(e)) {
+                    in.transferTo(out);
+                }
+                out.closeArchiveEntry();
+            }
+            out.finish();
+        }
+        return buf.toByteArray();
+    }
+
     /** The task package under {@code hidden/} (directories 755, files 644, root-owned), without caches and symlinks. */
     public static byte[] hiddenTar(Path taskDir) throws IOException {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();

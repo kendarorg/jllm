@@ -29,7 +29,7 @@ final class ProviderChooser {
 
     /**
      * {@code --provider} picks a provider of the settings list (or a built-in). {@code --model}, {@code --base-url},
-     * {@code --api-key} and {@code --thinking} (minimal | low | medium | high) override it for this session only; with an unknown provider name, or {@code --model}
+     * {@code --api-key}, {@code --temperature} and {@code --thinking} (minimal | low | medium | high) override it for this session only; with an unknown provider name, or {@code --model}
      * alone, they define a {@code custom} entry that is never written to the settings file.
      *
      * @param ask answers a question with one line (null when the input ended); null = nobody to ask. A new custom
@@ -50,8 +50,9 @@ final class ProviderChooser {
         }
         ProviderSettings base = catalog.find(name);
         ThinkingLevel thinking = ThinkingLevel.parse(a.get("thinking"));
+        Double temperature = CliArgs.temperature(a);
         boolean overrides = a.containsKey("model") || a.containsKey("base-url") || a.containsKey("api-key")
-                || thinking != null;
+                || thinking != null || temperature != null;
         if (base != null && !overrides) return new ProviderChoice(base.name(), null);
         boolean fromFlag = a.containsKey("provider");
         // a stored default naming an unknown provider is a configuration error, never a session entry
@@ -66,7 +67,7 @@ final class ProviderChooser {
                 maxTokens, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 ask == null ? null : askPricing(ask), null, null, null);
         catalog.setCustom(from.overridden(a.get("api-key"), a.get("base-url"), a.get("model"), maxTokens)
-                .withThinking(thinking));
+                .withThinking(thinking).withTemperature(temperature));
         return new ProviderChoice(ProviderCatalog.CUSTOM, catalog.find(ProviderCatalog.CUSTOM));
     }
 

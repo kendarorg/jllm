@@ -91,8 +91,8 @@ public final class Grading {
     }
 
     /** Runs the grader on the final workspace; returns upstream's result object plus {@code mutation}. */
-    static ObjectNode grade(DockerCli docker, String image, Task task, byte[] workspaceTar, ObjectNode before, ObjectNode after,
-                            String runTag) {
+    static ObjectNode grade(DockerCli docker, String image, Task task, byte[] workspaceTar, byte[] runtimeTar, ObjectNode before,
+                            ObjectNode after, String runTag) {
         ObjectNode report = mutationReport(docker, image, task, before, after);
         String tag = "jllm-hb-" + runTag + "-" + UUID.randomUUID().toString().replace("-", "").substring(0, 6);
         Map<String, String> vols = new LinkedHashMap<>();
@@ -111,7 +111,7 @@ public final class Grading {
             args.addAll(List.of(image, "600"));
             check(docker.run(args, Map.of(), null, DockerCli.DEFAULT_TIMEOUT), "cannot start the grader helper");
             docker.put(helper, Tar.raw(workspaceTar));
-            docker.put(helper, Tar.raw(Tars.of(List.of("runtime"), Map.of())));
+            docker.put(helper, Tar.raw(runtimeTar));
             docker.put(helper, Tar.raw(Tars.of(List.of(), Map.of("grader-control/workspace-mutation.json",
                     PyJson.dumps(report).getBytes(StandardCharsets.UTF_8)))));
             docker.put(helper, Tar.raw(Tars.hiddenTar(task.dir())));

@@ -94,7 +94,7 @@ class GoogleModelClientTest {
         assertEquals("sys\n\nextra", sent.path("systemInstruction").path("parts").get(0).path("text").asText());
         assertEquals("user", sent.path("contents").get(0).path("role").asText());
         assertEquals(100, sent.path("generationConfig").path("maxOutputTokens").asInt());
-        assertEquals(new Usage(6, 5, 4, 0, 2, 0, 0), r.usage());
+        assertEquals(new Usage(6, 5, 4, 0, 2, 0, 0, 0), r.usage());
         assertEquals("end_turn", r.stopReason());
     }
 

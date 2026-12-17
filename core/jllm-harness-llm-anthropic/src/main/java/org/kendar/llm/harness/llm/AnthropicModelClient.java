@@ -256,8 +256,12 @@ public class AnthropicModelClient implements ConfigurableModelClient {
         ArrayNode content = json.path("content").isArray() ? (ArrayNode) json.get("content") : mapper.createArrayNode();
         JsonNode u = json.path("usage");
         Usage usage = new Usage(u.path("input_tokens").asLong(0), u.path("output_tokens").asLong(0),
-                u.path("cache_read_input_tokens").asLong(0), u.path("cache_creation_input_tokens").asLong(0), 0, 0, 0);
-        return new ModelResponse(content, json.path("stop_reason").asText("end_turn"), usage);
+                u.path("cache_read_input_tokens").asLong(0), u.path("cache_creation_input_tokens").asLong(0), 0, 0, 0, 0);
+        long thinkingChars = 0;
+        for (JsonNode b : content) {
+            if ("thinking".equals(b.path("type").asText())) thinkingChars += b.path("thinking").asText("").length();
+        }
+        return new ModelResponse(content, json.path("stop_reason").asText("end_turn"), usage.withReasoningText(thinkingChars));
     }
 
     @Override

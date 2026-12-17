@@ -44,6 +44,13 @@ final class HarnessBenchDriver implements Driver {
     /** Options of the selection: listed here, then replaced by the --id of each run. */
     private static final List<String> SELECTION = List.of("--limit", "--id");
 
+    /** The checkboxes that run no model. */
+    private static final List<String> NO_MODEL = List.of("reference", "fake");
+
+    /** One checked box: what runs, under which stamp, with which options. */
+    record Item(String what, String stamp, boolean single, int trials, List<String> args) {
+    }
+
     /** One planned run: its id and its tasks (each with every trial). */
     record Batch(String run, List<String> tasks) {
     }
@@ -81,30 +88,50 @@ final class HarnessBenchDriver implements Driver {
             });
         }
 
-        boolean fake = command.on("fake");
+        List<String> checked = command.list("run");
+        if (checked.isEmpty()) {
+            throw RunnerException.badRequest("Choose what to run: at least one checkbox");
+        }
         int size = command.value("batchSize").isEmpty() ? DEFAULT_BATCH_SIZE : command.number("batchSize", DEFAULT_BATCH_SIZE);
         if (size < 0) {
             throw RunnerException.badRequest("Batch size: 0 or more");
         }
-        boolean single = size == 0 || fake;
-        int trials = fake ? 1 : command.number("trials", 1);
         String domain = command.value("domain");
         List<String> ids = command.list("ids");
         String limit = command.value("limit");
-        List<String> args = withoutSelection(command.args());
         String stamp = Steps.stamp(context.clock());
         Integer tasks = !ids.isEmpty() ? Integer.valueOf(ids.size()) : limit.isEmpty() ? null : Integer.valueOf(command.number("limit", 0));
-        String model = command.value("provider") + "/" + command.value("model")
-                + ("jllm".equals(command.value("agent")) || command.value("agent").isEmpty() ? "" : " [" + command.value("agent") + "]");
-        String estimate = CostEstimate.line(results, model, fake, tasks == null ? null : tasks * trials);
-        String display = Steps.lines(
-                "# the selected tasks: " + selectionText(domain, ids, limit) + " (catalog of " + Upstream.CHECKOUT + ")",
-                single ? "# one run:" : "# in batches of " + size + " tasks (each with its trials), the plan in "
-                        + "eval/results/" + BENCH + "/" + stamp + "/run.json; per batch N (resumed once when it fails), then its summary:",
-                Steps.show(Steps.cmd(HarnessCli.NAME, "--run-id", single ? stamp : stamp + "-bNN", "--id", "<id>", "...", args)),
-                estimate,
-                single ? "# then: the summary from run.json"
-                        : "# then: eval/results/" + BENCH + "/" + stamp + "-total.md, and the record of the run when every batch is final");
+        List<Item> items = new ArrayList<>();
+        for (String what : checked) {
+            boolean noModel = NO_MODEL.contains(what);
+            List<String> args = new ArrayList<>(withoutSelection(command.args()));
+            if (noModel) {
+                int t = args.indexOf("--trials");
+                if (t >= 0) {
+                    args.subList(t, t + 2).clear();
+                }
+                args.add("--" + what);
+            } else {
+                args.addAll(0, List.of("--agent", what));
+            }
+            items.add(new Item(what, checked.size() == 1 ? stamp : stamp + "-" + what, size == 0 || noModel,
+                    noModel ? 1 : command.number("trials", 1), List.copyOf(args)));
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("# the selected tasks: " + selectionText(domain, ids, limit) + " (catalog of " + Upstream.CHECKOUT + ")");
+        String model = command.value("provider") + "/" + command.value("model");
+        for (Item item : items) {
+            lines.add("# " + item.what() + ": " + (item.single() ? "one run:" : "in batches of " + size
+                    + " tasks (each with its trials), the plan in eval/results/" + BENCH + "/" + item.stamp()
+                    + "/run.json; per batch N (resumed once when it fails), then its summary:"));
+            lines.add(Steps.show(Steps.cmd(HarnessCli.NAME, "--run-id", item.single() ? item.stamp() : item.stamp() + "-bNN",
+                    "--id", "<id>", "...", item.args())));
+            lines.add(CostEstimate.line(results, model, item.what(), NO_MODEL.contains(item.what()),
+                    tasks == null ? null : tasks * item.trials()));
+            lines.add(item.single() ? "# then: the summary from run.json"
+                    : "# then: eval/results/" + BENCH + "/" + item.stamp() + "-total.md, and the record of the run when every batch is final");
+        }
+        String display = Steps.lines(lines.toArray(String[]::new));
         return new Plan(display, Map.of(), job -> {
             Map<String, String> docker = Steps.docker(job, context);
             if (docker == null) {
@@ -122,16 +149,27 @@ final class HarnessBenchDriver implements Driver {
                 job.log("ERROR: no task selected");
                 return 2;
             }
-            if (single) {
-                job.log(selected.size() + " tasks, one run " + stamp);
-                int exit = job.call(cli, leaf(stamp, selected, args), docker);
-                Steps.renderSummaries(job, reports, results);
-                return exit;
+            int worst = 0;
+            for (Item item : items) {
+                int exit;
+                if (item.single()) {
+                    job.log("=== " + item.what() + ": " + selected.size() + " tasks, one run " + item.stamp());
+                    exit = job.call(cli, leaf(item.stamp(), selected, item.args()), docker);
+                    Steps.renderSummaries(job, reports, results);
+                } else {
+                    List<Batch> batches = planBatches(item.stamp(), selected, size);
+                    writePlan(results.resolve(item.stamp()), spec(command, item, selected, size), batches, item.trials());
+                    job.log("=== " + item.what() + ": " + selected.size() + " tasks, " + batches.size() + " batches of " + size);
+                    exit = runBatches(job, cli, docker, reports, results, item.stamp(), batches, item.args());
+                }
+                if (exit == 75 || exit == 130) {
+                    return exit;
+                }
+                if (worst == 0) {
+                    worst = exit;
+                }
             }
-            List<Batch> batches = planBatches(stamp, selected, size);
-            writePlan(results.resolve(stamp), spec(command, selected, trials, size, args), batches, trials);
-            job.log(selected.size() + " tasks, " + batches.size() + " batches of " + size);
-            return runBatches(job, cli, docker, reports, results, stamp, batches, args);
+            return worst;
         });
     }
 
@@ -251,16 +289,16 @@ final class HarnessBenchDriver implements Driver {
         }
     }
 
-    private static ObjectNode spec(CommandBuilder.Command command, List<String> tasks, int trials, int size, List<String> args) {
+    private static ObjectNode spec(CommandBuilder.Command command, Item item, List<String> tasks, int size) {
         ObjectNode spec = JSON.createObjectNode();
         spec.put("domain", command.value("domain"));
         tasks.forEach(spec.putArray("task_ids")::add);
-        spec.put("trials", trials);
+        spec.put("trials", item.trials());
         spec.put("batch_size", size);
-        spec.put("agent", command.value("agent"));
+        spec.put("agent", item.what());
         spec.put("provider", command.value("provider"));
         spec.put("model", command.value("model"));
-        args.forEach(spec.putArray("args")::add);
+        item.args().forEach(spec.putArray("args")::add);
         return spec;
     }
 

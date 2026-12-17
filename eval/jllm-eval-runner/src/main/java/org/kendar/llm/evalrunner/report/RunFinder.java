@@ -78,13 +78,13 @@ final class RunFinder {
                 int scored = (int) states.stream().filter(s -> s[0]).count();
                 boolean complete = scored == expected;
                 runs.add(new RunEntry(name, harness, stamp, true, g.getValue().size(), plan, scored, complete,
-                        complete && states.stream().allMatch(s -> s[1]), recorded.contains(MainIndex.key(harness, stamp))));
+                        complete && states.stream().allMatch(s -> s[1]), recorded.contains(MainIndex.key(name, stamp))));
             }
             for (Path s : singles) {
                 boolean[] st = batchState(s);
                 String stamp = s.getParent().getFileName().toString();
                 runs.add(new RunEntry(name, harness, stamp, false, 0, null, st[0] ? 1 : 0, st[0], st[1],
-                        recorded.contains(MainIndex.key(harness, stamp))));
+                        recorded.contains(MainIndex.key(name, stamp))));
             }
         }
         return runs;

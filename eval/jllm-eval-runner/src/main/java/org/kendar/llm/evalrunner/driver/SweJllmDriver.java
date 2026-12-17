@@ -123,7 +123,7 @@ final class SweJllmDriver implements Driver {
         Integer instances = !command.list("ids").isEmpty() ? Integer.valueOf(command.list("ids").size())
                 : command.value("limit").isEmpty() ? null : Integer.valueOf(command.number("limit", 0));
         int trials = fake.isEmpty() ? command.number("trials", 1) : 1;
-        return CostEstimate.line(results, model, !fake.isEmpty(), instances == null ? null : instances * trials);
+        return CostEstimate.line(results, model, "jllm", !fake.isEmpty(), instances == null ? null : instances * trials);
     }
 
     static List<String> withoutLimit(List<String> args) {

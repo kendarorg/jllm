@@ -2,6 +2,7 @@ package org.kendar.llm.evalrunner.harness;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+
 import org.kendar.llm.evalrunner.docker.Container;
 import org.kendar.llm.evalrunner.docker.ContainerError;
 import org.kendar.llm.evalrunner.docker.DockerCli;
@@ -42,20 +43,29 @@ public final class Trial {
      *
      * @param timeout    seconds per task; null: the task's own {@code timeout_sec}
      * @param keys       name to value, from the runner's environment; never written anywhere
+     * @param reference  no agent: the known-good solution of the task is graded
      * @param opencode   the opencode release archive ({@code --agent opencode}), else null
      * @param scoreSlots the grader containers that may run at once
      */
     public record Env(DockerCli docker, Path jar, Path settings, Jre jre, String agentImage, String graderImage,
-                      Map<String, String> keys, String provider, String model, String baseUrl, String thinking, int maxTurns,
-                      Integer timeout, String memory, double cpus, String xmx, boolean fake, Map<String, Double> pricing,
-                      String runTag, String agent, Path opencode, Semaphore scoreSlots) {
+                      Map<String, String> keys, String provider, String model, String baseUrl, Tuning tuning,
+                      Integer timeout, String memory, double cpus, String xmx, boolean fake, boolean reference,
+                      Map<String, Double> pricing, String runTag, String agent, Path opencode, Semaphore scoreSlots) {
+
+        /** The base URL the harness talks to: the trial's model proxy. */
+        String harnessUrl() {
+            return fake ? "http://127.0.0.1:" + ModelProxy.PORT : ModelProxy.harnessUrl(ModelProxy.upstream(provider, baseUrl));
+        }
     }
 
     /**
-     * @param grade upstream's result object, null when not graded
-     * @param error infrastructure failure (not a score)
+     * @param grade   upstream's result object, null when not graded
+     * @param error   infrastructure failure (not a score)
+     * @param agentMs how long the agent worked, timed here the same way for every harness
+     * @param proxy   the summary of the trial's model proxy; null without one (fake, reference, setup failure)
      */
-    public record Result(String taskId, JllmResult cli, String stderr, ObjectNode grade, String error) {
+    public record Result(String taskId, JllmResult cli, String stderr, ObjectNode grade, String error, long agentMs,
+                         JsonNode proxy) {
 
         public Double score() {
             return grade == null ? null : grade.path("outcome_score").asDouble(0.0);
@@ -102,6 +112,12 @@ public final class Trial {
         return t;
     }
 
+    private static void startProxy(Env env, Container c) {
+        if (!env.fake()) {
+            ModelProxy.start(c, ModelProxy.upstream(env.provider(), env.baseUrl()), env.tuning());
+        }
+    }
+
     static Exec runJllm(Env env, Container c, byte[] seed, String prompt, int timeout) {
         Tar tar = dirs("jllm", "jllm/out", "jllm/home", "runtime")
                 .file("jllm/jllm-cli.jar", env.jar())
@@ -112,19 +128,17 @@ public final class Trial {
         env.jre().install(c, "jllm");
         c.put(Tar.raw(seed));
         prepare(c, List.of());
+        startProxy(env, c);
         List<String> args = new ArrayList<>(List.of("--trust-project", "--mode", "auto", "--sandbox", "none", "--workdir", "/workspace",
-                "--settings", "/jllm/settings.json", "--max-turns", Integer.toString(env.maxTurns()), "--timeout",
+                "--settings", "/jllm/settings.json", "--max-turns", Integer.toString(env.tuning().maxTurns()), "--timeout",
                 Integer.toString(timeout), "--json-result", "/jllm/out/result.json"));
         if (env.fake()) {
             args.addAll(List.of("--provider", "fake"));
         } else {
             args.addAll(List.of("--provider", env.provider() == null ? "" : env.provider(), "--model", env.model() == null ? "" : env.model()));
-            if (env.baseUrl() != null && !env.baseUrl().isEmpty()) {
-                args.addAll(List.of("--base-url", env.baseUrl()));
-            }
-            if (env.thinking() != null && !env.thinking().isEmpty()) {
-                args.addAll(List.of("--thinking", env.thinking()));
-            }
+            args.addAll(List.of("--base-url", env.harnessUrl(), "--thinking", env.tuning().thinking(),
+                    "--max-tokens", Integer.toString(env.tuning().maxOutput()), "--context-tokens", Integer.toString(env.tuning().context()),
+                    "--temperature", PyFmt.floatRepr(env.tuning().temperature())));
         }
         env.pricing().forEach((k, v) -> args.addAll(List.of("--pricing." + k + "-per-million", PyFmt.floatRepr(v))));
         List<String> cmd = new ArrayList<>(List.of("/jllm/jre/bin/java", "-Xmx" + env.xmx(), "-Djllm.home=/jllm/home",
@@ -154,9 +168,10 @@ public final class Trial {
         OpenCode.installBinary(c, env.opencode());
         c.put(Tar.raw(seed));
         prepare(c, List.of("opencode"));
+        startProxy(env, c);
         String model = env.model() == null ? "" : env.model();
-        ObjectNode cfg = Agents.opencodeConfig(env.provider(), model, env.baseUrl());
-        Exec ex = c.sh(Agents.opencodeCommand(env.provider(), model, env.baseUrl()), Agents.opencodeEnv(cfg, env.keys(), env.baseUrl()),
+        ObjectNode cfg = Agents.opencodeConfig(env.provider(), model, env.harnessUrl(), env.tuning());
+        Exec ex = c.sh(Agents.opencodeCommand(model), Agents.opencodeEnv(cfg, env.keys()),
                 Duration.ofSeconds(timeout + 90L), "/workspace", "1000");
         if (ex.rc() == null) {
             c.sh("pkill -f /opencode/opencode", Duration.ofSeconds(30));
@@ -169,8 +184,9 @@ public final class Trial {
                 .file("mini/task.txt", prompt.getBytes(StandardCharsets.UTF_8)));
         c.put(Tar.raw(seed));
         prepare(c, List.of("mini"));
-        Exec ex = c.sh(Agents.miniCommand(env.provider(), env.model() == null ? "" : env.model(), env.maxTurns(), env.baseUrl()),
-                Agents.miniEnv(env.keys()), Duration.ofSeconds(timeout + 90L), "/workspace", "1000");
+        startProxy(env, c);
+        Exec ex = c.sh(Agents.miniCommand(env.provider(), env.model() == null ? "" : env.model(), env.harnessUrl(), env.tuning()),
+                Agents.miniEnv(env.provider(), env.keys()), Duration.ofSeconds(timeout + 90L), "/workspace", "1000");
         if (ex.rc() == null) {
             c.sh("pkill -f bin/mini", Duration.ofSeconds(30));
         }
@@ -188,23 +204,31 @@ public final class Trial {
     /** One trial of a task. */
     public static Result run(Env env, Task task, Path outDir, int trial) throws IOException {
         Files.createDirectories(outDir);
+        byte[] seed = Tars.dirTar(task.seedDir(), "workspace");
+        if (env.reference()) {
+            return reference(env, task, outDir, seed);
+        }
         int timeout = env.timeout() != null ? env.timeout() : task.timeoutSec();
         Container c = new Container(env.docker(), new DockerCli.ContainerSpec(env.agentImage(),
-                Container.safeName("jllm-hb", env.runTag(), "t" + trial, task.taskId()), env.memory(), env.cpus(), "bridge",
+                Container.safeName("jllm-hb", env.runTag(), "t" + trial, task.taskId()), env.memory(), env.cpus(), 512, "bridge",
                 Map.of("jllm-harness-bench", "1")));
         ACTIVE.add(c);
-        byte[] seed = Tars.dirTar(task.seedDir(), "workspace");
         String prompt = env.fake() ? fakePrompt() : task.prompt();
         JllmResult cli = JllmResult.of("setup_failed", null);
         String stderr = "";
         byte[] workspace;
+        byte[] runtime;
+        long agentMs = 0;
+        JsonNode proxy = null;
         try {
             c.start();
+            long t0 = System.nanoTime();
             Exec ex = switch (env.agent()) {
                 case "opencode" -> runOpencode(env, c, seed, prompt, timeout);
                 case "mini" -> runMini(env, c, seed, prompt, timeout);
                 default -> runJllm(env, c, seed, prompt, timeout);
             };
+            agentMs = (System.nanoTime() - t0) / 1_000_000L;
             if ("opencode".equals(env.agent())) {
                 String events = text(c.read(Agents.OC_EVENTS));
                 Files.writeString(outDir.resolve("opencode-events.jsonl"), events, StandardCharsets.UTF_8);
@@ -227,9 +251,17 @@ public final class Trial {
             } else if (!cli.completed() && cli.error() == null && ex.rc() != null && ex.rc() != 0) {
                 cli = cli.withOutcome(cli.outcome(), JllmResult.exitCodeMeaning(ex.rc()));
             }
+            if (!env.fake()) {
+                proxy = ModelProxy.collect(c, outDir);
+                String wrong = ModelProxy.mismatch(proxy, Files.readString(outDir.resolve("proxy-calls.jsonl")));
+                if (wrong != null) {
+                    return new Result(task.taskId(), cli, stderr, null, wrong, agentMs, proxy);
+                }
+            }
             workspace = Tars.dropHarnessState(env.docker().archive(c.name(), "/workspace"));
-        } catch (ContainerError | IOException e) {
-            return new Result(task.taskId(), cli, stderr, null, "agent stage: " + e.getMessage());
+            runtime = Tars.plainTree(env.docker().archive(c.name(), "/runtime"));
+        } catch (ContainerError | IOException | IllegalArgumentException e) {
+            return new Result(task.taskId(), cli, stderr, null, "agent stage: " + e.getMessage(), agentMs, proxy);
         } finally {
             try {
                 c.remove();
@@ -239,23 +271,40 @@ public final class Trial {
             ACTIVE.remove(c);
         }
         Files.write(outDir.resolve("workspace.tar"), workspace);
+        Files.write(outDir.resolve("runtime.tar"), runtime);
+        return grade(env, task, outDir, seed, workspace, runtime, cli, stderr, agentMs, proxy);
+    }
+
+    /** No agent: the seed with the task's known-good solution on top is graded as the final workspace. */
+    static Result reference(Env env, Task task, Path outDir, byte[] seed) throws IOException {
+        JllmResult cli = JllmResult.of("reference", null);
+        if (task.referenceDir() == null) {
+            return new Result(task.taskId(), cli, "", null, "the task ships no tests/reference", 0, null);
+        }
+        byte[] workspace = Tars.overlayTar(task.seedDir(), task.referenceDir(), "workspace");
+        Files.write(outDir.resolve("workspace.tar"), workspace);
+        return grade(env, task, outDir, seed, workspace, Tars.of(List.of("runtime"), Map.of()), cli, "", 0, null);
+    }
+
+    private static Result grade(Env env, Task task, Path outDir, byte[] seed, byte[] workspace, byte[] runtime, JllmResult cli,
+                                String stderr, long agentMs, JsonNode proxy) throws IOException {
         ObjectNode grade;
         try {
             env.scoreSlots().acquire();
             try {
-                grade = Grading.grade(env.docker(), env.graderImage(), task, workspace, Tars.manifest(seed, "workspace"),
+                grade = Grading.grade(env.docker(), env.graderImage(), task, workspace, runtime, Tars.manifest(seed, "workspace"),
                         Tars.manifest(workspace, "workspace"), env.runTag());
             } finally {
                 env.scoreSlots().release();
             }
         } catch (ContainerError e) {
-            return new Result(task.taskId(), cli, stderr, null, "grader: " + e.getMessage());
+            return new Result(task.taskId(), cli, stderr, null, "grader: " + e.getMessage(), agentMs, proxy);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return new Result(task.taskId(), cli, stderr, null, "grader: interrupted");
+            return new Result(task.taskId(), cli, stderr, null, "grader: interrupted", agentMs, proxy);
         }
         Files.writeString(outDir.resolve("grade.json"), Grading.sortedJson(grade), StandardCharsets.UTF_8);
-        return new Result(task.taskId(), cli, stderr, grade, null);
+        return new Result(task.taskId(), cli, stderr, grade, null, agentMs, proxy);
     }
 
     private static String text(byte[] b) {

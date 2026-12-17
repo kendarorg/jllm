@@ -67,7 +67,7 @@ class BudgetGuardLoopTest {
     private static org.kendar.llm.harness.llm.ModelResponse priced(org.kendar.llm.harness.llm.ModelResponse r,
                                                                   double cost, int unpriced) {
         return new org.kendar.llm.harness.llm.ModelResponse(r.content(), r.stopReason(),
-                new Usage(10, 5, 0, 0, 0, cost, unpriced));
+                new Usage(10, 5, 0, 0, 0, 0, cost, unpriced));
     }
 
     private void run(Rig rig, String chat, Events ev) {

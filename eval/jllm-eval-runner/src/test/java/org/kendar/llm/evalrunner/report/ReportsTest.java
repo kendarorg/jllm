@@ -123,8 +123,8 @@ class ReportsTest {
         BenchIndex.finishBatches(results().resolve("swe"), "swe", "other");
         List<String> data = dataRows(results().resolve("swe/index.md"));
         assertEquals(List.of(
-                "| 2026-12-14 | [20261214-203617](20261214-203617-b01/summary.md) (2 batches) | llamacpp/Qwen4-35B-A3B | final | 3/6 | 50.0% | 1.00 | 0.1667 | 6.0k | 1.0k | - | b0b25fc899d4 |",
-                "| 2026-12-01 | [old](old/summary.md) | m | final | 1/3 | 33.3% | 0.00 | 0.0000 | - | - | - | abc |"), data);
+                "| 2026-12-14 | [20261214-203617](20261214-203617-b01/summary.md) (2 batches) | llamacpp/Qwen4-35B-A3B | jllm | final | 3/6 | 50.0% | 1.00 | 0.1667 | 6.0k | 1.0k | - | - | b0b25fc899d4 |",
+                "| 2026-12-01 | [old](old/summary.md) | m | - | final | 1/3 | 33.3% | 0.00 | 0.0000 | - | - | - | - | abc |"), data);
     }
 
     @Test
@@ -143,14 +143,14 @@ class ReportsTest {
         r.writeMainIndex();
         List<String> data = mainRows(out);
         assertEquals(4, data.size(), String.join("\n", data));
-        assertEquals("| 2026-11-21 | opencode | [20261121-090000](results/opencode/20261121-090000/batch-01/summary.md) (1 batches) | m | incomplete (1/2 batches) | 3/5 | 60.0% | - | - | 5.0k | 1.0k | - |", data.get(0));
-        assertTrue(data.get(1).startsWith("| 2026-11-21 | mini-swe-agent | [20261121-090000](results/mini/"));
-        assertTrue(data.get(2).startsWith("| 2026-11-20 | jllm | [20261120-100000](results/swe/20261120-100000-b01/summary.md) (1 batches) |"));
+        assertEquals("| 2026-11-21 | opencode | [20261121-090000](results/opencode/20261121-090000/batch-01/summary.md) (1 batches) | m | opencode | incomplete (1/2 batches) | 3/5 | 60.0% | - | - | 5.0k | 1.0k | - |", data.get(0));
+        assertTrue(data.get(1).startsWith("| 2026-11-21 | mini | [20261121-090000](results/mini/"));
+        assertTrue(data.get(2).startsWith("| 2026-11-20 | swe | [20261120-100000](results/swe/20261120-100000-b01/summary.md) (1 batches) |"));
         assertTrue(data.get(3).contains("| hand |"));
         assertTrue(Fixtures.read(out).endsWith("\n## Notes\n\n- kept\n"));
         assertEquals(Reports.Recorded.RECORDED, r.record("opencode", "20261121-090000"));
         assertTrue(Files.readAllLines(tmp.resolve("eval/results.json")).get(1).startsWith(
-                "{\"date\":\"2026-11-21\",\"harness\":\"opencode\",\"run\":\"20261121-090000\",\"model\":\"m\",\"status\":\"incomplete (1/2 batches)\",\"passed\":3,\"total\":5,\"pass_rate\":0.6,\"cost_usd\":null,\"cost_per_task\":null,\"tokens\":5000,\"tokens_per_task\":1000,\"commits\":[]}"));
+                "{\"date\":\"2026-11-21\",\"bench\":\"opencode\",\"harness\":\"opencode\",\"run\":\"20261121-090000\",\"model\":\"m\",\"status\":\"incomplete (1/2 batches)\",\"passed\":3,\"total\":5,\"pass_rate\":0.6,\"cost_usd\":null,\"cost_per_task\":null,\"tokens\":5000,\"tokens_per_task\":1000,\"thinking_tokens\":null,\"duration_s\":null,\"duration_s_per_task\":null,\"commits\":[]}"));
     }
 
     private Path fixture() throws IOException {
@@ -191,7 +191,7 @@ class ReportsTest {
         assertFalse(Files.exists(res.resolve("harness-bench/index.md")));
         List<String> main = mainRows(tmp.resolve("eval/index.md"));
         assertEquals(1, main.size());
-        assertTrue(main.get(0).contains("| jllm | [20261214-203617](results/swe/"));
+        assertTrue(main.get(0).contains("| swe | [20261214-203617](results/swe/"));
         assertFalse(Files.exists(tmp.resolve("eval/results.json")));
     }
 
@@ -251,7 +251,8 @@ class ReportsTest {
         assertEquals(Reports.Recorded.NOTHING, r.finishRun("harness-bench", "20261216-080000")); // b02 is missing
         Fixtures.run(res, Fixtures.report("harness-bench", "20261216-080000-b02", "2026-12-16T09:00:00", Fixtures.row("b", false, "completed")));
         assertEquals(Reports.Recorded.RECORDED, r.finishRun("harness-bench", "20261216-080000"));
-        assertEquals("""
+        String total = Fixtures.read(res.resolve("harness-bench/20261216-080000-total.md"));
+        assertTrue(total.startsWith("""
                 # harness-bench run 20261216-080000: all batches
 
                 - Batches: 2
@@ -259,9 +260,10 @@ class ReportsTest {
                 - Passed: 1/2
                 - Cost: 0.1000 USD
                 - Model: anthropic/claude-sonnet-5-5
-
-                Per batch: [20261216-080000-b01](20261216-080000-b01/summary.md), [20261216-080000-b02](20261216-080000-b02/summary.md)
-                """, Fixtures.read(res.resolve("harness-bench/20261216-080000-total.md")));
+                - Harness: jllm
+                """), total);
+        assertTrue(total.contains("\nPer batch: [20261216-080000-b01](20261216-080000-b01/summary.md), [20261216-080000-b02](20261216-080000-b02/summary.md)\n"), total);
+        assertTrue(total.contains("## Statistics\n\n### All tasks\n"), total);
         assertTrue(dataRows(res.resolve("harness-bench/index.md")).get(0)
                 .contains("[20261216-080000](20261216-080000-total.md) (2 batches)"));
     }

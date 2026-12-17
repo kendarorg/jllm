@@ -23,6 +23,9 @@ public final class ReportJson {
         o.put("run_id", info.runId());
         o.put("date", info.date());
         o.put("model", info.model());
+        if ("harness-bench".equals(info.benchmark())) {
+            o.put("harness", info.harness());
+        }
         o.put("commit", info.commit());
         o.set("params", info.params().deepCopy());
         o.put("label", info.label());
@@ -56,6 +59,14 @@ public final class ReportJson {
         o.put("tokens_out", r.tokensOut());
         o.put("cache_read", r.cacheRead());
         o.put("cache_write", r.cacheWrite());
+        if (r.thinking() != 0 || r.thinkingSource() != null || r.calls() != 0 || r.harnessTokens() != 0) {
+            // measured by harness-bench (model proxy and the harness's own figures)
+            o.put("thinking", r.thinking());
+            o.put("thinking_source", r.thinkingSource());
+            o.put("calls", r.calls());
+            o.put("calls_with_usage", r.callsWithUsage());
+            o.put("harness_tokens", r.harnessTokens());
+        }
         return o;
     }
 }

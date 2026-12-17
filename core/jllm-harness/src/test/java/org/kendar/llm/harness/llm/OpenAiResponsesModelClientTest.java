@@ -136,7 +136,7 @@ class OpenAiResponsesModelClientTest {
         assertEquals("ok", r.content().path(1).path("text").asText());
         assertEquals("call_9", r.content().path(2).path("id").asText());
         assertEquals("b", r.content().path(2).path("input").path("path").asText());
-        assertEquals(new Usage(100, 20, 900, 0, 5, 0, 0), r.usage());
+        assertEquals(new Usage(100, 20, 900, 0, 5, 0, 0, 0), r.usage());
     }
 
     @Test

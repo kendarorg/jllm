@@ -101,7 +101,7 @@ class DockerCliTest {
 
     @Test
     void containerLifecyclePutReadAndExecThroughFiles() throws IOException {
-        Container c = new Container(docker, new DockerCli.ContainerSpec("img:1", "jllm-swe-r-t1-a", "4g", 1.5, null,
+        Container c = new Container(docker, new DockerCli.ContainerSpec("img:1", "jllm-swe-r-t1-a", "4g", 1.5, 4096, null,
                 Map.of("jllm-swe", "1")));
         c.start();
         List<JsonNode> log = calls();

@@ -109,9 +109,12 @@ public record Task(String taskId, String title, String domain, String difficulty
         return PyJson.MAPPER.writeValueAsString(data);
     }
 
-    /** The prompt file with {@code $WORKSPACE} resolved and the enforced change contract appended (as upstream renders it). */
+    /** The prompt file with {@code $WORKSPACE} resolved and, when the task declares one, the enforced change contract appended (as upstream renders it). */
     public String prompt() throws IOException {
         String text = text(dir.resolve(promptFiles().get(0))).replace("$WORKSPACE", "/workspace");
+        if (!meta.has("mutation_contract")) {
+            return text;
+        }
         JsonNode c = mutationContract();
         return text.stripTrailing()
                 + "\n\n---\n\n## Enforced workspace change contract\n\n"
@@ -136,6 +139,12 @@ public record Task(String taskId, String title, String domain, String difficulty
     /** A text file read as Python's {@code read_text} does (universal newlines). */
     static String text(Path file) throws IOException {
         return Files.readString(file, StandardCharsets.UTF_8).replace("\r\n", "\n").replace('\r', '\n');
+    }
+
+    /** The known-good solution shipped with the task, laid over the seed; null when the task has none. */
+    public Path referenceDir() {
+        Path d = dir.resolve("tests").resolve("reference");
+        return Files.isDirectory(d) ? d : null;
     }
 
     /** The seed workspace folder; null when the task has none. */

@@ -313,7 +313,7 @@ class StreamingTest {
     // ---------------------------------------------------------------- OpenAI-compatible
 
     private static final String O_PLAIN = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Sure, "
-            + "doing it.\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"bash\","
+            + "doing it.\",\"reasoning_content\":\"hmm\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"bash\","
             + "\"arguments\":\"{\\\"command\\\":\\\"ls -la\\\"}\"}},{\"id\":\"call_2\",\"type\":\"function\","
             + "\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"x\\\"}\"}}]},"
             + "\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":9,"

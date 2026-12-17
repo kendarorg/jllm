@@ -335,7 +335,8 @@ public class SubAgentRunner {
             else if ("warning".equals(type)) warning[0] = data.path("message").asText(null);
             else if ("usage".equals(type)) {
                 used[0] = used[0].plus(new Usage(data.path("inputTokens").asLong(), data.path("outputTokens").asLong(),
-                        data.path("cacheReadTokens").asLong(), data.path("cacheCreationTokens").asLong(), 0,
+                        data.path("cacheReadTokens").asLong(), data.path("cacheCreationTokens").asLong(),
+                        data.path("reasoningTokens").asLong(), data.path("estimatedReasoningTokens").asLong(),
                         data.path("costUsd").asDouble(), data.path("unpricedTurns").asInt()));
             }
         };

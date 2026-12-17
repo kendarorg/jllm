@@ -143,6 +143,8 @@ CREATE TABLE IF NOT EXISTS chats (
     chat_tools              TEXT,
     tainted_tool_uses       TEXT,
     cost_usd                REAL NOT NULL DEFAULT 0,
+    reasoning_tokens        INTEGER NOT NULL DEFAULT 0,
+    estimated_reasoning_tokens INTEGER NOT NULL DEFAULT 0,
     unpriced_turns          INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_chats_updated ON chats(updated_at);

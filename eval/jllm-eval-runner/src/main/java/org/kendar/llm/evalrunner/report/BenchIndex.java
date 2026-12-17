@@ -21,8 +21,8 @@ import java.util.stream.Stream;
  */
 public final class BenchIndex {
     public static final String INDEX_HEADER =
-            "| Date | Run | Model | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Duration | jllm commit |\n"
-                    + "|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+            "| Date | Run | Model | Harness | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Thinking | Duration | jllm commit |\n"
+                    + "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     static final Pattern BATCH_ID = Pattern.compile("^(.+)-b(\\d+)$");
     private static final Pattern ROW_ID = Pattern.compile("^\\| [^|]*\\| \\[([^\\]]+)\\]\\(");
     private static final int FLAGS = Pattern.MULTILINE | Pattern.UNIX_LINES;
@@ -32,6 +32,8 @@ public final class BenchIndex {
     private static final Pattern TOKENS = Pattern.compile("^- Tokens: (\\d+) total", FLAGS);
     private static final Pattern DATE = Pattern.compile("^- Date: (\\S+)", FLAGS);
     private static final Pattern MODEL = Pattern.compile("^- Model: (.+)$", FLAGS);
+    private static final Pattern HARNESS = Pattern.compile("^- Harness: (.+)$", FLAGS);
+    private static final Pattern THINKING = Pattern.compile("^- Thinking tokens: (\\d+)", FLAGS);
     private static final Pattern COMMIT = Pattern.compile("^- jllm commit: (\\S+)", FLAGS);
 
     private BenchIndex() {
@@ -114,6 +116,10 @@ public final class BenchIndex {
         boolean hasTokens = false;
         double cost = 0.0;
         long tok = 0;
+        Long thinking = null;
+        long durationMs = 0;
+        boolean hasDuration = false;
+        Set<String> harnesses = new LinkedHashSet<>();
         List<String> dates = new ArrayList<>();
         Set<String> models = new LinkedHashSet<>();
         Set<String> commits = new LinkedHashSet<>();
@@ -146,7 +152,21 @@ public final class BenchIndex {
             }
             Matcher mo = field(t, MODEL);
             if (mo != null) {
-                models.add(mo.group(1).strip());
+                String model = mo.group(1).strip();
+                models.add(HarnessName.model(model));
+                Matcher h = field(t, HARNESS);
+                harnesses.add(h != null ? h.group(1).strip() : HarnessName.of(model));
+            }
+            Matcher th = field(t, THINKING);
+            if (th != null) {
+                thinking = (thinking == null ? 0 : thinking) + Long.parseLong(th.group(1));
+            }
+            var report = RunReport.read(p.getParent());
+            if (report.isPresent()) {
+                for (TaskRow row : report.get().rows()) {
+                    durationMs += row.durationMs();
+                    hasDuration = true;
+                }
             }
             Matcher co = field(t, COMMIT);
             if (co != null) {
@@ -162,8 +182,9 @@ public final class BenchIndex {
         }
         Path total = bench.resolve(stamp + "-total.md");
         return new Aggregate(dates.stream().min(PyFmt.CODE_POINT_ORDER).orElse(""), stamp, batches.size(),
-                String.join(", ", models), notFinal.isEmpty() ? "final" : "incomplete (" + String.join("; ", notFinal) + ")",
-                passed, tasks, cost, hasTokens ? tok : null, new ArrayList<>(commits),
+                String.join(", ", models), String.join(", ", harnesses), notFinal.isEmpty() ? "final" : "incomplete (" + String.join("; ", notFinal) + ")",
+                passed, tasks, cost, hasTokens ? tok : null, thinking, hasDuration ? durationMs / 1000 : null,
+                new ArrayList<>(commits),
                 Files.isRegularFile(total) ? total.getFileName().toString()
                         : batches.get(0).getParent().getFileName() + "/summary.md");
     }
@@ -178,21 +199,32 @@ public final class BenchIndex {
         long tasks = a.total();
         Long tok = a.tokens();
         return "| " + a.date() + " | [" + PyFmt.cell(stamp) + "](" + a.link() + ") (" + a.batches() + " batches) | "
-                + PyFmt.cell(a.model()) + " | " + PyFmt.cell(a.status()) + " | " + n + "/" + tasks + " | "
+                + PyFmt.cell(a.model()) + " | " + PyFmt.cell(a.harness()) + " | " + PyFmt.cell(a.status()) + " | " + n + "/" + tasks + " | "
                 + PyFmt.percent((double) n / tasks, 1) + " | " + PyFmt.fixed(a.costUsd(), 2) + " | "
                 + PyFmt.fixed(a.costUsd() / tasks, 4) + " | " + (tok != null ? PyFmt.human(tok) : "-") + " | "
-                + (tok != null ? PyFmt.human(Math.floorDiv(tok, tasks)) : "-") + " | - | "
+                + (tok != null ? PyFmt.human(Math.floorDiv(tok, tasks)) : "-") + " | "
+                + (a.thinking() != null ? PyFmt.human(a.thinking()) : "-") + " | - | "
                 + PyFmt.cell(String.join(", ", a.commits())) + " |";
     }
 
-    /** A row of an index written before the Tokens / Duration columns: empty cells added before the commit. */
-    static String withTokenCells(String line) {
+    /**
+     * A row in the current columns: an index written before the Tokens, Duration or Harness and Thinking columns gets
+     * dashes in them, and its harness from the model name when that has one.
+     */
+    static String withCurrentCells(String line) {
         List<String> cells = new ArrayList<>(List.of(line.split(" \\| ", -1)));
         if (cells.size() == 9) {
             cells.addAll(8, List.of("-", "-"));
         }
         if (cells.size() == 11) {
             cells.add(10, "-");
+        }
+        if (cells.size() == 12) {
+            String model = cells.get(2);
+            String harness = HarnessName.model(model).equals(model) ? "-" : HarnessName.of(model);
+            cells.set(2, HarnessName.model(model));
+            cells.add(3, harness);
+            cells.add(11, "-");
         }
         return String.join(" | ", cells);
     }
@@ -215,7 +247,7 @@ public final class BenchIndex {
                     if (b != null && b.matches()) {
                         stamps.add(b.group(1)); // legacy per-batch row: collapsed below
                     } else {
-                        kept.add(withTokenCells(line));
+                        kept.add(withCurrentCells(line));
                     }
                 }
             }

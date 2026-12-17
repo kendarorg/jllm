@@ -143,6 +143,8 @@ CREATE TABLE chats (
     chat_tools              TEXT,
     tainted_tool_uses       TEXT,
     cost_usd                DOUBLE PRECISION NOT NULL DEFAULT 0,
+    reasoning_tokens        BIGINT NOT NULL DEFAULT 0,
+    estimated_reasoning_tokens BIGINT NOT NULL DEFAULT 0,
     unpriced_turns          INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_chats_updated ON chats(updated_at);
