@@ -3,7 +3,7 @@
 
     const { h, defineComponent, reactive, ref, computed, onMounted, onActivated } = Vue;
     const S = window.JllmSetup;
-    const { field, select, button, notice, card, actions } = S.ui;
+    const { field, select, checkbox, button, notice, card, actions } = S.ui;
 
     const TYPES = [
         ['anthropic', 'Anthropic'],
@@ -13,9 +13,21 @@
         ['litellm', 'LiteLLM proxy']
     ];
     const NO_KEY = ['ollama'];
+    const THINKING = [
+        ['', 'Default of the client'],
+        ['minimal', 'Minimal: no extended reasoning'],
+        ['low', 'Low'],
+        ['medium', 'Medium'],
+        ['high', 'High']
+    ];
+    /** The fields the form edits; any other field of a provider is kept as loaded. */
+    const FORM_FIELDS = ['name', 'type', 'baseUrl', 'model', 'apiKey', 'thinking', 'cacheControl'];
 
     function emptyForm() {
-        return { name: '', type: 'anthropic', baseUrl: '', model: '', apiKeyEnv: 'ANTHROPIC_API_KEY' };
+        return {
+            name: '', type: 'anthropic', baseUrl: '', model: '', apiKeyEnv: 'ANTHROPIC_API_KEY',
+            thinking: '', cacheControl: false, base: {}
+        };
     }
 
     function defaultEnv(type) {
@@ -29,12 +41,22 @@
             type: entry.type || 'anthropic',
             baseUrl: entry.baseUrl || '',
             model: entry.model || '',
-            apiKeyEnv: match ? match[1] : ''
+            apiKeyEnv: match ? match[1] : '',
+            thinking: String(entry.thinking || '').toLowerCase(),
+            cacheControl: !!entry.cacheControl,
+            base: entry
         };
     }
 
     function toProvider(form) {
-        const provider = { name: form.name.trim(), type: form.type };
+        const provider = {};
+        Object.keys(form.base || {}).forEach((key) => {
+            if (!FORM_FIELDS.includes(key)) {
+                provider[key] = form.base[key];
+            }
+        });
+        provider.name = form.name.trim();
+        provider.type = form.type;
         if (form.baseUrl.trim()) {
             provider.baseUrl = form.baseUrl.trim();
         }
@@ -44,7 +66,21 @@
         if (form.apiKeyEnv.trim() && !NO_KEY.includes(form.type)) {
             provider.apiKey = '${' + form.apiKeyEnv.trim() + '}';
         }
+        if (form.thinking) {
+            provider.thinking = form.thinking;
+        }
+        if (form.cacheControl && form.type === 'litellm') {
+            provider.cacheControl = true;
+        }
         return provider;
+    }
+
+    /** What the connection test depends on: the thinking level and the cache flag do not need a new test. */
+    function connectionKey(provider) {
+        const copy = Object.assign({}, provider);
+        delete copy.thinking;
+        delete copy.cacheControl;
+        return JSON.stringify(copy);
     }
 
     S.components.providers = defineComponent({
@@ -56,9 +92,10 @@
             const editing = ref(null);
             const form = reactive(emptyForm());
             const test = reactive({ state: 'idle', message: '', tested: '' });
+            const testKey = ref('');
 
             const candidate = computed(() => toProvider(form));
-            const canAdd = computed(() => test.state === 'ok' && test.tested === JSON.stringify(candidate.value)
+            const canAdd = computed(() => test.state === 'ok' && test.tested === connectionKey(candidate.value)
                 && candidate.value.name !== '');
 
             function show(data) {
@@ -90,6 +127,7 @@
 
             function resetForm() {
                 Object.assign(form, emptyForm());
+                testKey.value = '';
                 editing.value = null;
                 test.state = 'idle';
                 test.message = '';
@@ -102,10 +140,11 @@
                 test.message = '';
                 test.tested = '';
                 try {
-                    const result = await S.api('POST', '/api/probe/provider', provider);
+                    const result = await S.api('POST', '/api/probe/provider',
+                        { provider, testKey: testKey.value.trim() || null });
                     test.state = result.ok ? 'ok' : 'fail';
                     test.message = result.message;
-                    test.tested = result.ok ? JSON.stringify(provider) : '';
+                    test.tested = result.ok ? connectionKey(provider) : '';
                 } catch (e) {
                     test.state = 'fail';
                     test.message = e.message;
@@ -160,7 +199,14 @@
 
             function entryLine(p) {
                 const key = p.apiKey ? p.apiKey : (NO_KEY.includes(p.type) ? 'no key' : 'key not set');
-                return [p.type, p.model || 'default model', key].join(' · ');
+                const parts = [p.type, p.model || 'default model', key];
+                if (p.thinking) {
+                    parts.push('thinking ' + String(p.thinking).toLowerCase());
+                }
+                if (p.cacheControl) {
+                    parts.push('cache_control');
+                }
+                return parts.join(' · ');
             }
 
             return () => {
@@ -194,6 +240,16 @@
                                 { placeholder: 'optional, the type default' }),
                             field('Base URL', form.baseUrl, (v) => { form.baseUrl = v; test.state = 'idle'; },
                                 { placeholder: 'optional, the type default' }),
+                            select('Thinking level', form.thinking, THINKING, (v) => { form.thinking = v; }, {
+                                hint: 'Default reasoning effort of the model; each chat can change it'
+                            }),
+                            form.type === 'litellm'
+                                ? checkbox('Prompt caching (cache_control)', form.cacheControl,
+                                    (v) => { form.cacheControl = v; }, {
+                                        hint: 'Marks the system prompt and the last message as cache breakpoints. Only '
+                                            + 'when the model behind the proxy is Anthropic or Bedrock Claude.'
+                                    })
+                                : null,
                             keyless ? null : field('API key environment variable', form.apiKeyEnv,
                                 (v) => { form.apiKeyEnv = v.replace(/[^A-Za-z0-9_]/g, ''); test.state = 'idle'; },
                                 {
@@ -201,6 +257,13 @@
                                     hint: 'jllm stores only ${' + (form.apiKeyEnv || 'NAME') + '}. Export the key '
                                         + 'in the shell that runs the setup and jllm: export '
                                         + (form.apiKeyEnv || 'NAME') + '=<your key>'
+                                }),
+                            keyless ? null : field('Key for the test only', testKey.value,
+                                (v) => { testKey.value = v; test.state = 'idle'; },
+                                {
+                                    wide: true, type: 'password',
+                                    placeholder: 'optional, used when the variable is not set',
+                                    hint: 'Sent for the connection test only. Never stored or written to the setup.'
                                 })
                         ]),
                         actions([

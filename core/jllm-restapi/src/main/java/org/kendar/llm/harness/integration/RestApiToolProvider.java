@@ -109,6 +109,39 @@ public final class RestApiToolProvider {
         return out;
     }
 
+    /** An operation the API turns into a tool: {@code method} upper case, {@code path} the spec template. */
+    public record ApiOperation(String method, String path, String tool, String summary) {
+    }
+
+    /**
+     * The operations that pass {@code allowedPaths}/{@code denyPaths}, with the tool name each gets, without building
+     * the tools.
+     *
+     * @throws ToolNames.CollisionException when two operations get the same tool name
+     */
+    public static List<ApiOperation> operations(RestApiSettings api, Map<String, String> specHeaders) {
+        OpenAPI spec = readSpec(api, specHeaders);
+        List<ApiOperation> out = new ArrayList<>();
+        if (spec.getPaths() == null) return out;
+        Filter filter = new Filter(ToolFilter.restKeys(api.allowedPaths()), ToolFilter.restKeys(api.denyPaths()),
+                List.copyOf(spec.getPaths().keySet()));
+        ToolNames.SourceNames names = new ToolNames.SourceNames();
+        spec.getPaths().forEach((path, item) -> item.readOperationsMap().forEach((method, op) -> {
+            if (!filter.visible(method + " " + path)) return;
+            String name = names.add(rawName(api, path, method, op), origin(api, path, method));
+            out.add(new ApiOperation(method.name(), path, name, op.getSummary()));
+        }));
+        return out;
+    }
+
+    private static String rawName(RestApiSettings api, String path, PathItem.HttpMethod method, Operation op) {
+        return api.name() + "__" + (op.getOperationId() != null ? op.getOperationId() : method + "_" + path);
+    }
+
+    private static String origin(RestApiSettings api, String path, PathItem.HttpMethod method) {
+        return "REST API '" + api.name() + "' operation " + method + " " + path;
+    }
+
     /** Base URL the tools call: the settings value, else the first server of the spec. */
     public static String resolveBaseUrl(RestApiSettings api) {
         return baseUrl(api, readSpec(api, Map.of()));
@@ -242,9 +275,7 @@ public final class RestApiToolProvider {
             required.forEach(req::add);
         }
 
-        String opName = op.getOperationId() != null ? op.getOperationId() : method + "_" + path;
-        String name = names.add(api.name() + "__" + opName,
-                "REST API '" + api.name() + "' operation " + method + " " + path);
+        String name = names.add(rawName(api, path, method, op), origin(api, path, method));
         String description = (op.getSummary() != null ? op.getSummary() : method + " " + path)
                 + (op.getDescription() != null ? "\n" + op.getDescription() : "")
                 // fixed at discovery, the same for every user: the tool list (and the prompt cache) never depends on

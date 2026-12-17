@@ -169,6 +169,9 @@
             const message = ref('');
             const editing = ref(null);
             const form = reactive(emptyForm());
+            const cli = reactive({ deny: '', ask: '', allow: '', image: '' });
+            const rules = reactive({ deny: '', ask: '', allow: '' });
+            const catalog = ref({ tools: [], sources: [] });
 
             const adding = computed(() => editing.value === null);
             const docker = computed(() => DOCKER.includes(form.kind));
@@ -181,7 +184,19 @@
                 web.value = !!data.web;
                 roles.value = data.roles || [];
                 images.value = data.images || [];
-                S.setStatus('roles', roles.value.length > 0 ? 'done' : 'pending');
+                if (data.cliRole) {
+                    cli.deny = (data.cliRole.deny || []).join('\n');
+                    cli.ask = (data.cliRole.ask || []).join('\n');
+                    cli.allow = (data.cliRole.allow || []).join('\n');
+                    cli.image = data.cliRole.image || '';
+                }
+                if (data.rules) {
+                    rules.deny = (data.rules.deny || []).join('\n');
+                    rules.ask = (data.rules.ask || []).join('\n');
+                    rules.allow = (data.rules.allow || []).join('\n');
+                }
+                catalog.value = data.catalog || { tools: [], sources: [] };
+                S.setStatus('roles', web.value && roles.value.length === 0 ? 'pending' : 'done');
             }
 
             async function load() {
@@ -202,6 +217,376 @@
                     S.setStatus('roles', 'warn');
                     return false;
                 }
+            }
+
+            function lines(text) {
+                return String(text || '').split('\n').map((s) => s.trim()).filter((s) => s.length > 0);
+            }
+
+            async function saveCli() {
+                error.value = '';
+                message.value = '';
+                try {
+                    show(await S.api('PUT', '/api/groups/roles', { cliRole: {
+                        deny: lines(cli.deny), ask: lines(cli.ask), allow: lines(cli.allow), image: cli.image.trim()
+                    } }));
+                    message.value = 'Saved the default role';
+                } catch (e) {
+                    error.value = e.message;
+                    S.setStatus('roles', 'warn');
+                }
+            }
+
+            async function saveRules() {
+                error.value = '';
+                message.value = '';
+                try {
+                    show(await S.api('PUT', '/api/groups/roles', { rules: {
+                        deny: lines(rules.deny), ask: lines(rules.ask), allow: lines(rules.allow)
+                    } }));
+                    message.value = 'Saved the tool rules';
+                } catch (e) {
+                    error.value = e.message;
+                    S.setStatus('roles', 'warn');
+                }
+            }
+
+            /** The deny, ask and allow regex lists of {@code target}. */
+            function ruleFields(target) {
+                const rule = 'One rule per line: toolRegex or toolRegex(argumentRegex); see the tool list for the '
+                    + 'argument each tool matches. ';
+                return [
+                    field('Deny', target.deny, (v) => { target.deny = v; }, {
+                        wide: true, multiline: true, placeholder: 'bash(rm -rf)',
+                        hint: rule + 'Never runs; checked first.'
+                    }),
+                    field('Ask', target.ask, (v) => { target.ask = v; }, {
+                        wide: true, multiline: true, placeholder: 'web_fetch',
+                        hint: rule + 'Always asked.'
+                    }),
+                    field('Allow', target.allow, (v) => { target.allow = v; }, {
+                        wide: true, multiline: true, placeholder: 'read_file(^src/)',
+                        hint: rule + 'Runs without a question.'
+                    })
+                ];
+            }
+
+            function cliCard() {
+                return card('Role: default', [
+                    h('p', { class: 'hint' }, 'The command line has one role. Sandbox cleanup is global (group 0).'),
+                    h('div', { class: 'grid' }, ruleFields(cli).concat([
+                        field('Sandbox image', cli.image, (v) => { cli.image = v; }, {
+                            wide: true, hint: 'Docker image name, pre-filled with the jllm default image'
+                        })
+                    ])),
+                    actions([button('Save', saveCli, { primary: true, disabled: !cli.image.trim() })])
+                ]);
+            }
+
+            function rulesCard() {
+                return card('Tool rules (all roles)', [
+                    h('p', { class: 'hint' }, 'Regular expressions checked on every call, for every role. A deny rule '
+                        + 'without an argument hides the tool.'),
+                    h('div', { class: 'grid' }, ruleFields(rules)),
+                    actions([button('Save rules', saveRules, { primary: true })])
+                ]);
+            }
+
+            function argumentText(tool) {
+                return tool.argument ? tool.argument : 'the whole JSON input';
+            }
+
+            function exampleRule(tool) {
+                return tool.name + '(' + (tool.argument ? '<regex on ' + tool.argument + '>' : '<regex on the JSON input>') + ')';
+            }
+
+            function regexOf(pattern) {
+                return pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+            }
+
+            /* --- adding a rule from the tool list: the clicked item asks for the box (deny, ask, allow) --- */
+
+            // { key, rules (tool regexes), argument (field name or null), arg } of the item waiting for a box
+            const picking = ref(null);
+            // per source key: { open, loading, error, entries, expanded: { nodePath: true } }
+            const trees = reactive({});
+
+            function ruleTarget() {
+                return web.value ? rules : cli;
+            }
+
+            function pick(key, toolRegexes, argument) {
+                const same = picking.value && picking.value.key === key;
+                picking.value = same ? null : { key: key, rules: toolRegexes, argument: argument, arg: '' };
+            }
+
+            function addRule(kind) {
+                const p = picking.value;
+                const arg = p.arg.trim();
+                const target = ruleTarget();
+                const current = lines(target[kind]);
+                const added = p.rules.map((tool) => arg ? tool + '(' + arg + ')' : tool)
+                    .filter((rule) => !current.includes(rule));
+                target[kind] = current.concat(added).join('\n');
+                picking.value = null;
+                error.value = '';
+                const box = kind[0].toUpperCase() + kind.slice(1);
+                message.value = (added.length === 0 ? 'Already in ' + box
+                    : 'Added ' + (added.length === 1 ? added[0] : added.length + ' rules') + ' to ' + box)
+                    + (web.value ? ': press Save rules to keep it' : ': press Save to keep it');
+            }
+
+            function pickedText(p) {
+                if (p.rules.length === 1) {
+                    return [h('code', p.rules[0])];
+                }
+                const shown = p.rules.slice(0, 3).join(', ') + (p.rules.length > 3 ? ', …' : '');
+                return [p.rules.length + ' rules, one per tool (', h('code', shown), ')'];
+            }
+
+            /** The box chooser under the item {@code key}, or nothing when another item is picked. */
+            function chooser(key) {
+                const p = picking.value;
+                if (!p || p.key !== key) {
+                    return null;
+                }
+                return h('div', { class: 'rule-chooser' }, [
+                    h('span', ['Add '].concat(pickedText(p), [' to:'])),
+                    h('input', {
+                        class: 'arg', value: p.arg,
+                        placeholder: 'argument regex on ' + (p.argument || 'the JSON input') + ' (optional)',
+                        onInput: (e) => { p.arg = e.target.value; }
+                    }),
+                    button('Deny', () => addRule('deny'), { danger: true }),
+                    button('Ask', () => addRule('ask')),
+                    button('Allow', () => addRule('allow'), { primary: true }),
+                    button('Cancel', () => { picking.value = null; })
+                ]);
+            }
+
+            function pickable(label, onClick) {
+                return h('button', { type: 'button', class: 'pick', onClick: onClick }, [h('code', label)]);
+            }
+
+            function sourceKey(source) {
+                return source.kind + ':' + source.name;
+            }
+
+            /** Loads the tools of a source; again each time it is opened: the server or document may have changed. */
+            async function loadSource(source) {
+                const key = sourceKey(source);
+                trees[key] = { open: true, loading: true, error: '', entries: [], expanded: { '': true } };
+                try {
+                    const listing = await S.api('POST', '/api/roles/tools', { kind: source.kind, name: source.name });
+                    trees[key].entries = listing.tools || [];
+                    trees[key].error = listing.ok ? '' : listing.message;
+                } catch (e) {
+                    trees[key].error = e.message;
+                }
+                trees[key].loading = false;
+            }
+
+            /** The entries as a tree: each node has its children by segment and the tools below it. */
+            function buildTree(entries) {
+                const root = { label: '', path: '', children: {}, tools: [], entry: null };
+                entries.forEach((entry) => {
+                    let node = root;
+                    root.tools.push(entry.tool);
+                    entry.path.split('/').filter((s) => s.length > 0).forEach((segment) => {
+                        if (!node.children[segment]) {
+                            node.children[segment] = {
+                                label: segment, path: node.path ? node.path + '/' + segment : segment,
+                                children: {}, tools: [], entry: null
+                            };
+                        }
+                        node = node.children[segment];
+                        node.tools.push(entry.tool);
+                    });
+                    node.entry = entry;
+                });
+                return root;
+            }
+
+            /**
+             * The tool regexes of a node: the whole source for the root, else one per tool below the node. A REST
+             * API tool is named after its operation, not its path: the tools under pets/{id} stand for pets/{id}/*.
+             * A rule's tool regex cannot hold '(' (it starts the argument regex), so no alternation.
+             */
+            function nodeRegexes(source, node) {
+                return node.path ? Array.from(new Set(node.tools)) : [regexOf(source.pattern)];
+            }
+
+            function treeRows(source, state, node, depth) {
+                const key = sourceKey(source) + '#' + node.path;
+                const childList = Object.keys(node.children).sort().map((k) => node.children[k]);
+                const open = !!state.expanded[node.path];
+                const label = node.path ? node.label : source.name + ' (all tools)';
+                const rows = [h('li', { key: key, style: { paddingLeft: (depth * 18) + 'px' } }, [
+                    h('div', { class: 'tree-line' }, [
+                        childList.length > 0
+                            ? h('button', {
+                                type: 'button', class: 'twist', 'aria-expanded': open ? 'true' : 'false',
+                                onClick: () => { state.expanded[node.path] = !open; }
+                            }, open ? '▾' : '▸')
+                            : h('span', { class: 'twist' }),
+                        pickable(label, () => pick(key, nodeRegexes(source, node), null)),
+                        node.entry && node.entry.tool !== node.label ? h('code', { class: 'meta' }, node.entry.tool) : null,
+                        node.entry && node.entry.description ? h('span', { class: 'meta' }, node.entry.description) : null
+                    ]),
+                    chooser(key)
+                ])];
+                if (open) {
+                    childList.forEach((child) => { rows.push(...treeRows(source, state, child, depth + 1)); });
+                }
+                return rows;
+            }
+
+            function sourceTree(source) {
+                const state = trees[sourceKey(source)];
+                if (!state || !state.open) {
+                    return null;
+                }
+                if (state.loading) {
+                    return h('p', { class: 'hint' }, 'Loading the tools of ' + source.name + '…');
+                }
+                if (state.error) {
+                    return notice('warn', state.error);
+                }
+                if (state.entries.length === 0) {
+                    return h('p', { class: 'hint' }, 'No tools pass the allow and deny lists of ' + source.name + '.');
+                }
+                return h('ul', { class: 'tree' }, treeRows(source, state, buildTree(state.entries), 0));
+            }
+
+            /* --- the tool list: one tab for the tools by group, one per source kind with a chooser --- */
+
+            const tab = ref('tools');
+            const openGroups = reactive({});
+
+            function toolRows(tool) {
+                const key = 'tool:' + tool.name;
+                const rows = [
+                    h('tr', { key: key, class: 'head' }, [
+                        h('td', [pickable(tool.name, () => pick(key, [tool.name], tool.argument))]),
+                        h('td', tool.kind || ''),
+                        h('td', argumentText(tool)),
+                        h('td', [h('code', exampleRule(tool))])
+                    ]),
+                    h('tr', { key: key + ':desc' }, [h('td', { class: 'desc', colspan: 4 }, tool.description || '')])
+                ];
+                const choose = chooser(key);
+                if (choose) {
+                    rows.push(h('tr', { key: key + ':pick' }, [h('td', { colspan: 4 }, [choose])]));
+                }
+                return rows;
+            }
+
+            function toolsTab() {
+                const groups = {};
+                (catalog.value.tools || []).forEach((tool) => {
+                    const group = tool.group || 'Other';
+                    (groups[group] = groups[group] || []).push(tool);
+                });
+                const plugins = (catalog.value.sources || []).filter((s) => s.kind === 'plugin');
+                return [
+                    h('p', { class: 'hint' }, 'Click a group or a tool to add rules to Deny, Ask or Allow (a group '
+                        + 'adds one rule per tool); ▸ opens a group. The tool name in a rule is a regular expression matched against the whole name; the '
+                        + 'argument regex is searched in the field shown. Role tool patterns use * instead.'),
+                    h('table', { class: 'tool-table' }, [
+                        h('thead', [h('tr', [
+                            h('th', 'Tool'), h('th', 'Kind'), h('th', 'Argument regex on'), h('th', 'Rule')
+                        ])]),
+                        h('tbody', Object.keys(groups).sort().flatMap((group) => {
+                            const open = !!openGroups[group];
+                            const key = 'group:' + group;
+                            const members = groups[group];
+                            const fields = Array.from(new Set(members.map((t) => t.argument || 'the JSON input')));
+                            const argument = fields.length === 1 ? fields[0] : 'each tool\'s argument';
+                            const rows = [h('tr', { key: key, class: 'group' }, [
+                                h('td', { colspan: 4 }, [h('div', { class: 'tree-line' }, [
+                                    h('button', {
+                                        type: 'button', class: 'twist', 'aria-expanded': open ? 'true' : 'false',
+                                        'aria-label': (open ? 'Close ' : 'Open ') + group,
+                                        onClick: () => { openGroups[group] = !open; }
+                                    }, open ? '▾' : '▸'),
+                                    h('button', {
+                                        type: 'button', class: 'pick',
+                                        onClick: () => pick(key, members.map((t) => t.name), argument)
+                                    }, group + ' (' + members.length + ' tools)')
+                                ])])
+                            ])];
+                            const choose = chooser(key);
+                            if (choose) {
+                                rows.push(h('tr', { key: key + ':pick' }, [h('td', { colspan: 4 }, [choose])]));
+                            }
+                            if (open) {
+                                groups[group].forEach((tool) => { rows.push(...toolRows(tool)); });
+                            }
+                            return rows;
+                        }))
+                    ]),
+                    plugins.length > 0
+                        ? h('p', { class: 'hint' }, 'Enabled plugins (' + plugins.map((p) => p.name).join(', ')
+                            + ') may add tools whose names are known only when jllm runs.')
+                        : null
+                ];
+            }
+
+            function toggleSource(source) {
+                const state = trees[sourceKey(source)];
+                if (state && state.open) {
+                    state.open = false;
+                    return;
+                }
+                loadSource(source);
+            }
+
+            function sourceTab(kind) {
+                const sources = (catalog.value.sources || []).filter((s) => s.kind === kind);
+                const what = kind === 'mcp' ? 'MCP server' : 'REST API';
+                if (sources.length === 0) {
+                    return [h('p', { class: 'hint' }, 'No ' + what + ' in group 3 (API and MCP).')];
+                }
+                return [
+                    h('p', { class: 'hint' }, kind === 'mcp'
+                        ? 'Open a server to read its tools now, then click one to add a rule; the top node adds all '
+                        + 'of them. The argument regex is searched in the whole JSON input.'
+                        : 'Open an API to read its operations now, then click a node to add a rule. A tool is named '
+                        + 'after its operation, not its path: a path node adds one rule per operation below it. The '
+                        + 'argument regex is searched in the whole JSON input.'),
+                    h('table', { class: 'tool-table' }, [
+                        h('thead', [h('tr', [h('th', what), h('th', 'Role pattern'), h('th', 'Rule regex')])]),
+                        h('tbody', sources.flatMap((source) => {
+                            const key = sourceKey(source);
+                            const open = !!(trees[key] && trees[key].open);
+                            const rows = [h('tr', { key: key, class: 'group' }, [
+                                h('td', [h('button', {
+                                    type: 'button', class: 'pick', 'aria-expanded': open ? 'true' : 'false',
+                                    onClick: () => toggleSource(source)
+                                }, (open ? '▾ ' : '▸ ') + source.name)]),
+                                h('td', [h('code', source.pattern)]),
+                                h('td', [h('code', regexOf(source.pattern))])
+                            ])];
+                            if (open) {
+                                rows.push(h('tr', { key: key + ':tree' }, [h('td', { colspan: 3 }, [sourceTree(source)])]));
+                            }
+                            return rows;
+                        }))
+                    ])
+                ];
+            }
+
+            function toolsCard() {
+                const tabs = [['tools', 'Tools'], ['mcp', 'MCP servers'], ['api', 'REST APIs']];
+                const count = (kind) => (catalog.value.sources || []).filter((s) => s.kind === kind).length;
+                return card('Available tools', [
+                    h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([key, label]) => h('button', {
+                        type: 'button', role: 'tab', class: 'tab' + (tab.value === key ? ' current' : ''),
+                        'aria-selected': tab.value === key ? 'true' : 'false',
+                        onClick: () => { tab.value = key; picking.value = null; }
+                    }, key === 'tools' ? label : label + ' (' + count(key) + ')'))),
+                    h('div', { role: 'tabpanel' }, tab.value === 'tools' ? toolsTab() : sourceTab(tab.value))
+                ]);
             }
 
             function resetForm() {
@@ -348,16 +733,20 @@
                 if (!web.value) {
                     return h('div', [
                         h('h2', 'Roles'),
-                        card(null, [h('p', { class: 'hint' },
-                            'The command-line interface has one default role. Nothing to set here.')])
+                        cliCard(),
+                        notice('error', error.value),
+                        notice('ok', message.value),
+                        toolsCard()
                     ]);
                 }
                 return h('div', [
                     h('h2', 'Roles'),
                     listCard(),
                     formCard(),
+                    rulesCard(),
                     notice('error', error.value),
-                    notice('ok', message.value)
+                    notice('ok', message.value),
+                    toolsCard()
                 ]);
             };
         }

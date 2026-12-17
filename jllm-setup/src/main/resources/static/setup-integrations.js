@@ -269,7 +269,12 @@
                         h('div', { class: 'grid' }, [
                             select('Kind', form.kind, kinds.value, (v) => { form.kind = v; test.state = 'idle'; }, { wide: true }),
                             field('Name', form.name, (v) => { form.name = v; test.state = 'idle'; },
-                                { placeholder: 'docs' }),
+                                {
+                                    placeholder: 'docs',
+                                    hint: form.name.trim() && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(form.name.trim())
+                                        ? 'Invalid: use letters, digits, ".", "_" or "-" only (no spaces), up to 64 characters'
+                                        : 'Letters, digits, ".", "_" or "-", no spaces'
+                                }),
                             isMcp.value && form.kind === 'mcp-http' ? field('Server URL', form.url,
                                 (v) => { form.url = v; test.state = 'idle'; }, { placeholder: 'https://mcp.example.com/mcp' }) : null,
                             isMcp.value && form.kind === 'mcp-http' ? field('Authorization header', form.authHeader,

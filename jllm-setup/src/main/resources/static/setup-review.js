@@ -111,7 +111,8 @@
                 }
                 return h('section', { class: 'card' }, [
                     h('h3', 'Weaker settings'),
-                    h('p', { class: 'hint' }, 'Each setting below is weaker than the chosen level. Confirm each one to apply.'),
+                    h('p', { class: 'hint' }, 'Some settings are less strict than the security level you chose. '
+                        + 'To apply anyway, tick the box next to each one below. Apply stays disabled until all are ticked.'),
                     h('ul', { class: 'warnings' }, warnings.map((w) => h('li', [
                         S.ui.checkbox(w.message, !!confirmed[w.id], (value) => { confirmed[w.id] = value; }, { wide: true })
                     ])))
@@ -143,6 +144,8 @@
                     S.ui.button('Apply', apply, { primary: true, disabled: busy.value || !review.value || !allConfirmed() }),
                     S.ui.button('Refresh', load, { disabled: busy.value })
                 ]),
+                review.value && !allConfirmed()
+                    ? S.ui.notice('warn', 'Apply is disabled: tick every box under "Weaker settings" above.') : null,
                 S.ui.notice('error', error.value),
                 S.ui.notice('ok', message.value)
             ]);

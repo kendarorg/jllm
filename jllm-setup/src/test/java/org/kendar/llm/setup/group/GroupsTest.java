@@ -38,6 +38,11 @@ class GroupsTest {
         drafts.start(new StartRequest("empty", null, null, null, null, false));
     }
 
+    /** A path as a JSON string value: backslashes of Windows paths escaped. */
+    private static String esc(Path path) {
+        return path.toString().replace("\\", "\\\\");
+    }
+
     private static JsonNode json(String text) throws Exception {
         return MAPPER.readTree(text);
     }
@@ -63,6 +68,20 @@ class GroupsTest {
                 + "{\"name\":\"a\",\"type\":\"ollama\"},{\"name\":\"b\",\"type\":\"ollama\"}]}";
 
         assertThrows(SetupException.class, () -> new ProviderGroup().put(drafts, json(twoWithoutDefault)));
+    }
+
+    @Test
+    void providerKeepsThinkingLevelAndLiteLlmCacheControl() throws Exception {
+        new ProviderGroup().put(drafts, json("{\"providers\":[{\"name\":\"proxy\",\"type\":\"litellm\","
+                + "\"thinking\":\"high\",\"cacheControl\":true}]}"));
+
+        JsonNode stored = drafts.sections().get("providers").get(0);
+        assertEquals("high", stored.get("thinking").asText());
+        assertTrue(stored.get("cacheControl").asBoolean());
+        assertThrows(SetupException.class, () -> new ProviderGroup().put(drafts,
+                json("{\"providers\":[{\"name\":\"local\",\"type\":\"ollama\",\"cacheControl\":true}]}")));
+        assertThrows(SetupException.class, () -> new ProviderGroup().put(drafts,
+                json("{\"providers\":[{\"name\":\"local\",\"type\":\"ollama\",\"thinking\":\"huge\"}]}")));
     }
 
     @Test
@@ -173,7 +192,7 @@ class GroupsTest {
     @Test
     void startChoicesAreSavedAndCleanupGoesToDockerSettings() throws Exception {
         StartGroup group = new StartGroup();
-        group.put(drafts, json("{\"ui\":\"web\",\"store\":{\"kind\":\"directory\",\"directory\":\"" + dir.resolve("out") + "\"},"
+        group.put(drafts, json("{\"ui\":\"web\",\"store\":{\"kind\":\"directory\",\"directory\":\"" + esc(dir.resolve("out")) + "\"},"
                 + "\"level\":\"hardened\",\"authMode\":\"both\","
                 + "\"oidc\":{\"issuer\":\"https://login.example.com\",\"clientId\":\"jllm\",\"publicUrl\":\"https://jllm.example.com\"},"
                 + "\"cleanup\":{\"idleMinutes\":30,\"retentionDays\":7}}"));
@@ -219,8 +238,8 @@ class GroupsTest {
         Path plugins = Files.createDirectories(dir.resolve("plugins"));
         Path skill = Files.writeString(dir.resolve("SKILL.md"), "# skill");
         PluginGroup group = new PluginGroup();
-        group.put(drafts, json("{\"pluginDir\":\"" + plugins + "\",\"plugins\":{\"sample-tools\":{\"enabled\":true}},"
-                + "\"skills\":[{\"name\":\"review\",\"description\":\"Reviews code\",\"path\":\"" + skill + "\"}]}"));
+        group.put(drafts, json("{\"pluginDir\":\"" + esc(plugins) + "\",\"plugins\":{\"sample-tools\":{\"enabled\":true}},"
+                + "\"skills\":[{\"name\":\"review\",\"description\":\"Reviews code\",\"path\":\"" + esc(skill) + "\"}]}"));
 
         JsonNode reopened = group.get(drafts);
 
@@ -232,7 +251,7 @@ class GroupsTest {
     @Test
     void pluginFolderMustExist() throws Exception {
         assertThrows(SetupException.class, () -> new PluginGroup().put(drafts,
-                json("{\"pluginDir\":\"" + dir.resolve("missing") + "\"}")));
+                json("{\"pluginDir\":\"" + esc(dir.resolve("missing")) + "\"}")));
     }
 
     @Test

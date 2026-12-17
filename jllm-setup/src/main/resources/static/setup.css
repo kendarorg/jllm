@@ -233,6 +233,131 @@ textarea {
     font-size: 13px;
 }
 
+.tool-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.tool-table th,
+.tool-table td {
+    text-align: left;
+    vertical-align: top;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+}
+
+.tool-table th {
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 12px;
+}
+
+.tab {
+    background: none;
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: 6px 6px 0 0;
+    padding: 6px 12px;
+    margin-bottom: -1px;
+    cursor: pointer;
+    font: inherit;
+    color: var(--muted);
+}
+
+.tab.current {
+    background: var(--card);
+    border-color: var(--line);
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.tool-table tr.group td {
+    background: var(--paper);
+    font-weight: 600;
+}
+
+.tool-table tr.head td {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+.tool-table td.desc {
+    color: var(--muted);
+    padding-top: 2px;
+}
+
+.tool-table code {
+    white-space: nowrap;
+}
+
+.pick {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--accent);
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+}
+
+.pick:hover,
+.pick:focus-visible {
+    text-decoration: underline;
+}
+
+.rule-chooser {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0;
+    padding: 8px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
+
+.rule-chooser .arg {
+    flex: 1 1 220px;
+    min-width: 160px;
+    padding: 4px 6px;
+}
+
+.tree {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.tree-line {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 2px 0;
+}
+
+.tree-line .meta {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.twist {
+    display: inline-block;
+    width: 16px;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    color: var(--muted);
+}
+
 .radio-line {
     display: flex;
     align-items: center;

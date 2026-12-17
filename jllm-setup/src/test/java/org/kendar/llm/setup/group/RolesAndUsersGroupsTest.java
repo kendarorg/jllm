@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RolesAndUsersGroupsTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ToolCatalog TOOLS = new ToolCatalog();
 
     @TempDir
     Path dir;
@@ -53,13 +54,13 @@ class RolesAndUsersGroupsTest {
 
     @Test
     void roleRoundTripKeepsSandboxBudgetAndLimits() throws Exception {
-        new RoleGroup().put(drafts, json("{\"roles\":[{"
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{"
                 + "\"name\":\"developers\",\"tools\":[\"read_file\",\"mcp__docs__*\"],\"approval\":\"whitelist\","
                 + "\"sandbox\":{\"kind\":\"shared-local\",\"network\":\"none\"},"
                 + "\"costBudget\":{\"limitUsd\":20,\"period\":\"month\",\"warnAtPercent\":80,\"action\":\"block\"},"
                 + "\"limits\":{\"requestsPerMinute\":30}}]}"));
 
-        JsonNode reopened = new RoleGroup().get(drafts).get("roles").get(0);
+        JsonNode reopened = new RoleGroup(TOOLS).get(drafts).get("roles").get(0);
 
         assertEquals("developers", reopened.get("name").asText());
         assertEquals("whitelist", reopened.get("approval").asText());
@@ -72,10 +73,10 @@ class RolesAndUsersGroupsTest {
     void dockerRoleOnlyTakesImagesFromTheCatalog() throws Exception {
         catalog("{\"images\":[{\"name\":\"tools\",\"image\":\"ghcr.io/example/tools:1.4\",\"mode\":\"exposed\"}]}");
 
-        new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"*\"],"
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"*\"],"
                 + "\"sandbox\":{\"kind\":\"docker-open\",\"scope\":\"chat\",\"images\":[\"tools\"]}}]}"));
 
-        assertThrows(SetupException.class, () -> new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"ops\","
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"ops\","
                 + "\"tools\":[\"*\"],\"sandbox\":{\"kind\":\"docker-open\",\"scope\":\"chat\",\"images\":[\"unlisted\"]}}]}")));
     }
 
@@ -83,22 +84,22 @@ class RolesAndUsersGroupsTest {
     void imageModeMustMatchTheSandboxKind() throws Exception {
         catalog("{\"images\":[{\"name\":\"tools\",\"image\":\"ghcr.io/example/tools:1.4\",\"mode\":\"isolated\"}]}");
 
-        assertThrows(SetupException.class, () -> new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"ops\","
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"ops\","
                 + "\"tools\":[\"*\"],\"sandbox\":{\"kind\":\"docker-open\",\"scope\":\"chat\",\"images\":[\"tools\"]}}]}")));
     }
 
     @Test
     void reservedAdminRoleIsRefused() throws Exception {
-        assertThrows(SetupException.class, () -> new RoleGroup().put(drafts,
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts,
                 json("{\"roles\":[{\"name\":\"admin\",\"tools\":[\"*\"]}]}")));
     }
 
     @Test
     void roleHeldByAUserCannotBeRemoved() throws Exception {
-        new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"staff\",\"tools\":[\"*\"]}]}"));
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"staff\",\"tools\":[\"*\"]}]}"));
         new UserGroup().put(drafts, json("{\"users\":[{\"id\":\"alice\",\"role\":\"staff\",\"password\":\"long-enough-pw\"}]}"));
 
-        assertThrows(SetupException.class, () -> new RoleGroup().put(drafts, json("{\"roles\":[]}")));
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[]}")));
         assertEquals(1, drafts.roles().all().size());
     }
 
@@ -106,19 +107,101 @@ class RolesAndUsersGroupsTest {
     void cliHasNoRoleLoopAndNoUsers() throws Exception {
         chooseInterface("cli", "password");
 
-        JsonNode roles = new RoleGroup().get(drafts);
+        JsonNode roles = new RoleGroup(TOOLS).get(drafts);
         JsonNode users = new UserGroup().get(drafts);
 
         assertFalse(roles.get("web").asBoolean());
         assertEquals(0, roles.get("roles").size());
+        assertEquals("default", roles.get("cliRole").get("name").asText());
         assertFalse(users.get("web").asBoolean());
-        assertThrows(SetupException.class, () -> new RoleGroup().put(drafts, json("{\"roles\":[]}")));
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[]}")));
         assertThrows(SetupException.class, () -> new UserGroup().put(drafts, json("{\"users\":[]}")));
     }
 
     @Test
+    void cliDefaultRoleStartsWithTheJllmImageAndNoRules() throws Exception {
+        chooseInterface("cli", "password");
+
+        JsonNode role = new RoleGroup(TOOLS).get(drafts).get("cliRole");
+
+        assertEquals(org.kendar.llm.harness.HarnessConfig.Docker.DEFAULT_IMAGE, role.get("image").asText());
+        assertEquals(0, role.get("deny").size());
+        assertEquals(0, role.get("ask").size());
+        assertEquals(0, role.get("allow").size());
+    }
+
+    @Test
+    void cliDefaultRoleSavesRulesAndImageIntoTheSettings() throws Exception {
+        chooseInterface("cli", "password");
+        drafts.save(Map.of("sandbox", json("{\"docker\":{\"cleanup\":{\"idleMinutes\":30}}}")));
+
+        new RoleGroup(TOOLS).put(drafts, json("{\"cliRole\":{\"deny\":[\"bash(rm -rf)\"],\"ask\":[\"web_fetch\"],"
+                + "\"allow\":[\"read_file\"],\"image\":\"python:3.12-slim\"}}"));
+
+        JsonNode role = new RoleGroup(TOOLS).get(drafts).get("cliRole");
+        assertEquals("bash(rm -rf)", role.get("deny").get(0).asText());
+        assertEquals("web_fetch", role.get("ask").get(0).asText());
+        assertEquals("read_file", role.get("allow").get(0).asText());
+        assertEquals("python:3.12-slim", role.get("image").asText());
+        JsonNode docker = drafts.sections().get("sandbox").get("docker");
+        assertEquals(30, docker.get("cleanup").get("idleMinutes").asInt());
+        assertEquals("python:3.12-slim", docker.get("image").asText());
+    }
+
+    @Test
+    void cliDefaultRoleRefusesBadRulesAndImages() throws Exception {
+        chooseInterface("cli", "password");
+
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts,
+                json("{\"cliRole\":{\"deny\":[\"(rm)\"],\"image\":\"python:3\"}}")));
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts,
+                json("{\"cliRole\":{\"deny\":[\"bash[\"],\"image\":\"python:3\"}}")));
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts,
+                json("{\"cliRole\":{\"image\":\"python 3\"}}")));
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts,
+                json("{\"cliRole\":{\"image\":\"\"}}")));
+    }
+
+    @Test
+    void catalogListsTheStandardToolsWithTheArgumentTheirRulesMatch() throws Exception {
+        drafts.save(Map.of("mcpServers", json("[{\"name\":\"docs\",\"url\":\"http://localhost:1/mcp\"}]"),
+                "restApis", json("[{\"name\":\"pets\",\"baseUrl\":\"http://localhost:1\",\"openApiUrl\":\"http://localhost:1/o\"}]")));
+
+        JsonNode catalog = new RoleGroup(TOOLS).get(drafts).get("catalog");
+
+        Map<String, String> arguments = new java.util.HashMap<>();
+        catalog.get("tools").forEach(t -> arguments.put(t.get("name").asText(),
+                t.get("argument").isNull() ? null : t.get("argument").asText()));
+        assertEquals("command", arguments.get("bash"));
+        assertEquals("path", arguments.get("write_file"));
+        assertEquals("url", arguments.get("web_fetch"));
+        assertEquals("query", arguments.get("web_search"));
+        assertTrue(arguments.containsKey("glob"));
+        assertEquals(null, arguments.get("glob"));
+        List<String> patterns = new java.util.ArrayList<>();
+        catalog.get("sources").forEach(s -> patterns.add(s.get("pattern").asText()));
+        assertEquals(List.of("mcp__docs__*", "pets__*"), patterns);
+    }
+
+    @Test
+    void webRulesApplyToEveryRoleAndAreChecked() throws Exception {
+        new RoleGroup(TOOLS).put(drafts, json("{\"rules\":{\"deny\":[\"bash(rm -rf)\"],\"ask\":[],\"allow\":[\"read_file\"]}}"));
+
+        JsonNode rules = new RoleGroup(TOOLS).get(drafts).get("rules");
+        assertEquals("bash(rm -rf)", rules.get("deny").get(0).asText());
+        assertEquals(0, rules.get("ask").size());
+        assertEquals("read_file", rules.get("allow").get(0).asText());
+        assertFalse(drafts.sections().get("permissions").has("ask"));
+        assertThrows(SetupException.class, () -> new RoleGroup(TOOLS).put(drafts,
+                json("{\"rules\":{\"deny\":[\"bash[\"]}}")));
+
+        new RoleGroup(TOOLS).put(drafts, json("{\"rules\":{\"deny\":[],\"ask\":[],\"allow\":[]}}"));
+        assertFalse(drafts.sections().containsKey("permissions"));
+    }
+
+    @Test
     void newPasswordUserNeedsAPasswordThatIsNotTheDefault() throws Exception {
-        new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"staff\",\"tools\":[\"*\"]}]}"));
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"staff\",\"tools\":[\"*\"]}]}"));
 
         assertThrows(SetupException.class, () -> new UserGroup().put(drafts, json("{\"users\":[{\"id\":\"bob\",\"role\":\"staff\"}]}")));
         assertThrows(SetupException.class, () -> new UserGroup().put(drafts,
@@ -129,7 +212,7 @@ class RolesAndUsersGroupsTest {
 
     @Test
     void passwordIsStoredHashedAndNeverReturned() throws Exception {
-        new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"staff\",\"tools\":[\"*\"]}]}"));
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"staff\",\"tools\":[\"*\"]}]}"));
         new UserGroup().put(drafts, json("{\"users\":[{\"id\":\"alice\",\"name\":\"Alice\",\"role\":\"staff\","
                 + "\"password\":\"long-enough-pw\",\"expiresAt\":\"2027-06-30T00:00:00Z\"}]}"));
 
@@ -167,32 +250,32 @@ class RolesAndUsersGroupsTest {
 
     @Test
     void roleToolPermissionsAndOtherSettingsAreEditableAndKeptWhenOmitted() throws Exception {
-        new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"*\"],"
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"*\"],"
                 + "\"toolPermissions\":{\"bash\":\"deny\"},\"otherSettings\":{\"scoped-instructions\":true}}]}"));
 
-        JsonNode reopened = new RoleGroup().get(drafts).get("roles").get(0);
+        JsonNode reopened = new RoleGroup(TOOLS).get(drafts).get("roles").get(0);
         assertEquals("deny", reopened.get("toolPermissions").get("bash").asText());
         assertTrue(reopened.get("otherSettings").get("scoped-instructions").asBoolean());
 
-        new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"read_file\"]}]}"));
-        JsonNode kept = new RoleGroup().get(drafts).get("roles").get(0);
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"read_file\"]}]}"));
+        JsonNode kept = new RoleGroup(TOOLS).get(drafts).get("roles").get(0);
         assertEquals("deny", kept.get("toolPermissions").get("bash").asText());
         assertTrue(kept.get("otherSettings").get("scoped-instructions").asBoolean());
 
-        new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"read_file\"],"
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"read_file\"],"
                 + "\"toolPermissions\":{},\"otherSettings\":{}}]}"));
-        JsonNode cleared = new RoleGroup().get(drafts).get("roles").get(0);
+        JsonNode cleared = new RoleGroup(TOOLS).get(drafts).get("roles").get(0);
         assertEquals(0, cleared.get("toolPermissions").size());
         assertEquals(0, cleared.get("otherSettings").size());
     }
 
     @Test
     void sandboxLimitsAndCleanupSurviveAFormSave() throws Exception {
-        new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"*\"],"
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"*\"],"
                 + "\"sandbox\":{\"kind\":\"docker-open\",\"scope\":\"chat\","
                 + "\"cleanup\":{\"idleMinutes\":30}}}]}"));
 
-        new RoleGroup().put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"*\"],"
+        new RoleGroup(TOOLS).put(drafts, json("{\"roles\":[{\"name\":\"ops\",\"tools\":[\"*\"],"
                 + "\"sandbox\":{\"kind\":\"docker-open\",\"scope\":\"user\"}}]}"));
 
         var sandbox = drafts.roles().find("ops").orElseThrow().setting("sandbox");

@@ -16,6 +16,7 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -55,9 +56,11 @@ class ProbesTest {
                 reply(exchange, 202, "");
                 return;
             }
-            String body = "{\"jsonrpc\":\"2.0\",\"id\":" + request.get("id").asLong()
-                    + ",\"result\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},"
-                    + "\"serverInfo\":{\"name\":\"docs\",\"version\":\"1\"}}}";
+            String result = "tools/list".equals(request.path("method").asText())
+                    ? "{\"tools\":[{\"name\":\"search\",\"description\":\"Find pages\\nmore\"},{\"name\":\"drop.all\"}]}"
+                    : "{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},"
+                    + "\"serverInfo\":{\"name\":\"docs\",\"version\":\"1\"}}";
+            String body = "{\"jsonrpc\":\"2.0\",\"id\":" + request.get("id").asLong() + ",\"result\":" + result + "}";
             reply(exchange, 200, body);
         });
         server.createContext("/openapi.json", exchange -> reply(exchange, 200, OPENAPI));
@@ -71,10 +74,15 @@ class ProbesTest {
         server.stop(0);
     }
 
+    /** A path as a JSON string value: backslashes of Windows paths escaped. */
+    private static String esc(Path path) {
+        return path.toString().replace("\\", "\\\\");
+    }
+
     @Test
     void providerAnswersItsModelListWithTheKeyFromTheEnvironment() throws Exception {
         Probes.Probe result = probes.provider(provider("{\"name\":\"claude\",\"type\":\"anthropic\","
-                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${PROBE_KEY}\"}"));
+                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${PROBE_KEY}\"}"), null);
 
         assertTrue(result.ok(), result.message());
     }
@@ -82,7 +90,7 @@ class ProbesTest {
     @Test
     void providerRefusedWhenTheKeyIsWrong() throws Exception {
         Probes.Probe result = probes.provider(provider("{\"name\":\"claude\",\"type\":\"anthropic\","
-                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${WRONG_KEY}\"}"));
+                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${WRONG_KEY}\"}"), null);
 
         assertFalse(result.ok());
         assertEquals(401, result.status());
@@ -92,17 +100,25 @@ class ProbesTest {
     @Test
     void providerNamesTheMissingVariableWithoutTouchingTheKey() throws Exception {
         Probes.Probe result = probes.provider(provider("{\"name\":\"claude\",\"type\":\"anthropic\","
-                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${ABSENT_KEY}\"}"));
+                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${ABSENT_KEY}\"}"), null);
 
         assertFalse(result.ok());
         assertTrue(result.message().contains("export ABSENT_KEY=<value>"), result.message());
     }
 
     @Test
+    void providerUsesTheTypedKeyWhenTheVariableIsNotSet() throws Exception {
+        Probes.Probe result = probes.provider(provider("{\"name\":\"claude\",\"type\":\"anthropic\","
+                + "\"baseUrl\":\"" + base + "\",\"apiKey\":\"${ABSENT_KEY}\"}"), KEY);
+
+        assertTrue(result.ok(), result.message());
+    }
+
+    @Test
     void providerUnreachableWhenNothingListens() throws Exception {
         int closed = freePort();
         Probes.Probe result = probes.provider(provider("{\"name\":\"local\",\"type\":\"ollama\","
-                + "\"baseUrl\":\"http://127.0.0.1:" + closed + "\"}"));
+                + "\"baseUrl\":\"http://127.0.0.1:" + closed + "\"}"), null);
 
         assertFalse(result.ok());
         assertTrue(result.message().startsWith("Cannot reach"), result.message());
@@ -134,7 +150,7 @@ class ProbesTest {
     @Test
     void stdioServerThatDoesNotExistFailsWithoutHanging() throws Exception {
         Probes.Probe result = probes.mcp(MAPPER.readTree("{\"name\":\"local\",\"command\":\""
-                + dir.resolve("no-such-mcp-binary") + "\"}"));
+                + esc(dir.resolve("no-such-mcp-binary")) + "\"}"));
 
         assertFalse(result.ok());
         assertTrue(result.message().startsWith("The MCP server did not answer initialize"), result.message());
@@ -168,9 +184,43 @@ class ProbesTest {
     void openApiFileIsReadFromDisk() throws Exception {
         Path file = Files.writeString(dir.resolve("orders.json"), OPENAPI);
 
-        Probes.Probe result = probes.openApi(MAPPER.readTree("{\"name\":\"orders\",\"openApiFile\":\"" + file + "\"}"));
+        Probes.Probe result = probes.openApi(MAPPER.readTree("{\"name\":\"orders\",\"openApiFile\":\"" + esc(file) + "\"}"));
 
         assertTrue(result.ok(), result.message());
+    }
+
+    @Test
+    void mcpToolsAreListedWithTheirJllmNamesAndTheDenyListApplied() throws Exception {
+        Probes.ToolListing listing = probes.mcpTools(MAPPER.readTree("{\"name\":\"docs\",\"url\":\"" + base + "/mcp\","
+                + "\"headers\":{\"Authorization\":\"Bearer ${PROBE_KEY}\"},\"denyList\":[\"drop*\"]}"));
+
+        assertTrue(listing.ok(), listing.message());
+        assertEquals(List.of(new Probes.ToolEntry("search", "mcp__docs__search", "Find pages")), listing.tools());
+    }
+
+    @Test
+    void mcpToolsOfAnOAuthServerAreKnownAfterTheSignIn() throws Exception {
+        Probes.ToolListing listing = probes.mcpTools(MAPPER.readTree("{\"name\":\"docs\",\"url\":\"" + base
+                + "/mcp\",\"oauth\":true}"));
+
+        assertFalse(listing.ok());
+        assertTrue(listing.message().contains("sign-in"), listing.message());
+    }
+
+    @Test
+    void apiToolsArePlacedUnderTheirPathAndMethod() throws Exception {
+        Path file = Files.writeString(dir.resolve("pets.json"), "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"P\","
+                + "\"version\":\"1\"},\"paths\":{"
+                + "\"/pets\":{\"get\":{\"operationId\":\"listPets\",\"summary\":\"All pets\","
+                + "\"responses\":{\"200\":{\"description\":\"ok\"}}}},"
+                + "\"/pets/{id}\":{\"delete\":{\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}");
+
+        Probes.ToolListing listing = probes.apiTools(MAPPER.readTree("{\"name\":\"pets\",\"baseUrl\":\"http://x\","
+                + "\"openApiFile\":\"" + esc(file) + "\"}"));
+
+        assertTrue(listing.ok(), listing.message());
+        assertEquals(List.of(new Probes.ToolEntry("pets/GET", "pets__listPets", "All pets"),
+                new Probes.ToolEntry("pets/{id}/DELETE", "pets__DELETE__pets__id_", "")), listing.tools());
     }
 
     @Test

@@ -11,6 +11,9 @@ import io.swagger.v3.parser.core.models.SwaggerParseResult;
 import org.kendar.llm.harness.llm.ProviderSettings;
 import org.kendar.llm.harness.integration.McpHttpClient;
 import org.kendar.llm.harness.integration.McpStdioClient;
+import org.kendar.llm.harness.integration.RestApiToolProvider;
+import org.kendar.llm.harness.integration.ToolNames;
+import org.kendar.llm.harness.util.ToolFilter;
 import org.kendar.llm.harness.settings.McpServerSettings;
 import org.kendar.llm.harness.settings.RestApiSettings;
 import org.kendar.llm.setup.group.ProviderGroup;
@@ -119,14 +122,19 @@ public final class Probes {
         }
     }
 
-    public Probe provider(JsonNode provider) {
+    /**
+     * @param testKey a key typed in the wizard just for this test, used instead of the environment reference and
+     *                never stored; null or blank to use the configured reference
+     */
+    public Probe provider(JsonNode provider, String testKey) {
         try {
             ProviderSettings settings = MAPPER.treeToValue(provider, ProviderSettings.class);
             String type = settings.effectiveType();
             if (!ProviderGroup.TYPES.contains(type)) {
                 return fail("There is no connection test for the type '" + type + "' yet");
             }
-            String key = settings.apiKey() == null ? null : expand(settings.apiKey());
+            boolean typedKey = testKey != null && !testKey.isBlank();
+            String key = typedKey ? testKey.trim() : settings.apiKey() == null ? null : expand(settings.apiKey());
             boolean keyNeeded = settings.requireApiKey() == null ? !"ollama".equals(type) : settings.requireApiKey();
             if (keyNeeded && (key == null || key.isBlank())) {
                 return fail("No API key: the value of apiKey is not set");
@@ -197,6 +205,106 @@ public final class Probes {
         } catch (IllegalArgumentException | IOException e) {
             return fail("Cannot read the OpenAPI document: " + describe(e));
         }
+    }
+
+    /**
+     * One tool of a source. {@code path} places it in a tree ('/'-separated: the remote tool name for an MCP server,
+     * the path template and the method for a REST API); {@code tool} is the name jllm gives it.
+     */
+    public record ToolEntry(String path, String tool, String description) {
+    }
+
+    /** The tools of a source, read now; {@code ok} false with the reason when it cannot be read. */
+    public record ToolListing(boolean ok, String message, List<ToolEntry> tools) {
+    }
+
+    /** Connects to the MCP server and lists the tools its allowList/denyList let through. */
+    public ToolListing mcpTools(JsonNode server) {
+        McpServerSettings settings;
+        try {
+            settings = MAPPER.treeToValue(server, McpServerSettings.class);
+        } catch (IOException | IllegalArgumentException e) {
+            return unlisted("The MCP server is not valid: " + describe(e));
+        }
+        try {
+            List<JsonNode> listed = settings.url() != null && !settings.url().isBlank()
+                    ? new McpHttpClient(http, MAPPER, expand(settings.url()), expandAll(settings.headers())).listTools()
+                    : listStdio(settings);
+            List<ToolEntry> out = new ArrayList<>();
+            for (JsonNode t : listed) {
+                String remote = t.path("name").asText("");
+                if (remote.isBlank() || !ToolFilter.visible(settings.allowList(), settings.denyList(), remote)) {
+                    continue;
+                }
+                out.add(new ToolEntry(remote, ToolNames.of("mcp__" + settings.name() + "__" + remote),
+                        firstLine(t.path("description").asText(""))));
+            }
+            return new ToolListing(true, out.size() + " tools", out);
+        } catch (MissingEnv e) {
+            return unlisted(missingEnv(e).message());
+        } catch (TimeoutException e) {
+            return unlisted("The MCP server did not answer within " + STDIO_TIMEOUT.toSeconds() + " seconds");
+        } catch (ExecutionException e) {
+            return unlisted("The MCP server did not list its tools: " + describe(e.getCause() == null ? e : e.getCause()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return unlisted("Interrupted");
+        } catch (IOException | RuntimeException e) {
+            String message = describe(e);
+            if (Boolean.TRUE.equals(settings.oauth()) && message.contains("HTTP 401")) {
+                return unlisted("OAuth server: its tools are known after the sign-in at the first run");
+            }
+            return unlisted("The MCP server did not list its tools: " + message);
+        }
+    }
+
+    /** Reads the OpenAPI document and lists the operations its allowedPaths/denyPaths let through. */
+    public ToolListing apiTools(JsonNode api) {
+        try {
+            RestApiSettings s = MAPPER.treeToValue(api, RestApiSettings.class);
+            RestApiSettings expanded = new RestApiSettings(s.name(), s.baseUrl(),
+                    s.openApiUrl() == null ? null : expand(s.openApiUrl()), s.openApiFile(), expandAll(s.headers()),
+                    s.group(), s.allowedPaths(), s.enabled(), s.denyPaths(), s.oauth());
+            List<ToolEntry> out = new ArrayList<>();
+            for (RestApiToolProvider.ApiOperation op : RestApiToolProvider.operations(expanded, Map.of())) {
+                String path = op.path().replaceAll("^/+|/+$", "");
+                out.add(new ToolEntry((path.isEmpty() ? "" : path + "/") + op.method(), op.tool(),
+                        op.summary() == null ? "" : firstLine(op.summary())));
+            }
+            return new ToolListing(true, out.size() + " operations", out);
+        } catch (MissingEnv e) {
+            return unlisted(missingEnv(e).message());
+        } catch (IOException | RuntimeException e) {
+            return unlisted("Cannot read the OpenAPI document: " + describe(e));
+        }
+    }
+
+    private List<JsonNode> listStdio(McpServerSettings settings)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        List<String> args = settings.args().stream().map(this::expand).toList();
+        McpStdioClient client = new McpStdioClient(MAPPER, settings.name(), expand(settings.command()), args,
+                expandAll(settings.env()), null);
+        ExecutorService pool = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "setup-mcp-tools");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            return pool.submit(client::listTools).get(STDIO_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+        } finally {
+            client.close();
+            pool.shutdownNow();
+        }
+    }
+
+    private static String firstLine(String text) {
+        String d = text.strip();
+        int nl = d.indexOf('\n');
+        return nl > 0 ? d.substring(0, nl) : d;
+    }
+
+    private static ToolListing unlisted(String message) {
+        return new ToolListing(false, message, List.of());
     }
 
     private Probe mcpHttp(McpServerSettings settings) {

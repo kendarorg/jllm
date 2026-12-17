@@ -18,6 +18,7 @@ import org.kendar.llm.setup.group.CatalogGroup;
 import org.kendar.llm.setup.group.IntegrationGroup;
 import org.kendar.llm.setup.group.PluginGroup;
 import org.kendar.llm.setup.group.RoleGroup;
+import org.kendar.llm.setup.group.ToolCatalog;
 import org.kendar.llm.setup.group.UserGroup;
 import org.kendar.llm.setup.group.ProviderGroup;
 import org.kendar.llm.setup.group.StartGroup;
@@ -46,7 +47,7 @@ public final class SetupApi {
     private final PluginGroup plugins = new PluginGroup();
     private final IntegrationGroup integrations = new IntegrationGroup();
     private final CatalogGroup catalog = new CatalogGroup();
-    private final RoleGroup roles = new RoleGroup();
+    private final RoleGroup roles = new RoleGroup(new ToolCatalog());
     private final UserGroup users = new UserGroup();
 
     public SetupApi(DraftService drafts) {
@@ -119,18 +120,46 @@ public final class SetupApi {
             case "GET /api/review" -> ok(Review.build(drafts));
             case "POST /api/review/apply" -> ok(new Applier(drafts).apply(parse(body, Applier.Request.class)));
             case "GET /api/run" -> ok(RunCommand.compose(drafts));
-            case "POST /api/probe/provider" -> probe(probes.provider(ProviderGroup.check(parse(body, JsonNode.class))));
+            case "POST /api/run" -> ok(RunCommand.compose(drafts, parse(body, RunCommand.Options.class)));
+            case "POST /api/probe/provider" -> {
+                JsonNode request = parse(body, JsonNode.class);
+                JsonNode testKey = request.get("testKey");
+                yield probe(probes.provider(ProviderGroup.check(request.get("provider")),
+                        testKey == null || testKey.isNull() ? null : testKey.asText()));
+            }
             case "POST /api/probe/mcp" -> probe(probes.mcp(
                     IntegrationGroup.checkMcp(parse(body, JsonNode.class), IntegrationGroup.cliInterface(drafts))));
             case "POST /api/probe/openapi" -> probe(probes.openApi(restCheck(parse(body, JsonNode.class))));
             case "POST /api/probe/docker" -> probe(probes.dockerImage(CatalogGroup.check(parse(body, JsonNode.class))));
             case "POST /api/plugins/scan" -> ok(scan(parse(body, JsonNode.class)));
+            case "POST /api/roles/tools" -> ok(MAPPER.valueToTree(sourceTools(parse(body, JsonNode.class))));
             default -> error(404, "not_found", "No such endpoint");
         };
     }
 
     private static JsonNode restCheck(JsonNode body) {
         return IntegrationGroup.checkRest(body);
+    }
+
+    /** The tools of one MCP server or REST API of the draft ({@code kind} mcp or api, {@code name}), read now. */
+    private Probes.ToolListing sourceTools(JsonNode body) {
+        String kind = body.path("kind").asText("");
+        String name = body.path("name").asText("");
+        String section = switch (kind) {
+            case "mcp" -> "mcpServers";
+            case "api" -> "restApis";
+            default -> throw SetupException.badRequest("kind is mcp or api");
+        };
+        JsonNode list = drafts.sections().get(section);
+        if (list != null && list.isArray()) {
+            for (JsonNode entry : list) {
+                if (name.equals(entry.path("name").asText(null))) {
+                    return "mcp".equals(kind) ? probes.mcpTools(entry) : probes.apiTools(entry);
+                }
+            }
+        }
+        throw SetupException.badRequest("There is no " + ("mcp".equals(kind) ? "MCP server" : "REST API")
+                + " named '" + name + "' in group 3");
     }
 
     private ObjectNode scan(JsonNode body) {

@@ -3,10 +3,12 @@ package org.kendar.llm.setup.group;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.HarnessConfig;
 import org.kendar.llm.harness.identity.CostBudget;
 import org.kendar.llm.harness.identity.Role;
 import org.kendar.llm.harness.identity.RoleSandbox;
 import org.kendar.llm.harness.identity.User;
+import org.kendar.llm.harness.permission.PermissionRules;
 import org.kendar.llm.harness.permission.ToolPermission;
 import org.kendar.llm.setup.SetupException;
 import org.kendar.llm.setup.draft.DraftService;
@@ -35,6 +37,12 @@ public final class RoleGroup {
     /** Settings the form edits through its own fields; the free-form settings never carry them. */
     private static final Set<String> OWNED = Set.of(Role.SANDBOX, Role.COST_BUDGET, RoleLimits.SETTING);
 
+    private final ToolCatalog catalog;
+
+    public RoleGroup(ToolCatalog catalog) {
+        this.catalog = catalog;
+    }
+
     public ObjectNode get(DraftService drafts) {
         boolean web = !IntegrationGroup.cliInterface(drafts);
         ObjectNode out = Fields.MAPPER.createObjectNode();
@@ -44,19 +52,41 @@ public final class RoleGroup {
             drafts.roles().all().stream()
                     .filter(role -> !role.fixed())
                     .forEach(role -> roles.add(view(role)));
+            out.set("rules", rules(drafts));
+        }
+        if (!web) {
+            out.set("cliRole", cliRole(drafts));
         }
         ArrayNode images = out.putArray("images");
         CatalogGroup.stored(drafts).images().forEach(entry -> images.addObject()
                 .put("name", entry.name())
                 .put("mode", entry.mode()));
+        out.set("catalog", catalog.view(drafts));
         return out;
     }
 
+    /**
+     * Web: {@code roles} replaces the roles, {@code rules} the regex tool rules of the {@code permissions} section,
+     * which apply to every role. Command line: {@code cliRole}.
+     */
     public void put(DraftService drafts, JsonNode body) {
         if (IntegrationGroup.cliInterface(drafts)) {
-            throw SetupException.badRequest("The command-line interface has one default role; roles are not set here");
+            putCliRole(drafts, body);
+            return;
         }
-        ArrayNode input = Fields.array(Fields.object(body, "The roles").get("roles"), "roles");
+        ObjectNode in = Fields.object(body, "The roles");
+        if (in.has("rules")) {
+            Map<String, JsonNode> sections = new LinkedHashMap<>(drafts.sections());
+            putRules(sections, parseRules(Fields.object(in.get("rules"), "The tool rules"), "The tool rules"));
+            drafts.save(sections);
+        }
+        if (in.has("roles")) {
+            putRoles(drafts, in);
+        }
+    }
+
+    private void putRoles(DraftService drafts, ObjectNode body) {
+        ArrayNode input = Fields.array(body.get("roles"), "roles");
         ImageSettings.Config catalog = CatalogGroup.stored(drafts);
         var roles = drafts.roles();
         Map<String, Role> stored = new LinkedHashMap<>();
@@ -83,6 +113,88 @@ public final class RoleGroup {
         }
         next.forEach(roles::save);
         removed.forEach(roles::delete);
+    }
+
+    /**
+     * The command-line interface has no stored roles. Its one {@code default} role is the {@code permissions} rules
+     * (regex tool patterns: deny, ask, allow) and the free-text {@code sandbox.docker.image} of the settings.
+     */
+    static ObjectNode cliRole(DraftService drafts) {
+        JsonNode settings = Fields.MAPPER.valueToTree(drafts.sections());
+        ObjectNode out = rules(drafts);
+        out.put("name", "default");
+        String image = settings.at("/sandbox/docker/image").asText("");
+        out.put("image", image.isBlank() ? HarnessConfig.Docker.DEFAULT_IMAGE : image);
+        return out;
+    }
+
+    /** The regex tool rules of the {@code permissions} section: {@code deny}, {@code ask}, {@code allow}. */
+    static ObjectNode rules(DraftService drafts) {
+        JsonNode settings = Fields.MAPPER.valueToTree(drafts.sections());
+        ObjectNode out = Fields.MAPPER.createObjectNode();
+        for (String kind : List.of("deny", "ask", "allow")) {
+            ArrayNode list = out.putArray(kind);
+            settings.at("/permissions/" + kind).forEach(rule -> list.add(rule.asText()));
+        }
+        return out;
+    }
+
+    private static void putCliRole(DraftService drafts, JsonNode body) {
+        ObjectNode in = Fields.object(Fields.object(body, "The default role").get("cliRole"), "The default role");
+        Map<String, List<String>> rules = parseRules(in, "The default role");
+        String image = Fields.text(in, "image");
+        if (image == null || image.length() > 300 || image.chars().anyMatch(Character::isWhitespace)) {
+            throw SetupException.badRequest("The image is a name without spaces, up to 300 characters");
+        }
+        Map<String, JsonNode> sections = new LinkedHashMap<>(drafts.sections());
+        putRules(sections, rules);
+        JsonNode stored = sections.get("sandbox");
+        ObjectNode sandbox = stored instanceof ObjectNode node ? node.deepCopy() : Fields.MAPPER.createObjectNode();
+        JsonNode dockerNode = sandbox.get("docker");
+        ObjectNode docker = dockerNode instanceof ObjectNode node ? node : sandbox.putObject("docker");
+        docker.put("image", image);
+        sections.put("sandbox", sandbox);
+        drafts.save(sections);
+    }
+
+    private static void putRules(Map<String, JsonNode> sections, Map<String, List<String>> rules) {
+        ObjectNode permissions = Fields.MAPPER.createObjectNode();
+        rules.forEach((kind, list) -> {
+            if (!list.isEmpty()) {
+                permissions.set(kind, Fields.MAPPER.valueToTree(list));
+            }
+        });
+        if (permissions.isEmpty()) {
+            sections.remove("permissions");
+        } else {
+            sections.put("permissions", permissions);
+        }
+    }
+
+    /** The deny, ask and allow lists of {@code in}, checked by the parser jllm uses. */
+    private static Map<String, List<String>> parseRules(ObjectNode in, String what) {
+        Map<String, List<String>> rules = new LinkedHashMap<>();
+        for (String kind : List.of("deny", "ask", "allow")) {
+            List<String> list = new ArrayList<>();
+            for (JsonNode rule : Fields.array(in.get(kind), kind)) {
+                if (!rule.isTextual() || rule.asText().isBlank() || rule.asText().length() > 400) {
+                    throw SetupException.badRequest("Each " + kind + " rule is text of 1 to 400 characters");
+                }
+                if (rule.asText().strip().startsWith("(")) {
+                    // jllm would skip it with a warning: a deny rule must never vanish silently
+                    throw SetupException.badRequest("The " + kind + " rule '" + rule.asText().strip()
+                            + "' has no tool pattern before the '('");
+                }
+                list.add(rule.asText().strip());
+            }
+            rules.put(kind, list);
+        }
+        try {
+            PermissionRules.parse(rules.get("deny"), rules.get("ask"), rules.get("allow"));
+        } catch (IllegalArgumentException e) {
+            throw SetupException.badRequest(what + " has an invalid tool rule: " + e.getMessage());
+        }
+        return rules;
     }
 
     /** One role as the wizard keeps it. {@code previous} is the stored role of the same name, or null when new. */
