@@ -672,6 +672,46 @@ compatibility was kept.
 - **Plans:** the old plan files were turned into issue drafts under `plans/` (goal: delete the plans and track
   everything as issues). Version `3.0.0-jllm`.
 
+## 32. Guided setup, the eval runner and harness-bench
+- **Guided setup (`jllm-setup`):** a separate program, shipped only in the release zip (`jllm-setup.jar`, `run-setup.sh|.cmd`;
+  `setup.sh|.ps1` offer to start it) and never published to Maven Central. It serves a local page on `127.0.0.1` with a
+  random per-start token and writes the jllm configuration in groups: start source (last draft, a `.jllm` directory, a
+  SQL store or empty), models with a connection test, plugins, REST APIs and MCP servers with a reachability test, the
+  Docker image catalog, roles (tool patterns checked against a tool catalog built from the providers, plugins and API
+  operations, sandbox kind, budgets and limits), users, a review against the current configuration, and the run
+  command. Every change goes to a draft first; nothing outside it is written before the review is confirmed. Security
+  levels quick start, standard and hardened set the defaults; the review asks to confirm every weaker setting.
+  Installation choices are kept in `setup.json` next to the jar. Supporting changes: the file user and role
+  repositories moved to `jllm-web-commons`, `RestApiToolProvider.operations` lists API operations without building the
+  tools, `PermissionRules.argumentField` is public.
+- **Eval runner (`eval/jllm-eval-runner`):** a local web app that replaces the shell scripts and the Python packages
+  of `eval/` (`eval/common`, the harness-bench and SWE-bench runners). Pages: checks, environment, jllm-eval, llama.cpp
+  server, harness-bench, SWE-bench (jllm, mini-SWE-agent, opencode), reports, jobs, runs, results. Each bench page is a
+  form with the exact commands, a cost estimate from earlier runs of the same model, batches, resume and a confirmation.
+  The eval report code moved from test sources to `eval/jllm-eval-report`; presets moved to `eval/jllm-eval/presets`.
+- **Eval store (`eval/data`):** one `<eval>.jsonl` per eval (one line per run) and half-year
+  `<yyyy><A|B>.<eval>.detail.jsonl` files (one line per task result), merged with `merge=union`. `eval/index.md` and
+  the per-eval pages are generated from them; a run has a detail flag, a Markdown note, rebuild and delete. The old
+  `eval-results/history` files and `eval/results.json` were imported and removed.
+- **harness-bench:** runner for Qihoo360/harness-bench (Software Engineering domain, 71 runnable tasks) with jllm,
+  opencode and mini as agents, plus `reference` (graded seed with the reference tests, expected 100%) and `fake` modes;
+  trials, batches, resume, a task-by-task comparison of runs. A model proxy inside each agent container enforces the
+  turn limit, sets temperature and thinking, clamps output tokens and counts calls and tokens, so every agent runs
+  with the same settings. First runs on the 71 tasks: Claude Haiku 5.5 jllm 29, opencode 28, mini 26; Qwen4-35B-A3B
+  jllm 27 and opencode 27, with jllm at about half of opencode's tokens per task.
+- **SWE-bench:** opencode added as a third agent next to jllm and mini-SWE-agent, on the same instances and scorer.
+- **Thinking tokens:** `Usage` carries `reasoningTokens` and `estimatedReasoningTokens`; when the provider reports no
+  count it is estimated from the reasoning text (one token per four characters, at most the output) and priced as
+  output. Chats store both (SQL schema 16); the CLI JSON report gains `thinking` and `thinkingSource`.
+- **Providers:** `cacheControl` (type `litellm` only, rejected elsewhere) adds Anthropic `cache_control` breakpoints on
+  the system and trailing message for a LiteLLM entry routed to Claude. Qwen and Gemma models get
+  `chat_template_kwargs.enable_thinking` without a `reasoning_effort`, which their template rejects in combination.
+  CLI options `--thinking` and `--temperature` override the provider for the session.
+- **Approvals:** grants chosen in an approval (tool, command, directory, host) are stored while the chat's dialog lock
+  is held, so calls queued behind it do not ask again; the CLI echoes the typed answer.
+- **Fixes:** the remote file backend retries read-only calls when the daemon drops the connection right after a
+  container restart (writes are never retried); `JAVA_HOME` joins the default environment whitelist.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share, then several web nodes on one
@@ -688,5 +728,6 @@ compatibility was kept.
   cluster backend.
 - **Verification:** scripted fake models, then a live eval suite against real models with a recorded history and
   baselines, whose failures drive the wording of what the model is told, then a SWE-bench run in containers scored
-  by the official harness and compared with mini-swe-agent, then a two-node test that kills nodes on purpose.
+  by the official harness and compared with mini-swe-agent, then a two-node test that kills nodes on purpose, then
+  one eval runner with a tracked result store and harness-bench runs against opencode and mini under the same limits.
 - **Unchanged throughout:** the prompt-cache prefix must stay byte-stable.
