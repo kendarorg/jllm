@@ -1,5 +1,5 @@
 # Runs the built CLI (jllm-cli\target) with the GraalJS set of .downloaded-libs\graal\<graalvm.version>\repo on the class path.
-# Needs scripts\setup\setup first, then mvn -DskipTests package.
+# Needs scripts\setup\setup.ps1 first, then mvn -DskipTests package.
 # Usage: scripts\run\run-cli.ps1 [config] [cli arguments]. config is a folder of samples\runConfigs\: cliSafe (default) or unsafe
 # (development and testing only). The current directory is the project the agent works on.
 $ErrorActionPreference = 'Stop'

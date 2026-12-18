@@ -14,7 +14,7 @@ verify the cluster, not a model. Docs: docs/enterprise/open-test-recipes.md (Two
 --docker-host  the Docker host of the services and the sandboxes (default: DOCKER_HOST is dropped: the local daemon)
 
 Needs Python 3.9+, docker with compose, a JDK 21 (JLLM_JAVA, else JAVA_HOME, else java on the PATH) and the PostgreSQL
-driver in .downloaded-libs/postgres (scripts/setup/fetch-sql-driver postgres). Standard library only. Exit code 1 when a
+driver in .downloaded-libs/postgres (scripts/setup/fetch-sql-driver.sh postgres; .ps1 on Windows). Standard library only. Exit code 1 when a
 check fails.
 """
 import argparse
@@ -117,7 +117,7 @@ def stage(work, version):
         sys.exit("missing build output (run with --build): " + ", ".join(missing))
     drivers = sorted(glob.glob(os.path.join(ROOT, ".downloaded-libs", "postgres", "*", "postgresql-*.jar")))
     if not drivers:
-        sys.exit("no PostgreSQL driver in .downloaded-libs/postgres: run scripts/setup/fetch-sql-driver postgres")
+        sys.exit("no PostgreSQL driver in .downloaded-libs/postgres: run scripts/setup/fetch-sql-driver.sh (or .ps1) postgres")
     out = {"jar": jar, "sql": os.path.join(work, "lib-ext", "sql"), "cluster": os.path.join(work, "lib-ext", "cluster"),
            "drivers": os.path.dirname(drivers[-1])}
     os.makedirs(out["sql"])

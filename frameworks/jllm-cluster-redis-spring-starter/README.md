@@ -24,7 +24,7 @@ streams with catch-up) and `ClusterSignals` (broadcast to every node), behind th
 | `jllm.cluster.redis.password` | | when not in the URL (use a `${ENV}` placeholder) |
 | `jllm.cluster.redis.prefix` | `jllm:` | prefix of every key and channel: several deployments can share one server |
 | `jllm.cluster.redis.timeout-ms` | `2000` | a slower command counts as Redis being unavailable |
-| `jllm.cluster.node-id` | host name | this node: stable across restarts (a restarted node keeps its sandbox leases) and unique in the cluster (a second live process with the same id is refused at start) |
+| `jllm.cluster.node-id` | host name | this node: stable across restarts (a restarted node keeps its sandbox leases) and unique in the cluster (a second live process with the same id is refused at start, or, when Redis was down at its start, stays not ready and takes no work) |
 
 `jllm.cluster=redis` needs `jllm.store=sql` (the file store is the disk of one node): the start fails otherwise. It
 also fails when `jllm.cluster=redis` is set and this starter is not on the class path. Redis 6.2 or later.

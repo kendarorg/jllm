@@ -101,7 +101,7 @@ sandbox without network, approval before writes and commands. Docker must be ins
 names another configuration. See [Configurations](docs/guides/configurations.md).
 
 To configure providers, plugins, MCP servers, roles and users without editing files, run the guided setup
-(`./run-setup.sh` in the release zip, `java -jar jllm-setup/target/jllm-setup-<version>.jar` from source): a local
+(`./run-setup.sh` in the release zip, `java -jar wizards/jllm-setup/target/jllm-setup-<version>.jar` from source): a local
 browser wizard that writes the configuration and
 composes the start command. See [Guided setup](docs/getting-started/setup-wizard.md).
 

@@ -34,9 +34,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * The runs of {@link AgentService} on a shared cluster ({@link Cluster#shared}): what lets any node watch, steer,
  * cancel and approve a run that another node executes. Not used on the single-node {@code memory} cluster.
  * <ul>
- *   <li>Run lease {@code run:<chat>} ({@link org.kendar.llm.cluster.LeaseLock}): a run starts only on the node that
+ *   <li>Run lease {@code run:<chat>} ({@link org.kendar.llm.cluster.LeaseLock}): a run starts only in the process that
  *       takes it, renewed every {@link #RENEW_EVERY} while the run lives, expiring {@link #LEASE_TTL} after its node
- *       died. Next to it the key {@code run:active:<chat>} lists the running chats of the cluster.</li>
+ *       died. Its owner is {@code <node>#<process>}: two processes started with one node id never share a run. Next
+ *       to it the key {@code run:active:<chat>} lists the running chats of the cluster.</li>
  *   <li>Event feed: the events of a run are appended, in seq order, to the stream {@code run:events:<chat>}, the
  *       streaming deltas to {@code run:deltas:<chat>}; {@code run:base:<chat>} is the id after which the current run
  *       begins (what a new subscriber replays). One subscription per chat and node serves every local subscriber.</li>
@@ -126,7 +127,7 @@ final class RunCluster implements AutoCloseable {
     private final Cluster cluster;
     private final ObjectMapper mapper;
     private final Handlers handlers;
-    /** The leases this node holds, each with the generation of the run that took it. */
+    /** The leases this process holds, each with the generation of the run that took it. */
     private final Map<String, Long> owned = new ConcurrentHashMap<>();
     private final AtomicLong generation = new AtomicLong();
     private final Map<String, Feed> feeds = new ConcurrentHashMap<>();
@@ -138,11 +139,14 @@ final class RunCluster implements AutoCloseable {
     private final Map<String, String> records = new ConcurrentHashMap<>();
     /** This process: a node restarted with the same id takes over the runs of its former process. */
     private final String instance = java.util.UUID.randomUUID().toString();
+    /** The owner of the run leases of this process. */
+    private final String owner;
 
     RunCluster(Cluster cluster, ObjectMapper mapper, Handlers handlers) {
         this.cluster = cluster;
         this.mapper = mapper;
         this.handlers = handlers;
+        this.owner = cluster.nodeId() + "#" + instance;
         this.appends = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(APPEND_QUEUE),
                 daemon("jllm-run-feed"));
         this.renewer = Executors.newSingleThreadScheduledExecutor(daemon("jllm-run-lease"));
@@ -178,13 +182,17 @@ final class RunCluster implements AutoCloseable {
     }
 
     /**
-     * Takes the run lease of the chat for this node (or keeps it, when this node holds it).
+     * Takes the run lease of the chat for this process (or keeps it, when this process holds it).
      *
-     * @return false when another node holds it
-     * @throws ClusterUnavailableException when the backend does not answer: no run starts (fail closed)
+     * @return false when another process holds it (another node, or another process with this node id)
+     * @throws ClusterUnavailableException when the backend does not answer, or this process is not live: no run
+     *                                     starts (fail closed)
      */
     boolean acquire(String chatId) {
-        if (!cluster.locks().acquire(lease(chatId), nodeId(), LEASE_TTL)) return false;
+        if (!cluster.live()) {
+            throw new ClusterUnavailableException("This node is not live in the cluster: no run starts here", null);
+        }
+        if (!cluster.locks().acquire(lease(chatId), owner, LEASE_TTL)) return false;
         owned.put(chatId, generation.incrementAndGet());
         try {
             cluster.expiring().put(activeKey(chatId), nodeId(), LEASE_TTL);
@@ -208,7 +216,7 @@ final class RunCluster implements AutoCloseable {
             try {
                 // the record goes first: a record without its lease is a run to take over
                 removeRecordIfMine(chatId);
-                cluster.locks().release(lease(chatId), nodeId());
+                cluster.locks().release(lease(chatId), owner);
                 cluster.expiring().remove(activeKey(chatId));
             } catch (ClusterUnavailableException e) { // boundary: it expires within the lease time
                 logLimited("release", "Run lease of chat {} not released, it expires: {}", chatId, e.getMessage());
@@ -222,13 +230,22 @@ final class RunCluster implements AutoCloseable {
      * @throws ClusterUnavailableException when the backend does not answer
      */
     Optional<String> owner(String chatId) {
-        return cluster.locks().owner(lease(chatId));
+        return cluster.locks().owner(lease(chatId)).map(RunCluster::nodeOf);
     }
 
-    /** The node, other than this one, that runs the chat; empty when none does or the backend does not answer. */
+    /** The node of a run lease's owner ({@code <node>#<process>}). */
+    static String nodeOf(String owner) {
+        int i = owner.lastIndexOf('#');
+        return i < 0 ? owner : owner.substring(0, i);
+    }
+
+    /**
+     * The node of the process, other than this one, that runs the chat; empty when none does or the backend does not
+     * answer. A former process of this node (its lease has not expired yet) gives this node's id.
+     */
     Optional<String> remoteOwner(String chatId) {
         try {
-            return owner(chatId).filter(o -> !o.equals(nodeId()));
+            return cluster.locks().owner(lease(chatId)).filter(o -> !o.equals(owner)).map(RunCluster::nodeOf);
         } catch (ClusterUnavailableException e) {
             logLimited("owner", "Owner of chat {} unknown: {}", chatId, e.getMessage());
             return Optional.empty();
@@ -251,10 +268,10 @@ final class RunCluster implements AutoCloseable {
         for (var e : owned.entrySet()) {
             String chatId = e.getKey();
             try {
-                boolean held = cluster.locks().renew(lease(chatId), nodeId(), LEASE_TTL);
+                boolean held = cluster.locks().renew(lease(chatId), owner, LEASE_TTL);
                 // taken again when the backend lost it (a restart: the record goes back too), not when another node
                 // took the run over meanwhile
-                if (!held && !takenOver(chatId) && cluster.locks().acquire(lease(chatId), nodeId(), LEASE_TTL)) {
+                if (!held && !takenOver(chatId) && cluster.locks().acquire(lease(chatId), owner, LEASE_TTL)) {
                     held = true;
                     String record = records.get(chatId);
                     if (record != null) cluster.expiring().put(recordKey(chatId), record, RECORD_RETENTION);
@@ -262,7 +279,7 @@ final class RunCluster implements AutoCloseable {
                 if (!held) {
                     records.remove(chatId);
                     if (owned.remove(chatId, e.getValue())) {
-                        handlers.leaseLost(chatId, cluster.locks().owner(lease(chatId)).orElse("?"));
+                        handlers.leaseLost(chatId, owner(chatId).orElse("?"));
                     }
                     continue;
                 }
@@ -363,9 +380,10 @@ final class RunCluster implements AutoCloseable {
      * process of this node (a second live process with the same id is refused by the node liveness). The first node
      * to take the lease takes the run over; the stale copies of the dead node (open dialogs, sub-agents) go. A record
      * of this very process without its lease is left from a release that failed: it goes. A backend that does not
-     * answer skips the cycle.
+     * answer, or this process not live, skips the cycle.
      */
     void scanOrphans() {
+        if (!cluster.live()) return;
         String prefix = recordKey("");
         List<String> keys;
         try {
@@ -791,7 +809,7 @@ final class RunCluster implements AutoCloseable {
             queue(true, () -> {
                 if (!owned.remove(chatId, gen)) return;
                 records.remove(chatId);
-                cluster.locks().release(lease(chatId), nodeId());
+                cluster.locks().release(lease(chatId), owner);
                 cluster.expiring().remove(activeKey(chatId));
             });
         }

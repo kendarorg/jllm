@@ -8,12 +8,12 @@ a connection check and run metadata.
 
 ## Running
 
-The **jllm-eval** page of [jllm-eval-runner](../jllm-eval-runner/README.md) runs the eval through Maven with a tested
+The **jllm-eval** page of [jllm-eval-runner](../../wizards/jllm-eval-runner/README.md) runs the eval through Maven with a tested
 model (target) and a judge that each pick their own provider, model, endpoint and key. The fast model is the target.
 
 ```
-.\eval\jllm-eval-runner\run.ps1          # Windows
-eval/jllm-eval-runner/run.sh             # Linux, macOS
+.\wizards\run-eval-runner.ps1        # Windows
+wizards/run-eval-runner.sh           # Linux, macOS
 ```
 
 On the page: a preset (or `none`), then the `TARGET_*`, `JUDGE_*` and run settings below as form fields. A field wins
@@ -304,7 +304,7 @@ entry and its address.
 
 ## Guided server setup
 
-The **llama.cpp server** page of [jllm-eval-runner](../jllm-eval-runner/README.md) deploys the llama.cpp server of
+The **llama.cpp server** page of [jllm-eval-runner](../../wizards/jllm-eval-runner/README.md) deploys the llama.cpp server of
 `docker/docker-compose.yml` step by step. It assumes the docker host is a **remote machine** with the GPU: the runner
 drives the remote docker daemon from your machine. Nothing is checked locally except the docker CLI and
 `docker compose`. There are no interactive prompts: every value comes from the form.

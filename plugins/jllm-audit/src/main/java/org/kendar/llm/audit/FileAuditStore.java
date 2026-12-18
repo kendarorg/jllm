@@ -1,10 +1,12 @@
 package org.kendar.llm.audit;
 
 import org.kendar.llm.harness.audit.AuditChain;
+import org.kendar.llm.harness.audit.AuditHead;
 import org.kendar.llm.harness.audit.AuditQuery;
 import org.kendar.llm.harness.audit.AuditRecord;
 import org.kendar.llm.harness.audit.AuditStore;
 import org.kendar.llm.harness.audit.AuditVerification;
+import org.kendar.llm.harness.audit.AuditWriteException;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -20,7 +22,10 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -41,6 +46,9 @@ public final class FileAuditStore implements AuditStore {
     private final Path dir;
     private final AtomicLong failures = new AtomicLong();
     private String lastHash;
+    private AuditHead head;
+    /** Lines in the files kept: the position of the head. */
+    private long count;
     private LocalDate openDay;
     private FileChannel open;
     private boolean needsRepair;
@@ -66,6 +74,8 @@ public final class FileAuditStore implements AuditStore {
         closeChannel();
         List<DayFile> files = files();
         lastHash = null;
+        head = null;
+        count = 0;
         if (files.isEmpty()) {
             needsRepair = false;
             return;
@@ -87,11 +97,25 @@ public final class FileAuditStore implements AuditStore {
             log.warn("Audit file {} ended in a partial line ({} bytes): moved to {}", last.path(),
                     bytes.length - cut - 1, partial.getFileName());
         }
-        for (int i = files.size() - 1; i >= 0 && lastHash == null; i--) {
-            List<String> lines = lines(files.get(i).path());
-            if (!lines.isEmpty()) lastHash = AuditChain.hash(lines.get(lines.size() - 1));
+        for (DayFile f : files) {
+            List<String> lines = lines(f.path());
+            if (lines.isEmpty()) continue;
+            count += lines.size();
+            String line = lines.get(lines.size() - 1);
+            lastHash = AuditChain.hash(line);
+            head = headOf(line, count, lastHash);
         }
         needsRepair = false;
+    }
+
+    /** The head for the last line; with an unreadable line (verify() reports it) only the hash is known. */
+    private static AuditHead headOf(String line, long seq, String hash) {
+        try {
+            AuditRecord r = AuditChain.parse(line).record();
+            return new AuditHead(r.id(), seq, hash, r.action());
+        } catch (IllegalArgumentException e) {
+            return new AuditHead("?", seq, hash, null);
+        }
     }
 
     public Path dir() {
@@ -111,14 +135,27 @@ public final class FileAuditStore implements AuditStore {
                 ByteBuffer buf = ByteBuffer.wrap((line + "\n").getBytes(StandardCharsets.UTF_8));
                 while (buf.hasRemaining()) ch.write(buf);
                 lastHash = AuditChain.hash(line);
+                head = new AuditHead(r.id(), ++count, lastHash, r.action());
             }
             if (open != null) open.force(false);
-        } catch (IOException | RuntimeException e) { // boundary: an audit write never fails the caller
+        } catch (IOException | RuntimeException e) { // boundary: counted, then raised as an audit write failure
             failures.addAndGet(records.size());
-            log.warn("Audit write to {} failed ({} records): {}", dir, records.size(), e.toString());
             closeChannel();
             needsRepair = true;
+            throw new AuditWriteException("Audit write to " + dir + " failed (" + records.size() + " records): " + e, e);
         }
+    }
+
+    @Override
+    public synchronized Optional<AuditHead> head() {
+        if (needsRepair) {
+            try {
+                repairTail();
+            } catch (IOException e) {
+                throw new UncheckedIOException("Cannot read the end of the audit chain in " + dir, e);
+            }
+        }
+        return Optional.ofNullable(head);
     }
 
     private FileChannel channel(LocalDate day) throws IOException {
@@ -190,6 +227,8 @@ public final class FileAuditStore implements AuditStore {
         } catch (IOException e) {
             log.warn("Audit retention in {} failed: {}", dir, e.toString());
         }
+        count -= removed; // positions shift: the head keeps its record and hash
+        if (head != null) head = new AuditHead(head.id(), count, head.hash(), head.action());
         return removed;
     }
 
@@ -199,8 +238,21 @@ public final class FileAuditStore implements AuditStore {
         try {
             files = files();
         } catch (IOException e) {
-            return AuditVerification.broken(0, dir.toString(), "Cannot list: " + e.getMessage());
+            return AuditVerification.broken(0, dir.toString(), "Cannot list: " + e.getMessage(), null);
         }
+        // the anchors by the record they name (matched by id and hash: positions shift with retention)
+        Map<String, List<AuditHead>> anchors = new HashMap<>();
+        for (DayFile f : files) {
+            for (String line : lines(f.path())) {
+                try {
+                    AuditHead h = AuditHead.ofAnchor(AuditChain.parse(line).record());
+                    if (h != null) anchors.computeIfAbsent(h.id(), k -> new ArrayList<>()).add(h);
+                } catch (IllegalArgumentException e) {
+                    // the walk below reports it
+                }
+            }
+        }
+        AuditHead confirmed = null;
         long checked = 0;
         String prevHash = null;
         boolean first = true;
@@ -212,19 +264,27 @@ public final class FileAuditStore implements AuditStore {
                 try {
                     link = AuditChain.parse(lines.get(i));
                 } catch (IllegalArgumentException e) {
-                    return AuditVerification.broken(checked, where, "Unreadable line");
+                    return AuditVerification.broken(checked, where, "Unreadable line", confirmed);
                 }
                 if (!first && !java.util.Objects.equals(prevHash, link.prev())) {
                     return AuditVerification.broken(checked, where + " (" + link.record().id() + ")",
                             "The line does not carry the hash of the line before it: a line was changed, removed or "
-                                    + "inserted");
+                                    + "inserted", confirmed);
                 }
                 first = false;
                 prevHash = AuditChain.hash(lines.get(i));
+                for (AuditHead a : anchors.getOrDefault(link.record().id(), List.of())) {
+                    if (!a.hash().equals(prevHash)) {
+                        return AuditVerification.broken(checked, where + " (" + link.record().id() + ")",
+                                "The line does not match the hash an anchor recorded for it: the chain was rewritten "
+                                        + "at or before this line", confirmed);
+                    }
+                    confirmed = a; // anchors name older lines as the chain goes on: the last one met is the newest
+                }
                 checked++;
             }
         }
-        return AuditVerification.valid(checked);
+        return AuditVerification.valid(checked, confirmed);
     }
 
     @Override

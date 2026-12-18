@@ -126,7 +126,7 @@ class DaemonClientPinTest {
         var d = HarnessConfig.Docker.defaults();
         var c = d.cleanup();
         return d.toBuilder().cleanup(new HarnessConfig.Cleanup(c.idleMinutes(), c.action(), days,
-                c.maxWorkspaceBytes(), c.maxImageBytes())).build();
+                c.maxWorkspaceBytes(), c.maxImageBytes(), c.keepImages())).build();
     }
 
     @Test

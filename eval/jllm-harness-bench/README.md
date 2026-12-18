@@ -9,10 +9,10 @@ one checkbox per agent plus `reference` and `fake`; each checked box is one run 
 proxy, the reference mode and the task-by-task comparison are implemented and unit tested. They have not yet been
 validated on a Docker daemon or against a real model; runs recorded before them (see `eval/index.md`) used other
 settings (50 turns, each harness's own defaults and token counts). The runner is Java
-(`org.kendar.llm.evalrunner.harness` in [jllm-eval-runner](../jllm-eval-runner/README.md)); this folder holds the pin,
+(`org.kendar.llm.evalrunner.harness` in [jllm-eval-runner](../../wizards/jllm-eval-runner/README.md)); this folder holds the pin,
 the benchmark profile (`settings.json`) and `docker/` (the harness image files of upstream's OCI contract).
 
-Runs are started from the **harness-bench** page of [jllm-eval-runner](../jllm-eval-runner/README.md): a form of the
+Runs are started from the **harness-bench** page of [jllm-eval-runner](../../wizards/jllm-eval-runner/README.md): a form of the
 options below. The eval runner lists the selected tasks from the upstream catalog, plans the batches, shows the cost
 estimate and runs each batch as the step `jllm-harness-bench --run-id <stamp>-bNN --id ... <options>` in the job's
 process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one run (`--resume`).
@@ -41,7 +41,9 @@ process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one 
 - **Results:** each run folder's `run.json` holds the spec, the units, the rows and a `report` object (raw run data,
   rewritten after every trial); the eval runner renders `summary.md`, the totals and the indexes from it. Per trial:
   `tasks/<id>/trial-N/` with `cli-output.txt`, `jllm-result.json` (opencode: `opencode-events.jsonl`, mini:
-  `mini-traj.json`), `workspace.tar`, `grade.json`.
+  `mini-traj.json`), `workspace.tar`, `grade.json`. Each row keeps the proxy's figures (tokens, thinking, `calls`,
+  `calls_with_usage`) and, in `harness_usage`, the harness's own (input, output, thinking, cache read, cache write) as
+  the harness reports them: whether a harness's output includes its thinking differs between harnesses.
 - **Workers:** `--workers N` task containers (default 2).
   `--score-workers N` caps the grader containers running at once.
 - **Caps:** `--max-task-cost`, `--max-run-cost`, opt-in. A capped run is marked and is never a benchmark result.

@@ -229,4 +229,10 @@ CREATE TABLE audit_events (
     INDEX idx_audit_action (action)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
+CREATE TABLE audit_forward (
+    sink       VARCHAR(255) NOT NULL PRIMARY KEY,
+    last_seq   BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
 CREATE TABLE schema_version (version INT NOT NULL PRIMARY KEY);

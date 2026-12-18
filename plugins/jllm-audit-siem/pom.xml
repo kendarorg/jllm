@@ -33,6 +33,13 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
+            <!-- the SQL audit store: the forwarder tests ship from a real audit_events table (SQLite) -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-sql</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>

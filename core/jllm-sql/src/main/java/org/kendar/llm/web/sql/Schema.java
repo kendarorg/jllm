@@ -42,7 +42,8 @@ final class Schema {
             new Step(15, "workspace_snapshots table (snapshot of each conversation step); sandbox_backups.tarball "
                             + "renamed snapshot (the workspace is in the snapshot store)", Schema::workspaceSnapshots),
                     new Step(16, "reasoning_tokens and estimated_reasoning_tokens columns of chats (thinking tokens per chat)",
-                            Schema::chatReasoning));
+                            Schema::chatReasoning),
+                    new Step(17, "audit_forward table (delivery cursor of each SIEM sink)", Schema::auditForward));
 
     /** The version {@code schema.sql} creates: that of the last step. */
     static final int VERSION = STEPS.get(STEPS.size() - 1).version();
@@ -255,6 +256,18 @@ final class Schema {
             if (columnExists(db, "chats", column)) continue;
             db.run(tx -> tx.update("ALTER TABLE chats ADD COLUMN " + column + " BIGINT NOT NULL DEFAULT 0"));
         }
+    }
+
+    /**
+     * Version 17: {@code audit_forward} ({@link SqlAuditStore}), the last {@code seq} each SIEM sink delivered; its
+     * statement is the one of {@code schema.sql}.
+     */
+    private static void auditForward(Database db) {
+        if (columnExists(db, "audit_forward", "sink")) return;
+        String create = statements(read(db.dialect())).stream()
+                .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?audit_forward .*")).findFirst()
+                .orElseThrow(() -> new IllegalStateException("No audit_forward in the schema of " + db.dialect()));
+        db.run(tx -> tx.update(create));
     }
 
     private static boolean columnExists(Database db, String table, String column) {

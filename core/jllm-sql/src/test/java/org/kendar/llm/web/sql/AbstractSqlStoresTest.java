@@ -1169,4 +1169,28 @@ abstract class AbstractSqlStoresTest {
         // everything is older than the cutoff: the newest row stays as the anchor of the chain
         assertEquals(4, a.purgeBefore(t0.plusSeconds(60)));
     }
+
+    /** The delivery cursors of the audit store on this database: read after, compare and set, purge held back. */
+    @Test
+    void auditForwardCursors() {
+        var a = s.audit();
+        var t0 = Instant.parse("2026-03-01T10:00:00Z");
+        List<org.kendar.llm.harness.audit.AuditRecord> rs = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            rs.add(new org.kendar.llm.harness.audit.AuditRecord("f" + i, t0.plusSeconds(i), "bob", "x", null, null, "n",
+                    null));
+        }
+        a.append(rs);
+        assertEquals(6, a.lastSeq());
+        assertEquals(List.of("f2", "f3"), a.readAfter(2, 2).stream().map(r -> r.record().id()).toList());
+        a.initCursor("siem", 2);
+        a.initCursor("siem", 5);
+        assertEquals(2, a.cursor("siem").orElseThrow().seq());
+        assertTrue(a.advanceCursor("siem", 2, 4));
+        assertFalse(a.advanceCursor("siem", 2, 6));
+        assertEquals(List.of("siem"), a.cursors().stream().map(c -> c.sink()).toList());
+        assertEquals(4, a.purgeBefore(t0.plusSeconds(60)), "rows after the cursor (seq 5, 6) stay");
+        assertEquals(List.of("f5", "f4"), a.query(org.kendar.llm.harness.audit.AuditQuery.all(10)).stream()
+                .map(org.kendar.llm.harness.audit.AuditRecord::id).toList());
+    }
 }

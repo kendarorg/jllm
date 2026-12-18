@@ -5,6 +5,7 @@ import org.kendar.llm.harness.audit.AuditQuery;
 import org.kendar.llm.harness.audit.AuditRecord;
 import org.kendar.llm.harness.audit.AuditStore;
 import org.kendar.llm.harness.audit.AuditVerification;
+import org.kendar.llm.harness.audit.SequencedAuditStore;
 import org.kendar.llm.web.commons.ApiException;
 import org.kendar.llm.web.commons.ByteStream;
 
@@ -82,7 +83,10 @@ public final class AuditApi {
         });
     }
 
-    /** The check of the hash chain: {@code ok}, {@code checked} and, when broken, {@code brokenAt} and {@code message}. */
+    /**
+     * The check of the hash chain: {@code ok}, {@code checked}, when broken {@code brokenAt} and {@code message}, and
+     * {@code lastAnchor} ({@code id}, {@code seq}, {@code hash} of the record the newest matching anchor names).
+     */
     public Map<String, Object> verify() {
         AuditVerification v = store().verify();
         Map<String, Object> out = new LinkedHashMap<>();
@@ -92,7 +96,44 @@ public final class AuditApi {
             out.put("brokenAt", v.brokenAt());
             out.put("message", v.message());
         }
+        if (v.lastAnchor() != null) {
+            Map<String, Object> a = new LinkedHashMap<>();
+            a.put("id", v.lastAnchor().id());
+            a.put("seq", v.lastAnchor().seq());
+            a.put("hash", v.lastAnchor().hash());
+            out.put("lastAnchor", a);
+        }
         out.put("failures", store().failures());
+        return out;
+    }
+
+    /**
+     * The delivery state of the SIEM forwarding: {@code lastSeq} (the newest record) and {@code sinks}, one entry per
+     * delivery cursor with {@code sink}, {@code lastSeq} (the last record delivered), {@code pending} (records not yet
+     * delivered), {@code updatedAt} (when the cursor last moved) and {@code ageMs} (how long it has not moved while
+     * records are pending; 0 when nothing is pending). {@code sinks} is empty when the store keeps no cursors (the
+     * file store).
+     */
+    public Map<String, Object> forwarding() {
+        AuditStore s = store();
+        Map<String, Object> out = new LinkedHashMap<>();
+        List<Map<String, Object>> sinks = new ArrayList<>();
+        if (s instanceof SequencedAuditStore q) {
+            long last = q.lastSeq();
+            long now = System.currentTimeMillis();
+            out.put("lastSeq", last);
+            for (SequencedAuditStore.Cursor c : q.cursors()) {
+                long pending = Math.max(0, last - c.seq());
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("sink", c.sink());
+                m.put("lastSeq", c.seq());
+                m.put("pending", pending);
+                m.put("updatedAt", c.updatedAt().toString());
+                m.put("ageMs", pending == 0 ? 0 : Math.max(0, now - c.updatedAt().toEpochMilli()));
+                sinks.add(m);
+            }
+        }
+        out.put("sinks", sinks);
         return out;
     }
 

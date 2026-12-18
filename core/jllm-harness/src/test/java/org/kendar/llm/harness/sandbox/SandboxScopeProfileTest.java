@@ -72,7 +72,7 @@ class SandboxScopeProfileTest {
     }
 
     private static HarnessConfig.Cleanup cleanup(int idle, String action, int retention, long quota) {
-        return new HarnessConfig.Cleanup(idle, action, retention, quota, 0);
+        return new HarnessConfig.Cleanup(idle, action, retention, quota, 0, 0);
     }
 
     private HarnessConfig withCleanup(HarnessConfig.Cleanup c) {
@@ -427,18 +427,18 @@ class SandboxScopeProfileTest {
         box.execute("chat-1", "echo kept > keep.txt", T);
         box.close();
         BackupRecord rec = new FileBackupRecordStore(k -> base.resolve("chat-1/.jllm"), base).get("chat/chat-1").orElseThrow();
-        assertEquals("jllm-backup/web-chat-chat-1", rec.image());
+        assertTrue(rec.image().startsWith("jllm-backup/web-chat-chat-1:g"), rec.image());
         assertNotNull(rec.snapshot());
         assertEquals("default", rec.dockerHost());
         assertEquals("alice", rec.userId());
         assertEquals(0, rec.expiresAt());
         assertEquals(1, docker.count("commit"));
-        assertTrue(docker.first("commit").contains("jllm-backup/web-chat-chat-1"));
+        assertTrue(docker.first("commit").contains(rec.image()));
         assertFalse(String.join(" ", docker.first("commit")).contains("JLLM_TOKEN"), "nothing to blank: the token is never in the container config");
         docker.stopDaemon();
         assertEquals("kept", web(base, c -> "alice", null, null).execute("chat-1", "cat keep.txt", T).stdout().strip());
         String create = String.join(" ", docker.calls.stream().filter(c -> c.get(1).equals("create")).reduce((a, b) -> b).orElseThrow());
-        assertTrue(create.contains("jllm-backup/web-chat-chat-1 python"), "created from the committed image: " + create);
+        assertTrue(create.contains(rec.image() + " python"), "created from the committed image: " + create);
     }
 
     @Test
@@ -452,7 +452,7 @@ class SandboxScopeProfileTest {
         // the record says "default": the override host cannot use that image, but the tarball restores
         Placement p = other.placement("chat-1");
         DockerEndpoint ep = new DockerEndpoint(config, docker, p.dockerHost(), true);
-        WorkspaceBackups wb = new WorkspaceBackups(new ChatDirLayout(base), RemoteExecSandboxExecutor.Kind.WEB, base, null, null);
+        WorkspaceBackups wb = new WorkspaceBackups(new ChatDirLayout(base), RemoteExecSandboxExecutor.Kind.WEB, base, null, null, null);
         assertNull(wb.usableImage(p, ep));
         assertNotNull(wb.initialWorkspace(p, false));
     }
@@ -523,7 +523,7 @@ class SandboxScopeProfileTest {
 
     @Test
     void imageOverTheCapIsDroppedAndOnlyTheZipIsKept() throws Exception {
-        config = withCleanup(new HarnessConfig.Cleanup(0, "stop", 0, 0, 1000));
+        config = withCleanup(new HarnessConfig.Cleanup(0, "stop", 0, 0, 1000, 0));
         Path base = Files.createDirectories(tmp.resolve("web"));
         RemoteExecSandboxExecutor box = web(base, null, null, null);
         box.execute("chat-1", "echo kept > keep.txt", T);
@@ -542,13 +542,59 @@ class SandboxScopeProfileTest {
 
     @Test
     void imageCapZeroMeansNoLimit() throws Exception {
-        config = withCleanup(new HarnessConfig.Cleanup(0, "stop", 0, 0, 0));
+        config = withCleanup(new HarnessConfig.Cleanup(0, "stop", 0, 0, 0, 0));
         Path base = Files.createDirectories(tmp.resolve("web"));
         RemoteExecSandboxExecutor box = web(base, null, null, null);
         box.execute("chat-1", "true", T);
         docker.imageSize = Long.MAX_VALUE;
         box.backup("chat-1");
         assertNotNull(new FileBackupRecordStore(k -> base.resolve("chat-1/.jllm"), base).get("chat/chat-1").orElseThrow().image());
+    }
+
+    @Test
+    void eachBackupIsANewImageAndOlderOnesAreRemovedByDefault() throws Exception {
+        Path base = Files.createDirectories(tmp.resolve("web"));
+        RemoteExecSandboxExecutor box = web(base, null, null, null);
+        BackupRecordStore store = new FileBackupRecordStore(k -> base.resolve("chat-1/.jllm"), base);
+        box.execute("chat-1", "true", T);
+        box.backup("chat-1");
+        String first = store.get("chat/chat-1").orElseThrow().image();
+        box.backup("chat-1");
+        String second = store.get("chat/chat-1").orElseThrow().image();
+        assertNotEquals(first, second, "a tag per generation");
+        assertEquals(java.util.Set.of(second), docker.images, "keepImages 0: only the newest is left");
+    }
+
+    @Test
+    void keepImagesKeepsThatManyOlderImages() throws Exception {
+        config = withCleanup(new HarnessConfig.Cleanup(0, "stop", 0, 0, 0, 1));
+        Path base = Files.createDirectories(tmp.resolve("web"));
+        RemoteExecSandboxExecutor box = web(base, null, null, null);
+        BackupRecordStore store = new FileBackupRecordStore(k -> base.resolve("chat-1/.jllm"), base);
+        box.execute("chat-1", "true", T);
+        List<String> made = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            box.backup("chat-1");
+            made.add(store.get("chat/chat-1").orElseThrow().image());
+        }
+        assertEquals(java.util.Set.of(made.get(1), made.get(2)), docker.images, "the newest and one older");
+    }
+
+    @Test
+    void expiryRemovesEveryImageGeneration() throws Exception {
+        config = withCleanup(new HarnessConfig.Cleanup(0, "stop", 0, 0, 0, 5));
+        Path base = Files.createDirectories(tmp.resolve("web"));
+        RemoteExecSandboxExecutor box = web(base, null, null, null);
+        box.execute("chat-1", "true", T);
+        box.backup("chat-1");
+        box.backup("chat-1");
+        assertEquals(2, docker.images.size());
+        BackupRecordStore store = new FileBackupRecordStore(k -> base.resolve("chat-1/.jllm"), base);
+        BackupRecord rec = store.get("chat/chat-1").orElseThrow();
+        store.put("chat/chat-1", new BackupRecord(rec.image(), rec.snapshot(), rec.dockerHost(), rec.createdAt(),
+                1, rec.userId()));
+        box.sweep();
+        assertTrue(docker.images.isEmpty(), docker.images.toString());
     }
 
     @Test
@@ -575,8 +621,8 @@ class SandboxScopeProfileTest {
     @Test
     void sweepAppliesThePolicyOfEachRole() throws Exception {
         Path base = Files.createDirectories(tmp.resolve("web"));
-        var stop = new HarnessConfig.Cleanup(1, "stop", 0, 0, 0);
-        var never = new HarnessConfig.Cleanup(0, "stop", 0, 0, 0);
+        var stop = new HarnessConfig.Cleanup(1, "stop", 0, 0, 0, 0);
+        var never = new HarnessConfig.Cleanup(0, "stop", 0, 0, 0, 0);
         RemoteExecSandboxExecutor box = web(base, null,
                 c -> new SandboxPolicy(null, null, null, null, null, null, null, c.equals("a") ? stop : never, null), null);
         box.execute("a", "true", T);

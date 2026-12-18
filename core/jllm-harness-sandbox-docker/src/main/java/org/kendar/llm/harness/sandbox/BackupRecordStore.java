@@ -10,6 +10,17 @@ import java.util.Set;
  */
 public interface BackupRecordStore {
 
+    /** A record that exists but cannot be read: never the same as no record. */
+    final class CorruptRecordException extends java.io.UncheckedIOException {
+        public CorruptRecordException(String ownerKey, java.io.IOException cause) {
+            super("The backup record of " + ownerKey + " is unreadable: " + cause.getMessage(), cause);
+        }
+    }
+
+    /**
+     * @return empty when the owner has no record
+     * @throws CorruptRecordException when there is one that cannot be read
+     */
     Optional<BackupRecord> get(String ownerKey);
 
     void put(String ownerKey, BackupRecord record);

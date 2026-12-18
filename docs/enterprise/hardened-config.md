@@ -22,7 +22,7 @@ end remain.
 | role `approval` | ask | never `off`; `whitelist` (with explicit `tools`) for roles that run without a human |
 | `jllm.admin.provider-env-allow` | `*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*` | `JLLM_PROVIDER_*` |
 | `web.blockLocalHost` | `true`, but only for `web_fetch` / `web_download` | `true` plus an egress proxy for everything else |
-| tool input validator failure | the call goes on unvalidated (WARN in the log) | watch the log, see [limits](#what-this-does-not-give-you) |
+| tool input validator failure | the call is refused (WARN in the log) | watch the log |
 | `jllm.auth.oidc.auto-provision` default role | admin decision | least privilege (`guest`) |
 
 ## `application.properties`
@@ -153,8 +153,6 @@ These are not settings of JLLM; hardened needs them around it.
   through the Micrometer or OpenTelemetry modules (no metrics endpoint of its own). Several instances need the SQL
   store, `jllm.cluster=redis` and a snapshot store every instance reaches; making Redis highly available is yours. See
   [Known gaps](securing-and-enterprise-setup.md#known-gaps).
-- A failing tool-argument validator does not block the call: the call runs unvalidated and a WARN is logged
-  (`Input validator failed for tool ...`). Alert on that line. The permission gate, approvals and sandbox still apply.
 - CLI: MCP stdio servers are child processes of the JVM user, outside the Docker sandbox. Treat them as trusted host
   software.
 - A local daemon speaks plain http on loopback (a remote one is served over TLS, see the sandbox guide); protection against code already inside the container is the

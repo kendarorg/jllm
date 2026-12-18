@@ -41,6 +41,22 @@
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-web-spring-starter</artifactId>
             <version>${project.version}</version>
+            <exclusions>
+                <!-- the javax swagger-core of swagger-parser (rest_api tool): the jakarta one springdoc brings has the same
+                     packages and classes; both on the class path, the javax ModelResolver wins and needs javax.xml.bind -->
+                <exclusion>
+                    <groupId>io.swagger.core.v3</groupId>
+                    <artifactId>swagger-core</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>io.swagger.core.v3</groupId>
+                    <artifactId>swagger-models</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>io.swagger.core.v3</groupId>
+                    <artifactId>swagger-annotations</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <!-- backup and restore, maintenance mode (admin API, schedule) -->
@@ -59,6 +75,11 @@
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-audit-siem</artifactId>
             <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- OpenAPI description of the API at /api/openapi (JSON) and /api/openapi.yaml, for signed-in users -->
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
         </dependency>
         <!-- test only: the release ships the SQL jars in lib-ext/sql; the existing tests stay on files (src/test/resources) -->
         <dependency>

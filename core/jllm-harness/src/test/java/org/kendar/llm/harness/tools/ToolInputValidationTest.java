@@ -190,4 +190,20 @@ class ToolInputValidationTest {
                 .tools(List.of(tool(ran))).toolInputValidator(noRoot).build();
         assertEquals("ran", output(run(replaced, replaced.sessions().create(null).chatId())));
     }
+
+    @Test
+    void aFailingValidatorRefusesTheCall() throws Exception {
+        ToolInputValidator broken = (t, in, mode) -> {
+            throw new IllegalStateException("boom");
+        };
+        List<String> ran = Collections.synchronizedList(new ArrayList<>());
+        ScriptedModel model = new ScriptedModel().enqueue(toolUse("t1", "count", "{\"path\":\"a\",\"n\":1}"), text("ok"));
+        AgentHarness h = new AgentHarnessBuilder().modelClient(model).config(config(base)).withoutStandardTools()
+                .tools(List.of(tool(ran))).addToolInputValidator(broken).build();
+
+        String out = output(run(h, h.sessions().create(null).chatId()));
+
+        assertTrue(out.startsWith("Invalid arguments for 'count'") && out.contains("validator failed"), out);
+        assertTrue(ran.isEmpty());
+    }
 }

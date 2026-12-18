@@ -44,6 +44,21 @@ class RedisClusterContractTest extends ClusterContractTest {
         sleepQuietly(d.toMillis());
     }
 
+    /** As a Redis restarted without persistence. */
+    @Override
+    protected boolean loseAllKeys() {
+        try {
+            var r = REDIS.execInContainer("redis-cli", "FLUSHALL");
+            assertEquals(0, r.getExitCode(), r.getStderr());
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+        return true;
+    }
+
     @AfterEach
     void close() {
         nodes.values().forEach(Cluster::close);

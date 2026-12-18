@@ -57,7 +57,7 @@ The image comes from the role's [allowed images](#allowed-images-per-role) (a ro
 - **Where it is stored.** The `sandbox` key of the role settings: `roles.settings` (SQL) or the `sandbox` object of
   the role file: `{"sandbox": {"kind": "docker-isolated", "scope": "user", "network": "none", "limits": {"memory": "512m",
   "cpus": "1", "pidsLimit": 256}, "cleanup": {"idleMinutes": 30, "action": "backup-remove", "retentionDays": 14,
-  "maxWorkspaceBytes": 1073741824, "maxImageBytes": 2147483648}}}`. Unset fields keep the configured defaults; `limits`
+  "maxWorkspaceBytes": 1073741824, "maxImageBytes": 2147483648, "keepImages": 0}}}`. Unset fields keep the configured defaults; `limits`
   and `cleanup` are only kept for the docker kinds. A value that does not validate (memory such as `512m`, cpus a
   number, pids 8 to 65536, action `stop`/`backup-remove`/`remove`, no negative number) is refused with 400. An admin changes it in
   Administration, Roles, Sandbox, with `PUT /api/admin/roles/{name}` or `PUT /api/admin/roles/{name}/settings/sandbox`
@@ -88,8 +88,12 @@ The image comes from the role's [allowed images](#allowed-images-per-role) (a ro
   scratch directory. The log itself is capped (`outputLogLimit`, default 50 KB, `0` unlimited): it then
   holds the start of the output and ends with `[log truncated at N bytes]`, while the result holds the end.
 - **Background children.** A command returns when its shell exits, with the shell's exit code, even if a background
-  child (`cmd &`) still holds the output pipe: output is read for 2 more seconds, later output is discarded. The local
-  runner leaves such a child running; the daemon kills it (see [Lifecycle](#lifecycle)).
+  child (`cmd &`) still holds the output pipe: output is read for 2 more seconds, later output is discarded. Background
+  children do not outlive the command, whether it exited, timed out or was cancelled. The local runner kills every
+  process the command started: on Linux the command runs under `setsid` and every process of its session is found
+  through `/proc` wherever it was re-parented (one that calls `setsid` itself escapes); on Windows and macOS the process tree is collected every 100 ms while the command runs,
+  so a child started and orphaned within that interval can escape there. The daemon kills the process group (see
+  [Lifecycle](#lifecycle)).
 - **Links.** Deleting a work or scratch directory removes symbolic links and Windows junctions without following them.
 - **Shell description.** `shellDescription()` is appended to the `bash` tool description and names the shell
   (`sandbox.shell` locally, default `cmd /c` on Windows, `zsh -c` on macOS, `bash -c` elsewhere; `sh -c` in the
@@ -242,7 +246,7 @@ Settings file (unset keys keep the defaults):
 | `sandbox.docker.apparmorProfile` | empty (no profile) | name of an AppArmor profile already loaded on the Docker host's kernel (`apparmor_parser -r -W`), passed as `--security-opt apparmor=<name>`; letters, digits, `_`, `.`, `-` only; a change recreates the container |
 | `sandbox.docker.trustStore`, `trustStorePassword` | default JDK trust store | PKCS12/JKS file trusted for https daemon URLs |
 | `sandbox.backups.path` | `.snapshots` under the chats directory | folder of the `local` workspace snapshot store when the stored snapshot settings name no path; web and library |
-| `sandbox.docker.cleanup` | none | idle clean-up: `idleMinutes`, `action` (`stop`, `backup-remove`, `remove`), `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`; see [Clean-up policy](#clean-up-policy-and-backups) |
+| `sandbox.docker.cleanup` | none | idle clean-up: `idleMinutes`, `action` (`stop`, `backup-remove`, `remove`), `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`, `keepImages`; see [Clean-up policy](#clean-up-policy-and-backups) |
 
 The plan names the scope key `sandbox.remote.scope`; it is `sandbox.docker.scope` because `sandbox.docker.remote` already
 means "docker daemon on another machine".
@@ -538,8 +542,17 @@ a file pointing outside the project) is not mounted and git does not work in the
 
 As a second line, before and after each command the CLI compares `.git/config`, `.git/hooks/**`, the submodule
 equivalents and `.jllm/**` (without `scratchpad`, `history`, `checkpoints`); a difference is restored and reported as a
-warning. When files come back from a container to the host (remote docker backup, web backup), `.jllm/**` and `.git/**`
-are skipped.
+warning. The comparison fails closed: when a protected path cannot be read before the command, the command does not run
+(exit code 126, `Command refused: protected project files could not be read`); when one cannot be read, removed or
+restored afterwards, the result is exit code 126 with a `SECURITY:` message naming the paths (the command's own exit
+code is in the message): inspect them before running git or jllm in that project.
+
+When files come back from a container to the host (remote docker backup, web backup), `.jllm/**` and `.git/**` are
+skipped, also when spelled so that a case-insensitive or Windows file system would resolve them there (`.GIT`, `.git.`).
+The archive is extracted into a staging directory inside the destination and every destination path is checked first;
+only then are the files moved in place. A bad or truncated archive, an entry escaping the destination or a link in the
+way leaves the destination as it was; only a failure of the final moves (disk full, permissions) can leave part of the
+files replaced.
 
 ### Security
 
@@ -587,7 +600,7 @@ With the SQL store the web nodes share one lease table, `sandbox_leases` (one ro
 
 - **Lease first.** A node takes the lease (2 minutes, renewed while it uses the container) before it creates, recreates, starts over or stops a container. Two nodes creating the same container are settled by Docker's unique name (the loser attaches). A node that does not hold the lease of a live node uses the container as it is, even when it was made with other settings or by another build (a rolling upgrade: `agentHash()` is part of the config hash), and never removes it; when it is missing or does not answer, it waits up to 10 s for the holder.
 - **Clocks.** Every lease time and last use is the database's (read in the same transaction as the statement), never a node's clock: a node whose clock is off neither steals a live lease nor keeps a dead one. The idle sweep compares on the same clock.
-- **Node id and liveness.** The node id is `jllm.cluster.node-id`, by default the host name: stable across restarts, so a restarted node finds its leases again. Each node holds a liveness lease in the cluster (`node:<id>`, 5 s, renewed every 1.5 s); a second live process with the same id is refused at start. Two processes on one host need their own `jllm.cluster.node-id`.
+- **Node id and liveness.** The node id is `jllm.cluster.node-id`, by default the host name: stable across restarts, so a restarted node finds its leases again. Each node holds a liveness lease in the cluster (`node:<id>`, 5 s, renewed every 1.5 s); a second live process with the same id is refused at start. A process that does not hold its liveness lease (Redis was down at its start, or another process holds its id) uses no container, takes no lease and fails readiness until it holds it; one whose id another process holds stays that way. Two processes on one host need their own `jllm.cluster.node-id`.
 - **Dead holders** (`jllm.cluster=redis`). A node whose liveness lease expired is dead: another node that uses one of its containers takes the lease over at once, without waiting for it to run out. The leader sweep (below) stops a dead node's container nobody used for 2 minutes (data and volume stay; the next use starts it again). With `jllm.cluster=memory` the liveness of other nodes is unknown: a container is taken over only when its lease expired, and one nobody uses after its holder died is reaped once a node uses it again.
 - **Idle sweep.** Per node, over the containers this node uses: it reaps a container only when it can take the lease (free, expired, its own, or its holder dead), the last use of any node is older than `idleMinutes`, and no command runs in it on this node; the row is deleted on removal.
 - **Host sweep.** At start and every `jllm.sandbox.sweep-minutes` (default 5; 0: at start only), each docker host (the main one and the allowlist) is swept by one node, the holder of the cluster lease `leader:sandbox-sweep:<host>`: it removes the chat containers of deleted chats and the user containers of deleted users, never a container whose lease a live node holds, and stops the idle containers of dead nodes.
@@ -609,6 +622,7 @@ under. There is no global cap: reaping is by role policy only.
 | `retentionDays` | how long a backup is kept |
 | `maxWorkspaceBytes` | quota of the workspace volume (default 1 GiB, `0` = no limit), checked at backup and by the sweep; a backup over it is refused and the container kept. Docker has no portable volume quota: it is enforced by these checks, not by the filesystem. File tools refuse writes over the quota; shell commands are not blocked (documented limit, by decision) |
 | `maxImageBytes` | largest `docker commit` image kept (default 2 GiB, `0` = no limit); over it the image is removed and only the workspace zip is kept |
+| `keepImages` | backup images kept besides the newest one (default `0`, at most 100). Each backup commits a new image (`jllm-backup/<kind>-<owner>:g<generation>`); once its record is stored, the owner's older images on that docker host beyond this number are removed. Only the newest is used to start a container: older ones are for manual recovery. Set globally (`sandbox.docker.cleanup.keepImages`, also in the setup wizard) or per role (Administration, Roles, Sandbox) |
 
 A workspace found over `maxWorkspaceBytes` (by the sweep, or after a scope migration) is flagged: the file tools refuse
 writes to the work dir with a clear error until the workspace is under the limit again (checked by the next sweep). Reads,
@@ -619,7 +633,7 @@ The sweep never touches a container with a command running: the registry counts 
 the idle time starts when the last one ends. The policy in force is the one of the role of the user when the container was
 started. Admins edit it in Administration, Roles, Sandbox (limits and clean-up fields). **Secrets written into a container
 (files, environment of a shell, installed credentials) end up in its committed image**: keep them out, or set a low
-`maxImageBytes` / `retentionDays`, or use `action: remove`.
+`maxImageBytes` / `retentionDays`, keep `keepImages` at 0 (older images hold them too), or use `action: remove`.
 
 A user with several roles selects the role in the UI; through the API (no selection) the first role in alphabetical
 order is used.
@@ -629,12 +643,19 @@ Backup is both: a **workspace snapshot** (the daemon's `GET /backup` zip, in the
 it). A `BackupRecord` (image, snapshot id, docker host, timestamp, expiry) is stored per owner (the chat in `chat` scope,
 the user in `user` scope) in a `BackupRecordStore`: a JSON file by default, the table `sandbox_backups` on the web with SQL
 storage (`SqlBackupRecordStore`; the column `tarball` became `snapshot` in schema version 15). The daemon's backup answer
-is read into memory (capped by the workspace quota) before it is stored.
+is streamed to a temporary file in `.backup-tmp` under the chats directory (capped by the workspace quota), never held in
+memory, and deleted once stored.
 
+- A backup is a new generation: the snapshot and the image (its own tag) are complete before the record names them. If
+  storing the record fails, the new image is removed and the previous record, with its snapshot and image, stays valid.
+  Older images are then pruned (`keepImages`); an image left on another docker host by the previous record is removed.
+- A record file that exists but cannot be read is an error, never "no backup": the container starts from the newest
+  snapshot instead of the image, the expiry sweep skips the owner (logged at ERROR), and the owner's images are named in
+  the log for manual removal.
 - On next use the record is looked up and the image is recycled to start the container; the **newest snapshot** of the
   owner restores the workspace (a volume is not part of the image), on any node and any docker host.
-- When the retention of the record expires, the image and the record go; the owner's snapshots go too, unless the owner
-  was used since (a newer snapshot exists): those are left to the snapshot retention.
+- When the retention of the record expires, every image generation and the record go; the owner's snapshots go too,
+  unless the owner was used since (a newer snapshot exists): those are left to the snapshot retention.
 - When a user is dropped, all their data goes: containers, volumes, snapshots, step links, images and records. No backup
   outlives the user.
 - **Download.** The role setting `downloadBackups: true` (in the `sandbox` key; only an admin can edit roles, and it

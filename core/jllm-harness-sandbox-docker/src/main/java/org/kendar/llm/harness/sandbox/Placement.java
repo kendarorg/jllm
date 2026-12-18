@@ -36,7 +36,7 @@ record Placement(HarnessConfig.Docker docker, String dockerHost, String key, Str
     Placement dedicated(String image) {
         HarnessConfig.Cleanup c = docker.cleanup();
         HarnessConfig.Docker d = docker.toBuilder().image(image)
-                .cleanup(c == null ? null : new HarnessConfig.Cleanup(c.idleMinutes(), "remove", c.retentionDays(), 0, 0)).build();
+                .cleanup(c == null ? null : new HarnessConfig.Cleanup(c.idleMinutes(), "remove", c.retentionDays(), 0, 0, 0)).build();
         return new Placement(d, dockerHost, key, name + "-" + SCRIPT_SLOT, null, project, projectPath, userId, userScope,
                 SCRIPT_SLOT);
     }

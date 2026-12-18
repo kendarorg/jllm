@@ -248,8 +248,20 @@ final class ContainerRegistry {
         }
     }
 
+    /**
+     * Refuses the use of the containers while this node does not hold its liveness lease in a shared cluster
+     * ({@link Cluster#live}): not taken yet, or its id is held by another process.
+     */
+    private void requireLive() {
+        if (!cluster.live()) {
+            throw new SandboxUnavailableException("This node is not live in the cluster (its liveness lease is not "
+                    + "taken yet, or its node id is held by another process): it uses no sandbox container");
+        }
+    }
+
     /** This node uses the container: lease renewed (or taken when free), shared last use recorded. */
     private void heartbeat(Container c, boolean force) {
+        requireLive();
         long local = nodeClock.millis();
         if (!force && local - c.beat < BEAT_MILLIS) return;
         Placement p = c.placement;
@@ -269,9 +281,13 @@ final class ContainerRegistry {
 
     /**
      * Takes the lease of the placement: free, expired or already this node's, or held by a node that is dead (its
-     * liveness lease expired, shared cluster only). False when a live node holds it.
+     * liveness lease expired, shared cluster only). False when a live node holds it, or this node is not live.
+     * <p>
+     * The owner is the node id, not the process: a restarted node finds its containers again. Two live processes
+     * with one id cannot both hold it, since only one of them is live ({@link org.kendar.llm.cluster.NodeLiveness}).
      */
     private boolean claim(Placement p) {
+        if (!cluster.live()) return false;
         String key = p.slotKey();
         if (leases.tryAcquire(key, p.name(), hostKey(p), nodeId(), LEASE_MILLIS)) return true;
         Optional<SandboxLeaseStore.Lease> l = leases.get(key);
@@ -326,6 +342,7 @@ final class ContainerRegistry {
     }
 
     Container acquire(Placement p) throws IOException {
+        requireLive();
         Container c = containers.get(p.slotKey());
         if (c != null && System.currentTimeMillis() - c.certChecked > 300_000L && tlsMode(c.placement, c.endpoint) == TlsMode.OPERATOR) {
             checkOperatorCert(c);

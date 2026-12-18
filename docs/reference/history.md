@@ -712,6 +712,41 @@ compatibility was kept.
 - **Fixes:** the remote file backend retries read-only calls when the daemon drops the connection right after a
   container restart (writes are never retried); `JAVA_HOME` joins the default environment whitelist.
 
+## 33. Node id safety
+- **Liveness:** a process is live once it took its liveness lease (`NodeLiveness`) and until another process holds
+  it. A process started while Redis is down, or whose node id another process holds, starts no run, uses no sandbox
+  container, runs no leader job and fails readiness; one whose id another process holds stays that way. Run leases
+  are owned by the process (`<node>#<process>`), so two processes with one node id never share a run; sandbox leases
+  stay owned by the node id, so a restarted node finds its containers.
+
+## 34. Failure paths fail closed
+An external review of the sandbox, backup and tool code found that several failure paths were weaker than the normal
+path. Checked against the code, these were changed:
+- **Tool argument validator:** a validator that throws now refuses the call (invalid-arguments result, WARN logged).
+  Before, the call ran unvalidated.
+- **`ProjectGuard` (CLI host project):** a protected path that cannot be read is no longer treated as missing. An
+  incomplete snapshot before a command refuses the command; a path that cannot be checked, removed or restored
+  afterwards makes the result exit code 126 with a `SECURITY:` message. Before, a directory made unlistable by the
+  command could hide a new git hook.
+- **Local shell:** background children are killed when the command ends, not only on timeout or cancel. On Linux the
+  command runs under `setsid` and its session is found through `/proc`; on Windows and macOS the process tree is
+  collected while the command runs. An environment marker was tried first and dropped: it broke the environment
+  whitelist.
+- **Backup records:** a record that exists but cannot be read raises `CorruptRecordException` instead of reading as "no
+  backup"; the file store writes with an atomic move and always removes its temporary file.
+- **Backup generations:** each backup commits its own image tag (`jllm-backup/<kind>-<owner>:g<generation>`) and the
+  record is written last, so a failed record write leaves the previous backup intact. Older images are pruned by the new
+  clean-up setting `keepImages` (default 0; global settings, setup wizard, per role); expiry and user drop remove every
+  generation.
+- **Archive restore:** `WorkspaceArchive.unpack` extracts into a staging directory and checks every destination path
+  before moving files in place, so a bad or truncated archive leaves the destination unchanged. `.GIT`, `.git.` and
+  `:stream` spellings of the protected directories are skipped too.
+- **Memory:** workspace backups and per-step snapshots stream through temporary files (`DaemonClient.download`,
+  `BoundedBody.ofFile`) instead of holding the archive in memory.
+
+Two points of the review did not hold against the code: web fetch already blocks local addresses by default
+(`web.blockLocalHost`), and the backup snapshot already had a unique id before the record was written.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share, then several web nodes on one

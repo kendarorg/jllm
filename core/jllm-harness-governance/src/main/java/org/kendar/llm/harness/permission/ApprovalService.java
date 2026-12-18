@@ -2,6 +2,7 @@ package org.kendar.llm.harness.permission;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.kendar.llm.harness.audit.AuditWriteException;
 import org.kendar.llm.harness.state.InMemoryStateStore;
 import org.kendar.llm.harness.state.StateStore;
 import org.kendar.llm.harness.util.Uuids;
@@ -120,30 +121,30 @@ public class ApprovalService {
             while (System.currentTimeMillis() < deadline) {
                 if (cancelled != null && cancelled.getAsBoolean()) {
                     how = "cancelled";
-                    return d;
+                    break;
                 }
                 try {
                     d = p.future().get(500, TimeUnit.MILLISECONDS);
                     how = "user";
-                    return d;
+                    break;
                 } catch (TimeoutException ignored) {
                     // poll again
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     how = "cancelled";
-                    return d;
+                    break;
                 } catch (Exception e) { // boundary: an approval listener failing means rejected
                     log.debug("Approval failed, rejected: {}", e.toString());
                     how = "error";
-                    return d;
+                    break;
                 }
             }
-            return d;
         } finally {
             Map<String, Pending> m = pending.get(chatId);
             if (m != null) m.remove(approval.id());
-            decided(new Decided(approval, d, how));
+            if (!decided(new Decided(approval, d, how))) d = ApprovalDecision.REJECTED;
         }
+        return d;
     }
 
     /**
@@ -179,8 +180,23 @@ public class ApprovalService {
         return timeoutSeconds;
     }
 
-    private void decided(Decided d) {
-        notify(onDecided, d);
+    /**
+     * Tells the listeners; false when the decision could not be recorded ({@link AuditWriteException}): the dialog
+     * then counts as rejected. Any other listener failure is logged and leaves the decision as it is.
+     */
+    private boolean decided(Decided d) {
+        boolean recorded = true;
+        for (Consumer<Decided> l : onDecided) {
+            try {
+                l.accept(d);
+            } catch (AuditWriteException e) {
+                log.warn("Approval {} not recorded, rejected: {}", d.approval().id(), e.getMessage());
+                recorded = false;
+            } catch (RuntimeException e) { // boundary: a failing listener leaves the decision as it is
+                log.warn("Approval listener failed: {}", e.toString());
+            }
+        }
+        return recorded;
     }
 
     private static <T> void notify(List<Consumer<T>> listeners, T value) {

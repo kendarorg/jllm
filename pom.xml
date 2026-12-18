@@ -48,7 +48,7 @@
         <module>core</module>
         <module>plugins</module>
         <module>jllm-cli</module>
-        <module>jllm-setup</module>
+        <module>wizards/jllm-setup</module>
         <module>web</module>
         <module>frameworks</module>
         <module>jllm-web</module>
@@ -68,6 +68,11 @@
         <spring-boot.version>3.5.16</spring-boot.version>
         <netty.version>4.1.142.Final</netty.version>
         <spring-ai.version>1.0.0</spring-ai.version>
+        <!-- OpenAPI description of the jllm-web API; the 2.8 line is the one built for Spring Boot 3.5 -->
+        <springdoc.version>2.8.17</springdoc.version>
+        <!-- swagger-core (javax, from swagger-parser in jllm-restapi) and swagger-core-jakarta (from springdoc) share the
+             io.swagger.v3.core packages: both pinned to the version springdoc is built against, or the older classes win -->
+        <swagger-core.version>2.2.47</swagger-core.version>
         <!-- 1.21.4+: tries Docker API 1.44 before 1.32; Docker 29 refuses 1.32 (the Spring Boot 3.5.0 BOM gives 1.21.0) -->
         <testcontainers.version>1.21.4</testcontainers.version>
         <!-- CVE fixes ahead of the Spring Boot BOM (overrides of its version properties) -->
@@ -198,6 +203,41 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-core</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-models</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-annotations</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-core-jakarta</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-models-jakarta</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-annotations-jakarta</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
@@ -312,13 +352,13 @@
         </profile>
         <!-- jllm-eval: real-model evaluation, never part of the default build. Use: mvn -Peval -pl eval/jllm-eval -am test
              jllm-eval-report: the reports of the jllm-eval runs, rebuilt from eval-results (used by jllm-eval and jllm-eval-runner)
-             jllm-eval-runner: local web page that runs the evals and benchmarks. Use: eval/jllm-eval-runner/run.ps1 (or run.sh) -->
+             jllm-eval-runner: local web page that runs the evals and benchmarks. Use: wizards/run-eval-runner.ps1 (or .sh) -->
         <profile>
             <id>eval</id>
             <modules>
                 <module>eval/jllm-eval-report</module>
                 <module>eval/jllm-eval</module>
-                <module>eval/jllm-eval-runner</module>
+                <module>wizards/jllm-eval-runner</module>
             </modules>
         </profile>
         <!-- Dependency scan, never part of the default build. Use: mvn -Powasp verify (see CONTRIBUTING.md).

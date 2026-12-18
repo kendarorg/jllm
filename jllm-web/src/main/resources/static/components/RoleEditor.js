@@ -25,7 +25,7 @@ export default {
   setup(props, {emit}) {
     const form = reactive({tools: [], readOnly: false, approval: 'ask', perms: [], dirty: false,
       sandbox: {kind: 'none', scope: '', scopes: [], downloadBackups: false, network: '', localFallback: false, images: [], defaultImage: '',
-        memory: '', cpus: '', pidsLimit: '', idleMinutes: '', action: '', retentionDays: '', maxWorkspaceMb: '', maxImageMb: ''},
+        memory: '', cpus: '', pidsLimit: '', idleMinutes: '', action: '', retentionDays: '', maxWorkspaceMb: '', maxImageMb: '', keepImages: ''},
       idpGroups: '', idpPriority: 100,
       modes: [...MODES], unattended: false, scopedInstructions: false, ownProviderKeys: true, runCommands: false,
       budget: {limit: '', period: 'month', warn: 80, action: 'block', unpriced: 0},
@@ -44,7 +44,7 @@ export default {
         images: [...(sb.images || [])], defaultImage: sb.defaultImage || '',
         memory: str(lim.memory), cpus: str(lim.cpus), pidsLimit: str(lim.pidsLimit),
         idleMinutes: str(cl.idleMinutes), action: str(cl.action), retentionDays: str(cl.retentionDays),
-        maxWorkspaceMb: mb(cl.maxWorkspaceBytes), maxImageMb: mb(cl.maxImageBytes)};
+        maxWorkspaceMb: mb(cl.maxWorkspaceBytes), maxImageMb: mb(cl.maxImageBytes), keepImages: str(cl.keepImages)};
       form.perms = Object.entries(r.toolPermissions || {}).map(([pattern, decision]) => ({pattern, decision}));
       const idp = (r.settings || {}).idp || {};
       form.idpGroups = (idp.groups || []).join('\n');
@@ -134,7 +134,7 @@ export default {
           : form.sandbox.images[0] || null;
         body.limits = {memory: sb.memory.trim() || null, cpus: String(sb.cpus).trim() || null, pidsLimit: num(sb.pidsLimit)};
         body.cleanup = {idleMinutes: num(sb.idleMinutes), action: sb.action || null, retentionDays: num(sb.retentionDays),
-          maxWorkspaceBytes: bytes(sb.maxWorkspaceMb), maxImageBytes: bytes(sb.maxImageMb)};
+          maxWorkspaceBytes: bytes(sb.maxWorkspaceMb), maxImageBytes: bytes(sb.maxImageMb), keepImages: num(sb.keepImages)};
       }
       return body;
     };
@@ -281,9 +281,11 @@ export default {
             <input id="role-sb-ws" type="number" min="0" v-model="form.sandbox.maxWorkspaceMb" placeholder="default 1024" @input="touch" /></div>
           <div class="field-sm"><label for="role-sb-img">Max backup image (MB)</label>
             <input id="role-sb-img" type="number" min="0" v-model="form.sandbox.maxImageMb" placeholder="default 2048" @input="touch" /></div>
+          <div class="field-sm"><label for="role-sb-keep">Older backup images kept</label>
+            <input id="role-sb-keep" type="number" min="0" max="100" v-model="form.sandbox.keepImages" placeholder="default 0" @input="touch" /></div>
         </div>
         <p class="muted small">A workspace over its maximum is refused at backup and reported by the sweep. A backup image over its
-          maximum is not kept: only the workspace zip is.</p>
+          maximum is not kept: only the workspace zip is. Each backup commits a new image; the older ones are removed unless kept here.</p>
       </template>
       <p v-if="form.sandbox.kind === 'shared-local'" class="banner banner-error">Shared local runs commands on the server
         machine. Outside Linux (or without bubblewrap) nothing confines them: use it for testing only.</p>

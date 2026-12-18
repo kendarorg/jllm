@@ -7,7 +7,7 @@ harness through public agent benchmarks.
 
 | Folder | What it is | Built with |
 |---|---|---|
-| [`jllm-eval-runner/`](jllm-eval-runner/README.md) | Local web page that runs everything below (forms for the options, one job at a time, logs, resume) and shows the results. Start: `eval/jllm-eval-runner/run.ps1` or `run.sh`. | Maven (`eval` profile) |
+| [`../wizards/jllm-eval-runner/`](../wizards/jllm-eval-runner/README.md) | Local web page that runs everything below (forms for the options, one job at a time, logs, resume) and shows the results. Start: `wizards/run-eval-runner.ps1` or `.sh`. | Maven (`eval` profile) |
 | [`jllm-eval/`](jllm-eval/README.md) | In-process suite: one suite per harness feature, graded by deterministic checks and an LLM judge. | Maven (`eval` profile) |
 | [`jllm-harness-bench/`](jllm-harness-bench/README.md) | harness-bench runs (software-engineering tasks; jllm, opencode and mini agents; trials, batches, resume): the pin and the benchmark profile. | Java (eval runner) |
 | [`jllm-swe/`](jllm-swe/README.md) | SWE-bench runs (jllm in the instance containers; mini-SWE-agent and opencode reference runs; batches, resume): the benchmark profile and the official harness project. | Java (eval runner); `uv` for the harness |
@@ -38,8 +38,8 @@ results in `data/`, in one format, written by the eval runner when a run is comp
 
 | File | What it holds |
 |---|---|
-| `data/<eval>.jsonl` | A `meta` line (`next_note`), then one line per run: id (the start stamp), date, harness, model, commits, status, parameters, totals, its raw output paths and runner jobs, the `detail` flag and the note. |
-| `data/<yyyy><A\|B>.<eval>.detail.jsonl` | One line per task result of the runs started in that half-year (A: January to June, B: July to December): task, trial, result (`pass`, `fail`, `error`), outcome, turns, cost, duration, tokens, eval-specific `extra` fields; a jllm-eval case counts its trials (`trials`, `passes`). |
+| `data/<eval>.jsonl` | A `meta` line (`next_note`), then one line per run: id (the start stamp), date, harness, model, commits, status (`inconsistent (...)` when the batches of a run differ in harness, model, label or a setting), parameters, totals (with `duration_s`, the wall clock of the run or of its batches summed, and the averages `avg_task_s` and `tokens_per_task` over the task results that ran), its raw output paths and runner jobs, the `detail` flag and the note. |
+| `data/<yyyy><A\|B>.<eval>.detail.jsonl` | One line per task result of the runs started in that half-year (A: January to June, B: July to December): task, trial, result (`pass`, `fail`, `error`), outcome, turns, cost, duration, tokens, eval-specific `extra` fields (harness-bench: thinking, `calls`, `calls_with_usage` and the harness's own `harness_usage`); a jllm-eval case counts its trials (`trials`, `passes`). |
 
 One JSON object per line; a run is added, replaced or removed whole. `.gitattributes` merges these files with
 `merge=union`, so two branches that both add runs merge without a conflict.

@@ -206,6 +206,26 @@ public final class DaemonClient {
                 HttpRequest.BodyPublishers.ofInputStream(body), length), contentType, timeout, maxResponse);
     }
 
+    /**
+     * A GET whose answer is written to {@code target}, never held in memory.
+     *
+     * @return the status; the body (an error text when it is not 200) is in {@code target}
+     * @throws BoundedBody.TooLargeException when the answer exceeds {@code maxResponse}
+     */
+    public int download(String path, Duration timeout, long maxResponse, Path target)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base + path)).timeout(timeout)
+                .header(TOKEN_HEADER, token);
+        if (chat != null) b.header(CHAT_HEADER, chat);
+        try {
+            return http.send(b.GET().build(), BoundedBody.ofFile(maxResponse, target)).statusCode();
+        } catch (IOException e) {
+            BoundedBody.TooLargeException tooLarge = BoundedBody.tooLarge(e);
+            if (tooLarge != null) throw tooLarge; // HttpClient wraps the handler's failure
+            throw e;
+        }
+    }
+
     private Response send(String method, String path, Map<String, String> query, HttpRequest.BodyPublisher pub,
                           String contentType, Duration timeout, long maxResponse) throws IOException, InterruptedException {
         StringBuilder url = new StringBuilder(base).append(path);

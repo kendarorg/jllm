@@ -11,7 +11,7 @@ class PlacementDedicatedTest {
     @Test
     void placementOfTheDedicatedContainerSharesTheOwnerButNotTheIdentity() {
         HarnessConfig.Docker d = HarnessConfig.Docker.builder().image("sandbox:1").profile("hardened")
-                .cleanup(new HarnessConfig.Cleanup(30, "backup-remove", 5, 1000, 2000)).build();
+                .cleanup(new HarnessConfig.Cleanup(30, "backup-remove", 5, 1000, 2000, 0)).build();
         Placement user = new Placement(d, null, "u1", "jllm-web-user-u1", "jllm-u1", null, null, "u1", true, null);
         Placement js = user.dedicated("js:1");
         assertEquals("js:1", js.docker().image());
@@ -23,7 +23,7 @@ class PlacementDedicatedTest {
         assertNull(js.volume());
         assertTrue(js.userScope());
         assertEquals("js", js.slot());
-        assertEquals(new HarnessConfig.Cleanup(30, "remove", 5, 0, 0), js.docker().cleanup(),
+        assertEquals(new HarnessConfig.Cleanup(30, "remove", 5, 0, 0, 0), js.docker().cleanup(),
                 "idle: a plain removal, no backup, no workspace quota");
         assertEquals("hardened", js.docker().profile());
         assertTrue(js.noNetwork());

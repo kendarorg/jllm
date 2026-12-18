@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the evaluation module (the GraalJS set comes from .downloaded-libs/graal/, see scripts/setup/setup).
+# Runs the evaluation module (the GraalJS set comes from .downloaded-libs/graal/, see scripts/setup/setup.sh).
 # Usage: scripts/run/run-eval.sh [maven arguments, default: test]
 # Needs a model (see eval/jllm-eval/README.md); only run it yourself, never from a build.
 set -euo pipefail

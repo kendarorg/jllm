@@ -307,6 +307,134 @@ public abstract class ClusterContractTest {
         assertFalse(cluster(p + "other").alive(id), "expired after the TTL");
     }
 
+    /** {@code node} seen by another process: its own cluster instance, cut from the backend while {@code cut}. */
+    private static Cluster process(Cluster node, java.util.concurrent.atomic.AtomicBoolean cut) {
+        return SharedTestBackend.cuttable(node, cut::get);
+    }
+
+    @Test
+    void aProcessStartedWhileTheBackendIsDownIsNotLiveUntilARenewalTakesItsLease() {
+        String id = p + "n2";
+        var cut = new java.util.concurrent.atomic.AtomicBoolean(true);
+        NodeLiveness l = new NodeLiveness(process(cluster(id), cut), SHORT).start();
+        try {
+            assertFalse(l.live(), "started without its lease");
+            assertFalse(cluster(p + "other").alive(id));
+            cut.set(false);
+            await(l::live, "the lease taken by a renewal");
+            assertTrue(cluster(p + "other").alive(id));
+            assertFalse(l.lost());
+        } finally {
+            l.close();
+        }
+    }
+
+    @Test
+    void aSecondProcessWithTheIdOfALiveOneStartedDuringAnOutageNeverBecomesLive() {
+        String id = p + "n3";
+        NodeLiveness first = new NodeLiveness(process(cluster(id), new java.util.concurrent.atomic.AtomicBoolean()),
+                SHORT).start();
+        var cut = new java.util.concurrent.atomic.AtomicBoolean(true);
+        NodeLiveness second = new NodeLiveness(process(cluster(id), cut), SHORT).start(); // no throw: backend down
+        try {
+            assertFalse(second.live());
+            cut.set(false); // the backend is back: the id is the first's
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!second.lost() && System.nanoTime() < end) {
+                assertFalse(second.live(), "the second never holds the lease");
+                sleepQuietly(20);
+            }
+            assertTrue(second.lost(), "the second sees the id held by another process");
+            assertFalse(second.live());
+            assertEquals(first.owner(), second.holder());
+            assertTrue(first.live(), "the first goes on");
+            assertEquals(Optional.of(first.owner()), cluster(p + "other").locks().owner(Cluster.livenessLease(id)));
+        } finally {
+            second.close();
+            first.close();
+        }
+    }
+
+    @Test
+    void aLiveProcessCutFromTheBackendLongerThanTheTtlStaysLive() {
+        String id = p + "n4";
+        var cut = new java.util.concurrent.atomic.AtomicBoolean();
+        NodeLiveness l = new NodeLiveness(process(cluster(id), cut), SHORT).start();
+        try {
+            assertTrue(l.live());
+            cut.set(true);
+            advance(PAST_SHORT);
+            sleepQuietly(SHORT.toMillis()); // several renewals fail
+            assertTrue(l.live(), "renewals that fail do not end the liveness");
+            cut.set(false);
+            await(() -> cluster(p + "other").alive(id), "the lease taken again");
+            assertTrue(l.live());
+            assertFalse(l.lost());
+        } finally {
+            l.close();
+        }
+        assertFalse(l.live(), "not live once closed");
+    }
+
+    @Test
+    void aProcessWhoseLeaseWasTakenByAnotherWithTheSameIdIsLostForGood() {
+        String id = p + "n5";
+        var cut = new java.util.concurrent.atomic.AtomicBoolean();
+        NodeLiveness first = new NodeLiveness(process(cluster(id), cut), SHORT).start();
+        NodeLiveness second = null;
+        try {
+            cut.set(true); // the first is cut off; its lease expires
+            advance(PAST_SHORT);
+            second = new NodeLiveness(process(cluster(id), new java.util.concurrent.atomic.AtomicBoolean()), SHORT)
+                    .start();
+            assertTrue(second.live());
+            cut.set(false);
+            await(first::lost, "the first sees its id held by another process");
+            assertFalse(first.live());
+            assertEquals(second.owner(), first.holder());
+            sleepQuietly(SHORT.toMillis());
+            assertFalse(first.live(), "lost for good, even if the lease came free");
+            assertTrue(second.live());
+        } finally {
+            if (second != null) second.close();
+            first.close();
+        }
+    }
+
+    /**
+     * Makes the backend lose every key (a server restarted without persistence). @return false when the backend under
+     * test cannot: the test is skipped
+     */
+    protected boolean loseAllKeys() {
+        return false;
+    }
+
+    @Test
+    void aBackendThatLosesItsKeysEndsWithOneLiveProcessPerNodeId() {
+        String id = p + "n6";
+        NodeLiveness first = new NodeLiveness(process(cluster(id), new java.util.concurrent.atomic.AtomicBoolean()),
+                SHORT).start();
+        NodeLiveness second = null;
+        try {
+            org.junit.jupiter.api.Assumptions.assumeTrue(loseAllKeys(), "the backend cannot lose its keys");
+            try { // races with the first's next renewal for the free lease
+                second = new NodeLiveness(process(cluster(id), new java.util.concurrent.atomic.AtomicBoolean()),
+                        SHORT).start();
+            } catch (IllegalStateException e) { // the first took its lease back first
+                assertTrue(e.getMessage().contains("jllm.cluster.node-id"), e.getMessage());
+            }
+            NodeLiveness s = second;
+            await(() -> s == null || first.lost() || s.lost(), "the loser of the race gives up");
+            sleepQuietly(SHORT.toMillis());
+            boolean firstLive = first.live();
+            boolean secondLive = s != null && s.live();
+            assertTrue(firstLive ^ secondLive, "one live process: first " + firstLive + ", second " + secondLive);
+        } finally {
+            if (second != null) second.close();
+            first.close();
+        }
+    }
+
     @Test
     void leaderRunsOncePerHold() {
         Cluster a = cluster("node-a");

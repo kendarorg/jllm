@@ -1,74 +1,84 @@
 package org.kendar.llm.audit.siem;
 
+import org.kendar.llm.harness.audit.AuditHead;
 import org.kendar.llm.harness.audit.AuditQuery;
 import org.kendar.llm.harness.audit.AuditRecord;
-import org.kendar.llm.harness.audit.AuditStore;
 import org.kendar.llm.harness.audit.AuditVerification;
+import org.kendar.llm.harness.audit.SequencedAuditStore;
 
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.TimeUnit;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * An {@link AuditStore} that writes to the real store first, then ships the same records to a {@link SiemSink} from a
- * background thread. A SIEM outage never fails or blocks {@code append} unless {@code blockOnFull} is set: a failed
- * batch is retried with exponential backoff (at most {@code maxAttempts}), then dropped and counted. Delivery is
- * at-least-once; this forwarder skips an id it already queued (last 50000) and each sink carries the record id (UUID v7) so the SIEM can de-duplicate the rest (Elastic uses it as the document id). Records already in the store when forwarding
- * starts are not sent.
+ * A {@link SequencedAuditStore} that writes to the real store and ships its records to a {@link SiemSink} from a
+ * background thread. The store is the outbox: the thread reads the records after the sink's delivery cursor (a row of
+ * the store, named after the sink), sends them and moves the cursor with a compare and set. Nothing is kept in memory,
+ * so a SIEM outage or a restart loses nothing: a failed send is retried for ever (exponential backoff up to
+ * {@value #MAX_BACKOFF_MS} ms) and the next start resumes from the cursor. Several servers on one database run one
+ * shipper each on the same cursor: when two send the same batch, one moves the cursor and the other goes on from there.
+ * Delivery is therefore at-least-once; each sink carries the record id (UUID v7) so the SIEM can de-duplicate (Elastic
+ * uses it as the document id). Retention of the store keeps every record the cursor has not passed.
  */
-public final class ForwardingAuditStore implements AuditStore {
+public final class ForwardingAuditStore implements SequencedAuditStore {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ForwardingAuditStore.class);
 
+    /** Longest wait between two failed sends. */
+    public static final long MAX_BACKOFF_MS = 30_000;
+
+    /** Where a new cursor starts. */
+    public enum Start {
+        /** After the newest record: what the store already holds is not sent. */
+        TAIL,
+        /** Before the oldest record: everything the store holds is sent. */
+        BEGINNING
+    }
+
     /**
-     * @param queueCapacity records waiting to be shipped
-     * @param batchSize     records per send
-     * @param maxAttempts   sends per batch before it is given up
-     * @param initialBackoffMs first retry delay, doubled each time up to 30 s
-     * @param blockOnFull   true: a full queue makes {@code append} wait; false: the record is dropped and counted
+     * @param batchSize records per send
+     * @param backoffMs first retry delay after a failed send, doubled each time up to {@value #MAX_BACKOFF_MS} ms
+     * @param pollMs    wait between two reads when nothing is pending (records of other servers are seen at the
+     *                  next read; those of this one wake the shipper at once)
+     * @param start     where the cursor starts when the sink has none yet
      */
-    public record Options(int queueCapacity, int batchSize, int maxAttempts, long initialBackoffMs,
-                          boolean blockOnFull) {
+    public record Options(int batchSize, long backoffMs, long pollMs, Start start) {
         public Options {
-            if (queueCapacity < 1 || batchSize < 1 || maxAttempts < 1 || initialBackoffMs < 0)
+            Objects.requireNonNull(start, "start");
+            if (batchSize < 1 || backoffMs < 0 || pollMs < 1)
                 throw new IllegalArgumentException("invalid forwarding options");
         }
 
         public static Options defaults() {
-            return new Options(10_000, 100, 5, 500, false);
+            return new Options(100, 500, 1_000, Start.TAIL);
         }
     }
 
-    private final AuditStore delegate;
+    private final SequencedAuditStore delegate;
+    private final String name;
     private final SiemSink sink;
     private final Options options;
-    private final BlockingQueue<AuditRecord> queue;
     private final AtomicLong forwarded = new AtomicLong();
-    private final AtomicLong forwardFailures = new AtomicLong();
-    private final AtomicLong dropped = new AtomicLong();
+    private final AtomicLong sendFailures = new AtomicLong();
+    private final Object wake = new Object();
     private final Thread shipper;
-    /** Ids recently queued, so the same record (same UUID v7) is never shipped twice by this forwarder. */
-    private final java.util.Set<String> recent = java.util.Collections.newSetFromMap(
-            new java.util.LinkedHashMap<String, Boolean>(1024, 0.75f, false) {
-                @Override
-                protected boolean removeEldestEntry(java.util.Map.Entry<String, Boolean> e) {
-                    return size() > 50_000;
-                }
-            });
-    private final AtomicLong duplicates = new AtomicLong();
+    private boolean signalled; // guarded by wake
     private volatile boolean closing;
     private volatile long lastWarn;
 
-    public ForwardingAuditStore(AuditStore delegate, SiemSink sink, Options options) {
+    /**
+     * Creates the cursor of {@code name} when missing ({@link Options#start()}) and starts the shipper.
+     *
+     * @param name the cursor name; servers shipping to the same SIEM use the same name
+     */
+    public ForwardingAuditStore(SequencedAuditStore delegate, String name, SiemSink sink, Options options) {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
+        this.name = Objects.requireNonNull(name, "name");
         this.sink = Objects.requireNonNull(sink, "sink");
         this.options = Objects.requireNonNull(options, "options");
-        this.queue = new ArrayBlockingQueue<>(options.queueCapacity());
-        this.shipper = new Thread(this::loop, "jllm-audit-siem");
+        delegate.initCursor(name, options.start() == Start.TAIL ? delegate.lastSeq() : 0);
+        this.shipper = new Thread(this::loop, "jllm-audit-siem-" + name);
         shipper.setDaemon(true);
         shipper.start();
     }
@@ -76,65 +86,83 @@ public final class ForwardingAuditStore implements AuditStore {
     @Override
     public void append(List<AuditRecord> records) {
         delegate.append(records);
-        for (AuditRecord r : records) {
-            boolean fresh;
-            synchronized (recent) {
-                fresh = recent.add(r.id());
-            }
-            if (!fresh) {
-                duplicates.incrementAndGet();
-                continue;
-            }
+        signal();
+    }
+
+    private void signal() {
+        synchronized (wake) {
+            signalled = true;
+            wake.notifyAll();
+        }
+    }
+
+    /** Waits up to {@code ms} or until signalled or closing; false when the thread was interrupted. */
+    private boolean pause(long ms) {
+        synchronized (wake) {
+            long end = System.currentTimeMillis() + ms;
             try {
-                if (options.blockOnFull()) {
-                    queue.put(r);
-                } else if (!queue.offer(r)) {
-                    dropped.incrementAndGet();
-                    warn("SIEM queue full, record dropped");
+                while (!signalled && !closing) {
+                    long left = end - System.currentTimeMillis();
+                    if (left <= 0) break;
+                    wake.wait(left);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return;
+                return false;
             }
+            signalled = false;
         }
+        return !Thread.currentThread().isInterrupted();
     }
 
     private void loop() {
-        List<AuditRecord> batch = new ArrayList<>();
-        while (true) {
+        long backoff = options.backoffMs();
+        while (!Thread.currentThread().isInterrupted()) {
+            List<SequencedRecord> batch;
+            long at;
             try {
-                AuditRecord first = queue.poll(200, TimeUnit.MILLISECONDS);
-                if (first == null) {
-                    if (closing) return;
+                at = delegate.cursor(name).map(Cursor::seq).orElse(-1L);
+                if (at < 0) { // removed meanwhile (by hand): start again as configured
+                    delegate.initCursor(name, options.start() == Start.TAIL ? delegate.lastSeq() : 0);
                     continue;
                 }
-                batch.clear();
-                batch.add(first);
-                queue.drainTo(batch, options.batchSize() - 1);
-                ship(List.copyOf(batch));
-            } catch (InterruptedException e) {
-                return;
+                batch = delegate.readAfter(at, options.batchSize());
+            } catch (RuntimeException e) { // the database is unreachable: try again later
+                warn("SIEM forwarding cannot read the audit store: " + e);
+                if (closing || !pause(backoff)) return;
+                backoff = next(backoff);
+                continue;
+            }
+            if (batch.isEmpty()) {
+                if (closing || !pause(options.pollMs())) return;
+                continue;
+            }
+            try {
+                sink.send(batch.stream().map(SequencedRecord::record).toList());
+            } catch (Exception e) {
+                sendFailures.incrementAndGet();
+                warn("SIEM forward failed (" + batch.size() + " records from seq " + batch.get(0).seq()
+                        + " kept for the next attempt): " + e.getMessage());
+                if (closing || !pause(backoff)) return;
+                backoff = next(backoff);
+                continue;
+            }
+            backoff = options.backoffMs();
+            try {
+                // false: another server delivered and moved the cursor; the next read starts from its position
+                if (delegate.advanceCursor(name, at, batch.get(batch.size() - 1).seq())) {
+                    forwarded.addAndGet(batch.size());
+                }
+            } catch (RuntimeException e) { // sent but not recorded: sent again later, the SIEM de-duplicates
+                warn("SIEM forwarding cannot move its cursor: " + e);
+                if (closing || !pause(backoff)) return;
+                backoff = next(backoff);
             }
         }
     }
 
-    private void ship(List<AuditRecord> batch) throws InterruptedException {
-        long backoff = options.initialBackoffMs();
-        for (int attempt = 1; ; attempt++) {
-            try {
-                sink.send(batch);
-                forwarded.addAndGet(batch.size());
-                return;
-            } catch (Exception e) {
-                if (attempt >= options.maxAttempts() || (closing && attempt > 1)) {
-                    forwardFailures.addAndGet(batch.size());
-                    warn("SIEM forward failed, " + batch.size() + " records given up: " + e.getMessage());
-                    return;
-                }
-                Thread.sleep(backoff);
-                backoff = Math.min(Math.max(backoff, 1) * 2, 30_000);
-            }
-        }
+    private static long next(long backoff) {
+        return Math.min(Math.max(backoff, 1) * 2, MAX_BACKOFF_MS);
     }
 
     private void warn(String m) {
@@ -145,24 +173,25 @@ public final class ForwardingAuditStore implements AuditStore {
         }
     }
 
-    /** Records delivered to the SIEM. */
+    /** The cursor name of this forwarder. */
+    public String name() {
+        return name;
+    }
+
+    /** Records this server delivered and recorded in the cursor. */
     public long forwarded() {
         return forwarded.get();
     }
 
-    /** Records given up after the retries. */
-    public long forwardFailures() {
-        return forwardFailures.get();
+    /** Sends that failed (each is retried). */
+    public long sendFailures() {
+        return sendFailures.get();
     }
 
-    /** Records skipped because their id was already forwarded. */
-    public long duplicates() {
-        return duplicates.get();
-    }
-
-    /** Records dropped because the queue was full. */
-    public long dropped() {
-        return dropped.get();
+    /** Records not yet delivered: the newest {@code seq} minus the cursor. */
+    public long pending() {
+        long at = delegate.cursor(name).map(Cursor::seq).orElse(0L);
+        return Math.max(0, delegate.lastSeq() - at);
     }
 
     @Override
@@ -180,15 +209,54 @@ public final class ForwardingAuditStore implements AuditStore {
         return delegate.verify();
     }
 
-    /** Failures of the underlying store only; see {@link #forwardFailures()} for the SIEM. */
+    @Override
+    public Optional<AuditHead> head() {
+        return delegate.head();
+    }
+
+    /** Failures of the underlying store only; see {@link #sendFailures()} for the SIEM. */
     @Override
     public long failures() {
         return delegate.failures();
     }
 
-    /** Ships what is queued (retries cut to one) and closes the sink; the underlying store stays open. */
+    @Override
+    public List<SequencedRecord> readAfter(long seq, int limit) {
+        return delegate.readAfter(seq, limit);
+    }
+
+    @Override
+    public long lastSeq() {
+        return delegate.lastSeq();
+    }
+
+    @Override
+    public Optional<Cursor> cursor(String sink) {
+        return delegate.cursor(sink);
+    }
+
+    @Override
+    public void initCursor(String sink, long seq) {
+        delegate.initCursor(sink, seq);
+    }
+
+    @Override
+    public boolean advanceCursor(String sink, long expected, long to) {
+        return delegate.advanceCursor(sink, expected, to);
+    }
+
+    @Override
+    public List<Cursor> cursors() {
+        return delegate.cursors();
+    }
+
+    /**
+     * Ships what is pending while the sink accepts it (a failed send ends it at once: the records stay in the store
+     * for the next start), at most 10 s, then closes the sink; the underlying store stays open.
+     */
     public void stop() {
         closing = true;
+        signal();
         try {
             shipper.join(10_000);
         } catch (InterruptedException e) {

@@ -189,7 +189,7 @@ class WorkspaceSnapshotsTest {
         Path base = Files.createDirectories(tmp.resolve("web"));
         BackupRecordStore records = new FileBackupRecordStore(k -> base.resolve(k.substring(5) + "/.jllm"), base);
         WorkspaceBackups wb = new WorkspaceBackups(new ChatDirLayout(base), RemoteExecSandboxExecutor.Kind.WEB, base,
-                records, snapshots);
+                records, snapshots, null);
         var old = wb.importWorkspace("chat/chat-1", new java.io.ByteArrayInputStream(zip("a.txt")), "default", 5, "alice");
         assertEquals(List.of("chat/chat-1"), wb.expireDue(10, h -> null));
         assertTrue(store.list("chat/chat-1").isEmpty(), "unused since: its snapshots go");

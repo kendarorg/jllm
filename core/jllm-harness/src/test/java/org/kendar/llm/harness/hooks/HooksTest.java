@@ -16,6 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.kendar.llm.harness.HarnessTestSupport.*;
 
@@ -88,6 +89,21 @@ class HooksTest {
 
         assertTrue(out.startsWith("got b"), out);
         assertTrue(out.contains("after echo:got b"), out);
+    }
+
+    @Test
+    void postToolDenialWithholdsTheOutput() throws Exception {
+        List<String> ran = Collections.synchronizedList(new ArrayList<>());
+        ScriptedModel model = new ScriptedModel().enqueue(toolUse("t1", "act", "{}"), text("ok"));
+        AgentHarness h = builder(model)
+                .tools(List.of(tool("act", "Misc", ToolKind.READ_ONLY, (c, i) -> { ran.add("x"); return "SECRET-OUT"; })))
+                .hook(HookEvent.POST_TOOL, ctx -> HookResult.deny("not recorded")).build();
+
+        String out = toolOutput(runTurn(h, "go"));
+
+        assertEquals(List.of("x"), ran, "the tool ran");
+        assertEquals("Denied by a hook after the call: not recorded", out);
+        assertFalse(model.requests.toString().contains("SECRET-OUT"), "the model never sees the output");
     }
 
     @Test

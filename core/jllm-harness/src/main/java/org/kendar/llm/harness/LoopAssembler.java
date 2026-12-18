@@ -169,7 +169,8 @@ final class LoopAssembler {
     /**
      * Raises an answered approval dialog as {@code AUDIT} ({@code approval.granted} or {@code approval.denied}): actor
      * the chat's user, target the dialog type, detail the title (tool name, host; never the preview or arguments) and
-     * how it was decided.
+     * how it was decided. Throws {@link org.kendar.llm.harness.audit.AuditWriteException} when a hook denies the event
+     * (it could not be recorded): the approval service then rejects a granted dialog.
      */
     private static void auditApproval(Spec s, ApprovalService.Decided d) {
         var principal = s.identity() == null ? null : s.identity().principalOf(d.approval().chatId());
@@ -182,7 +183,8 @@ final class LoopAssembler {
                 + (d.decision().rememberDir() ? ", for the folder" : "") + ")";
         event.put("detail", detail.length() > 500 ? detail.substring(0, 499) + "…" : detail);
         event.put("chatId", d.approval().chatId());
-        s.hooks().run(org.kendar.llm.harness.hooks.HookContext.audit(event, action + " " + d.approval().type()));
+        var r = s.hooks().run(org.kendar.llm.harness.hooks.HookContext.audit(event, action + " " + d.approval().type()));
+        if (r.denied()) throw new org.kendar.llm.harness.audit.AuditWriteException(r.denyReason());
     }
 
     /** Verify-on-stop from the settings: after the hooks added in code and by plugins. */

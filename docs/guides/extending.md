@@ -643,7 +643,7 @@ chat profile, scope, limits, network, clean-up policy and `DockerHostSpec`, the 
 and `docker.mode` are removed.
 
 Docker settings come from `HarnessConfig.Docker` (`binary`, `image` default `python:3.12-slim@sha256:...` (`DEFAULT_IMAGE`; on the web a role's allowed image goes in `SandboxPolicy.image`), `profile`, `scope`,
-`memory`, `cpus`, `pidsLimit`, `user`, `network`, clean-up policy: `idleMinutes`, `action`, `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`), set in the settings file under `sandbox.docker`. With
+`memory`, `cpus`, `pidsLimit`, `user`, `network`, clean-up policy: `idleMinutes`, `action`, `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`, `keepImages`), set in the settings file under `sandbox.docker`. With
 the local runner the file tools run in the JVM against `workDir` and only `bash` goes through the executor; `files(chatId,
 agentId)` returns a `FileBackend` for the container runner: then all file tools go through it and no host paths are used.
 To plug in another remote sandbox, implement `FileBackend` (read, write, stat, glob, grep and the browse calls) and return

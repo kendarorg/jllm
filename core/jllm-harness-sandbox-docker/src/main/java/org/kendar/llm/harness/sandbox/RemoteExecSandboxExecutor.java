@@ -98,9 +98,15 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
         this.fallbackFactory = () -> new SharedLocalSandbox(layout, this::fallbackNetwork, null);
         this.userOf = userOf;
         this.policyOf = policyOf;
-        this.backups = new WorkspaceBackups(layout, kind, this.startupDir, store, snapshots);
+        this.backups = new WorkspaceBackups(layout, kind, this.startupDir, store, snapshots,
+                this::recordEndpoint);
         this.registry = new ContainerRegistry(config, runner, dockerHost, kind, this.startupDir, backups,
                 s -> this.warn.accept(s));
+    }
+
+    /** The docker host a backup record names (the registry is made after the backups). */
+    private DockerEndpoint recordEndpoint(String host) {
+        return registry.endpointOfRecord(host);
     }
 
     /** The registry's container of the chat (tests). */
@@ -652,21 +658,47 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
         Container c = registry.acquire(p);
         // CLI: the host project is what the container sees; what the host would run or read as configuration
         // is put back when the command changed it (the nested read-only mounts are the first line)
-        ProjectGuard guard = kind == Kind.CLI ? ProjectGuard.snapshot(startupDir) : null;
+        ProjectGuard guard;
+        try {
+            guard = kind == Kind.CLI ? ProjectGuard.snapshot(startupDir) : null;
+        } catch (ProjectGuard.IncompleteSnapshotException e) {
+            // without a complete snapshot what the command changes cannot be told apart: it does not run
+            warn.accept("Command refused: " + e.getMessage());
+            return new ExecutionResult("", "Command refused: " + e.getMessage()
+                    + ". Make them readable by the user running jllm.", GUARD_FAILED_EXIT, false);
+        }
+        ExecutionResult result = null;
         c.begin();
         try {
-            return DaemonExec.run(c.client, command, cwd, logDir, timeout, logLimit);
+            result = DaemonExec.run(c.client, command, cwd, logDir, timeout, logLimit);
         } finally {
             c.end();
             if (guard != null) {
-                List<String> changed = guard.restore();
-                if (!changed.isEmpty()) {
-                    String msg = "A command changed protected project files (.git hooks and config, .jllm); "
-                            + "they were restored: " + String.join(", ", changed);
+                ProjectGuard.Restored r = guard.restore();
+                if (!r.changed().isEmpty()) {
+                    warn.accept("A command changed protected project files (.git hooks and config, .jllm); "
+                            + "they were restored: " + String.join(", ", r.changed()));
+                }
+                if (!r.complete()) {
+                    String msg = "SECURITY: protected project files (.git hooks and config, .jllm) could not be fully "
+                            + "checked or restored after the command; inspect them before running git or jllm here: "
+                            + String.join(", ", r.failures());
                     warn.accept(msg);
+                    if (result != null) result = guardFailed(result, msg);
                 }
             }
         }
+        return result;
+    }
+
+    /** Exit code of a command whose protected project files could not be snapshotted, checked or restored. */
+    static final int GUARD_FAILED_EXIT = 126;
+
+    /** The result of a command after which the protected files are not known to be as they were: never a clean one. */
+    private static ExecutionResult guardFailed(ExecutionResult r, String msg) {
+        String stderr = (r.stderr() == null || r.stderr().isEmpty() ? "" : r.stderr() + "\n")
+                + msg + " (the command itself exited with " + r.exitCode() + ")";
+        return new ExecutionResult(r.stdout(), stderr, GUARD_FAILED_EXIT, r.timedOut(), r.omittedLines(), r.logFile());
     }
 
     // ── backup ────────────────────────────────────────────────────────────────
@@ -1020,7 +1052,7 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
                 backups.importWorkspace(e.getKey(), new java.io.ByteArrayInputStream(e.getValue()),
                         registry.endpoint(np.dockerHost()).key(), days > 0 ? now + days * 86_400_000L : 0, userId);
                 long quota = np.docker().cleanup().maxWorkspaceBytes();
-                if (quota > 0 && WorkspaceArchive.totalBytes(e.getValue()) > quota) {
+                if (quota > 0 && WorkspaceArchive.totalBytes(new java.io.ByteArrayInputStream(e.getValue())) > quota) {
                     over.add(e.getKey());
                     registry.flagOverQuota(e.getKey(), true);
                     warn.accept("The workspace " + e.getKey() + " is over the limit of " + quota / 1024

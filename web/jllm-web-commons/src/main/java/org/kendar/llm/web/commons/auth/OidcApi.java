@@ -2,7 +2,9 @@ package org.kendar.llm.web.commons.auth;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.audit.AuditWriteException;
 import org.kendar.llm.harness.hooks.HookContext;
+import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.identity.LoginSessionRepository;
 import org.kendar.llm.harness.identity.UnknownRoleException;
 import org.kendar.llm.harness.identity.User;
@@ -26,7 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Sign-in through an OpenID Connect identity provider (authorization code flow with PKCE), ending in the same session
@@ -65,7 +67,7 @@ public class OidcApi {
     private final LoginThrottle throttle;
     private final RoleMappingSettings mapping;
     private final Permissions permissions;
-    private final Consumer<HookContext> hooks;
+    private final Function<HookContext, HookResult> hooks;
     private final Duration sessionMaxAge;
     private final Clock clock;
     private final org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm;
@@ -113,7 +115,7 @@ public class OidcApi {
      */
     public OidcApi(OidcProperties props, OidcClient client, UserRepository users,
                    LoginSessionRepository sessions, LoginThrottle throttle, RoleMappingSettings mapping,
-                   Permissions permissions, Consumer<HookContext> hooks, Duration sessionMaxAge, Clock clock,
+                   Permissions permissions, Function<HookContext, HookResult> hooks, Duration sessionMaxAge, Clock clock,
                    org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm, org.kendar.llm.cluster.Cluster cluster) {
         this.liteLlm = liteLlm;
         this.cluster = cluster;
@@ -219,7 +221,12 @@ public class OidcApi {
             throttle.success(key);
             liteLlm.signedIn(user); // best effort: never fails the sign-in
             String token = sessions.create(user.id(), notAfter);
-            audit(user.id(), "auth.signin", user.id(), "oidc, from " + remoteAddress);
+            try {
+                audit(user.id(), "auth.signin", user.id(), "oidc, from " + remoteAddress);
+            } catch (AuditWriteException e) { // not recorded: no session
+                sessions.revoke(token);
+                throw e;
+            }
             return Reply.empty(302).header("Location", "/")
                     .cookie(AuthApi.sessionCookie(token, Math.min(LoginSessionRepository.TTL.toSeconds(),
                             Duration.between(clock.instant(), notAfter).toSeconds()), secure))
@@ -308,12 +315,16 @@ public class OidcApi {
         change.put("to", to);
         change.put("group", group);
         change.put("reason", reason);
+        HookResult r;
         try {
-            hooks.accept(HookContext.roleChanged(change, "Role of " + user + " changed from " + from + " to " + to
+            r = hooks.apply(HookContext.roleChanged(change, "Role of " + user + " changed from " + from + " to " + to
                     + " by the identity provider mapping"));
-        } catch (RuntimeException e) { // boundary: an audit hook never breaks a sign-in
+        } catch (RuntimeException e) { // boundary: a failing hook (not a denial) never breaks a sign-in
             log.warn("Role change hook failed: {}", e.toString());
+            return;
         }
+        // the change could not be recorded: the sign-in fails
+        if (r != null && r.denied()) throw new AuditWriteException("Role change of " + user + " refused: " + r.denyReason());
     }
 
     // ---- user resolution

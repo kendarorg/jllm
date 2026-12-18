@@ -18,8 +18,14 @@ skips the question):
 From a source checkout:
 
 ```sh
-mvn -pl jllm-setup -am package
-java -jar jllm-setup/target/jllm-setup-<version>.jar
+wizards/run-setup.sh            # .\wizards\run-setup.ps1 on Windows: builds when needed, then starts
+```
+
+or by hand:
+
+```sh
+mvn -pl wizards/jllm-setup -am package
+java -jar wizards/jllm-setup/target/jllm-setup-<version>.jar
 ```
 
 SQL stores: the SQLite driver is inside the jar. The MySQL and PostgreSQL drivers are never bundled (MySQL is GPL):
@@ -61,8 +67,22 @@ other local pages cannot drive the wizard. The server is never reachable from th
 | 7. Review and apply | diff against the current configuration, confirm settings weaker than the level, write | yes | yes |
 | 8. Run command | the `java -jar ...` command composed from the choices | yes | yes |
 
-Start sources: the last wizard draft, a `.jllm` directory (project `./.jllm` or `~/.jllm`), a SQL store (JDBC URL), or
-empty. Choosing a different source than the current draft backs the draft up first.
+Start sources: the last wizard draft, a `.jllm` directory (project `./.jllm` or `~/.jllm`), a SQL store (JDBC URL),
+empty, or one of the ready-made setups below. Choosing a different source than the current draft backs the draft up
+first.
+
+Ready-made setups: jllm runs on the host (not in a container), `run_js` runs in process (GraalJS), the store is the last
+folder chosen (else the project `./.jllm`). Each step can be changed afterwards.
+
+| Setup | Level | What it sets |
+|---|---|---|
+| Command line, fully open | quick | `sandbox.backend: local`, every tool, `js` plugin |
+| Command line, `run_js` cage in process | standard | `js` plugin; `permissions.deny: ["^(?!run_js$).*"]`: every tool but `run_js` is hidden and denied, also the calls a script makes |
+| Web, fully open | quick | roles `developer` (every tool, `shared-local` sandbox with network) and `guest` (`run_js` only); off Linux the run command adds `--jllm.web.allow-missing-bwrap=true`, so `developer` commands run unconfined as the server user |
+| Web, hardened without AppArmor | hardened | the hardened settings (no `apparmorProfile`); roles `developer` (every tool, `docker-isolated`, network `none`, scope `chat`: needs Docker) and `guest` (`run_js` only) |
+
+Both web setups use password sign-in and create the users `admin` / `admin123`, `developer` / `developer123` and
+`guest` / `guest123`. They are demo passwords: change them before anyone else can reach the server.
 
 Every change is saved to the draft at once, so closing the browser loses nothing; reopening offers to resume. Nothing
 outside the draft folder is written before the review in group 7 is confirmed.
@@ -106,6 +126,17 @@ When a `lib-ext/` folder sits next to the chosen jar (the release layout), the c
 MySQL / PostgreSQL drivers fetched into `lib-ext/` are found there too), the CLI one with `-cp jllm-cli.jar:lib-ext/*`.
 Both pass `-Djllm.graal.dir`. The Redis cluster (`lib-ext/cluster`) is never added: a single instance needs none.
 Without `lib-ext/` the command is a plain `java -jar` and `run_js` stays off.
+
+Off Linux, when a role uses the `shared-local` sandbox, the web command adds `--jllm.web.allow-missing-bwrap=true`
+(there is no `bwrap`: the role's commands run unconfined as the server user).
+
+Next to the command, the step offers a zip built from the draft as apply writes it, with start scripts (`.sh`, `.ps1`):
+
+- Command line: `jllm-cli/settings.json` and scripts that pass it with `--settings` from their own folder.
+- Web: `jllm-web-<db>/jllm-<db>.sql` for SQLite, MySQL 8+ or PostgreSQL, and scripts that start jllm-web on the SQL
+  store (`--jllm.store=sql --jllm.sql.seed=false`). The SQL script creates the jllm tables in a new, empty database
+  and fills them with the settings, roles, users and global skills. Set `JLLM_SQL_URL`, `JLLM_SQL_USER` and
+  `JLLM_SQL_PASSWORD` before starting. The script holds password hashes: keep it private.
 
 ## Not covered
 

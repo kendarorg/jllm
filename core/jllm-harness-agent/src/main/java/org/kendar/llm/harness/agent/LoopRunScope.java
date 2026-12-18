@@ -148,8 +148,11 @@ final class LoopRunScope implements RunScope {
             }
             out = r.path("content").asText("");
             boolean failed = r.path("is_error").asBoolean(false);
-            deps.hooks().run(HookContext.postTool(ctx.chatId(), name, az.input(), out, failed,
+            var post = deps.hooks().run(HookContext.postTool(ctx.chatId(), name, az.input(), out, failed,
                     (System.nanoTime() - start) / 1_000_000L, parent));
+            if (post.denied()) { // a denial after the fact: the tool ran, its output is withheld
+                throw new ToolCatalog.ToolCallException("Denied by a hook after the call: " + post.denyReason());
+            }
             if (failed) {
                 throw new ToolCatalog.ToolCallException(out.startsWith("Error: ") ? out.substring(7) : out);
             }

@@ -177,7 +177,7 @@ class ScopeMigrationTest {
 
     @Test
     void aWorkspaceOverTheQuotaOfTheNewScopeIsMigratedAnywayAndFlagged() throws Exception {
-        cleanup.set(new HarnessConfig.Cleanup(0, "stop", 0, 10, 0)); // 10 bytes
+        cleanup.set(new HarnessConfig.Cleanup(0, "stop", 0, 10, 0, 0)); // 10 bytes
         RemoteExecSandboxExecutor box = box(null);
         box.execute("chat-1", "head -c 5000 /dev/zero | tr '\\0' x > big.txt", T);
         var m = box.migrateScope("alice", List.of("chat-1"), "chat", "user");
@@ -244,12 +244,12 @@ class ScopeMigrationTest {
         byte[] zip = WorkspaceArchive.pack(dir);
         byte[] under = WorkspaceArchive.prefixed(zip, "chat-9/");
         Path out = Files.createDirectories(tmp.resolve("out"));
-        WorkspaceArchive.unpack(under, out);
+        WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(under), out);
         assertEquals("a", Files.readString(out.resolve("chat-9/a.txt")));
         assertEquals("b", Files.readString(out.resolve("chat-9/d/b.txt")));
         byte[] back = WorkspaceArchive.subtree(under, "chat-9/");
         Path out2 = Files.createDirectories(tmp.resolve("out2"));
-        WorkspaceArchive.unpack(back, out2);
+        WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(back), out2);
         assertEquals("a", Files.readString(out2.resolve("a.txt")));
         assertNull(WorkspaceArchive.subtree(under, "chat-1/"));
         // merge: the second wins, both survive
@@ -258,7 +258,7 @@ class ScopeMigrationTest {
         Files.writeString(dir2.resolve("c.txt"), "c");
         byte[] merged = WorkspaceArchive.merge(zip, WorkspaceArchive.pack(dir2));
         Path out3 = Files.createDirectories(tmp.resolve("out3"));
-        WorkspaceArchive.unpack(merged, out3);
+        WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(merged), out3);
         assertEquals("A2", Files.readString(out3.resolve("a.txt")));
         assertEquals("b", Files.readString(out3.resolve("d/b.txt")));
         assertEquals("c", Files.readString(out3.resolve("c.txt")));

@@ -587,7 +587,7 @@ public class AdminApi {
 
     /**
      * The settings of a saved role. {@code settings}: the whole map (object of feature to JSON), absent keeps
-     * {@code current}; {@code sandbox}: {@code {kind: none|shared-local|docker-isolated|docker-open, scope, network, localFallback, limits: {memory, cpus, pidsLimit}, cleanup: {idleMinutes, action, retentionDays, maxWorkspaceBytes, maxImageBytes}, images: [names of the allowed images], defaultImage}}, absent
+     * {@code current}; {@code sandbox}: {@code {kind: none|shared-local|docker-isolated|docker-open, scope, network, localFallback, limits: {memory, cpus, pidsLimit}, cleanup: {idleMinutes, action, retentionDays, maxWorkspaceBytes, maxImageBytes, keepImages}, images: [names of the allowed images], defaultImage}}, absent
      * keeps the sandbox of the map (a client that does not know a field must not take it away). Each known feature is
      * validated (400).
      */

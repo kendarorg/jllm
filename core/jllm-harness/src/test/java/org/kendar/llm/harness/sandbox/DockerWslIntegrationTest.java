@@ -92,7 +92,13 @@ class DockerWslIntegrationTest {
             // containers made behind the test's back (restores, sweeps) have networks too: drop every unused jllm one
             wslDocker.run(List.of("docker", "network", "prune", "-f", "--filter", "label=jllm=1"), Duration.ofSeconds(60));
             for (String v : createdVolumes) wslDocker.run(List.of("docker", "volume", "rm", "-f", v), Duration.ofSeconds(60));
-            for (String i : createdImages) wslDocker.run(List.of("docker", "rmi", "-f", i), Duration.ofSeconds(60));
+            for (String repo : createdImages) { // a backup is a tag per generation: every tag of the repository
+                String tags = wslDocker.run(List.of("docker", "images", "--filter", "reference=" + repo, "--format",
+                        "{{.Repository}}:{{.Tag}}"), Duration.ofSeconds(60)).stdout();
+                for (String t : tags.split("\\R")) {
+                    if (!t.isBlank()) wslDocker.run(List.of("docker", "rmi", "-f", t.strip()), Duration.ofSeconds(60));
+                }
+            }
         }
         System.clearProperty("jllm.home");
     }
@@ -316,7 +322,7 @@ class DockerWslIntegrationTest {
         config = config.withDockerScope("user");
         Path base = Files.createDirectories(tmp.resolve("web"));
         var stopAfterIdle = new SandboxPolicy(null, null, null, null, null, null, null,
-                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0), null);
+                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0, 0), null);
         RemoteExecSandboxExecutor box = web(base, c -> user, c -> stopAfterIdle);
         created.add("jllm-web-user-" + user);
         createdVolumes.add("jllm-" + user);
@@ -377,13 +383,16 @@ class DockerWslIntegrationTest {
     void backupCommitsAnImageTheNextContainerRestoresFromAndRetentionDeletesIt() throws Exception {
         String chat = id();
         config = config.withDockerScope("chat");
-        String image = "jllm-backup/web-chat-" + chat.toLowerCase();
-        createdImages.add(image);
+        String repo = "jllm-backup/web-chat-" + chat.toLowerCase();
+        createdImages.add(repo);
         created.add("jllm-web-" + chat);
         Path base = Files.createDirectories(tmp.resolve("web"));
         RemoteExecSandboxExecutor box = web(base, c -> "alice", null);
         sh(box, chat, "echo precious > data.txt");
         box.close(); // backup (snapshot, image, record), then the container goes
+        String image = new FileBackupRecordStore(k -> base.resolve(chat + "/.jllm"), base).get("chat/" + chat)
+                .orElseThrow().image();
+        assertTrue(image.startsWith(repo + ":g"), image);
         assertNull(docker("inspect", "jllm-web-" + chat));
         assertNotNull(docker("image", "inspect", image), "the committed image");
         assertTrue(Files.isDirectory(base.resolve(".snapshots/chat/" + chat)));
@@ -412,7 +421,7 @@ class DockerWslIntegrationTest {
         created.add("jllm-web-" + chat2);
         Path base = Files.createDirectories(tmp.resolve("web"));
         var removeAfterIdle = new SandboxPolicy(null, null, null, null, null, null, null,
-                new HarnessConfig.Cleanup(1, "backup-remove", 0, 0, 0), null);
+                new HarnessConfig.Cleanup(1, "backup-remove", 0, 0, 0, 0), null);
         RemoteExecSandboxExecutor box = web(base, null, c -> removeAfterIdle);
         sh(box, chat, "echo idle > i.txt");
         assertEquals(List.of(), box.sweep(System.currentTimeMillis()));
@@ -422,7 +431,7 @@ class DockerWslIntegrationTest {
         assertEquals("idle", sh(box, chat, "cat i.txt").strip());
 
         var stopAfterIdle = new SandboxPolicy(null, null, null, null, null, null, null,
-                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0), null);
+                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0, 0), null);
         RemoteExecSandboxExecutor s = web(base, null, c -> stopAfterIdle);
         sh(s, chat2, "echo s > s.txt");
         assertEquals(List.of("stopped jllm-web-" + chat2), s.sweep(System.currentTimeMillis() + 2 * 60_000));
@@ -447,7 +456,8 @@ class DockerWslIntegrationTest {
         assertTrue(removed.contains("jllm-web-user-" + user), removed.toString());
         assertNull(docker("inspect", "jllm-web-user-" + user));
         assertNull(docker("volume", "inspect", "jllm-" + user));
-        assertNull(docker("image", "inspect", "jllm-backup/web-user-" + user.toLowerCase()));
+        assertEquals("", docker("images", "--filter", "reference=jllm-backup/web-user-" + user.toLowerCase(), "-q").strip(),
+                "no image generation is left");
         assertFalse(Files.exists(base.resolve(".snapshots/user/" + user)));
     }
 

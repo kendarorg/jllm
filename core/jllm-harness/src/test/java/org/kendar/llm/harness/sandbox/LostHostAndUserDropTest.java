@@ -100,7 +100,7 @@ class LostHostAndUserDropTest {
         snapshots = new Snapshots(new LocalSnapshotStore(tmp.resolve("snapshots"),
                 SnapshotKeys.loadOrCreate(tmp.resolve("snapshot-key"))), null, SnapshotLinks.memory());
         config = HarnessConfig.defaults().withDocker(new SandboxPolicy(null, null, null, null, null, null,
-                null, new HarnessConfig.Cleanup(5, "stop", 0, 0, 0), null).over(HarnessConfig.defaults().sandbox().docker()));
+                null, new HarnessConfig.Cleanup(5, "stop", 0, 0, 0, 0), null).over(HarnessConfig.defaults().sandbox().docker()));
     }
 
     @AfterEach

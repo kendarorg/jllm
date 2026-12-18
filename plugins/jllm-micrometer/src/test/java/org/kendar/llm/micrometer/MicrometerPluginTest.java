@@ -112,6 +112,28 @@ class MicrometerPluginTest {
     }
 
     @Test
+    void gaugesTheSiemForwardingLag() throws Exception {
+        install(new MicrometerPlugin(registry));
+        assertEquals(0.0, registry.get("jllm.audit.forward.pending").gauge().value());
+        long now = System.currentTimeMillis();
+        var cursors = java.util.List.of(
+                new org.kendar.llm.harness.audit.SequencedAuditStore.Cursor("a", 95, java.time.Instant.ofEpochMilli(now - 1_000)),
+                new org.kendar.llm.harness.audit.SequencedAuditStore.Cursor("b", 60, java.time.Instant.ofEpochMilli(now - 120_000)),
+                new org.kendar.llm.harness.audit.SequencedAuditStore.Cursor("c", 100, java.time.Instant.ofEpochMilli(now - 900_000)));
+        services.publish(org.kendar.llm.harness.audit.AuditStore.class, (org.kendar.llm.harness.audit.AuditStore)
+                Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[]{org.kendar.llm.harness.audit.SequencedAuditStore.class},
+                        (p, m, a) -> switch (m.getName()) {
+                            case "lastSeq" -> 100L;
+                            case "cursors" -> cursors;
+                            default -> null;
+                        }));
+        assertEquals(40.0, registry.get("jllm.audit.forward.pending").gauge().value());
+        double age = registry.get("jllm.audit.forward.age").gauge().value();
+        assertTrue(age >= 120 && age < 200, "the oldest cursor with pending records, not the idle one: " + age);
+    }
+
+    @Test
     void defaultsToTheGlobalRegistry() throws Exception {
         install(new MicrometerPlugin());
         fire(HookContext.postTool("c", "shell", null, "o", false, 1));

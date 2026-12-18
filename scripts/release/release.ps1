@@ -54,7 +54,7 @@ if (Test-Path $zip) { Remove-Item -Force $zip }
 New-Item -ItemType Directory -Force (Join-Path $stage 'plugins') | Out-Null
 Copy-Item "jllm-cli\target\jllm-cli-$version.jar" (Join-Path $stage 'jllm-cli.jar')
 Copy-Item "jllm-web\target\jllm-web-$version.jar" (Join-Path $stage 'jllm-web.jar')
-Copy-Item "jllm-setup\target\jllm-setup-$version.jar" (Join-Path $stage 'jllm-setup.jar')
+Copy-Item "wizards\jllm-setup\target\jllm-setup-$version.jar" (Join-Path $stage 'jllm-setup.jar')
 $plugins = @(Get-ChildItem target\plugins\*.jar)
 if ($plugins.Count -lt 8) { throw "expected 8 plugin jars in target\plugins, found $($plugins.Count)" }
 Copy-Item $plugins.FullName (Join-Path $stage 'plugins')

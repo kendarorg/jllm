@@ -141,22 +141,36 @@ public class JllmWebAutoConfiguration {
 
     /**
      * The liveness lease of this node ({@code node:<id>}): renewed while the process lives, so the other nodes take
-     * over its sandbox containers once it is gone. Refuses the start when a live node already uses the same id.
+     * over its sandbox containers once it is gone. Refuses the start when a live node already uses the same id; while
+     * it does not hold the lease the node takes no runs or containers (see {@link #clusterCheck}).
      */
     @Bean(initMethod = "start", destroyMethod = "close")
     public org.kendar.llm.cluster.NodeLiveness nodeLiveness(org.kendar.llm.cluster.Cluster cluster) {
         return new org.kendar.llm.cluster.NodeLiveness(cluster);
     }
 
-    /** Readiness covers the cluster backend when it is shared. */
+    /**
+     * Readiness covers the cluster backend when it is shared, and this node's liveness in it: a node that does not
+     * hold its liveness lease (not taken yet, or held by another process with the same id) takes no work.
+     */
     @Bean
-    public org.kendar.llm.web.commons.HealthApi.Check clusterCheck(org.kendar.llm.cluster.Cluster cluster) {
+    public org.kendar.llm.web.commons.HealthApi.Check clusterCheck(org.kendar.llm.cluster.Cluster cluster,
+                                                                   org.kendar.llm.cluster.NodeLiveness liveness) {
         return new org.kendar.llm.web.commons.HealthApi.Check("cluster", () -> {
             if (!cluster.shared()) return "memory (single node)";
             try {
                 cluster.ping();
             } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
                 throw new org.kendar.llm.web.commons.HealthApi.CheckFailed(e.getMessage());
+            }
+            if (liveness.lost()) {
+                throw new org.kendar.llm.web.commons.HealthApi.CheckFailed("another process holds the node id '"
+                        + cluster.nodeId() + "' (" + liveness.holder() + "): give each node its own "
+                        + "jllm.cluster.node-id");
+            }
+            if (!liveness.live()) {
+                throw new org.kendar.llm.web.commons.HealthApi.CheckFailed("node " + cluster.nodeId()
+                        + " does not hold its liveness lease");
             }
             return cluster.backend() + ", node " + cluster.nodeId() + ", fail-open " + cluster.failOpenCount();
         });

@@ -1,6 +1,7 @@
 package org.kendar.llm.web.commons.limits;
 
 import org.kendar.llm.harness.hooks.HookContext;
+import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.web.commons.admin.AdminAudit;
 
 import java.time.Clock;
@@ -8,7 +9,6 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ToIntFunction;
 
@@ -49,7 +49,7 @@ public final class RateLimits {
     private final Function<String, RoleLimits> limitsOf;
     private final ToIntFunction<String> runningOf;
     private final ToIntFunction<String> chatsOf;
-    private final Consumer<HookContext> hooks;
+    private final Function<HookContext, HookResult> hooks;
     private final int anonymousPerMinute;
     private final RateLimiter limiter;
     private final UsageLedger ledger;
@@ -73,7 +73,7 @@ public final class RateLimits {
      * @param anonymousPerMinute per address, for the sign-in endpoints; 0 = none
      */
     public RateLimits(Function<String, RoleLimits> limitsOf, ToIntFunction<String> runningOf,
-                      ToIntFunction<String> chatsOf, Consumer<HookContext> hooks, RateLimiter limiter,
+                      ToIntFunction<String> chatsOf, Function<HookContext, HookResult> hooks, RateLimiter limiter,
                       UsageLedger ledger, int anonymousPerMinute) {
         this.limitsOf = limitsOf;
         this.runningOf = runningOf;

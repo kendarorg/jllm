@@ -79,7 +79,7 @@ class TwoNodeDockerAcceptanceTest {
         config = HarnessConfig.defaults().withDockerRemote(true, endpoint.publishedHost());
         var d = config.sandbox().docker();
         config = config.withDocker(d.toBuilder().allowInsecure(true).tlsCert("").tlsKey("").bindAddress("")
-                .allowedClients(List.of()).cleanup(new HarnessConfig.Cleanup(5, "stop", 0, 0, 0)).build());
+                .allowedClients(List.of()).cleanup(new HarnessConfig.Cleanup(5, "stop", 0, 0, 0, 0)).build());
     }
 
     @AfterEach

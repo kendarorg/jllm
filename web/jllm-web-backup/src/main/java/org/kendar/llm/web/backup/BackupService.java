@@ -1,6 +1,7 @@
 package org.kendar.llm.web.backup;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.kendar.llm.harness.audit.AuditWriteException;
 import org.kendar.llm.harness.identity.Role;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.llm.ProviderCatalog;
@@ -672,10 +673,23 @@ public final class BackupService {
             }
             t.step = "syncing LiteLLM keys";
             t.litellm = syncLiteLlm(actor);
-            AdminAudit.emit(stores.harness(), actor, "restore.done", file.getFileName().toString(),
-                    "sha256 " + report.sha256() + ", rollback point " + pre.id());
-            if (req.leaveMaintenance()) leaveMaintenance(actor);
-            t.message = "Restored from " + file.getFileName();
+            String message = "Restored from " + file.getFileName();
+            try {
+                AdminAudit.emit(stores.harness(), actor, "restore.done", file.getFileName().toString(),
+                        "sha256 " + report.sha256() + ", rollback point " + pre.id());
+            } catch (AuditWriteException e) { // the restore is done: it stays done, the task says what is missing
+                log.error("Restore done, not recorded in the audit trail: {}", e.getMessage());
+                message += "; not recorded in the audit trail";
+            }
+            if (req.leaveMaintenance()) {
+                try {
+                    leaveMaintenance(actor);
+                } catch (AuditWriteException e) { // maintenance is off: only its record is missing
+                    log.error("Maintenance left, not recorded in the audit trail: {}", e.getMessage());
+                    message += "; leaving maintenance not recorded in the audit trail";
+                }
+            }
+            t.message = message;
             t.step = "done";
             t.state = "DONE";
         } catch (IOException | RuntimeException e) {
@@ -735,8 +749,13 @@ public final class BackupService {
         t.state = state;
         t.step = "stopped";
         t.message = message;
-        AdminAudit.emit(stores.harness(), actor, "restore.failed", t.id, state + ": " + message
-                + (report == null ? "" : ", sha256 " + report.sha256()));
+        try {
+            AdminAudit.emit(stores.harness(), actor, "restore.failed", t.id, state + ": " + message
+                    + (report == null ? "" : ", sha256 " + report.sha256()));
+        } catch (AuditWriteException e) { // the task already reports the failure
+            log.error("Restore failure not recorded in the audit trail: {}", e.getMessage());
+            t.message += "; not recorded in the audit trail";
+        }
         // maintenance is never left after a failure: an administrator decides
     }
 

@@ -99,7 +99,7 @@ class SandboxLeaseRaceTest {
         System.setProperty("jllm.home", tmp.resolve("home").toString());
         docker = new FakeDocker(tmp.resolve("ws"));
         config = HarnessConfig.defaults().withDocker(new SandboxPolicy(null, null, null, null, null, null,
-                null, new HarnessConfig.Cleanup(5, "stop", 0, 0, 0), null).over(HarnessConfig.defaults().sandbox().docker()));
+                null, new HarnessConfig.Cleanup(5, "stop", 0, 0, 0, 0), null).over(HarnessConfig.defaults().sandbox().docker()));
     }
 
     @AfterEach
@@ -239,6 +239,27 @@ class SandboxLeaseRaceTest {
         b2.execute("chat-1", "true", T);
         assertEquals("B", store.get("chat-1").orElseThrow().nodeId(), "taken without waiting for the lease to expire");
         assertEquals(1, docker.count("create"));
+    }
+
+    @Test
+    void aProcessThatIsNotLiveUsesNoContainerAndTakesNoLease() throws Exception {
+        Cluster ca = shared("A");
+        RemoteExecSandboxExecutor a = node(ca, config, world);
+        a.execute("chat-1", "true", T);
+        live(ca); // the live process of node A
+        Cluster second = shared("A"); // another process started with the same id
+        org.kendar.llm.cluster.NodeLiveness l = new org.kendar.llm.cluster.NodeLiveness(second); // not started: not live
+        try {
+            RemoteExecSandboxExecutor b = node(second, config, world);
+            var e = assertThrows(RuntimeException.class, () -> b.execute("chat-2", "true", T));
+            assertTrue(String.valueOf(e.getMessage()).contains("not live"), e.toString());
+            assertTrue(store.get("chat-2").isEmpty(), "no lease taken");
+            assertThrows(RuntimeException.class, () -> b.execute("chat-1", "true", T), "nor the containers of A used");
+            assertEquals("A", store.get("chat-1").orElseThrow().nodeId());
+            assertEquals(1, docker.count("create"));
+        } finally {
+            l.close();
+        }
     }
 
     @Test

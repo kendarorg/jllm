@@ -75,8 +75,9 @@ class OidcTest {
     /** The {@code AUDIT} events (sign-in, sign-out) raised to the hooks. */
     private final List<HookContext> audits = new ArrayList<>();
 
-    private void raised(HookContext e) {
+    private org.kendar.llm.harness.hooks.HookResult raised(HookContext e) {
         (e.event() == org.kendar.llm.harness.hooks.HookEvent.AUDIT ? audits : events).add(e);
+        return org.kendar.llm.harness.hooks.HookResult.allow();
     }
     private org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm = org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled();
 

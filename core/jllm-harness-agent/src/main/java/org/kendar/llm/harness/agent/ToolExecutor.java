@@ -31,6 +31,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -141,10 +142,12 @@ public final class ToolExecutor {
                     if (TodoTools.WRITE.equals(name) && !result.path("is_error").asBoolean(false)) {
                         guards.markPlanned(ctx.chatId(), label);
                     }
-                    result = withHookContext(result, az.pre().addedContext(),
-                            deps.hooks().run(HookContext.postTool(ctx.chatId(), name, input,
-                                    result.path("content").asText(""), result.path("is_error").asBoolean(false),
-                                    (System.nanoTime() - toolStart) / 1_000_000L, ctx.parent())).addedContext());
+                    HookResult post = deps.hooks().run(HookContext.postTool(ctx.chatId(), name, input,
+                            result.path("content").asText(""), result.path("is_error").asBoolean(false),
+                            (System.nanoTime() - toolStart) / 1_000_000L, ctx.parent()));
+                    // a denial after the fact: the tool ran, its output is withheld
+                    result = post.denied() ? result(id, "Denied by a hook after the call: " + post.denyReason(), true)
+                            : withHookContext(result, az.pre().addedContext(), post.addedContext());
                 }
             }
         } catch (RuntimeException e) { // boundary: tool call boundary
@@ -379,14 +382,14 @@ public final class ToolExecutor {
         return new AuthorizeOutcome(decision, taintWarning, unavailable);
     }
 
-    /** Validates (and in lenient mode repairs) the arguments; a failing validator never blocks the call. */
+    /** Validates (and in lenient mode repairs) the arguments; a failing validator refuses the call. */
     ToolInputValidator.Outcome checkInput(HarnessTool tool, JsonNode input, ToolContext ctx) {
         try {
             var o = deps.inputValidator().validate(tool, input, validationMode(ctx.chatId()));
             return o.input() == null ? new ToolInputValidator.Outcome(input, o.errors()) : o;
-        } catch (RuntimeException e) { // boundary: a failing validator never blocks the call
-            log.warn("Input validator failed for tool '{}', the call goes on unvalidated: {}", tool.name(), e.toString());
-            return ToolInputValidator.Outcome.ok(input);
+        } catch (RuntimeException e) { // boundary: a failing validator refuses the call
+            log.warn("Input validator failed for tool '{}', the call is refused: {}", tool.name(), e.toString());
+            return ToolInputValidator.Outcome.invalid(input, List.of("the argument validator failed: " + e.getMessage()));
         }
     }
 

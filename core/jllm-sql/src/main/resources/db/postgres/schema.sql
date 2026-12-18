@@ -223,4 +223,10 @@ CREATE INDEX idx_audit_at ON audit_events(at);
 CREATE INDEX idx_audit_actor ON audit_events(actor);
 CREATE INDEX idx_audit_action ON audit_events(action);
 
+CREATE TABLE audit_forward (
+    sink       TEXT NOT NULL PRIMARY KEY,
+    last_seq   BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+);
+
 CREATE TABLE schema_version (version INTEGER NOT NULL PRIMARY KEY);

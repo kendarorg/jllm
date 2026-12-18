@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.cluster.Cluster;
+import org.kendar.llm.cluster.NodeLiveness;
 import org.kendar.llm.cluster.SharedTestBackend;
 import org.kendar.llm.harness.HarnessConfig;
 import org.kendar.llm.harness.HarnessTestSupport.Rig;
@@ -449,6 +450,60 @@ class ClusterRunsTest {
             await(() -> !nb.isRunning(chat), "the lease of b given up");
         } finally {
             release.countDown();
+        }
+    }
+
+    @Test
+    void twoProcessesStartedWithOneNodeIdNeverRunTheSameChat() throws Exception {
+        CountDownLatch inTool = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Rig a = rig("a");
+        a.register(tool("deploy", "G", ToolKind.OTHER, (c, in) -> {
+            inTool.countDown();
+            release.await(60, TimeUnit.SECONDS);
+            return "deployed";
+        }));
+        a.model.enqueue(toolUse("t1", "deploy", "{}"), text("done"));
+        Rig a2 = rig("a2");
+        AgentService first = service(a, "a");
+        AgentService second = service(a2, "a"); // misconfigured: the same node id
+        String chat = a.newChat();
+        try {
+            first.start(chat, "deploy it");
+            assertTrue(inTool.await(10, TimeUnit.SECONDS));
+            assertThrows(AgentService.RunAlreadyActiveException.class, () -> second.start(chat, "again"),
+                    "the run lease is the first process's, not the node id's");
+            assertTrue(second.isRunning(chat), "the second sees the run of the first");
+        } finally {
+            release.countDown();
+        }
+        await(() -> !first.isRunning(chat), "the run of the first ended");
+        assertTrue(a2.model.requests.isEmpty(), "the second ran nothing");
+    }
+
+    @Test
+    void aProcessThatIsNotLiveStartsNoRun() throws Exception {
+        NodeLiveness holder = new NodeLiveness(node("a")).start(); // a live process holds the id
+        AtomicBoolean cut = new AtomicBoolean(true);
+        Cluster c = SharedTestBackend.cuttable(node("a"), cut::get);
+        NodeLiveness mine = new NodeLiveness(c).start(); // started while its backend was down: not live
+        try {
+            Rig a = rig("a2");
+            a.model.enqueue(text("never asked"));
+            AgentService na = new AgentService(a.loop, a.sessions, a.approvals, MAPPER, a.config, 1, c);
+            services.add(na);
+            String chat = a.newChat();
+            cut.set(false); // the backend is back, the id is the other process's
+
+            assertThrows(org.kendar.llm.cluster.ClusterUnavailableException.class, () -> na.start(chat, "go"),
+                    "no run without the liveness lease");
+            await(mine::lost, "the id seen held by the other process", 15);
+            assertThrows(org.kendar.llm.cluster.ClusterUnavailableException.class, () -> na.start(chat, "go"));
+            assertFalse(na.isRunning(chat));
+            assertTrue(a.model.requests.isEmpty());
+        } finally {
+            mine.close();
+            holder.close();
         }
     }
 }

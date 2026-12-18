@@ -267,16 +267,18 @@ public record HarnessConfig(String agentId, int maxTurns, int maxTokens, boolean
      *                          backup and by the sweep
      * @param maxImageBytes     largest {@code docker commit} image kept, default {@link #DEFAULT_MAX_IMAGE_BYTES}; 0 = no
      *                          limit. Over the cap the image is dropped and only the workspace zip is kept
+     * @param keepImages        backup images kept besides the newest one (each backup commits a new image); default 0:
+     *                          an older image goes as soon as a newer backup is recorded
      */
     public record Cleanup(int idleMinutes, String action, int retentionDays, long maxWorkspaceBytes,
-                          long maxImageBytes) {
+                          long maxImageBytes, int keepImages) {
         /** 1 GiB. */
         public static final long DEFAULT_MAX_WORKSPACE_BYTES = 1024L * 1024 * 1024;
         /** 2 GiB. */
         public static final long DEFAULT_MAX_IMAGE_BYTES = 2L * 1024 * 1024 * 1024;
 
         public static Cleanup defaults() {
-            return new Cleanup(0, "stop", 0, DEFAULT_MAX_WORKSPACE_BYTES, DEFAULT_MAX_IMAGE_BYTES);
+            return new Cleanup(0, "stop", 0, DEFAULT_MAX_WORKSPACE_BYTES, DEFAULT_MAX_IMAGE_BYTES, 0);
         }
     }
 

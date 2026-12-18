@@ -93,7 +93,8 @@ sessions:
 - Sandbox containers need no sticky routing: any node reaches any user's container through the `sandbox_leases` table
   of the SQL store (see [Several web nodes](../guides/sandbox.md#several-web-nodes)). `jllm.cluster.node-id` (default:
   the host name) names each node; it must be stable across restarts and unique among the live nodes (a duplicate is
-  refused at start), so two processes on one host need their own. With `jllm.cluster=redis` a node that dies has its
+  refused at start; one started while Redis was down stays not ready and takes no work), so two processes on one host
+  need their own. With `jllm.cluster=redis` a node that dies has its
   containers taken over at once, and the docker host sweep (`jllm.sandbox.sweep-minutes`, default 5) runs on one node
   per host.
 - Redis high availability (sentinel, Redis Cluster, a managed service) is the operator's choice; jllm connects to the

@@ -1,6 +1,6 @@
 # Kubernetes backend for the sandbox
 
-Add a sandbox backend that runs sandboxes as pods instead of Docker containers, for organisations that do not expose Docker hosts. Multi-node coordination is `plans/enterprise/03-multiple-instances.md`; this backend reuses its lease and registry ports.
+Add a sandbox backend that runs sandboxes as pods instead of Docker containers, for organisations that do not expose Docker hosts. Multi-node coordination exists; this backend reuses its lease and registry ports.
 
 - [ ] Split the executor from `ContainerRegistry` and `DockerEndpoint` so the backend is pluggable; define the contract against `SandboxFactory` and `SandboxLeaseStore` (relates to the layout/isolation split).
 - [ ] `KubernetesSandboxBackend`: one pod per chat or user scope, a PVC as workspace; owner and scope labels like the Docker containers.

@@ -604,7 +604,7 @@ class RemoteExecSandboxExecutorTest {
                 ".jllm/settings.json", "evil", "sub/.git/x", "kept", WorkspaceArchive.EXEC_MANIFEST,
                 ".git/hooks/pre-commit\nok.txt");
         Path dst = tmp.resolve("dst");
-        assertEquals(2, WorkspaceArchive.unpack(zip, dst));
+        assertEquals(2, WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(zip), dst));
         assertTrue(Files.isRegularFile(dst.resolve("ok.txt")));
         assertFalse(Files.exists(dst.resolve(".git")), "no .git comes back");
         assertFalse(Files.exists(dst.resolve(".jllm")));
@@ -663,7 +663,7 @@ class RemoteExecSandboxExecutorTest {
         Files.writeString(src.resolve(".jllm/checkpoints/c/k"), "k");
         byte[] zip = WorkspaceArchive.pack(src);
         Path dst = tmp.resolve("dst");
-        assertEquals(1, WorkspaceArchive.unpack(zip, dst));
+        assertEquals(1, WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(zip), dst));
         assertTrue(Files.exists(dst.resolve("a/b/f.txt")));
         assertFalse(Files.exists(dst.resolve(".jllm")), "nothing under .jllm comes back to the host");
         assertFalse(Files.exists(dst.resolve(".jllm/history")));
@@ -677,7 +677,7 @@ class RemoteExecSandboxExecutorTest {
             z.write(1);
             z.closeEntry();
         }
-        assertThrows(IOException.class, () -> WorkspaceArchive.unpack(bad.toByteArray(), dst));
+        assertThrows(IOException.class, () -> WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(bad.toByteArray()), dst));
     }
 
     /** Fake docker CLI: remembers the calls and starts the real daemon on {@code start}. */
@@ -698,6 +698,8 @@ class RemoteExecSandboxExecutorTest {
         boolean exists;
         final java.util.Set<String> volumes = new java.util.HashSet<>();
         final java.util.Set<String> networks = new java.util.HashSet<>();
+        /** Images committed and not removed, as {@code repository:tag}. */
+        final java.util.Set<String> images = new java.util.LinkedHashSet<>();
         int port;
         Process daemon;
         String agentDir;
@@ -783,6 +785,18 @@ class RemoteExecSandboxExecutorTest {
                 case "rm":
                     stopDaemon();
                     return new Result("", "", 0, false);
+                case "commit":
+                    images.add(argv.get(argv.size() - 1));
+                    return new Result("", "", 0, false);
+                case "rmi":
+                    images.remove(argv.get(argv.size() - 1));
+                    return new Result("", "", 0, false);
+                case "images": {
+                    String repo = argv.stream().filter(a -> a.startsWith("reference=")).findFirst().orElse("reference=")
+                            .substring("reference=".length());
+                    return new Result(String.join("\n", images.stream().filter(i -> i.startsWith(repo + ":")).toList()),
+                            "", 0, false);
+                }
                 case "image":
                     if (imageSize >= 0 && argv.contains("{{.Size}}")) return new Result(imageSize + "\n", "", 0, false);
                     return new Result("", "", 0, false);

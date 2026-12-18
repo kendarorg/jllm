@@ -8,7 +8,7 @@ a Linux JRE copied in under `/jllm`, `jllm-cli --mode auto --sandbox none --work
 (official format) and `trial-N/instances/<id>/`; the eval runner renders `summary.md`, the totals and the indexes from
 `run.json`.
 
-The runner is Java, part of [jllm-eval-runner](../jllm-eval-runner/README.md) (package
+The runner is Java, part of [jllm-eval-runner](../../wizards/jllm-eval-runner/README.md) (package
 `org.kendar.llm.evalrunner.swe`, the `jllm-swe` and `opencode-swe` steps of the page **SWE-bench**, agents jllm and
 opencode; Docker through the docker CLI, package `org.kendar.llm.evalrunner.docker`). This folder keeps
 what is not Java: `settings.json` (the benchmark profile), `prompts/`, and the Python project of the **official

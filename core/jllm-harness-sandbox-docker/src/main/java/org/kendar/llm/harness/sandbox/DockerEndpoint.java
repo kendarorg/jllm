@@ -136,6 +136,16 @@ final class DockerEndpoint {
         return n.isArray() && !n.isEmpty() ? n.get(0) : null;
     }
 
+    /** The images of a repository on this host, as {@code repository:tag}; empty when there are none. */
+    java.util.List<String> imageTags(String repository) throws IOException {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String s : docker("images", "--filter", "reference=" + repository, "--format",
+                "{{.Repository}}:{{.Tag}}").split("\\R")) {
+            if (!s.isBlank() && !s.endsWith(":<none>")) out.add(s.strip());
+        }
+        return out;
+    }
+
     boolean imageExists(String image) {
         try {
             return run("image", "inspect", "--format", "{{.Id}}", image).exitCode() == 0;

@@ -66,13 +66,18 @@ final class WorkspaceBackups {
     private final Path startupDir;
     private final BackupRecordStore store;
     private final Snapshots snapshots;
+    private final Function<String, DockerEndpoint> endpointOf;
 
     /**
-     * @param store     records; null: a file per owner (see {@link FileBackupRecordStore})
-     * @param snapshots where the workspaces go; null: a {@link LocalSnapshotStore} on {@code <layout>/.snapshots}
-     *                  with a key generated in {@code <layout>/.snapshot-key}
+     * @param store      records; null: a file per owner (see {@link FileBackupRecordStore})
+     * @param snapshots  where the workspaces go; null: a {@link LocalSnapshotStore} on {@code <layout>/.snapshots}
+     *                   with a key generated in {@code <layout>/.snapshot-key}
+     * @param endpointOf the docker host of a record ({@link BackupRecord#dockerHost}), to remove the image a newer
+     *                   backup replaced; null: images of replaced backups are left to the clean-up
      */
-    WorkspaceBackups(Layout layout, Kind kind, Path startupDir, BackupRecordStore store, Snapshots snapshots) {
+    WorkspaceBackups(Layout layout, Kind kind, Path startupDir, BackupRecordStore store, Snapshots snapshots,
+                     Function<String, DockerEndpoint> endpointOf) {
+        this.endpointOf = endpointOf;
         this.layout = layout;
         this.kind = kind;
         this.startupDir = startupDir;
@@ -138,18 +143,127 @@ final class WorkspaceBackups {
     /** The committed image to create the container from: only when it was made on this docker host and still exists. */
     String usableImage(Placement p, DockerEndpoint ep) {
         if (kind != Kind.WEB) return null;
-        Optional<BackupRecord> r = store.get(p.ownerKey());
+        Optional<BackupRecord> r;
+        try {
+            r = store.get(p.ownerKey());
+        } catch (BackupRecordStore.CorruptRecordException e) { // the snapshot is still there: start from it
+            log.error("{}; the container starts from the workspace snapshot, not the image", e.getMessage());
+            return null;
+        }
         if (r.isEmpty() || r.get().image() == null) return null;
         return r.get().dockerHost().equals(ep.key()) && ep.imageExists(r.get().image()) ? r.get().image() : null;
     }
 
-    static String imageName(Kind kind, String ownerKey) {
+    /** The image repository of an owner's backups; each backup is a tag of it (see {@link #imageName}). */
+    static String imageRepository(Kind kind, String ownerKey) {
         return "jllm-backup/" + kind.label() + "-" + ownerKey.replace('/', '-').toLowerCase(Locale.ROOT);
     }
 
-    /** The daemon's archive of the workspace; {@code cap}: most bytes read. */
-    private static DaemonClient.Response download(DaemonClient client, long cap) throws IOException, InterruptedException {
-        return client.call("GET", "/backup", null, null, null, TRANSFER_TIMEOUT, cap);
+    /**
+     * The image of one backup: a tag per generation, so committing a backup never changes the image an older record
+     * names; older images are pruned once the new record is stored ({@link #prune}).
+     */
+    static String imageName(Kind kind, String ownerKey, long generation) {
+        return imageRepository(kind, ownerKey) + ":g" + generation;
+    }
+
+    /** The generation of a backup image ({@code repo:g<millis>}); -1 for any other tag (older than every generation). */
+    static long generation(String image) {
+        int i = image.lastIndexOf(":g");
+        if (i < 0) return -1;
+        try {
+            return Long.parseLong(image.substring(i + 2));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** The record of an owner before it is replaced; null when there is none or it is unreadable (logged). */
+    private BackupRecord previous(String ownerKey) {
+        try {
+            return store.get(ownerKey).orElse(null);
+        } catch (BackupRecordStore.CorruptRecordException e) {
+            log.error("{}; it is replaced, its image (if any) is left: remove the images of {} not in use",
+                    e.getMessage(), imageRepository(kind, ownerKey));
+            return null;
+        }
+    }
+
+    /**
+     * After a new record is stored: on {@code ep} the owner's images besides {@code current} are removed except the
+     * {@code keep} newest ({@code cleanup.keepImages}); the images left on the host of the {@code old} record, when it
+     * is another one, are removed (a container is created from an image only on the host of the record).
+     */
+    private void prune(DockerEndpoint ep, String ownerKey, String current, int keep, BackupRecord old) {
+        String repo = imageRepository(kind, ownerKey);
+        try {
+            List<String> older = new ArrayList<>(ep.imageTags(repo));
+            older.remove(current);
+            older.sort(java.util.Comparator.comparingLong(WorkspaceBackups::generation).reversed());
+            for (String image : older.subList(Math.min(Math.max(keep, 0), older.size()), older.size())) {
+                ep.removeImage(image);
+            }
+        } catch (IOException | RuntimeException e) { // boundary: the next backup or the expiry prunes again
+            log.warn("Older backup images of {} not pruned: {}", repo, e.toString());
+        }
+        if (old != null && old.dockerHost() != null && !old.dockerHost().equals(ep.key()) && endpointOf != null) {
+            removeImages(endpointOf.apply(old.dockerHost()), repo);
+        }
+    }
+
+    /** Removes every backup image of a repository on a host. */
+    private static void removeImages(DockerEndpoint ep, String repo) {
+        if (ep == null) return;
+        try {
+            for (String image : ep.imageTags(repo)) ep.removeImage(image);
+        } catch (IOException | RuntimeException e) { // boundary: the lost-host clean-up removes them later
+            log.warn("Backup images of {} on {} not removed: {}", repo, ep.key(), e.toString());
+        }
+    }
+
+    /** A downloaded archive in a temporary file, deleted on close. */
+    private record Download(int status, Path file) implements AutoCloseable {
+        String text() throws IOException {
+            byte[] b = Files.readAllBytes(file);
+            return new String(b, 0, Math.min(b.length, 2048), java.nio.charset.StandardCharsets.UTF_8);
+        }
+
+        InputStream open() throws IOException {
+            return Files.newInputStream(file);
+        }
+
+        long size() throws IOException {
+            return Files.size(file);
+        }
+
+        @Override
+        public void close() {
+            try {
+                Files.deleteIfExists(file);
+            } catch (IOException e) {
+                log.warn("Temporary backup file {} not deleted: {}", file, e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * The daemon's archive of the workspace, streamed to a temporary file next to the chats (never held in memory);
+     * {@code cap}: most bytes read.
+     */
+    private Download download(DaemonClient client, long cap) throws IOException, InterruptedException {
+        Path dir = Files.createDirectories(layout.location().resolve(".backup-tmp"));
+        Path f = Files.createTempFile(dir, "workspace", ".zip");
+        try {
+            return new Download(client.download("/backup", TRANSFER_TIMEOUT, cap, f), f);
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            Files.deleteIfExists(f);
+            throw e;
+        }
+    }
+
+    /** Most bytes of an archive download: the quota plus archive overhead, or the default maximum. */
+    private static long cap(long quota) {
+        return quota > 0 ? quota + 1024 * 1024 : HarnessConfig.Cleanup.DEFAULT_MAX_WORKSPACE_BYTES;
     }
 
     /**
@@ -161,11 +275,9 @@ final class WorkspaceBackups {
      */
     Snapshot snapshot(DaemonClient client, String containerName, Placement p, String chatId, long step, String reason)
             throws IOException {
-        long quota = p.docker().cleanup().maxWorkspaceBytes();
-        long cap = quota > 0 ? Math.min(quota, Integer.MAX_VALUE - 1024 * 1024L) + 1024 * 1024
-                : HarnessConfig.Cleanup.DEFAULT_MAX_WORKSPACE_BYTES;
+        long cap = cap(p.docker().cleanup().maxWorkspaceBytes());
         long start = System.nanoTime();
-        DaemonClient.Response r;
+        Download r;
         try {
             r = download(client, cap);
         } catch (BoundedBody.TooLargeException e) {
@@ -174,14 +286,28 @@ final class WorkspaceBackups {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted", e);
         }
-        if (r.status() != 200) throw new IOException("the daemon answered " + r.status() + " " + r.text());
-        return save(p, r.body(), chatId, step, reason, start);
+        try (r) {
+            if (r.status() != 200) throw new IOException("the daemon answered " + r.status() + " " + r.text());
+            return save(p, r, chatId, step, reason, start);
+        }
     }
 
-    private Snapshot save(Placement p, byte[] zip, String chatId, long step, String reason, long startNanos)
+    /** Stores the archive without its host-protected entries, streamed through a second temporary file. */
+    private Snapshot save(Placement p, Download zip, String chatId, long step, String reason, long startNanos)
             throws IOException {
         String owner = storageKey(p.ownerKey());
-        Snapshot s = snapshots.store().save(owner, new ByteArrayInputStream(WorkspaceArchive.withoutHostProtected(zip)));
+        Path filtered = Files.createTempFile(zip.file().getParent(), "filtered", ".zip");
+        Snapshot s;
+        try {
+            try (InputStream in = zip.open(); java.io.OutputStream out = Files.newOutputStream(filtered)) {
+                WorkspaceArchive.withoutHostProtected(in, out);
+            }
+            try (InputStream in = Files.newInputStream(filtered)) {
+                s = snapshots.store().save(owner, in);
+            }
+        } finally {
+            Files.deleteIfExists(filtered);
+        }
         long ms = (System.nanoTime() - startNanos) / 1_000_000;
         if (chatId != null) {
             snapshots.links().record(new SnapshotLink(chatId, step, reason, owner, s.id(), snapshots.store().backend(),
@@ -205,39 +331,19 @@ final class WorkspaceBackups {
     Backup backup(DaemonClient client, String containerName, DockerEndpoint ep, Placement p, boolean enforceQuota) {
         try {
             long quota = enforceQuota ? p.docker().cleanup().maxWorkspaceBytes() : 0;
-            // the archive is read into memory: never more than the quota (plus archive overhead), nor than the default
-            long cap = quota > 0 ? Math.min(quota, Integer.MAX_VALUE - 1024 * 1024L) + 1024 * 1024
-                    : HarnessConfig.Cleanup.DEFAULT_MAX_WORKSPACE_BYTES;
+            // the archive goes to a temporary file: never more than the quota (plus archive overhead), nor the default
+            long cap = cap(quota);
             long start = System.nanoTime();
-            DaemonClient.Response r;
+            Download r;
             try {
                 r = download(client, cap);
             } catch (BoundedBody.TooLargeException e) {
                 return new Backup(false, "Backup refused: the workspace of " + containerName + " is over the limit of "
                         + cap / 1024 + " KB.");
             }
-            if (r.status() != 200) return new Backup(false, "Backup failed: " + r.status() + " " + r.text());
-            if (quota > 0) {
-                long size = WorkspaceArchive.totalBytes(r.body());
-                if (size > quota) {
-                    return new Backup(false, "Backup refused: the workspace of " + containerName + " is " + size / 1024
-                            + " KB, over the limit of " + quota / 1024 + " KB.");
-                }
+            try (r) {
+                return backup(r, containerName, ep, p, quota, start);
             }
-            if (kind == Kind.CLI) {
-                int files = WorkspaceArchive.unpack(r.body(), startupDir);
-                return new Backup(true, "Backed up " + files + " file(s) from " + containerName + " into " + startupDir + ".");
-            }
-            String owner = p.ownerKey();
-            String chatId = p.userScope() ? null : p.key();
-            Snapshot s = save(p, r.body(), chatId, 0, "backup", start);
-            String image = commit(ep, containerName, owner, p.docker().cleanup().maxImageBytes());
-            long now = System.currentTimeMillis();
-            int days = p.docker().cleanup().retentionDays();
-            store.put(owner, new BackupRecord(image, s.id(), ep.key(), now,
-                    days > 0 ? now + days * 86_400_000L : 0, p.userId()));
-            return new Backup(true, "Backed up " + r.body().length / 1024 + " KB from " + containerName + " to snapshot "
-                    + s.id() + " (" + snapshots.store().backend() + ")" + (image == null ? "." : ", image " + image + "."));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new Backup(false, "Backup interrupted.");
@@ -246,12 +352,55 @@ final class WorkspaceBackups {
         }
     }
 
+    private Backup backup(Download r, String containerName, DockerEndpoint ep, Placement p, long quota, long start)
+            throws IOException {
+        if (r.status() != 200) return new Backup(false, "Backup failed: " + r.status() + " " + r.text());
+        if (quota > 0) {
+            long size;
+            try (InputStream in = r.open()) {
+                size = WorkspaceArchive.totalBytes(in);
+            }
+            if (size > quota) {
+                return new Backup(false, "Backup refused: the workspace of " + containerName + " is " + size / 1024
+                        + " KB, over the limit of " + quota / 1024 + " KB.");
+            }
+        }
+        if (kind == Kind.CLI) {
+            int files;
+            try (InputStream in = r.open()) {
+                files = WorkspaceArchive.unpack(in, startupDir);
+            }
+            return new Backup(true, "Backed up " + files + " file(s) from " + containerName + " into " + startupDir + ".");
+        }
+        String owner = p.ownerKey();
+        String chatId = p.userScope() ? null : p.key();
+        // a new generation (snapshot, image tag) is complete before the record names it; until then the
+        // previous record and everything it names stay as they were
+        Snapshot s = save(p, r, chatId, 0, "backup", start);
+        long now = System.currentTimeMillis();
+        BackupRecord old = previous(owner);
+        // a generation never repeats, even for two backups in the same millisecond
+        long generation = old == null || old.image() == null ? now : Math.max(now, generation(old.image()) + 1);
+        String image = commit(ep, containerName, imageName(kind, owner, generation),
+                p.docker().cleanup().maxImageBytes());
+        int days = p.docker().cleanup().retentionDays();
+        try {
+            store.put(owner, new BackupRecord(image, s.id(), ep.key(), now,
+                    days > 0 ? now + days * 86_400_000L : 0, p.userId()));
+        } catch (RuntimeException e) {
+            if (image != null) ep.removeImage(image);
+            throw e;
+        }
+        prune(ep, owner, image, p.docker().cleanup().keepImages(), old);
+        return new Backup(true, "Backed up " + r.size() / 1024 + " KB from " + containerName + " to snapshot "
+                + s.id() + " (" + snapshots.store().backend() + ")" + (image == null ? "." : ", image " + image + "."));
+    }
+
     /**
      * {@code docker commit} of the container; null when it failed or the image is over {@code maxImageBytes} (0 = no
      * cap): the image is then removed and the snapshot alone restores the workspace.
      */
-    private String commit(DockerEndpoint ep, String containerName, String ownerKey, long maxImageBytes) {
-        String image = imageName(kind, ownerKey);
+    private String commit(DockerEndpoint ep, String containerName, String image, long maxImageBytes) {
         try {
             DockerCommandRunner.Result r = ep.run("commit", containerName, image);
             if (r.exitCode() == 0) {
@@ -278,15 +427,21 @@ final class WorkspaceBackups {
     Snapshot importWorkspace(String ownerKey, InputStream zip, String dockerHost, long expiresAt, String userId)
             throws IOException {
         Snapshot s = snapshots.store().save(storageKey(ownerKey), zip);
+        // the images of earlier backups stay: the next backup prunes them, the expiry removes them
         store.put(ownerKey, new BackupRecord(null, s.id(), dockerHost, System.currentTimeMillis(), expiresAt, userId));
         return s;
     }
 
-    /** Deletes the snapshots, their step links, the image and the record of an owner. */
+    /** Deletes the snapshots, their step links, the images (every generation) and the record of an owner. */
     void expire(String ownerKey, Function<String, DockerEndpoint> endpointOf) {
-        store.get(ownerKey).ifPresent(rec -> {
-            if (rec.image() != null) endpointOf.apply(rec.dockerHost()).removeImage(rec.image());
-        });
+        try {
+            store.get(ownerKey).ifPresent(rec -> {
+                if (rec.dockerHost() != null) removeImages(endpointOf.apply(rec.dockerHost()), imageRepository(kind, ownerKey));
+            });
+        } catch (BackupRecordStore.CorruptRecordException e) { // the rest still goes; the image is left to name
+            log.error("{}; its image, if any, is not removed: remove the images of {} on the docker host",
+                    e.getMessage(), imageRepository(kind, ownerKey));
+        }
         String owner = storageKey(ownerKey);
         try {
             snapshots.store().deleteOwner(owner);
@@ -321,7 +476,13 @@ final class WorkspaceBackups {
     List<String> expireDue(long now, Function<String, DockerEndpoint> endpointOf) {
         List<String> done = new ArrayList<>();
         for (String key : store.keys()) {
-            Optional<BackupRecord> r = store.get(key);
+            Optional<BackupRecord> r;
+            try {
+                r = store.get(key);
+            } catch (BackupRecordStore.CorruptRecordException e) { // never expired on a guess: an operator decides
+                log.error("Expiring the backup of {} skipped: {}", key, e.getMessage());
+                continue;
+            }
             if (r.isEmpty() || r.get().expiresAt() <= 0 || r.get().expiresAt() > now) continue;
             Optional<Snapshot> newest;
             try {
@@ -332,7 +493,7 @@ final class WorkspaceBackups {
             }
             if (newest.isPresent() && r.get().snapshot() != null && !newest.get().id().equals(r.get().snapshot())
                     && newest.get().createdAt() > r.get().createdAt()) {
-                if (r.get().image() != null) endpointOf.apply(r.get().dockerHost()).removeImage(r.get().image());
+                if (r.get().dockerHost() != null) removeImages(endpointOf.apply(r.get().dockerHost()), imageRepository(kind, key));
                 store.clear(key);
             } else {
                 expire(key, endpointOf);

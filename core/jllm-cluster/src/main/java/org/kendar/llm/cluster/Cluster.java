@@ -44,6 +44,8 @@ public final class Cluster implements AutoCloseable {
     private final LongSupplier errors;
     private final AutoCloseable onClose;
     private final AtomicLong failOpen = new AtomicLong();
+    /** The liveness of this process on a shared cluster; null: none built (tests, tools): not gated. */
+    private volatile NodeLiveness liveness;
     private final Map<String, Long> lastLogged = new ConcurrentHashMap<>();
 
     /**
@@ -123,6 +125,21 @@ public final class Cluster implements AutoCloseable {
         return nodeId;
     }
 
+    /** Gates this cluster on {@code l} (see {@link #live}); the last one built wins. */
+    void attach(NodeLiveness l) {
+        this.liveness = l;
+    }
+
+    /**
+     * Whether this process may take work that other nodes could take over (run leases, sandbox containers, leader
+     * jobs): on a shared cluster, while its {@link NodeLiveness} is {@link NodeLiveness#live live}. Always true on a
+     * {@value #MEMORY} cluster and on a shared one without a {@link NodeLiveness}.
+     */
+    public boolean live() {
+        NodeLiveness l = liveness;
+        return !shared() || l == null || l.live();
+    }
+
     public String backend() {
         return backend;
     }
@@ -160,11 +177,16 @@ public final class Cluster implements AutoCloseable {
     /**
      * Runs {@code task} when this node takes the lease of {@code job}, and keeps the lease for {@code hold} even after the
      * task ends, so the other nodes skip the same period. A dead leader's lease expires after {@code hold}. When the
-     * backend is down the cycle is skipped. Never throws for the lease; the task's own exceptions propagate.
+     * backend is down, or this node is not {@link #live}, the cycle is skipped. Never throws for the lease; the task's
+     * own exceptions propagate.
      *
      * @return whether the task ran here
      */
     public boolean runAsLeader(String job, Duration hold, Runnable task) {
+        if (!live()) {
+            logLimited("leader:" + job, "Job {} skipped: this node is not live in the cluster", job);
+            return false;
+        }
         boolean leader;
         try {
             leader = locks.acquire("leader:" + job, nodeId, hold);

@@ -1,6 +1,7 @@
 package org.kendar.llm.harness;
 
 import org.kendar.llm.harness.hooks.HookContext;
+import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.hooks.Hooks;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -459,11 +460,13 @@ public final class AgentHarness {
     }
 
     /**
-     * Runs the hooks of an event the host raises outside a chat ({@link org.kendar.llm.harness.hooks.HookEvent#ROLE_CHANGED}):
-     * observation only, a failing hook is logged and ignored.
+     * Runs the hooks of an event the host raises outside a chat ({@link org.kendar.llm.harness.hooks.HookEvent#ROLE_CHANGED},
+     * {@link org.kendar.llm.harness.hooks.HookEvent#AUDIT}); a failing hook is logged and ignored.
+     *
+     * @return the joined result: a denial means a hook refused the event (the audit could not be written)
      */
-    public void runHooks(HookContext ctx) {
-        hooks.run(ctx);
+    public HookResult runHooks(HookContext ctx) {
+        return hooks.run(ctx);
     }
 
     /** The instrumentation the host plugged in ({@link HarnessMetrics#noop()} by default): the host adds its own counters. */

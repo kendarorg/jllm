@@ -54,7 +54,7 @@ name="jllm-$version"; stage="$out/$name"
 rm -rf "$stage" "$out/$name.zip"; mkdir -p "$stage/plugins"
 cp "jllm-cli/target/jllm-cli-$version.jar" "$stage/jllm-cli.jar"
 cp "jllm-web/target/jllm-web-$version.jar" "$stage/jllm-web.jar"
-cp "jllm-setup/target/jllm-setup-$version.jar" "$stage/jllm-setup.jar"
+cp "wizards/jllm-setup/target/jllm-setup-$version.jar" "$stage/jllm-setup.jar"
 shopt -s nullglob
 plugins=(target/plugins/*.jar)
 [ ${#plugins[@]} -ge 8 ] || { echo "expected 8 plugin jars in target/plugins, found ${#plugins[@]}" >&2; exit 1; }

@@ -192,7 +192,7 @@ class SandboxLinksAndOutputTest {
         Files.writeString(src.resolve("a.txt"), "a");
         link(src.resolve("shared"), out);
         Path dst = tmp.resolve("dst");
-        assertEquals(1, WorkspaceArchive.unpack(WorkspaceArchive.pack(src), dst));
+        assertEquals(1, WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(WorkspaceArchive.pack(src)), dst));
         assertFalse(Files.exists(dst.resolve("shared")));
         Path onlyLink = Files.createDirectories(tmp.resolve("only-link"));
         link(onlyLink.resolve("shared"), out);
@@ -212,7 +212,7 @@ class SandboxLinksAndOutputTest {
             z.write("overwritten".getBytes(StandardCharsets.UTF_8));
             z.closeEntry();
         }
-        IOException e = assertThrows(IOException.class, () -> WorkspaceArchive.unpack(zip.toByteArray(), project));
+        IOException e = assertThrows(IOException.class, () -> WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(zip.toByteArray()), project));
         assertTrue(e.getMessage().contains("link"), e.getMessage());
         assertEquals("keep", Files.readString(out.resolve("precious.txt")));
     }
@@ -232,7 +232,7 @@ class SandboxLinksAndOutputTest {
             z.write("new".getBytes(StandardCharsets.UTF_8));
             z.closeEntry();
         }
-        assertEquals(1, WorkspaceArchive.unpack(zip.toByteArray(), project));
+        assertEquals(1, WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(zip.toByteArray()), project));
         assertFalse(Files.isSymbolicLink(project.resolve("f.txt")));
         assertEquals("new", Files.readString(project.resolve("f.txt")));
         assertEquals("keep", Files.readString(out.resolve("precious.txt")));
