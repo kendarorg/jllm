@@ -15,6 +15,14 @@ Three shapes, from lightest to heaviest.
 Java 21. A model: Anthropic or any OpenAI-compatible endpoint, including local ones (Ollama, vLLM, llama.cpp). Docker,
 only for the Docker sandbox.
 
+## Building the configuration
+
+A real **Web** setup is built with the [guided setup](../getting-started/setup-wizard.md) (`jllm-setup`): store,
+sign-in mode, model providers, image catalog, roles with their sandbox kind and limits, users, and the start command
+or a zip with the SQL script and start scripts for SQLite, MySQL or PostgreSQL. The shipped configurations
+(`unsafe`, `webSafe`, `cliSafe`) are for testing. The wizard writes one instance: the proxy, the bind address,
+`JLLM_TOKEN_KEY` and the Redis cluster of [State and scaling](#state-and-scaling) are set as described on this page.
+
 ## Hardening checklist
 
 - [ ] Put `jllm-web` behind a reverse proxy with TLS and set `jllm.web.public-url` to the external URL. Event streams

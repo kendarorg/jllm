@@ -34,7 +34,8 @@ In the CLI the runner is one choice for the whole process (`sandbox.backend`). I
 **per role** by an administrator, and the default is **none**: a role without a sandbox gets no file tools and no
 `bash`. `RoutedSandboxExecutor` holds one runner per kind and picks the runner of each call from the chat's user and
 their role. `jllm.sandbox` is ignored on the web (one warning is logged); `jllm.docker-*` and `sandbox.docker.*` stay
-the defaults of the containers.
+the defaults of the containers. The [guided setup](../getting-started/setup-wizard.md) sets the kind of each role and
+the image catalog, and its review asks to confirm a kind weaker than the chosen security level.
 
 | Kind | Runner | What the role's users get |
 |---|---|---|

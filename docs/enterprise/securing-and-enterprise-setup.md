@@ -10,6 +10,14 @@ release template; the reasoning is in [Security model](security-model.md), [Depl
 [Identity and access](identity-and-access.md). Property reference: [jllm-web README](../../jllm-web/README.md#configuration).
 Anything not listed here is not implemented: see [Known gaps](#known-gaps).
 
+**Build the configuration with the [guided setup](../getting-started/setup-wizard.md) (`jllm-setup`).** It writes the
+store, the sign-in mode and the OIDC provider, the model providers, the image catalog, the roles (tools, sandbox kind,
+limits) and the users, and its review lists every setting weaker than the chosen security level before it writes.
+With a SQL store it starts jllm-web with `jllm.sql.seed=false`, so the seeded test users never exist. This page is
+then the list of what to check in its result and of what it does not set: the properties of the server process in
+sections [1](#1-bind-and-expose), [3](#3-secrets) and [6](#6-operations) (bind address, proxy, `JLLM_TOKEN_KEY`,
+several nodes).
+
 ## 1. Bind and expose
 
 The release template ships `server.address=127.0.0.1`: local only. The app does not terminate TLS.

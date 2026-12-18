@@ -5,6 +5,11 @@ with no setup. Every value below is an ordinary setting: change it. This page pu
 each security-relevant setting in one place, for a shared or exposed `jllm-web`. The reasoning and the full property list
 are in [Securing a deployment](securing-and-enterprise-setup.md) and [Security model](security-model.md).
 
+The [guided setup](../getting-started/setup-wizard.md) applies this page for you: its **Hardened** security level fills
+what the draft leaves empty with the settings below, and its review asks to confirm each weaker choice. Use this page
+to check the result, and for the `application.properties` values and the items
+[outside the application](#outside-the-application), which the wizard does not set.
+
 Hardened is not "secure by magic". It removes the permissive defaults; the [limits](#what-this-does-not-give-you) at the
 end remain.
 

@@ -20,6 +20,11 @@ so Docker sandboxes need a derived image or the jar. Check `https://<host>/api/h
 until a default model provider is chosen, step 4). Settings reference: [Securing a deployment](securing-and-enterprise-setup.md),
 [Hardened configuration](hardened-config.md).
 
+The model providers, roles and users of steps 2 to 6 can be prepared before the first start with the
+[guided setup](../getting-started/setup-wizard.md), at its Hardened level: it applies them to the SQL store by JDBC
+URL, or exports a SQL script for an empty PostgreSQL database, and its review lists every setting weaker than the
+level. The administration screens named below then serve for the changes during the pilot.
+
 ## 2. Sign-in and the first admin
 
 - The first admin password is logged once at start (`jllm.web.use-real-password=true`); change it, then protect the log.

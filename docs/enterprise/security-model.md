@@ -4,7 +4,9 @@ What JLLM protects, what it does not, and which control to use for which risk. E
 library; where the web application adds something, it says so.
 
 > **Shipped defaults favour a quick start.** They are chosen so the product runs on one trusted machine, not as a security
-> position. For anything shared or exposed apply [Hardened configuration](hardened-config.md).
+> position. For anything shared or exposed build the configuration with the
+> [guided setup](../getting-started/setup-wizard.md) at its Hardened level, which applies
+> [Hardened configuration](hardened-config.md).
 
 ## Threats and controls
 
