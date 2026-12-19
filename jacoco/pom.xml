@@ -44,17 +44,20 @@
                                     <executiondata>
                                         <fileset dir="${basedir}/..">
                                             <include name="**/target/jacoco.exec"/>
+                                            <exclude name="**/.*/**"/>
                                         </fileset>
                                     </executiondata>
                                     <structure name="jllm coverage">
                                         <sourcefiles encoding="UTF-8">
                                             <dirset dir="${basedir}/..">
                                                 <include name="**/src/main/java"/>
+                                                <exclude name="**/.*/**"/>
                                             </dirset>
                                         </sourcefiles>
                                         <classfiles>
                                             <fileset dir="${basedir}/..">
                                                 <include name="**/target/classes/org/kendar/**/*.class"/>
+                                                <exclude name="**/.*/**"/>
                                             </fileset>
                                         </classfiles>
                                     </structure>
