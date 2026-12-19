@@ -72,7 +72,7 @@ class ThinkingLevelTest {
     }
     
     private OpenAiCompatModelClient openAi(String name, String model) {
-        return new OpenAiCompatModelClient(new LlmSettings(name, url() + "/v1", "k", model, 100, 0, 10, false, false, false, 0, false),
+        return new OpenAiCompatModelClient(new LlmSettings(name, url() + "/v1", "k", model, 100, 0, 10, 300, false, false, false, 0, false),
                 mapper, 1);
     }
 
@@ -111,7 +111,7 @@ class ThinkingLevelTest {
 
     @Test
     void levelOverridesTheConfiguredAnthropicBudget() {
-        AnthropicSettings s = new AnthropicSettings("k", "https://x", "m", 2048, 0, "1h", 4096, 10, false);
+        AnthropicSettings s = new AnthropicSettings("k", "https://x", "m", 2048, 0, "1h", 4096, 10, 300, false);
         AnthropicModelClient c = new AnthropicModelClient(s, mapper);
         assertEquals(4096, c.buildBody(req()).path("thinking").path("budget_tokens").asInt());
         assertEquals(8192, c.buildBody(req().withThinkingLevel(ThinkingLevel.MEDIUM))
@@ -141,7 +141,7 @@ class ThinkingLevelTest {
 
     /** A model before adaptive thinking: it takes a thinking budget. */
     private static AnthropicSettings budgetModel() {
-        return new AnthropicSettings("k", "https://api.anthropic.com", "claude-haiku-4-5", 8192, 5, "1h", 0, 600, true);
+        return new AnthropicSettings("k", "https://api.anthropic.com", "claude-haiku-4-5", 8192, 5, "1h", 0, 600, 300, true);
     }
 
     @Test
@@ -281,7 +281,7 @@ class ThinkingLevelTest {
 
     @Test
     void providerCatalogAppliesTheProviderDefault() throws Exception {
-        ProviderSettings p = new ProviderSettings("q", "llamacpp", url() + "/v1", null, "m", null, 0, null, null, null,
+        ProviderSettings p = new ProviderSettings("q", "llamacpp", url() + "/v1", null, "m", null, 0, null, null, null, null,
                 null, null, null, null, ThinkingLevel.LOW, null, null, null, null, null, null, null, null, null, null, null);
         new ProviderCatalog(List.of(p), mapper, 4096, org.kendar.llm.harness.auth.OAuthCredentialResolver.none()).client("q").complete(req());
         assertEquals("low", body(0).path("reasoning_effort").asText());

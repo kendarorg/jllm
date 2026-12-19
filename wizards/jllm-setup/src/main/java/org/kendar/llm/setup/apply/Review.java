@@ -11,6 +11,7 @@ import org.kendar.llm.setup.draft.WizardChoices;
 import org.kendar.llm.setup.group.IntegrationGroup;
 import org.kendar.llm.setup.group.Secrets;
 import org.kendar.llm.web.commons.admin.ImageSettings;
+import org.kendar.llm.web.commons.auth.PasswordHasher;
 import org.kendar.llm.web.sql.Database;
 
 import java.io.IOException;
@@ -202,6 +203,7 @@ public final class Review {
             if (!tree.at("/web/blockLocalHost").asBoolean(true)) {
                 out.add(new Warning("block-local-host", "web.blockLocalHost is off: web_fetch can reach local addresses."));
             }
+            dockerWarnings(tree.at("/sandbox/docker"), out);
         }
         roles.forEach((name, role) -> {
             if (hardened) {
@@ -210,9 +212,14 @@ public final class Review {
                     out.add(new Warning("role-kind:" + name, "Role '" + name + "' uses sandbox kind '" + kind
                             + "', weaker than hardened."));
                 }
-                if ("docker-isolated".equals(kind) && "user".equals(role.at("/sandbox/scope").asText("chat"))) {
-                    out.add(new Warning("role-scope:" + name, "Role '" + name + "' shares one container among all "
+                if ("docker-isolated".equals(kind) && ("user".equals(role.at("/sandbox/scope").asText("chat"))
+                        || contains(role.at("/sandbox/scopes"), "user"))) {
+                    out.add(new Warning("role-scope:" + name, "Role '" + name + "' can share one container among all "
                             + "chats of a user (scope user): hardened is scope chat."));
+                }
+                if ("docker-isolated".equals(kind) && "default".equals(role.at("/sandbox/network").asText())) {
+                    out.add(new Warning("role-network:" + name, "Role '" + name + "' gives its containers a network: "
+                            + "hardened is network none."));
                 }
                 if ("off".equals(role.path("approval").asText())) {
                     out.add(new Warning("role-approval:" + name, "Role '" + name + "' has approval off: hardened never turns approvals off."));
@@ -223,7 +230,94 @@ public final class Review {
                         + "The wizard sets cleanup globally, so this override is not from the wizard."));
             }
         });
+        if (web && hardened) {
+            for (User user : users) {
+                if (knownPassword(user)) {
+                    out.add(new Warning("known-password:" + user.id(), "User " + user.id() + " still has a demo or "
+                            + "default password (the user id, or the id followed by 123): change it in group 6."));
+                }
+            }
+        }
         return out;
+    }
+
+    /**
+     * {@code sandbox.docker} values set weaker than the hardened configuration guide. An unset value keeps jllm's
+     * default, which is the hardened one for each of these (the cpu and memory limits of the guide, network none, scope
+     * chat, user 1000:1000), except the process limit, which the hardened level fills in.
+     */
+    private static void dockerWarnings(JsonNode docker, List<Warning> out) {
+        String scope = docker.path("scope").asText("");
+        if (!scope.isBlank() && !"chat".equalsIgnoreCase(scope)) {
+            out.add(new Warning("docker-scope", "sandbox.docker.scope is '" + scope + "': hardened is chat."));
+        }
+        String network = docker.path("network").asText("");
+        if (!network.isBlank() && !"none".equalsIgnoreCase(network)) {
+            out.add(new Warning("docker-network", "sandbox.docker.network is '" + network + "': hardened is none."));
+        }
+        String user = docker.path("user").asText("").strip();
+        if (!user.isBlank() && ("root".equals(user) || "0".equals(user) || user.startsWith("root:") || user.startsWith("0:"))) {
+            out.add(new Warning("docker-user", "sandbox.docker.user is '" + user + "': the containers run as root. "
+                    + "Hardened is 1000:1000."));
+        }
+        JsonNode pids = docker.get("pidsLimit");
+        if (pids != null && !pids.isNull() && (!pids.canConvertToInt() || pids.asInt() < 1 || pids.asInt() > 128)) {
+            out.add(new Warning("docker-pids", "sandbox.docker.pidsLimit is " + pids + ": hardened is 128."));
+        }
+        String memory = docker.path("memory").asText("");
+        if (!memory.isBlank() && !(bytes(memory) > 0 && bytes(memory) <= bytes("512m"))) {
+            out.add(new Warning("docker-memory", "sandbox.docker.memory is '" + memory + "': hardened is 512m."));
+        }
+        String cpus = docker.path("cpus").asText("");
+        if (!cpus.isBlank() && !(number(cpus) > 0 && number(cpus) <= 1.0)) {
+            out.add(new Warning("docker-cpus", "sandbox.docker.cpus is '" + cpus + "': hardened is 1.0."));
+        }
+    }
+
+    /** A Docker size ({@code 512m}, {@code 1g}, {@code 1048576}) in bytes; -1 when it is not one. */
+    static long bytes(String size) {
+        String s = size.strip().toLowerCase(java.util.Locale.ROOT);
+        if (s.endsWith("b")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        long unit = 1;
+        if (!s.isEmpty() && "kmg".indexOf(s.charAt(s.length() - 1)) >= 0) {
+            unit = 1L << (10 * ("kmg".indexOf(s.charAt(s.length() - 1)) + 1));
+            s = s.substring(0, s.length() - 1);
+        }
+        try {
+            return Math.round(Double.parseDouble(s) * unit);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static double number(String text) {
+        try {
+            return Double.parseDouble(text.strip());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static boolean contains(JsonNode list, String value) {
+        if (list != null && list.isArray()) {
+            for (JsonNode item : list) {
+                if (value.equals(item.asText())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** A password sign-in user whose password is the default one (the id) or a demo one of the presets (id + 123). */
+    static boolean knownPassword(User user) {
+        if (user.password() == null || user.externalId() != null) {
+            return false;
+        }
+        return PasswordHasher.verify(user.id(), PasswordHasher.defaultPassword(user.id()), user.password())
+                || PasswordHasher.verify(user.id(), user.id() + "123", user.password());
     }
 
     private static List<String> literalSecrets(Map<String, JsonNode> sections) {
@@ -237,6 +331,12 @@ public final class Review {
                 out.addAll(Secrets.literals(entry, section + "." + entry.path("name").asText("?")));
             }
         }
+        // the other sections are objects of settings: a secret there too (sandbox.docker.trustStorePassword)
+        sections.forEach((section, value) -> {
+            if (!List.of("providers", "mcpServers", "restApis").contains(section)) {
+                out.addAll(Secrets.literals(value, section));
+            }
+        });
         return out;
     }
 

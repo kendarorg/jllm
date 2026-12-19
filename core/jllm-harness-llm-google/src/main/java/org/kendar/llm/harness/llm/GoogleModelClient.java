@@ -101,7 +101,7 @@ public class GoogleModelClient implements ConfigurableModelClient {
         checkKey(auth);
         String payload = serialize(buildBody(req));
         JsonNode json = StreamingCall.run(http, () -> request(true, payload, auth), auth, cancel, listener,
-                cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500, s -> "Gemini API error " + s,
+                cfg.maxRetries(), backoffBaseMs, cfg.streamIdleSeconds() * 1000L, s -> s == 429 || s >= 500, s -> "Gemini API error " + s,
                 "Gemini API call failed: ", ResponseHooks.NONE, () -> this::assemble);
         return toResponse(json);
     }

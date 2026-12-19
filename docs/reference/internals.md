@@ -103,6 +103,13 @@ stateDiagram-v2
   `subscriber_dropped` event (`ChatApi.events` then closes the stream); it reconnects and replays from its last `seq`.
   A listener that throws is removed. `subscribe(afterSeq)` replays the buffer then streams live events, deduplicated by
   `seq`. The run state uses a `ReentrantLock` and `Condition`, no sleep polling.
+- A chat with no run and no subscriber for 15 minutes is evicted with its buffer (swept at most once a minute by the
+  calls that touch a chat). Its last `seq` is remembered (the last 10,000 evicted chats), so a client that reconnects
+  later replays nothing (the history has it all) and the next run's events go on after the seqs it saw. On a shared
+  cluster the seqs and the replay come from the cluster anyway.
+- `close()` stops the runs in progress (as a kill: a running script stops at once) and waits for them up to 10 s;
+  afterwards `start` and `compact` are refused. On a single node a stopped run ends as cancelled; on a shared cluster
+  it is fenced and another node takes it over.
 - `compact()` takes the same per-chat busy flag, so `/compact` is refused during a run.
 
 ## 5. The ReAct loop (`AgentLoop`)

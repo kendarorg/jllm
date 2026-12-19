@@ -233,4 +233,14 @@ class DraftServiceTest {
         Files.createDirectories(settings.getParent());
         Files.writeString(settings, json);
     }
+
+    @Test
+    void theDraftFolderIsReadableByItsOwnerOnly() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(dir.getFileSystem().supportedFileAttributeViews().contains("posix"));
+        DraftStore store = new DraftStore(dir.resolve("private").resolve("draft"));
+        store.createRoot();
+
+        assertEquals(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"),
+                java.nio.file.Files.getPosixFilePermissions(store.root()));
+    }
 }

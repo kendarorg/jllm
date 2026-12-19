@@ -152,6 +152,7 @@ CREATE TABLE chats (
     reasoning_tokens        BIGINT NOT NULL DEFAULT 0,
     estimated_reasoning_tokens BIGINT NOT NULL DEFAULT 0,
     unpriced_turns          INT NOT NULL DEFAULT 0,
+    version                 BIGINT NOT NULL DEFAULT 1,
     INDEX idx_chats_updated (updated_at),
     INDEX idx_chats_principal (principal, updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

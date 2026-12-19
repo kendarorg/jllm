@@ -30,7 +30,25 @@ if ($ed -eq 'oracle' -and -not $AcceptLicense) {
 $graal = Join-Path $root '.downloaded-libs/graal'
 $target = Join-Path $graal $version
 New-Item -ItemType Directory -Force $target | Out-Null
-& (Join-Path $root 'scripts\release\graaljs\resolve.ps1') -Edition $ed -Out $target -AcceptTerms -Repo (Join-Path $target 'repo') | Out-Host
+# true when $target already holds the set of this edition: manifest, gate pom and every listed jar with its SHA-256
+function Test-GraalPresent {
+  $manifest = Join-Path $target "graaljs-$ed.manifest"
+  $gate = Join-Path $target "repo\org\kendar\llm\graal\jllm-graal-set\$version\jllm-graal-set-$version.pom"
+  if (-not (Test-Path $manifest) -or -not (Test-Path $gate)) { return $false }
+  $n = 0
+  foreach ($line in (Get-Content $manifest)) {
+    if ($line -notmatch '^([0-9a-f]{64})\s+(\S+)$') { continue }
+    $jar = Join-Path (Join-Path $target 'repo') $Matches[2]
+    if (-not (Test-Path $jar) -or (Get-FileHash $jar -Algorithm SHA256).Hash.ToLower() -ne $Matches[1]) { return $false }
+    $n++
+  }
+  return $n -gt 0
+}
+if (Test-GraalPresent) {
+  Write-Host "GraalJS $ed $version already in $(Join-Path $target 'repo') (SHA-256 checked): not downloaded again"
+} else {
+  & (Join-Path $root 'scripts\release\graaljs\resolve.ps1') -Edition $ed -Out $target -AcceptTerms -Repo (Join-Path $target 'repo') | Out-Host
+}
 # Maven caches a "not found" for the gate artifact (a restored .m2, or a build run before this setup) and does not
 # retry until the update interval has elapsed: drop it so the repo just filled is read
 $m2graal = Join-Path $HOME '.m2\repository\org\kendar\llm\graal'

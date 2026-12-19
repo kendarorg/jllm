@@ -101,14 +101,14 @@ class FileChatSessionStoreTest {
         FileChatSessionStore s = store();
         ChatSessionData c = chat("c1", "t");
         String m1 = msg("user", "one");
-        s.save(c.withMessagesJson(m1));
+        c = s.save(c.withMessagesJson(m1));
         Path log = s.historyDir("c1", "agent-c1").resolve("messages.jsonl");
 
         String m2 = m1 + "\n" + msg("assistant", "two");
-        s.save(c.withMessagesJson(m2));
+        c = s.save(c.withMessagesJson(m2));
         assertEquals(m2, Files.readString(log));
 
-        s.save(c.withMessagesJson(msg("user", "summary"))); // not an extension: compaction, /clear
+        c = s.save(c.withMessagesJson(msg("user", "summary"))); // not an extension: compaction, /clear
         assertEquals(msg("user", "summary"), Files.readString(log));
         s.save(c.withMessagesJson(""));
         assertEquals("", Files.readString(log));

@@ -230,7 +230,12 @@ class GroupsTest {
             "{\"ui\":\"web\",\"store\":{\"kind\":\"sql\"},\"level\":\"quick\",\"authMode\":\"oidc\"}",
             "{\"ui\":\"web\",\"store\":{\"kind\":\"sql\"},\"level\":\"loose\",\"authMode\":\"password\"}",
             "{\"ui\":\"web\",\"store\":{\"kind\":\"directory\"},\"level\":\"quick\",\"authMode\":\"password\"}",
-            "{\"ui\":\"web\",\"store\":{\"kind\":\"sql\"},\"level\":\"quick\",\"authMode\":\"password\",\"cleanup\":{\"idleMinutes\":0}}"
+            "{\"ui\":\"web\",\"store\":{\"kind\":\"sql\"},\"level\":\"quick\",\"authMode\":\"password\",\"cleanup\":{\"idleMinutes\":0}}",
+            // the client id goes into the start command as it is
+            "{\"ui\":\"web\",\"store\":{\"kind\":\"sql\"},\"level\":\"quick\",\"authMode\":\"oidc\",\"oidc\":{\"issuer\":"
+                    + "\"https://idp.example.com\",\"clientId\":\"jllm\\\"&calc&\\\"\",\"publicUrl\":\"https://jllm.example.com\"}}",
+            "{\"ui\":\"web\",\"store\":{\"kind\":\"sql\"},\"level\":\"quick\",\"authMode\":\"oidc\",\"oidc\":{\"issuer\":"
+                    + "\"https://idp.example.com\",\"clientId\":\"$(calc)\",\"publicUrl\":\"https://jllm.example.com\"}}"
     })
     void startRejectsIncompleteChoices(String body) throws Exception {
         assertThrows(SetupException.class, () -> new StartGroup().put(drafts, json(body)));

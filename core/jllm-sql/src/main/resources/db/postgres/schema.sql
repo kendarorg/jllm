@@ -145,7 +145,8 @@ CREATE TABLE chats (
     cost_usd                DOUBLE PRECISION NOT NULL DEFAULT 0,
     reasoning_tokens        BIGINT NOT NULL DEFAULT 0,
     estimated_reasoning_tokens BIGINT NOT NULL DEFAULT 0,
-    unpriced_turns          INTEGER NOT NULL DEFAULT 0
+    unpriced_turns          INTEGER NOT NULL DEFAULT 0,
+    version                 BIGINT NOT NULL DEFAULT 1
 );
 CREATE INDEX idx_chats_updated ON chats(updated_at);
 CREATE INDEX idx_chats_principal ON chats(principal, updated_at);

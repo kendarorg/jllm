@@ -293,17 +293,131 @@ class BackupRestoreTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"file", "sqlite"})
+    void aRestoreUndoesChangesMadeAfterTheBackup(String kind) throws Exception {
+        restoreOverChanges(kind);
+    }
+
+    /**
+     * The same instance is backed up, changed (rows deleted, edited and added, files rewritten) and restored in mode
+     * {@code replace}: the data is what it was, the extra rows are gone, and a new backup has the same checksum for
+     * every entry as the first one. Also run on PostgreSQL and MySQL.
+     */
+    void restoreOverChanges(String kind) throws Exception {
+        String options = "{\"includeChats\":true,\"includeFiles\":true,\"includeSecrets\":true,\"passphrase\":\"" + PASSPHRASE + "\"}";
+        try (Instance in = start("src", kind, "admin")) {
+            String chatId = populate(in);
+            Path archive = tmp.resolve("before.zip");
+            Files.write(archive, downloadBackup(in.admin(), options));
+            Map<String, String> before = checksums(archive);
+
+            // change everything the backup holds
+            ConfigurableApplicationContext c = in.ctx();
+            AgentHarness harness = c.getBean(AgentHarness.class);
+            UserRepository users = c.getBean(UserRepository.class);
+            Permissions permissions = c.getBean(Permissions.class);
+            SkillRepository skills = c.getBean(SkillRepository.class);
+            var storage = harness.services().lookup(PluginStorages.class).orElseThrow().forPlugin("e1test");
+            Path work = harness.sandbox().chatStorage(chatId);
+            Files.writeString(work.resolve("upload.txt"), "changed after the backup");
+            Files.delete(work.resolve("sub/deep.txt"));
+            Files.writeString(work.resolve("extra.txt"), "not in the backup");
+            harness.sessions().delete(chatId);
+            assertTrue(users.delete("alice"));
+            users.create("mallory", "Mallory", "auditor", PasswordHasher.hash("mallory-password-1"), "mallory@example.com");
+            permissions.save(new Role("auditor", List.of("bash"), false, "ask", false, Map.of(), Map.of()));
+            permissions.save(new Role("intruders", List.of("bash"), false, "ask", false, Map.of(), Map.of()));
+            skills.writeGlobal("global-skill", "a global skill", "changed body");
+            skills.writeGlobal("extra-skill", "added later", "extra");
+            c.getBean(SettingsSink.class).put("web.backupTest", RealHttpApp.JSON.createObjectNode().put("kept", false));
+            storage.delete("alice", "docs", "d1");
+            storage.put(org.kendar.llm.harness.plugin.PluginStorage.GLOBAL, "docs", "g2", RealHttpApp.JSON.createObjectNode().put("extra", true));
+            harness.auth().tokenStore().remove("alice", "api:svc");
+
+            Client admin = in.admin();
+            JsonNode validated = upload(admin, archive, "?mode=replace", PASSPHRASE);
+            JsonNode report = validated.path("report");
+            assertTrue(report.path("ok").asBoolean(), report.toString());
+            int added = 0, replaced = 0, removed = 0;
+            for (JsonNode s : report.path("sections")) {
+                added += s.path("added").asInt();
+                replaced += s.path("replaced").asInt();
+                removed += s.path("removed").asInt();
+            }
+            assertTrue(added > 0 && replaced > 0 && removed > 0, "the dry run sees the additions, edits and removals: " + report);
+            assertTrue(users.find("alice").isEmpty(), "a dry run writes nothing");
+            assertTrue(users.find("mallory").isPresent(), "a dry run writes nothing");
+
+            HttpResponse<String> started = admin.send("POST", "/api/admin/restore", "{\"source\":\"" + validated.path("source").asText()
+                    + "\",\"mode\":\"replace\",\"leaveMaintenance\":true,\"passphrase\":\"" + PASSPHRASE + "\",\"confirm\":\"RESTORE\"}");
+            assertEquals(202, started.statusCode(), started.body());
+            JsonNode task = awaitTask(admin, RealHttpApp.JSON.readTree(started.body()).path("id").asText());
+            assertEquals("DONE", task.path("state").asText(), task.toString());
+
+            // as it was at the backup
+            assertEquals("Alice A", users.find("alice").orElseThrow().name());
+            assertTrue(users.find("mallory").isEmpty(), "a user added after the backup is removed by replace");
+            assertEquals(List.of("read_file", "grep"), permissions.role("auditor").orElseThrow().tools());
+            assertTrue(permissions.role("intruders").isEmpty(), "a role added after the backup is removed by replace");
+            assertEquals("global body", skills.findGlobal("global-skill").orElseThrow().content());
+            assertTrue(skills.findGlobal("extra-skill").isEmpty());
+            assertTrue(c.getBean(SettingsSink.class).get("web.backupTest").orElseThrow().path("kept").asBoolean());
+            assertEquals("alice", storage.get("alice", "docs", "d1").orElseThrow().path("owner").asText());
+            assertTrue(storage.get(org.kendar.llm.harness.plugin.PluginStorage.GLOBAL, "docs", "g2").isEmpty());
+            assertEquals("access-token-SECRET", harness.auth().tokenStore().get("alice", "api:svc").orElseThrow().access());
+            ChatSessionData chat = harness.sessions().find(chatId).orElseThrow();
+            assertEquals("hello back", harness.sessions().messages(chat).get(1).path("content").asText());
+            work = harness.sandbox().chatStorage(chatId);
+            assertEquals("uploaded by alice", Files.readString(work.resolve("upload.txt")));
+            assertEquals("deep file", Files.readString(work.resolve("sub/deep.txt")));
+            assertFalse(Files.exists(work.resolve("extra.txt")), "a file added after the backup is removed by replace");
+            assertEquals(200, new Client(c).login("alice", "alice-password-1"));
+
+            // nothing left to change, and a new backup holds the same bytes entry by entry
+            assertNothingToChange(upload(admin, archive, "?mode=replace", PASSPHRASE).path("report"));
+            Path again = tmp.resolve("after.zip");
+            Files.write(again, downloadBackup(admin, options));
+            Map<String, String> after = checksums(again);
+            // the secrets are encrypted with a fresh salt and nonce each time: compared by the dry run above instead
+            before.remove("secrets.enc");
+            after.remove("secrets.enc");
+            assertEquals(before, after, "the checksums of the entries round-trip");
+        }
+    }
+
+    /** The checksums the manifest lists, after checking that each one matches its entry. */
+    private static Map<String, String> checksums(Path zip) throws Exception {
+        try (ZipFile z = new ZipFile(zip.toFile())) {
+            JsonNode sha = RealHttpApp.JSON.readTree(z.getInputStream(z.getEntry("manifest.json")).readAllBytes()).path("sha256");
+            Map<String, String> out = new java.util.TreeMap<>();
+            sha.fields().forEachRemaining(e -> out.put(e.getKey(), e.getValue().asText()));
+            for (var e : java.util.Collections.list(z.entries())) {
+                if (e.getName().equals("manifest.json") || e.isDirectory()) continue;
+                String actual = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(z.getInputStream(e).readAllBytes()));
+                assertEquals(out.get(e.getName()), actual, "the manifest checksum of " + e.getName());
+            }
+            return out;
+        }
+    }
+
     // ---- refusals leave the target alone
 
     @Test
     void refusalsLeaveTheTargetUnchanged() throws Exception {
+        refusals("sqlite");
+    }
+
+    /** Wrong passphrase, a corrupted entry, not an archive: refused and nothing written; also run on PostgreSQL and MySQL. */
+    void refusals(String kind) throws Exception {
         Path archive = tmp.resolve("backup.zip");
-        try (Instance src = start("src", "sqlite", "admin")) {
+        try (Instance src = start("src", kind, "admin")) {
             populate(src);
             Files.write(archive, downloadBackup(src.admin(), "{\"includeChats\":true,\"includeFiles\":true,\"includeSecrets\":true,"
                     + "\"passphrase\":\"" + PASSPHRASE + "\"}"));
         }
-        try (Instance dst = start("dst", "sqlite", "admin")) {
+        try (Instance dst = start("dst", kind, "admin")) {
             UserRepository users = dst.ctx().getBean(UserRepository.class);
             Client admin = dst.admin();
             int before = users.all().size();
@@ -345,15 +459,20 @@ class BackupRestoreTest {
 
     @Test
     void aFailureMidwayRollsBackAndStaysInMaintenance() throws Exception {
+        failureRollsBack("sqlite");
+    }
+
+    /** A restore that fails after a section was written is undone from the rollback point; also run on PostgreSQL and MySQL. */
+    void failureRollsBack(String kind) throws Exception {
         Path archive = tmp.resolve("backup.zip");
-        try (Instance src = start("src", "sqlite", "admin")) {
+        try (Instance src = start("src", kind, "admin")) {
             populate(src);
             Files.write(archive, downloadBackup(src.admin(), "{}"));
         }
         // valid checksums, but a credential that is not an env reference: the dry run reads it, the user store refuses it
         Path trap = tmp.resolve("trap.zip");
         Files.write(trap, rewriteValid(archive, "users.json", s -> s.replace("\"credentials\" : { }", "\"credentials\" : {\"src\":{\"Authorization\":\"plain-secret\"}}")));
-        try (Instance dst = start("dst", "sqlite", "admin")) {
+        try (Instance dst = start("dst", kind, "admin")) {
             UserRepository users = dst.ctx().getBean(UserRepository.class);
             var roles = dst.ctx().getBean(Permissions.class);
             Client admin = dst.admin();

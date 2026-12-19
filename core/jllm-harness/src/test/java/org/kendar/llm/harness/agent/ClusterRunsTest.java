@@ -406,6 +406,50 @@ class ClusterRunsTest {
         }
     }
 
+    /**
+     * The split window: node a is cut from the backend, b takes the run over and saves the log; a, still cut off,
+     * finishes its call and saves: the version check refuses that save, b's log is kept and a's run ends.
+     */
+    @Test
+    void aStaleRunCutFromTheBackendCannotOverwriteTheLogOfTheNodeThatTookItOver() throws Exception {
+        AtomicBoolean aDown = new AtomicBoolean();
+        CountDownLatch inTool = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Rig a = rig("a");
+        a.register(tool("deploy", "G", ToolKind.OTHER, (c, in) -> {
+            inTool.countDown();
+            release.await(60, TimeUnit.SECONDS);
+            return "deployed by the stale node";
+        }));
+        a.model.enqueue(toolUse("t1", "deploy", "{}"), text("stale answer"));
+        Rig b = rig("b");
+        b.register(tool("deploy", "G", ToolKind.OTHER, (c, in) -> "deployed"));
+        b.model.enqueue(text("finished elsewhere"));
+        AgentService na = new AgentService(a.loop, a.sessions, a.approvals, MAPPER, a.config, 1,
+                SharedTestBackend.cuttable(node("a"), aDown::get));
+        services.add(na);
+        AgentService nb = service(b, "b");
+        String chat = a.newChat();
+        try {
+            na.start(chat, "deploy it");
+            assertTrue(inTool.await(10, TimeUnit.SECONDS));
+            aDown.set(true); // a is cut off, not dead: its run goes on
+            await(() -> b.sessions.messages(b.sessions.get(chat)).toString().contains("finished elsewhere"),
+                    "the run finished on b", 40);
+            await(() -> !nb.isRunning(chat), "the lease of b given up");
+            String log = b.sessions.messages(b.sessions.get(chat)).toString();
+
+            release.countDown(); // a, still cut off, finishes its call and saves
+            await(() -> !na.isRunning(chat), "the stale run of a ended", 20);
+            assertEquals(log, b.sessions.messages(b.sessions.get(chat)).toString(), "the log of b is kept");
+            assertFalse(log.contains("deployed by the stale node"), log);
+            assertEquals(1, a.model.requests.size(), "a stopped at its refused save");
+        } finally {
+            release.countDown();
+            aDown.set(false);
+        }
+    }
+
     @Test
     void aRunWhoseNodeDiesGoesOnOnAnotherNodeFromItsLastFinishedStep() throws Exception {
         runOfADeadNodeGoesOnOn("b");

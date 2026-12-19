@@ -73,9 +73,12 @@ class DockerEndpointsTest {
     }
 
     @Test
-    void pongAcceptsADaemonAndATlsDaemonOnly() {
-        assertTrue(DockerEndpoints.pong("HTTP/1.1 200 OK"));
+    void pongAcceptsALinuxDaemonAndATlsDaemonOnly() {
+        assertTrue(DockerEndpoints.pong("HTTP/1.1 200 OK\r\n\r\n{\"Version\":\"27.0\",\"Os\":\"linux\",\"Arch\":\"amd64\"}"));
         assertTrue(DockerEndpoints.pong("HTTP/1.0 400 Bad"));
+        assertFalse(DockerEndpoints.pong("HTTP/1.1 200 OK\r\n\r\n{\"Version\":\"27.0\",\"Os\":\"windows\"}"),
+                "a daemon in Windows-containers mode cannot run the Linux images");
+        assertFalse(DockerEndpoints.pong("HTTP/1.1 200 OK\r\n\r\nOK"));
         assertFalse(DockerEndpoints.pong("HTTP/1.1 404 Not"));
         assertFalse(DockerEndpoints.pong(""));
         assertFalse(DockerEndpoints.pong("SSH-2.0-OpenSSH"));
@@ -92,7 +95,7 @@ class DockerEndpointsTest {
             Thread t = new Thread(() -> {
                 try (var s = fake.accept()) {
                     s.getInputStream().read(new byte[64]);
-                    s.getOutputStream().write("HTTP/1.1 200 OK\r\n\r\nOK".getBytes());
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"Os\":\"linux\"}".getBytes());
                 } catch (IOException ignored) {
                     // test ends
                 }

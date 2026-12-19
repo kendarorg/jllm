@@ -162,6 +162,18 @@ class SetupApiTest {
         assertEquals(409, response.statusCode());
     }
 
+    @Test
+    void anInvalidPathIsAnsweredAsABadRequest() throws Exception {
+        start();
+        send("POST", "/api/start", "{\"source\":\"empty\"}");
+
+        HttpResponse<String> response = send("PUT", "/api/groups/start",
+                "{\"ui\":\"cli\",\"store\":{\"kind\":\"directory\",\"directory\":\"a\\u0000b\"},\"level\":\"quick\"}");
+
+        assertEquals(400, response.statusCode());
+        assertEquals("bad_request", MAPPER.readTree(response.body()).get("error").asText());
+    }
+
     private void start() throws IOException {
         DraftService drafts = new DraftService(new DraftStore(dir.resolve("draft")), new SetupFile(dir.resolve("setup.json")), dir.resolve("project"), dir.resolve("home"), Clock.systemUTC());
         server = new SetupServer(TOKEN, 0, new SetupApi(drafts));

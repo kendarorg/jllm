@@ -163,8 +163,11 @@ final class DataSections {
             return s.harness().sessions().list().stream().sorted(java.util.Comparator.comparing(ChatSessionData::chatId)).toList();
         }
 
+        /** The chat row without the log and without its version (the store's save counter, not content). */
         private static JsonNode row(ChatSessionData c) {
-            return Archive.MAPPER.valueToTree(c.withoutMessages());
+            com.fasterxml.jackson.databind.node.ObjectNode n = Archive.MAPPER.valueToTree(c.withoutMessages());
+            n.remove("version");
+            return n;
         }
 
         @Override

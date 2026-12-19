@@ -10,6 +10,7 @@ import org.kendar.llm.setup.draft.DraftStore;
 import org.kendar.llm.setup.draft.SetupFile;
 import org.kendar.llm.setup.draft.StartRequest;
 import org.kendar.llm.setup.draft.WizardChoices;
+import org.kendar.llm.web.commons.auth.PasswordHasher;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -89,5 +90,52 @@ class ReviewTest {
         assertEquals("sandbox", review.at("/sections/changed/0").asText());
         assertTrue(review.at("/warnings").isArray());
         assertEquals(0, review.at("/warnings").size());
+    }
+
+    @Test
+    void hardenedWarnsOnDockerValuesSetWeakerThanTheGuide() throws Exception {
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", dir.resolve("t").toString(), null), "hardened", "password", null, null, null, null));
+        drafts.save(Map.of("sandbox", MAPPER.readTree("{\"docker\":{\"profile\":\"hardened\",\"scope\":\"user\","
+                + "\"network\":\"default\",\"user\":\"root\",\"pidsLimit\":4096,\"memory\":\"4g\",\"cpus\":\"8\"}}")));
+
+        assertEquals(List.of("docker-scope", "docker-network", "docker-user", "docker-pids", "docker-memory", "docker-cpus"),
+                warningIds());
+
+        drafts.save(Map.of("sandbox", MAPPER.readTree("{\"docker\":{\"profile\":\"hardened\",\"scope\":\"chat\","
+                + "\"network\":\"none\",\"user\":\"1000:1000\",\"pidsLimit\":128,\"memory\":\"256m\",\"cpus\":\"0.5\"}}")));
+        assertEquals(List.of(), warningIds());
+    }
+
+    @Test
+    void hardenedWarnsOnARoleWithNetworkOrAUserScopeChoice() throws Exception {
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", dir.resolve("t").toString(), null), "hardened", "password", null, null, null, null));
+        drafts.save(Map.of("sandbox", MAPPER.readTree("{\"docker\":{\"profile\":\"hardened\"}}")));
+        Files.createDirectories(drafts.permissionsDir());
+        Files.writeString(drafts.permissionsDir().resolve("dev.json"),
+                "{\"tools\":[\"read\"],\"sandbox\":{\"kind\":\"docker-isolated\",\"network\":\"default\",\"scopes\":[\"chat\",\"user\"]}}");
+
+        assertEquals(List.of("role-scope:dev", "role-network:dev"), warningIds());
+    }
+
+    @Test
+    void hardenedWarnsOnDemoAndDefaultPasswords() throws Exception {
+        drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", dir.resolve("t").toString(), null), "hardened", "password", null, null, null, null));
+        drafts.save(Map.of("sandbox", MAPPER.readTree("{\"docker\":{\"profile\":\"hardened\"}}")));
+        drafts.users().create("admin", "Admin", "admin", PasswordHasher.hash("admin123"), null);
+        drafts.users().create("bob", "Bob", "admin", PasswordHasher.hash("bob"), null);
+        drafts.users().create("carol", "Carol", "admin", PasswordHasher.hash("a-real-passphrase"), null);
+
+        assertEquals(List.of("known-password:admin", "known-password:bob"), warningIds().stream().sorted().toList());
+    }
+
+    @Test
+    void aLiteralSecretOutsideTheSourceListsIsListedToo() throws Exception {
+        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString(), null), "quick", null, null, null, null, null));
+        drafts.save(Map.of("sandbox", MAPPER.readTree("{\"docker\":{\"trustStorePassword\":\"changeit\"}}")));
+
+        assertEquals(List.of("level", "literal-secret:sandbox.docker.trustStorePassword"), warningIds());
+
+        drafts.save(Map.of("sandbox", MAPPER.readTree("{\"docker\":{\"trustStorePassword\":\"${TRUST_PASSWORD}\"}}")));
+        assertEquals(List.of("level"), warningIds());
     }
 }

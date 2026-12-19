@@ -40,7 +40,24 @@ if [ "$edition" = oracle ] && [ "$accept" = 0 ]; then
 fi
 graal="$root/.downloaded-libs/graal"; target="$graal/$version"
 mkdir -p "$target"
-"$root/scripts/release/graaljs/resolve.sh" "$edition" "$target" --accept-terms --repo "$target/repo"
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+# true when $target already holds the set of this edition: manifest, gate pom and every listed jar with its SHA-256
+graal_present() {
+  local manifest="$target/graaljs-$edition.manifest" sum path n=0
+  [ -f "$manifest" ] && [ -f "$target/repo/org/kendar/llm/graal/jllm-graal-set/$version/jllm-graal-set-$version.pom" ] || return 1
+  while read -r sum path; do
+    sum=$(printf '%s' "$sum" | tr -d '\r'); path=$(printf '%s' "$path" | tr -d '\r')
+    [[ $sum =~ ^[0-9a-f]{64}$ ]] || continue
+    [ -f "$target/repo/$path" ] && [ "$(sha256 "$target/repo/$path")" = "$sum" ] || return 1
+    n=$((n + 1))
+  done < "$manifest"
+  [ "$n" -gt 0 ]
+}
+if graal_present; then
+  echo "GraalJS $edition $version already in $target/repo (SHA-256 checked): not downloaded again"
+else
+  "$root/scripts/release/graaljs/resolve.sh" "$edition" "$target" --accept-terms --repo "$target/repo"
+fi
 # Maven caches a "not found" for the gate artifact (a restored ~/.m2, or a build run before this setup) and does not
 # retry until the update interval has elapsed: drop it so the repo just filled is read
 rm -rf "${HOME}/.m2/repository/org/kendar/llm/graal"

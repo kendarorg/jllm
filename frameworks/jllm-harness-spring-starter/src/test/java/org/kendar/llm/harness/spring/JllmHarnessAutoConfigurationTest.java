@@ -148,7 +148,7 @@ class JllmHarnessAutoConfigurationTest {
             assertTrue(p.toString().contains("<redacted>"));
             assertFalse(c.getBean(ModelClient.class).toString().contains(SECRET));
         });
-        assertFalse(new LlmSettings("openai", "u", SECRET, "m", 1, 1, 1, true, false, false, 0, false).toString().contains(SECRET));
+        assertFalse(new LlmSettings("openai", "u", SECRET, "m", 1, 1, 1, 300, true, false, false, 0, false).toString().contains(SECRET));
         assertFalse(AnthropicSettings.defaults(SECRET).toString().contains(SECRET));
     }
 

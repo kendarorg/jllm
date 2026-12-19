@@ -63,7 +63,7 @@ class CacheUsageBoundaryTest {
         server.start();
 
         AnthropicSettings p = new AnthropicSettings("k", "http://127.0.0.1:" + server.getAddress().getPort(),
-                "claude-test", 1024, 5, "5m", 0, 10, true);
+                "claude-test", 1024, 5, "5m", 0, 10, 300, true);
         AnthropicModelClient client = new AnthropicModelClient(p, MAPPER, 1);
 
         metrics = new CountingMetrics();

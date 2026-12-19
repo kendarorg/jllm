@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -15,6 +16,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 import java.util.function.Supplier;
@@ -120,18 +125,82 @@ final class StreamingCall {
         }
     }
 
+    /** Checks the idle streams; daemon so it never keeps the JVM alive. */
+    private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "model-stream-watchdog");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /**
+     * The body of one attempt: closes itself when a read waits longer than the idle timeout without data, which
+     * unblocks the reader the same way a cancel does; {@link #fired} tells the two apart.
+     */
+    private static final class IdleGuard extends FilterInputStream {
+        private final long idleNanos;
+        private final ScheduledFuture<?> task;
+        private volatile long waitingSince;
+        private volatile boolean waiting;
+        volatile boolean fired;
+
+        IdleGuard(InputStream in, long idleMs) {
+            super(in);
+            idleNanos = TimeUnit.MILLISECONDS.toNanos(idleMs);
+            long period = Math.max(10, Math.min(1000, idleMs / 4));
+            task = idleMs <= 0 ? null : WATCHDOG.scheduleWithFixedDelay(this::check, period, period, TimeUnit.MILLISECONDS);
+        }
+
+        private void check() {
+            if (!fired && waiting && System.nanoTime() - waitingSince >= idleNanos) {
+                fired = true;
+                StreamingCall.close(in);
+            }
+        }
+
+        @Override
+        public int read() throws IOException {
+            begin();
+            try {
+                return super.read();
+            } finally {
+                waiting = false;
+            }
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            begin();
+            try {
+                return super.read(b, off, len);
+            } finally {
+                waiting = false;
+            }
+        }
+
+        private void begin() {
+            waitingSince = System.nanoTime();
+            waiting = true;
+        }
+
+        void stop() {
+            if (task != null) task.cancel(false);
+        }
+    }
+
     private StreamingCall() {
     }
 
     /**
      * @param httpError     status: the message prefix of an HTTP error ({@code "<name> API error <status>"})
      * @param callFailed    message prefix of a network failure
+     * @param idleTimeoutMs a body that sends no data for this long is closed and the attempt fails as a
+     *                      retryable stream error; 0 or less = no limit
      * @param retryableStatus statuses retried with backoff
      * @param hooks         provider-specific reading of the responses ({@link ResponseHooks#NONE} for none)
      */
     static JsonNode run(HttpClient http, Supplier<HttpRequest> build, org.kendar.llm.harness.auth.AuthProvider auth,
                         CancelToken cancel, StreamListener listener, int maxRetries, long backoffBaseMs,
-                        IntPredicate retryableStatus, IntFunction<String> httpError, String callFailed,
+                        long idleTimeoutMs, IntPredicate retryableStatus, IntFunction<String> httpError, String callFailed,
                         ResponseHooks hooks, Supplier<Assembler> assembler) {
         Tracking tracking = new Tracking(listener);
         HttpRequest request = build.get();
@@ -144,13 +213,16 @@ final class StreamingCall {
                 int status = resp.statusCode();
                 if (status == 200) {
                     hooks.onSuccess(resp.headers());
-                    InputStream body = resp.body();
+                    IdleGuard body = new IdleGuard(resp.body(), idleTimeoutMs);
                     Runnable unhook = cancel.onCancel(() -> close(body));
                     try (BufferedReader r = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
                         tracking.started = false;
-                        return assembler.get().read(new Events(r), tracking);
-                    } catch (IOException e) {
+                        JsonNode json = assembler.get().read(new Events(r), tracking);
+                        if (body.fired) throw new IOException("stream closed");
+                        return json;
+                    } catch (IOException thrown) {
                         if (cancel.isCancelled()) throw new ModelCancelledException();
+                        IOException e = body.fired ? idle(idleTimeoutMs) : thrown;
                         boolean retryable = !(e instanceof StreamError se) || se.retryable;
                         if (!retryable || attempt >= maxRetries) {
                             String m = e instanceof StreamError ? e.getMessage() : callFailed + e.getMessage();
@@ -170,6 +242,7 @@ final class StreamingCall {
                         cancel.sleep(delay);
                         continue;
                     } finally {
+                        body.stop();
                         unhook.run();
                     }
                 }
@@ -271,6 +344,11 @@ final class StreamingCall {
                 }
             }
         }
+    }
+
+    private static StreamError idle(long ms) {
+        return new StreamError("Model stream idle: no data for " + (ms % 1000 == 0 ? ms / 1000 + " s" : ms + " ms")
+                + " (provider setting streamIdleSeconds)", true);
     }
 
     private static String readAll(InputStream in) throws IOException {

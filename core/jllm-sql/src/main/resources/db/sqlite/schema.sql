@@ -145,7 +145,8 @@ CREATE TABLE IF NOT EXISTS chats (
     cost_usd                REAL NOT NULL DEFAULT 0,
     reasoning_tokens        INTEGER NOT NULL DEFAULT 0,
     estimated_reasoning_tokens INTEGER NOT NULL DEFAULT 0,
-    unpriced_turns          INTEGER NOT NULL DEFAULT 0
+    unpriced_turns          INTEGER NOT NULL DEFAULT 0,
+    version                 INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_chats_updated ON chats(updated_at);
 CREATE INDEX IF NOT EXISTS idx_chats_principal ON chats(principal, updated_at);

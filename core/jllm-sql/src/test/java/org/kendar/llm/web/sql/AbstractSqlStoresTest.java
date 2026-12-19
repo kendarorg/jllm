@@ -15,6 +15,7 @@ import org.kendar.llm.harness.identity.SkillRepository;
 import org.kendar.llm.harness.identity.UnknownRoleException;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.permission.ToolPermission;
+import org.kendar.llm.harness.session.ChatSaveConflictException;
 import org.kendar.llm.harness.session.ChatSessionData;
 import org.kendar.llm.harness.session.ChatVisibility;
 import org.kendar.llm.harness.session.SubAgentRunData;
@@ -1044,6 +1045,46 @@ abstract class AbstractSqlStoresTest {
                 new org.kendar.llm.harness.safety.ContentWarnings());
         assertEquals(new org.kendar.llm.harness.llm.ModelPricing(0.000003, 0.0, null, 4e-6, null),
                 settings.providers().get(0).pricing());
+    }
+
+    @Test
+    void chatSavesAreConditionalOnTheVersion() {
+        var chats = s.chats();
+        ChatSessionData first = chats.save(ChatSessionData.create("v1", "agent", "T").withMessagesJson("{\"a\":1}"));
+        assertEquals(1, first.version());
+        assertEquals(1, chats.find("v1").orElseThrow().version());
+        ChatSessionData second = chats.save(first.withMessagesJson("{\"a\":1}\n{\"b\":2}"));
+        assertEquals(2, second.version());
+
+        // a writer that read version 1 (a stale node) is refused and writes nothing, log included
+        ChatSaveConflictException e = assertThrows(ChatSaveConflictException.class,
+                () -> chats.save(first.withMessagesJson("{\"stale\":1}").withTitle("stale")));
+        assertEquals("v1", e.chatId());
+        ChatSessionData got = chats.find("v1").orElseThrow();
+        assertEquals("{\"a\":1}\n{\"b\":2}", got.messagesJson());
+        assertEquals("T", got.title());
+        assertEquals(2, got.version());
+
+        // an insert over a stored chat is refused too
+        assertThrows(ChatSaveConflictException.class, () -> chats.save(ChatSessionData.create("v1", "agent", "X")));
+        assertEquals(3, chats.save(got.withTitle("U")).version());
+        assertEquals("U", chats.find("v1").orElseThrow().title());
+    }
+
+    @Test
+    void chatVersionColumnIsAddedToAnOlderDatabase() throws Exception {
+        s.chats().save(ChatSessionData.create("old", "agent", "T"));
+        s.database().run(tx -> {
+            tx.update("ALTER TABLE chats DROP COLUMN version");
+            tx.update("DELETE FROM schema_version");
+            tx.update("INSERT INTO schema_version (version) VALUES (?)", 17 /* the version before the chat version */);
+        });
+        s.close();
+        s = SqlStores.open(config(), null);
+        assertEquals(Schema.VERSION, Schema.version(s.database()));
+        var got = s.chats().find("old").orElseThrow();
+        assertEquals(1, got.version(), "an existing chat starts at version 1");
+        assertEquals(2, s.chats().save(got.withTitle("x")).version());
     }
 
     @Test

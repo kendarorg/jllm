@@ -70,6 +70,12 @@ public final class SetupApi {
             return error(e.status(), e.code(), e.getMessage());
         } catch (UncheckedIOException e) {
             return error(500, "io_error", e.getMessage());
+        } catch (IllegalArgumentException e) {
+            // an invalid path or value that a check below the group code refused (Path.of, a jllm parser)
+            return error(400, "bad_request", e.getMessage());
+        } catch (RuntimeException e) {
+            // every request gets an answer: without one the page waits on a closed connection
+            return error(500, "internal_error", e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 

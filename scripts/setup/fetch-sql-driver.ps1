@@ -17,6 +17,24 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $here = $PSScriptRoot
 
+# Download with retries: a throttled (HTTP 429) or flaky repository gets up to 6 tries with a doubling pause,
+# or the pause its Retry-After asks for
+function Save-WithRetry([string]$uri, [string]$file) {
+  for ($attempt = 1; ; $attempt++) {
+    try {
+      Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file
+      return
+    } catch {
+      if ($attempt -ge 6) { throw }
+      $wait = [math]::Pow(2, $attempt)
+      $resp = $_.Exception.Response
+      if ($resp -and $resp.Headers -and $resp.Headers['Retry-After'] -match '^\d+$') { $wait = [int]$resp.Headers['Retry-After'] }
+      Write-Host "download of $uri failed ($($_.Exception.Message)), retrying in ${wait}s"
+      Start-Sleep -Seconds $wait
+    }
+  }
+}
+
 function Get-SqlDriver([string]$db) {
   $releaseManifest = Join-Path $here "lib-ext\manifests\$db.manifest"
   $release = Test-Path $releaseManifest
@@ -43,9 +61,15 @@ function Get-SqlDriver([string]$db) {
     if ((Read-Host 'Do you accept these terms? [y/N]') -notmatch '^(y|yes)$') { throw "terms not accepted: $jar not downloaded" }
   }
   New-Item -ItemType Directory -Force $out | Out-Null
+  $existing = Join-Path $out $jar
+  if ((Test-Path $existing) -and (Get-FileHash $existing -Algorithm SHA256).Hash.ToLower() -eq $sum) {
+    if ($release) { Copy-Item $manifest (Join-Path $out "$db.manifest") -Force }
+    Write-Host "$jar already in $out (SHA-256 checked)"
+    return
+  }
   $tmp = Join-Path $out "$jar.part"
   try {
-    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$path" -OutFile $tmp
+    Save-WithRetry "$BaseUrl/$path" $tmp
     if ((Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower() -ne $sum) {
       Remove-Item -Force $tmp
       throw "SHA-256 mismatch for ${path}: file deleted, nothing changed"

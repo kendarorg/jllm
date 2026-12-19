@@ -21,6 +21,16 @@ jobs:
           cache: maven
       - name: Build sandbox image
         run: docker build -t jllm-sandbox:ci docker/sandbox
+      - name: Cache GraalJS libraries and JDBC drivers
+        uses: actions/cache@v4
+        with:
+          path: |
+            .downloaded-libs/graal
+            .downloaded-libs/mysql
+            .downloaded-libs/postgres
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          restore-keys: |
+            setup-libs-${{ runner.os }}-
       - name: Set up GraalJS libraries
         run: scripts/setup/setup.sh --accept-license --no-build
       - name: Run tests tagged docker
@@ -49,6 +59,16 @@ jobs:
           tags: jllm-sandbox:jsrunner-test
           cache-from: type=gha,scope=sandbox
           cache-to: type=gha,scope=sandbox,mode=max
+      - name: Cache GraalJS libraries and JDBC drivers
+        uses: actions/cache@v4
+        with:
+          path: |
+            .downloaded-libs/graal
+            .downloaded-libs/mysql
+            .downloaded-libs/postgres
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          restore-keys: |
+            setup-libs-${{ runner.os }}-
       - name: Set up GraalJS libraries
         run: scripts/setup/setup.sh --accept-license --no-build
       - name: Run the dockerjs ITs

@@ -59,7 +59,7 @@ class OpenAiCompatModelClientTest {
     }
 
     private OpenAiCompatModelClient client(String key, int retries, boolean completionTokens) {
-        return new OpenAiCompatModelClient(new LlmSettings("test", baseUrl(), key, "m1", 777, retries, 10,
+        return new OpenAiCompatModelClient(new LlmSettings("test", baseUrl(), key, "m1", 777, retries, 10, 300,
                 key != null, completionTokens, false, 0, false), mapper, 1);
     }
 
@@ -298,7 +298,7 @@ class OpenAiCompatModelClientTest {
     @Test
     void missingKeyFailsFastWhenRequired() {
         OpenAiCompatModelClient c = new OpenAiCompatModelClient(
-                new LlmSettings("openai", baseUrl(), "", "m", 10, 0, 5, true, true, false, 0, false), mapper, 1);
+                new LlmSettings("openai", baseUrl(), "", "m", 10, 0, 5, 300, true, true, false, 0, false), mapper, 1);
         assertThrows(ModelException.class, () -> c.simpleComplete(null, "s", "u", 10));
         assertEquals(0, calls.get());
     }
@@ -306,7 +306,7 @@ class OpenAiCompatModelClientTest {
     // ------------------------------------------------------------ provider selection
 
     private static LlmSettings settings(String name) {
-        return new LlmSettings(name, "http://localhost/v1", "k", "m", 10, 0, 5, true, false, false, 0, false);
+        return new LlmSettings(name, "http://localhost/v1", "k", "m", 10, 0, 5, 300, true, false, false, 0, false);
     }
 
     @Test

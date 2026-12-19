@@ -125,7 +125,7 @@ final class PriceCommand {
 
     private static ProviderSettings withPricing(ProviderSettings p, ModelPricing pricing) {
         return new ProviderSettings(p.name(), p.type(), p.baseUrl(), p.apiKey(), p.model(), p.maxTokens(),
-                p.maxRetries(), p.timeoutSeconds(), p.requireApiKey(), p.useMaxCompletionTokens(), p.contextTokens(),
+                p.maxRetries(), p.timeoutSeconds(), p.streamIdleSeconds(), p.requireApiKey(), p.useMaxCompletionTokens(), p.contextTokens(),
                 p.smallModel(), p.temperature(), p.order(), p.thinking(), p.stream(), p.userAuth(), p.oauth(),
                 p.allowGlobalFallback(), p.headers(), p.fast(), p.grounding(), pricing, p.latencyMs(), p.provisioned(), p.cacheControl());
     }

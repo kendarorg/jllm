@@ -43,7 +43,8 @@ final class Schema {
                             + "renamed snapshot (the workspace is in the snapshot store)", Schema::workspaceSnapshots),
                     new Step(16, "reasoning_tokens and estimated_reasoning_tokens columns of chats (thinking tokens per chat)",
                             Schema::chatReasoning),
-                    new Step(17, "audit_forward table (delivery cursor of each SIEM sink)", Schema::auditForward));
+                    new Step(17, "audit_forward table (delivery cursor of each SIEM sink)", Schema::auditForward),
+            new Step(18, "version column of chats (conditional saves: a stale writer is refused)", Schema::chatVersion));
 
     /** The version {@code schema.sql} creates: that of the last step. */
     static final int VERSION = STEPS.get(STEPS.size() - 1).version();
@@ -268,6 +269,15 @@ final class Schema {
                 .filter(s -> s.matches("(?s)CREATE TABLE (IF NOT EXISTS )?audit_forward .*")).findFirst()
                 .orElseThrow(() -> new IllegalStateException("No audit_forward in the schema of " + db.dialect()));
         db.run(tx -> tx.update(create));
+    }
+
+    /**
+     * Version 18: {@code chats.version}, raised by every save of the chat; a save names the version it read and is
+     * refused when the row moved on ({@link SqlChatStores.Sessions#save}). Existing chats start at 1.
+     */
+    private static void chatVersion(Database db) {
+        if (columnExists(db, "chats", "version")) return;
+        db.run(tx -> tx.update("ALTER TABLE chats ADD COLUMN version BIGINT NOT NULL DEFAULT 1"));
     }
 
     private static boolean columnExists(Database db, String table, String column) {

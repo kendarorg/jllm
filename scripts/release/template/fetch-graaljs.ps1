@@ -11,6 +11,23 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Set-Location $PSScriptRoot
+# Download with retries: a throttled (HTTP 429) or flaky repository gets up to 6 tries with a doubling pause,
+# or the pause its Retry-After asks for
+function Save-WithRetry([string]$uri, [string]$file) {
+  for ($attempt = 1; ; $attempt++) {
+    try {
+      Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file
+      return
+    } catch {
+      if ($attempt -ge 6) { throw }
+      $wait = [math]::Pow(2, $attempt)
+      $resp = $_.Exception.Response
+      if ($resp -and $resp.Headers -and $resp.Headers['Retry-After'] -match '^\d+$') { $wait = [int]$resp.Headers['Retry-After'] }
+      Write-Host "download of $uri failed ($($_.Exception.Message)), retrying in ${wait}s"
+      Start-Sleep -Seconds $wait
+    }
+  }
+}
 $manifest = "lib-ext\manifests\graaljs-$Edition.manifest"
 if (-not (Test-Path $manifest)) { throw "missing $manifest" }
 $repo = if ($env:JLLM_MAVEN_REPO) { $env:JLLM_MAVEN_REPO } else { 'https://repo1.maven.org/maven2' }
@@ -31,8 +48,12 @@ try {
     $sum = $Matches[1]; $path = $Matches[2]
     $name = Split-Path $path -Leaf
     $file = Join-Path $stage $name
+    $existing = Join-Path 'lib-ext' $name
+    if ((Test-Path $existing) -and (Get-FileHash $existing -Algorithm SHA256).Hash.ToLower() -eq $sum) {
+      Copy-Item $existing $file; $n++; continue # already here and verified: not downloaded again
+    }
     Write-Host "fetching $name"
-    Invoke-WebRequest -UseBasicParsing -Uri "$repo/$path" -OutFile $file
+    Save-WithRetry "$repo/$path" $file
     if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLower() -ne $sum) {
       Remove-Item -Force $file
       throw "SHA-256 mismatch for ${path}: file deleted, nothing changed"

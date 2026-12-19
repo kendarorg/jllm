@@ -74,6 +74,12 @@ public final class ResticSnapshotStore implements WorkspaceSnapshotStore {
             }
             throw new IOException("restic init failed: " + r.stderr());
         }
+        // an exit code alone is not proof: a transport that drops the output (a proxy closing the stream early) can
+        // report success for an init that never finished
+        if (run(List.of("cat", "config"), null, null).exitCode() != 0) {
+            throw new IOException("restic init of " + repository + " reported success but the repository does not "
+                    + "open: the command did not complete (check the transport of the restic command)");
+        }
         return this;
     }
 

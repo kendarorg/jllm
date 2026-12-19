@@ -634,6 +634,11 @@ Creating and editing global flows is done in the web UI; it is not built on the 
 `GET /flows` returns `{scope, name, roles, canEdit, sharedWithYou}` per flow. `sharedWithYou` is false for a global flow an
 administrator sees only because administrators see everything.
 
+The plugin also runs a sweep, right after the start and then every `sweepSeconds` (plugin setting, default 30, must be
+positive; stopped when the plugin closes): it ends the waiting runs whose `waitMs` passed and continues the runs a stopped
+process left behind (see 12). The users' streams get the usual `run` and `waiting` events for the runs it walks. While an
+administrator switched runs off, the sweep walks nothing and tries again at the next period.
+
 The Tasks screen of `jllm-web` edits the catalogue (list by scope, name, version, variables, prompt, answer type including
 JSON Schema, validate, save with an automatic version bump, delete) and runs a task after asking for its variables. The
 Flows screen's task editor offers the same answer types.
@@ -811,7 +816,8 @@ Every flow ends with an error handler. If none is declared, a default one record
 
 An error is: an action or chooser throwing, a model answer that does not fit its shape after the retries, a chooser
 returning an undeclared outcome, a step that waits too long with no timeout path, a refused permission or approval, a
-limit being hit, or a child flow ending in error. Cancelling is not an error.
+limit being hit, a child flow ending in error, or a model task interrupted by a stopped process (`INTERRUPTED`, see 12).
+Cancelling is not an error.
 
 The order: the step retries first (see 11); then the error goes to the handler, which is a small flow of its own and can
 use the same step types. It ends with one of three outcomes:
@@ -866,7 +872,9 @@ Only administrators and users whose role is `unattended` (a role field, see [Rol
 A step may set its own `questions` and `retries`; a step's value wins over the flow's, the flow's over the default. The
 depth of the flow that was started governs the whole chain; a child may lower it but not raise it. `retryWaitMs` waits
 between retries. Values must be whole numbers of at least zero (zero retries: no retry; zero questions: the step may not
-ask). There is no built-in maximum waiting time; set `waitMs` per step where wanted.
+ask). There is no built-in maximum waiting time; set `waitMs` per step where wanted. In the web application the sweep of
+`jllm-workflow-web` checks the waiting times every `sweepSeconds` (see Web under 6), so a timeout path is taken up to that
+long after the time passed.
 
 ## 12. Runs, history and resume
 
@@ -874,6 +882,27 @@ A run stores its snapshot, input, status, position, and for every step the input
 `pending`, `running`, `waiting`, `completed`, `failed`, `cancelled`. A waiting run survives restarts and resumes without
 repeating finished steps. Saving a result does not guarantee a side effect happened exactly once; use
 `idempotencyKey()` in actions with side effects.
+
+One run is walked by one thread at a time: starting, answering, requests, timeouts and recovery of the same run wait for
+each other, so two answers sent at once never walk it twice (the second finds the question already answered). A cancel
+does not wait: the run is `cancelled` at once, the walk stops before its next step (a step already executing finishes,
+but its result is dropped), and nothing a walk writes afterwards replaces the cancelled state.
+
+A run that was `pending` or `running` when its process stopped goes on by itself in the web application (the sweep of
+`jllm-workflow-web`, see Web under 6): at the start a node continues the runs it was walking (node ids are stable across
+restarts), and on several nodes over one store the runs of a node that is no longer alive are continued by one other
+node; a run another live node walks is never taken. The walk replays the journal and reaches the step that was executing
+when the process stopped (a marker is saved before every step), which is recorded as an `interrupted` event:
+
+| Step | After an interruption |
+|---|---|
+| `action` | runs again, with the same `idempotencyKey()` |
+| `checklist` | runs again from its first item not ticked |
+| `call` | runs again and finds its child run, which is continued on its own |
+| `task` | is not run again (the model may have called tools with effects): the step fails with an `INTERRUPTED` error and the error handler decides; its `retry` runs it again |
+
+A walk the host starts (timeouts, recovery) uses the roles the owner had at their last call (start or answer), recorded
+in the run.
 
 A run records the settings of the host it started with (the active model, when the host reports it) in `pinned`, and
 child runs get the parent's. On every start or resume the current settings are compared with them: a difference is put

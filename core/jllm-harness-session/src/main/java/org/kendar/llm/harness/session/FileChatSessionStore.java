@@ -32,7 +32,8 @@ import java.util.stream.Stream;
  * </pre>
  * The log is read lazily on {@link #find}; {@link #list()} reads only the rows. A save appends to the log file when
  * the new log extends the stored one and rewrites it otherwise. The log is written before the row, so a crash leaves a
- * row that is at most one turn behind. A corrupt row is skipped with a warning; it never fails the start.
+ * row that is at most one turn behind. A corrupt row is skipped with a warning; it never fails the start. The row
+ * holds the chat's {@code version}: a save from an older copy is refused ({@link ChatSessionStore#save}).
  * A log that ends with an unanswered tool call (the process died mid-run) is repaired on load, see
  * {@link InterruptedTurnRepair}.
  */
@@ -82,15 +83,25 @@ public class FileChatSessionStore implements ChatSessionStore {
         String id = session.chatId();
         if (!validId(id)) throw new IllegalArgumentException("Invalid chat id '" + id + "'");
         String messages = session.messagesJson() == null ? "" : session.messagesJson();
+        ChatSessionData saved = session.withVersion(session.version() + 1);
         try {
             Path dir = chatRoot.apply(id);
+            ChatSessionData stored = rows.get(id);
+            if (stored == null) stored = readRow(dir);
+            long at = stored == null || !id.equals(stored.chatId()) ? 0 : stored.version();
+            if (at != session.version()) {
+                log.warn("Save of chat {} refused: stored at version {}, written from version {}", id, at,
+                        session.version());
+                throw new ChatSaveConflictException(id, "Chat " + id + " not saved: stored at version " + at
+                        + ", written from version " + session.version());
+            }
             Path logFile = agentDir(dir, session.agentId()).resolve(LOG);
             Files.createDirectories(logFile.getParent());
             String known = logs.get(id);
             if (known == null && Files.isRegularFile(logFile)) known = Files.readString(logFile, StandardCharsets.UTF_8);
             if (!messages.equals(known)) writeLog(logFile, known, messages);
             logs.put(id, messages);
-            writeRow(dir, session);
+            writeRow(dir, saved);
         } catch (IOException e) {
             logs.remove(id); // the file may hold anything now: read it again on the next save or load
             throw new UncheckedIOException("Cannot save chat " + id, e);
@@ -98,8 +109,8 @@ public class FileChatSessionStore implements ChatSessionStore {
             logs.remove(id);
             throw e;
         }
-        rows.put(id, session.withoutMessages());
-        return session;
+        rows.put(id, saved.withoutMessages());
+        return saved;
     }
 
     /**
@@ -152,6 +163,7 @@ public class FileChatSessionStore implements ChatSessionStore {
         n.put("qualifierOutputTokens", s.qualifierOutputTokens());
         n.put("costUsd", s.costUsd());
         n.put("unpricedTurns", s.unpricedTurns());
+        n.put("version", s.version());
         if (s.principal() != null) n.put("principal", s.principal());
         if (s.chatTools() != null) n.put("chatTools", s.chatTools());
         if (s.taintedToolUses() != null && !s.taintedToolUses().isEmpty()) {
@@ -184,7 +196,7 @@ public class FileChatSessionStore implements ChatSessionStore {
                     n.hasNonNull("principal") ? n.get("principal").asText() : null,
                     n.hasNonNull("chatTools") ? n.get("chatTools").asText() : null,
                     n.hasNonNull("taintedToolUses") ? n.get("taintedToolUses").asText() : null,
-                    n.path("costUsd").asDouble(), n.path("unpricedTurns").asInt());
+                    n.path("costUsd").asDouble(), n.path("unpricedTurns").asInt(), n.path("version").asLong(1));
         } catch (Exception e) { // boundary: a corrupt chat row is skipped and logged
             log.warn("Skipping chat in {}: cannot read {}: {}", dir, ROW, e.getMessage());
             return null;

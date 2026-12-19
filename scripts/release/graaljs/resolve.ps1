@@ -20,9 +20,16 @@ $version = $m.Groups[1].Value
 $work = Join-Path ([IO.Path]::GetTempPath()) ("jllm-graal-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $work | Out-Null
 try {
-  & mvn -q -B -f (Join-Path $here 'pom.xml') "-P$Edition" "-Dgraalvm.version=$version" "-Dgraal.out=$work" `
-    "-Dmdep.useRepositoryLayout=true" dependency:copy-dependencies | Out-Host
-  if ($LASTEXITCODE -ne 0) { throw 'maven failed to resolve the GraalJS set' }
+  # the plugin is named by groupId:artifactId (version from pom.xml, no prefix lookup); a throttled or flaky repository
+  # (HTTP 429, resets) is retried with a growing pause
+  for ($attempt = 1; ; $attempt++) {
+    & mvn -q -B -f (Join-Path $here 'pom.xml') "-P$Edition" "-Dgraalvm.version=$version" "-Dgraal.out=$work" `
+      "-Dmdep.useRepositoryLayout=true" org.apache.maven.plugins:maven-dependency-plugin:copy-dependencies | Out-Host
+    if ($LASTEXITCODE -eq 0) { break }
+    if ($attempt -ge 5) { throw "maven failed to resolve the GraalJS set after $attempt attempts" }
+    Write-Host "maven resolution failed (attempt $attempt), retrying in $($attempt * 15)s"
+    Start-Sleep -Seconds ($attempt * 15)
+  }
   $terms = @()
   foreach ($pom in (Get-ChildItem $work -Recurse -Filter *.pom | Sort-Object FullName)) {
     $names = @(([xml](Get-Content $pom.FullName -Raw)).project.licenses.license | ForEach-Object { $_.name })

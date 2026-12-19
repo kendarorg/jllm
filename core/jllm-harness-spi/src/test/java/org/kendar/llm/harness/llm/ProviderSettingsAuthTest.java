@@ -15,7 +15,7 @@ class ProviderSettingsAuthTest {
     }
 
     private static ProviderSettings p(String userAuth, OAuthSettings oauth, Boolean fallback, String apiKey) {
-        return new ProviderSettings("work", "llamacpp", null, apiKey, null, null, null, null, null, null, null, null,
+        return new ProviderSettings("work", "llamacpp", null, apiKey, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, userAuth, oauth, fallback, null, null, null, null, null, null, null);
     }
 

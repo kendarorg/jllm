@@ -176,6 +176,8 @@ public class ChatApi {
             var r = agentService.compact(id, body == null ? null : body.get("focus"));
             return Map.of("changed", r.changed(), "tokensBefore", r.tokensBefore(),
                     "tokensAfter", r.tokensAfter(), "clearedToolResults", r.clearedToolResults());
+        } catch (AgentService.ShuttingDownException e) {
+            throw new ApiException(503, e.getMessage());
         } catch (AgentService.RunAlreadyActiveException e) {
             throw new ApiException(409, "A run is in progress");
         } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
@@ -222,6 +224,8 @@ public class ChatApi {
         try {
             agentService.start(id, text);
             return Reply.status(202, Map.of("started", true));
+        } catch (AgentService.ShuttingDownException e) {
+            throw new ApiException(503, e.getMessage());
         } catch (AgentService.RunAlreadyActiveException e) {
             throw new ApiException(409, e.getMessage());
         } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
@@ -244,6 +248,8 @@ public class ChatApi {
             return Reply.status(202, Map.of("steered", true));
         } catch (IllegalArgumentException e) {
             throw new ApiException(400, e.getMessage());
+        } catch (AgentService.ShuttingDownException e) {
+            throw new ApiException(503, e.getMessage());
         } catch (AgentService.RunAlreadyActiveException e) {
             throw new ApiException(409, e.getMessage());
         } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {

@@ -44,6 +44,17 @@ public class AgentService implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(AgentService.class);
     private static final int MAX_BUFFERED_EVENTS = 2000;
+    /**
+     * How long the state of a chat (its buffered events) stays once its run is over and nobody subscribes: a client
+     * reconnecting within it replays what it missed; later the chat's history is all there is.
+     */
+    static final long IDLE_EVICT_MS = TimeUnit.MINUTES.toMillis(15);
+    /** At most one sweep for idle chats per this interval, done by the calls that touch a chat. */
+    private static final long SWEEP_EVERY_MS = TimeUnit.MINUTES.toMillis(1);
+    /** Evicted chats whose last seq is remembered, so their seqs go on instead of starting again at 1. */
+    private static final int EVICTED_SEQS = 10_000;
+    /** How long {@link #close()} waits for the runs it stopped to end. */
+    static final long CLOSE_WAIT_MS = TimeUnit.SECONDS.toMillis(10);
     /** Events one subscriber may have waiting: a full replay plus live ones; beyond it the subscriber is dropped. */
     static final int SUBSCRIBER_QUEUE = MAX_BUFFERED_EVENTS + 2048;
     /** Last event of a subscriber that fell behind and was dropped: it reconnects and replays from its last seq. */
@@ -59,6 +70,13 @@ public class AgentService implements AutoCloseable {
     public static class RunAlreadyActiveException extends HarnessException {
         public RunAlreadyActiveException(String chatId) {
             super("Chat " + chatId + " already has a run in progress");
+        }
+    }
+
+    /** A run asked for after {@link #close()}. */
+    public static class ShuttingDownException extends HarnessException {
+        public ShuttingDownException() {
+            super("The server is shutting down: no new run starts");
         }
     }
 
@@ -85,9 +103,14 @@ public class AgentService implements AutoCloseable {
         volatile boolean fenced;
         final java.util.concurrent.ConcurrentLinkedQueue<String> steering = new java.util.concurrent.ConcurrentLinkedQueue<>();
         final java.util.concurrent.ConcurrentLinkedQueue<String> followUp = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        /** Since when the chat has had no run, no subscriber and no call; see {@link #IDLE_EVICT_MS}. */
+        volatile long idleSince = System.currentTimeMillis();
+        /** Removed from {@link #runs}: whoever still holds it takes the chat's entry again. */
+        volatile boolean evicted;
 
-        ChatRun(String chatId) {
+        ChatRun(String chatId, long nextSeq) {
             this.chatId = chatId;
+            this.nextSeq = nextSeq;
         }
     }
 
@@ -97,6 +120,15 @@ public class AgentService implements AutoCloseable {
     private final ObjectMapper mapper;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Map<String, ChatRun> runs = new ConcurrentHashMap<>();
+    /** The last seq of evicted chats, least recently evicted first. Guarded by itself. */
+    private final java.util.LinkedHashMap<String, Long> evictedSeqs = new java.util.LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            return size() > EVICTED_SEQS;
+        }
+    };
+    private volatile long nextSweep;
+    private volatile boolean closed;
 
     private final boolean serializeRuns;
     private final Semaphore runSlot;
@@ -188,9 +220,9 @@ public class AgentService implements AutoCloseable {
                 shared.abandon(chatId);
                 return;
             }
-            ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
-            run.lock.lock();
+            ChatRun run = lockedEntry(chatId);
             try {
+                if (closed) return;
                 if (run.running) return; // runs here already (its lease was lost and taken again): it goes on
                 run.running = true;
                 run.fenced = false;
@@ -235,6 +267,71 @@ public class AgentService implements AutoCloseable {
             shared.recordRun(chatId, userText, sessions.messages(sessions.get(chatId)).size(), true);
         } catch (ClusterUnavailableException e) { // boundary: the run goes on without failover
             log.warn("Run of chat {} not recorded: it cannot fail over: {}", chatId, e.getMessage());
+        }
+    }
+
+    /**
+     * The state of the chat, made when there is none: its seqs go on from those of an evicted entry. Marks the chat as
+     * used now, and now and then evicts the idle chats.
+     */
+    private ChatRun entry(String chatId) {
+        long now = System.currentTimeMillis();
+        if (now >= nextSweep) {
+            nextSweep = now + SWEEP_EVERY_MS;
+            evictIdle(now);
+        }
+        ChatRun run = runs.computeIfAbsent(chatId, id -> {
+            Long last;
+            synchronized (evictedSeqs) {
+                last = evictedSeqs.remove(id);
+            }
+            return new ChatRun(id, last == null ? 1 : last + 1);
+        });
+        run.idleSince = now;
+        return run;
+    }
+
+    /** {@link #entry} with its run lock held; never an evicted one. */
+    private ChatRun lockedEntry(String chatId) {
+        while (true) {
+            ChatRun run = entry(chatId);
+            run.lock.lock();
+            if (!run.evicted) return run;
+            run.lock.unlock();
+        }
+    }
+
+    /**
+     * Removes the chats idle for {@link #IDLE_EVICT_MS} at {@code now}: no run, no subscriber, no call. A client that
+     * reconnects later replays nothing (the chat's history has it all) and gets the new events with seqs past the ones
+     * it saw.
+     */
+    void evictIdle(long now) {
+        for (String chatId : runs.keySet()) {
+            runs.computeIfPresent(chatId, (id, run) -> evictable(run, now) ? null : run);
+        }
+    }
+
+    /** Marks the run evicted when it is idle; never waits for its locks (they may be held by this thread). */
+    private boolean evictable(ChatRun run, long now) {
+        if (run.running || !run.listeners.isEmpty() || now - run.idleSince < IDLE_EVICT_MS) return false;
+        if (run.lock.isHeldByCurrentThread() || !run.lock.tryLock()) return false;
+        try {
+            if (run.running || !run.eventsLock.tryLock()) return false;
+            try {
+                if (!run.listeners.isEmpty()) return false;
+                run.evicted = true;
+                if (run.nextSeq > 1) {
+                    synchronized (evictedSeqs) {
+                        evictedSeqs.put(run.chatId, run.nextSeq - 1);
+                    }
+                }
+                return true;
+            } finally {
+                run.eventsLock.unlock();
+            }
+        } finally {
+            run.lock.unlock();
         }
     }
 
@@ -302,9 +399,9 @@ public class AgentService implements AutoCloseable {
     /** Starts a user turn asynchronously. @throws RunAlreadyActiveException if the chat is busy */
     public void start(String chatId, String userText) {
         sessions.get(chatId); // fail fast on unknown chat
-        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
-        run.lock.lock();
+        ChatRun run = lockedEntry(chatId);
         try {
+            if (closed) throw new ShuttingDownException();
             if (run.running) throw new RunAlreadyActiveException(chatId);
             takeLease(chatId);
             run.running = true;
@@ -363,9 +460,8 @@ public class AgentService implements AutoCloseable {
     private void enqueue(String chatId, String text, boolean steering) {
         sessions.get(chatId);
         if (forwardSteer(chatId, null, text, steering)) return;
-        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
+        ChatRun run = lockedEntry(chatId);
         long remaining = TimeUnit.SECONDS.toNanos(5);
-        run.lock.lock();
         try {
             while (true) {
                 if (run.running && !run.closing) {
@@ -445,6 +541,7 @@ public class AgentService implements AutoCloseable {
             run.lock.lock();
             try {
                 run.running = false;
+                run.idleSince = System.currentTimeMillis();
                 // outcome: how the last turn ended (completed, stuck, unverified, max_turns, ...), for embedders
                 publish(run, "run_finished", mapper.createObjectNode().put("cancelled", run.cancelRequested)
                         .put("outcome", (run.cancelRequested ? AgentLoop.Outcome.CANCELLED : outcome).name()
@@ -669,7 +766,7 @@ public class AgentService implements AutoCloseable {
      */
     public void notify(String chatId, String type, JsonNode data) {
         if (chatId == null || type == null || sessions.find(chatId).isEmpty()) return;
-        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
+        ChatRun run = entry(chatId);
         if (!run.running) continueSeqs(run);
         publish(run, type, data == null ? mapper.createObjectNode() : data);
     }
@@ -677,9 +774,9 @@ public class AgentService implements AutoCloseable {
     /** Manual /compact. @throws RunAlreadyActiveException if a run is in progress */
     public CompactResult compact(String chatId, String focus) {
         sessions.get(chatId);
-        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
-        run.lock.lock();
+        ChatRun run = lockedEntry(chatId);
         try {
+            if (closed) throw new ShuttingDownException();
             if (run.running) throw new RunAlreadyActiveException(chatId);
             takeLease(chatId);
             run.running = true;
@@ -699,6 +796,7 @@ public class AgentService implements AutoCloseable {
             run.lock.lock();
             try {
                 run.running = false;
+                run.idleSince = System.currentTimeMillis();
                 releaseLease(chatId);
                 run.changed.signalAll();
             } finally {
@@ -767,7 +865,7 @@ public class AgentService implements AutoCloseable {
 
     /**
      * Removes what the shared cluster keeps of a chat that is being deleted (run streams, run record, dialog and
-     * sub-agent copies); nothing on the single-node cluster.
+     * sub-agent copies), and this node's buffered events of the chat unless a client still subscribes.
      *
      * @throws IllegalStateException       when the chat is still running
      * @throws ClusterUnavailableException when the cluster backend does not answer
@@ -775,6 +873,10 @@ public class AgentService implements AutoCloseable {
     public void forgetChat(String chatId) {
         if (runsHere(chatId)) throw new IllegalStateException("chat " + chatId + " is still running on this node");
         if (shared != null) shared.forget(chatId);
+        runs.computeIfPresent(chatId, (id, run) -> evictable(run, Long.MAX_VALUE) ? null : run);
+        synchronized (evictedSeqs) {
+            evictedSeqs.remove(chatId);
+        }
     }
 
     /** How many runs are in progress on this node (the other nodes of a shared cluster not counted). */
@@ -814,6 +916,10 @@ public class AgentService implements AutoCloseable {
             } finally {
                 run.eventsLock.unlock();
             }
+        } else {
+            synchronized (evictedSeqs) {
+                last = evictedSeqs.getOrDefault(chatId, 0L);
+            }
         }
         if (shared != null) {
             try {
@@ -842,11 +948,22 @@ public class AgentService implements AutoCloseable {
      * @return a handle that unsubscribes
      */
     public Runnable subscribe(String chatId, long afterSeq, Consumer<AgentEvent> listener) {
-        ChatRun run = runs.computeIfAbsent(chatId, ChatRun::new);
-        if (shared != null) {
-            Runnable fromCluster = subscribeShared(run, afterSeq, listener);
-            if (fromCluster != null) return fromCluster;
+        while (true) {
+            ChatRun run = entry(chatId);
+            Runnable handle = null;
+            if (shared != null) handle = subscribeShared(run, afterSeq, listener);
+            if (handle == null) handle = subscribeLocal(run, afterSeq, listener);
+            if (handle == null) continue; // evicted meanwhile: subscribe to the chat's new entry
+            Runnable unsubscribe = handle;
+            return () -> {
+                unsubscribe.run();
+                run.idleSince = System.currentTimeMillis();
+            };
         }
+    }
+
+    /** @return null when the run was evicted before the listener was added */
+    private Runnable subscribeLocal(ChatRun run, long afterSeq, Consumer<AgentEvent> listener) {
         OrderedListener[] ordered = new OrderedListener[1];
         Subscriber sub = new Subscriber(listener, SUBSCRIBER_QUEUE,
                 mapper.createObjectNode().put("message", "subscriber too slow: reconnect and replay"),
@@ -855,6 +972,10 @@ public class AgentService implements AutoCloseable {
         // registration and snapshot under the lock that assigns seqs: every event is either replayed or delivered live
         run.eventsLock.lock();
         try {
+            if (run.evicted) {
+                sub.close();
+                return null;
+            }
             long last = run.nextSeq - 1;
             // a seq ahead of ours comes from before a restart (seqs start again at 1): replay everything buffered
             long from = afterSeq > last ? 0 : Math.max(0, afterSeq);
@@ -876,7 +997,8 @@ public class AgentService implements AutoCloseable {
      * first, then reads the replay, so nothing falls between the two (what comes twice is dropped by seq); the local
      * listener also gets this node's own runs, which is all that is left when the backend goes down.
      *
-     * @return null when the backend does not answer: the caller subscribes to this node only
+     * @return null when the backend does not answer: the caller subscribes to this node only; or when the run was
+     *         evicted
      */
     private Runnable subscribeShared(ChatRun run, long afterSeq, Consumer<AgentEvent> listener) {
         Runnable[] detach = {() -> { }};
@@ -902,7 +1024,17 @@ public class AgentService implements AutoCloseable {
             sub.close();
             return null;
         }
-        run.listeners.add(ordered);
+        run.eventsLock.lock();
+        try {
+            if (run.evicted) { // the caller finds it evicted too and subscribes to the chat's new entry
+                feed.close();
+                sub.close();
+                return null;
+            }
+            run.listeners.add(ordered);
+        } finally {
+            run.eventsLock.unlock();
+        }
         detach[0] = () -> {
             run.listeners.remove(ordered);
             feed.close();
@@ -957,19 +1089,55 @@ public class AgentService implements AutoCloseable {
     }
 
     /**
-     * Stops sharing this node's runs with the cluster (the leases go once the queued events are out). The runs still
-     * going here are stopped without writing the chat any more: another node takes them over from their last stored
-     * step once this node is no longer alive.
+     * Stops the runs going on this node and waits for them to end, at most {@link #CLOSE_WAIT_MS}; no run starts
+     * afterwards. On a single node a stopped run ends as cancelled. On a shared cluster it is stopped without writing
+     * the chat any more: another node takes it over from its last stored step once this node is no longer alive; then
+     * this node stops sharing its runs with the cluster (the leases go once the queued events are out). Safe to call
+     * twice.
      */
     @Override
-    public void close() {
-        if (shared == null) return;
-        runs.forEach((chatId, run) -> {
-            if (!run.running) return;
-            run.fenced = true;
-            sessions.fence(chatId);
-            cancelLocal(chatId, run, true);
-        });
-        shared.close();
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        for (ChatRun run : runs.values()) {
+            // under the run lock: a start() either sees closed or has set running before this looks
+            run.lock.lock();
+            try {
+                if (!run.running) continue;
+                if (shared != null) {
+                    run.fenced = true;
+                    sessions.fence(run.chatId);
+                }
+                cancelLocal(run.chatId, run, true);
+            } finally {
+                run.lock.unlock();
+            }
+        }
+        awaitRuns(TimeUnit.MILLISECONDS.toNanos(CLOSE_WAIT_MS));
+        if (shared != null) shared.close();
+    }
+
+    /** Waits until no run is going on this node, at most {@code nanos}. */
+    private void awaitRuns(long nanos) {
+        long deadline = System.nanoTime() + nanos;
+        for (ChatRun run : runs.values()) {
+            run.lock.lock();
+            try {
+                while (run.running) {
+                    long left = deadline - System.nanoTime();
+                    if (left <= 0) {
+                        log.warn("The run of chat {} did not stop within {} ms of the shutdown", run.chatId,
+                                CLOSE_WAIT_MS);
+                        break;
+                    }
+                    run.changed.awaitNanos(left);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } finally {
+                run.lock.unlock();
+            }
+        }
     }
 }

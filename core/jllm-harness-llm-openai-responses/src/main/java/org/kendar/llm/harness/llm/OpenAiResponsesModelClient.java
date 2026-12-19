@@ -107,7 +107,7 @@ public class OpenAiResponsesModelClient implements ConfigurableModelClient {
             String payload = serialize(body);
             try {
                 return parseResponse(StreamingCall.run(http, () -> request(payload, auth), auth, cancel, listener,
-                        cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500,
+                        cfg.maxRetries(), backoffBaseMs, cfg.streamIdleSeconds() * 1000L, s -> s == 429 || s >= 500,
                         s -> cfg.name() + " API error " + s, cfg.name() + " API call failed: ",
                         ResponseHooks.NONE, () -> this::assemble));
             } catch (ModelException e) {

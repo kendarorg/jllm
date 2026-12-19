@@ -21,6 +21,7 @@ import org.kendar.llm.web.commons.admin.ImageSettings;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URL;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -30,7 +31,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Executors;
@@ -177,8 +180,11 @@ public final class Probes {
             ParseOptions options = new ParseOptions();
             options.setResolve(true);
             options.setResolveFully(true);
+            // the headers go only to the host of the document (or, for a file, of the API): a $ref elsewhere never gets them
+            String origin = settings.openApiUrl() != null ? settings.openApiUrl() : settings.baseUrl();
+            Predicate<URL> sameOrigin = sameOrigin(origin == null ? null : expand(origin));
             List<AuthorizationValue> auth = expandAll(settings.headers()).entrySet().stream()
-                    .map(e -> new AuthorizationValue(e.getKey(), e.getValue(), "header"))
+                    .map(e -> new AuthorizationValue(e.getKey(), e.getValue(), "header", sameOrigin))
                     .toList();
             String location;
             if (settings.openApiUrl() != null) {
@@ -386,6 +392,32 @@ public final class Probes {
             Thread.currentThread().interrupt();
             return fail("Interrupted");
         }
+    }
+
+    /** Whether a URL has the scheme, host and port of {@code address}; nothing matches when it is null or not a URL. */
+    static Predicate<URL> sameOrigin(String address) {
+        URI origin;
+        try {
+            origin = address == null ? null : URI.create(address);
+        } catch (IllegalArgumentException e) {
+            origin = null;
+        }
+        if (origin == null || origin.getScheme() == null || origin.getHost() == null) {
+            return url -> false;
+        }
+        String scheme = origin.getScheme().toLowerCase(Locale.ROOT);
+        String host = origin.getHost().toLowerCase(Locale.ROOT);
+        int port = port(scheme, origin.getPort());
+        return url -> url != null && scheme.equalsIgnoreCase(url.getProtocol()) && url.getHost() != null
+                && host.equals(url.getHost().toLowerCase(Locale.ROOT))
+                && port == port(url.getProtocol().toLowerCase(Locale.ROOT), url.getPort());
+    }
+
+    private static int port(String scheme, int port) {
+        if (port != -1) {
+            return port;
+        }
+        return "https".equals(scheme) ? 443 : "http".equals(scheme) ? 80 : -1;
     }
 
     static String modelsUrl(String type, String base) {

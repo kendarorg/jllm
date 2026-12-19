@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.agent;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.HarnessMetrics;
@@ -95,6 +96,13 @@ class FakeProviderPermissionMatrixTest {
         Map<String, String> m = new LinkedHashMap<>();
         ev.ofType("tool_result").forEach(n -> m.merge(n.path("name").asText(), n.path("output").asText(), (a, b) -> a + " | " + b));
         return m;
+    }
+
+    /** The one tool_result event of {@code tool}: the order of the events is not the order of the calls. */
+    private static JsonNode resultOf(Events ev, String tool) {
+        List<JsonNode> found = ev.ofType("tool_result").stream().filter(n -> tool.equals(n.path("name").asText())).toList();
+        assertEquals(1, found.size(), "one result for " + tool + ": " + found);
+        return found.get(0);
     }
 
     private static Identity identity(Role role) {
@@ -204,12 +212,13 @@ class FakeProviderPermissionMatrixTest {
         Events ev = run(rig, rig.newChat(), canned(use("mcp__other__ping", "{}"), use("mcp__docs__delete", "{}"),
                 use("mcp__docs__search", "{}")), true);
 
-        List<String> r = results(ev);
-        assertFalse(r.get(0).startsWith("ran"), r.get(0));
-        assertFalse(r.get(1).startsWith("ran"), r.get(1));
-        assertTrue(ev.ofType("tool_result").get(0).path("isError").asBoolean());
-        assertTrue(ev.ofType("tool_result").get(1).path("isError").asBoolean());
-        assertTrue(r.get(2).startsWith("ran mcp__docs__search"), "the rest of the server still works: " + r);
+        for (String denied : List.of("mcp__other__ping", "mcp__docs__delete")) {
+            JsonNode res = resultOf(ev, denied);
+            assertFalse(res.path("output").asText().startsWith("ran"), res.toString());
+            assertTrue(res.path("isError").asBoolean(), res.toString());
+        }
+        assertTrue(resultOf(ev, "mcp__docs__search").path("output").asText().startsWith("ran mcp__docs__search"),
+                "the rest of the server still works: " + results(ev));
         assertEquals(1, runs.get());
     }
 
@@ -220,9 +229,9 @@ class FakeProviderPermissionMatrixTest {
                 Map.of("mcp__docs__*", ToolPermission.DENY, "mcp__other__*", ToolPermission.ALLOW), Map.of())));
         Events ev = run(rig, rig.newChat(), canned(use("mcp__docs__search", "{}"), use("mcp__other__ping", "{}")), false);
 
-        List<String> r = results(ev);
-        assertFalse(r.get(0).startsWith("ran"), r.get(0));
-        assertTrue(r.get(1).startsWith("ran mcp__other__ping"), r.toString());
+        assertFalse(resultOf(ev, "mcp__docs__search").path("output").asText().startsWith("ran"), results(ev).toString());
+        assertTrue(resultOf(ev, "mcp__other__ping").path("output").asText().startsWith("ran mcp__other__ping"),
+                results(ev).toString());
         assertTrue(ev.ofType("approval_request").isEmpty());
         assertEquals(1, runs.get());
     }

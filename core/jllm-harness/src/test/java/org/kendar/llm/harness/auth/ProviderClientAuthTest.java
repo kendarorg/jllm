@@ -87,7 +87,7 @@ class ProviderClientAuthTest {
     }
 
     private ProviderSettings provider(String name, String userAuth, String globalKey, Boolean fallback, Boolean fast) {
-        return new ProviderSettings(name, "openai", url(), globalKey, "m", null, 0, 10, null, null, null, null, null,
+        return new ProviderSettings(name, "openai", url(), globalKey, "m", null, 0, 10, null, null, null, null, null, null,
                 null, null, null, userAuth, null, fallback, null, fast, null, null, null, null, null);
     }
 
@@ -196,7 +196,7 @@ class ProviderClientAuthTest {
         try (FakeOAuthServer srv = new FakeOAuthServer()) {
             OAuthSettings oauth = new OAuthSettings("device_code", srv.base(), null, null, srv.base() + "/device",
                     "cid", null, null, null, null, null, null, null);
-            ProviderSettings p = new ProviderSettings("work", "openai", url(), null, "m", null, 0, 10, null, null,
+            ProviderSettings p = new ProviderSettings("work", "openai", url(), null, "m", null, 0, 10, null, null, null,
                     null, null, null, null, null, null, "oauth", oauth, null, null, null, null, null, null, null, null);
             OAuthSources s = sources(p);
             OAuthToken t = s.logins().get("provider:work").login(new UserInteraction() {
@@ -228,7 +228,7 @@ class ProviderClientAuthTest {
             bound.add(caller == null ? "none" : caller.id());
             return () -> Map.of("Authorization", "Bearer for-" + (caller == null ? "none" : caller.id()));
         };
-        OpenAiCompatModelClient c = new OpenAiCompatModelClient(new LlmSettings("openai", url(), "", "m", 100, 2, 10,
+        OpenAiCompatModelClient c = new OpenAiCompatModelClient(new LlmSettings("openai", url(), "", "m", 100, 2, 10, 300,
                 false, false, false, 0, false), MAPPER, 1).authSource(source);
         as("alice", () -> c.simpleComplete(null, "s", "u", 16));
         assertEquals(List.of("alice"), bound, "one bind for the call, the retry included");
@@ -237,9 +237,9 @@ class ProviderClientAuthTest {
 
     @Test
     void theFallbackChainSkipsAProviderTheUserCannotAuthenticate() {
-        ProviderSettings first = new ProviderSettings("first", "openai", url(), "g1", "m", null, 0, 10, null, null,
+        ProviderSettings first = new ProviderSettings("first", "openai", url(), "g1", "m", null, 0, 10, null, null, null,
                 null, null, null, 1, null, null, "token", null, null, null, null, null, null, null, null, null);
-        ProviderSettings second = new ProviderSettings("second", "openai", url(), "g2", "m", null, 0, 10, null, null,
+        ProviderSettings second = new ProviderSettings("second", "openai", url(), "g2", "m", null, 0, 10, null, null, null,
                 null, null, null, 2, null, null, null, null, null, null, null, null, null, null, null, null);
         ModelClient c = catalog(first, second).client("first");
         assertInstanceOf(FallbackModelClient.class, c);
@@ -253,9 +253,9 @@ class ProviderClientAuthTest {
 
     @Test
     void whenNoProviderOfTheChainCanAuthenticateTheFirstPromptIsShown() {
-        ProviderSettings first = new ProviderSettings("first", "openai", url(), null, "m", null, 0, 10, null, null,
+        ProviderSettings first = new ProviderSettings("first", "openai", url(), null, "m", null, 0, 10, null, null, null,
                 null, null, null, 1, null, null, "token", null, null, null, null, null, null, null, null, null);
-        ProviderSettings second = new ProviderSettings("second", "openai", url(), null, "m", null, 0, 10, null, null,
+        ProviderSettings second = new ProviderSettings("second", "openai", url(), null, "m", null, 0, 10, null, null, null,
                 null, null, null, 2, null, null, "token", null, null, null, null, null, null, null, null, null);
         ModelClient c = catalog(first, second).client("first");
         LoginRequiredException e = assertThrows(LoginRequiredException.class,

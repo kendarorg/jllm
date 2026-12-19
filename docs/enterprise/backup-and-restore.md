@@ -170,9 +170,14 @@ of `JLLM_TOKEN_KEY`, a database server failure (use the database's own backup fo
 
 `BackupRestoreTest` (file and SQLite): a populated instance is backed up through the API and restored into an empty one,
 compared item by item and by a second dry run; refusals (wrong passphrase, corrupted archive, store kind mismatch,
-missing confirmation) leave the target unchanged. `PostgresBackupRestoreTest` and `MysqlBackupRestoreTest` run the same
-round trip on a real PostgreSQL and MySQL in Testcontainers (a database each for source and target; skipped when no
-Docker daemon answers). `BackupLiteLlmSyncTest`: the key sync after a restore, including a failing proxy. `BackupCliTest`:
+missing confirmation) leave the target unchanged; a restore that fails after writing a section is undone from the
+rollback point and the node stays in maintenance. A restore over changes made after the backup (users, roles, skills,
+settings, plugin storage, provider tokens, chats and files deleted, edited and added) brings back the backed-up data in
+mode `replace`, removes what was added, and a new backup has the same checksum for every entry as the first one (the
+encrypted secrets entry is compared by the dry run instead). `PostgresBackupRestoreTest` and `MysqlBackupRestoreTest`
+run all of these scenarios (round trip, restore over changes, refusals, rollback after a failure) on a real PostgreSQL
+and MySQL in Testcontainers, a database each for source and target. They are part of the normal build and run wherever
+a Docker daemon answers (CI included); without one they are skipped. `BackupLiteLlmSyncTest`: the key sync after a restore, including a failing proxy. `BackupCliTest`:
 the subcommands, passphrase sources, exit codes. `MaintenanceWebTest`: 503, administrators served, not ready, survives a
 restart, anonymous and non-admin access. `ArchiveTest`, `MaintenanceStateTest`: archive format, zip-slip, checksums,
 secrets encryption, the gate. Not covered by automated tests: a real Docker daemon for the sandbox workspaces (they go

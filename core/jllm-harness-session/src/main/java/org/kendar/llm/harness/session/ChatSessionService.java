@@ -50,8 +50,15 @@ public class ChatSessionService {
     }
 
     /** Stores a chat as it was taken from a backup (log included), replacing a chat of the same id. */
-    public ChatSessionData restore(ChatSessionData chat) {
-        return store.save(chat);
+    public synchronized ChatSessionData restore(ChatSessionData chat) {
+        for (int attempt = 0; ; attempt++) {
+            long at = store.find(chat.chatId()).map(ChatSessionData::version).orElse(0L);
+            try {
+                return store.save(chat.withVersion(at));
+            } catch (ChatSaveConflictException e) {
+                if (attempt >= SAVE_RETRIES) throw e;
+            }
+        }
     }
 
     /** The principal id the chat was created for, or null. */
@@ -178,14 +185,62 @@ public class ChatSessionService {
                     .warn("Messages of chat {} not saved: another server runs the chat now", chatId);
             return;
         }
-        ChatSessionData current = get(chatId);
+        for (int attempt = 0; ; attempt++) {
+            ChatSessionData current = get(chatId);
+            String base = runLogs.get(chatId);
+            if (base != null && !base.equals(digest(current.messagesJson()))) {
+                org.slf4j.LoggerFactory.getLogger(ChatSessionService.class).error("Messages of chat {} not saved: "
+                        + "another writer changed the log during this run (another server took the run over)", chatId);
+                throw new ChatSaveConflictException(chatId, "The messages of this run were not saved: the chat was "
+                        + "changed by another server while the run was going on (another server took the run over)");
+            }
+            String text = logText(current, messages, newReferences);
+            try {
+                store.save(current.withMessagesJson(text));
+            } catch (ChatSaveConflictException e) { // another writer saved between the read and the save
+                if (attempt >= SAVE_RETRIES) throw e;
+                continue;
+            }
+            runLogs.computeIfPresent(chatId, (id, old) -> digest(text));
+            return;
+        }
+    }
+
+    /** Per chat with a run in this process ({@link #runMessages}): digest of the log the run last read or wrote. */
+    private final Map<String, String> runLogs = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The messages of a chat a run starts from ({@code s} as just read). Until {@link #endRun}, {@link #saveMessages}
+     * refuses with {@link ChatSaveConflictException} to write a log that another writer changed since the run read or
+     * last wrote it: a run left on a node cut off from the cluster, whose run another node took over, does not
+     * overwrite the history the other node saved.
+     */
+    public synchronized ArrayNode runMessages(ChatSessionData s) {
+        runLogs.put(s.chatId(), digest(s.messagesJson()));
+        return messages(s);
+    }
+
+    /** The run of the chat in this process ended: {@link #saveMessages} no longer checks the log it started from. */
+    public synchronized void endRun(String chatId) {
+        runLogs.remove(chatId);
+    }
+
+    private static String digest(String log) {
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((log == null ? "" : log).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(h);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
+    /** The log to store: {@code messages}, each tool result followed by the reference line that replaces it. */
+    private String logText(ChatSessionData current, ArrayNode messages, List<? extends JsonNode> newReferences) {
         Map<String, JsonNode> refs = new LinkedHashMap<>();
         for (JsonNode r : references(current)) refs.put(r.path("replaces").asText(), r);
         for (JsonNode r : newReferences) refs.put(r.path("replaces").asText(), r);
-        if (refs.isEmpty()) {
-            store.save(current.withMessagesJson(toJsonLines(messages)));
-            return;
-        }
+        if (refs.isEmpty()) return toJsonLines(messages);
         try {
             StringBuilder sb = new StringBuilder();
             for (JsonNode m : messages) {
@@ -198,7 +253,7 @@ public class ChatSessionService {
                     if (ref != null) sb.append('\n').append(mapper.writeValueAsString(ref));
                 }
             }
-            store.save(current.withMessagesJson(sb.toString()));
+            return sb.toString();
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialize messages", e);
         }
@@ -224,7 +279,7 @@ public class ChatSessionService {
     }
 
     public synchronized void addQualifierUsage(String chatId, Usage u) {
-        store.save(get(chatId).withQualifierUsageAdded(u.inputTokens(), u.outputTokens()));
+        update(chatId, c -> c.withQualifierUsageAdded(u.inputTokens(), u.outputTokens()));
     }
 
     /** One message per line. */
@@ -242,7 +297,7 @@ public class ChatSessionService {
     }
 
     public synchronized void addUsage(String chatId, Usage u) {
-        store.save(get(chatId).withUsageAdded(u));
+        update(chatId, c -> c.withUsageAdded(u));
     }
 
     /** Where {@link #setMode} asks which modes the chat's user may select. */
@@ -254,7 +309,7 @@ public class ChatSessionService {
     public synchronized void setMode(String chatId, PermissionMode mode) {
         var policy = policies.apply(chatId);
         if (!policy.allowsMode(mode)) throw new ModeNotAllowedException(mode, policy);
-        store.save(get(chatId).withMode(mode.name()));
+        update(chatId, c -> c.withMode(mode.name()));
     }
 
     private static final String ALL_GROUPS = "*";
@@ -273,7 +328,8 @@ public class ChatSessionService {
 
     /** @param groups null = all tools */
     public synchronized void setToolGroups(String chatId, Set<String> groups) {
-        store.save(get(chatId).withToolGroups(groups == null ? ALL_GROUPS : String.join(",", new TreeSet<>(groups))));
+        String v = groups == null ? ALL_GROUPS : String.join(",", new TreeSet<>(groups));
+        update(chatId, c -> c.withToolGroups(v));
     }
 
     /** Grows the fixed tool set; a no-op when the chat already offers every tool. */
@@ -290,7 +346,8 @@ public class ChatSessionService {
     }
 
     public synchronized void setChatToolSet(String chatId, ChatToolSet set) {
-        store.save(get(chatId).withChatTools(set == null ? null : set.toJson()));
+        String v = set == null ? null : set.toJson();
+        update(chatId, c -> c.withChatTools(v));
     }
 
     /** Stores {@code captured} unless the chat already has a set; returns the chat's set. */
@@ -361,14 +418,38 @@ public class ChatSessionService {
 
     /** Stores the tainted tool_use ids of the chat; a no-op for an unknown (deleted) chat or an unchanged set. */
     public synchronized void setTaintedToolUses(String chatId, Collection<String> ids) {
-        Optional<ChatSessionData> current = store.find(chatId);
-        if (current.isEmpty()) return;
         String v = ids == null || ids.isEmpty() ? null : String.join(",", new TreeSet<>(ids));
-        if (Objects.equals(v, current.get().taintedToolUses())) return;
-        store.save(current.get().withTaintedToolUses(v));
+        for (int attempt = 0; ; attempt++) {
+            Optional<ChatSessionData> current = store.find(chatId);
+            if (current.isEmpty() || Objects.equals(v, current.get().taintedToolUses())) return;
+            try {
+                store.save(current.get().withTaintedToolUses(v));
+                return;
+            } catch (ChatSaveConflictException e) {
+                if (attempt >= SAVE_RETRIES) throw e;
+            }
+        }
+    }
+
+    /** How many times a save that met a conflicting writer reads the chat again and retries. */
+    private static final int SAVE_RETRIES = 3;
+
+    /**
+     * Applies {@code change} to the stored chat and saves it; a conflicting save of another writer (a field of the
+     * row, on another node) is read again and the change applied on top of it.
+     */
+    private void update(String chatId, java.util.function.UnaryOperator<ChatSessionData> change) {
+        for (int attempt = 0; ; attempt++) {
+            try {
+                store.save(change.apply(get(chatId)));
+                return;
+            } catch (ChatSaveConflictException e) {
+                if (attempt >= SAVE_RETRIES) throw e;
+            }
+        }
     }
 
     public synchronized void setTitle(String chatId, String title) {
-        store.save(get(chatId).withTitle(title));
+        update(chatId, c -> c.withTitle(title));
     }
 }

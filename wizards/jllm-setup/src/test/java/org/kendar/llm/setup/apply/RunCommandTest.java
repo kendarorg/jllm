@@ -250,4 +250,58 @@ class RunCommandTest {
                 Applier.withoutPassword("jdbc:postgresql://db/jllm?ssl=true&Password=x"));
         assertEquals("jdbc:sqlite:/data/jllm.db", Applier.withoutPassword("jdbc:sqlite:/data/jllm.db"));
     }
+
+    @Test
+    void powerShellQuotesWhatItWouldSplitOrRead() {
+        // Windows PowerShell splits -Dloader.path=x at the dot; @ splats and , builds an array
+        assertEquals("'-Dloader.path=C:\\a\\lib-ext'", RunCommand.quotePowerShell("-Dloader.path=C:\\a\\lib-ext"));
+        assertEquals("'-Dloader.path=C:\\a\\lib-ext'", RunCommand.quote("-Dloader.path=C:\\a\\lib-ext", true).replace('"', '\''));
+        assertEquals("--jllm.store=sql", RunCommand.quotePowerShell("--jllm.store=sql"));
+        assertEquals("-jar", RunCommand.quotePowerShell("-jar"));
+        assertEquals("'@x'", RunCommand.quotePowerShell("@x"));
+        assertEquals("'a,b'", RunCommand.quotePowerShell("a,b"));
+        // typographic single quotes end a PowerShell string too: doubled like '
+        assertEquals("'a\u2019\u2019; calc; \u2019\u2019b'", RunCommand.quotePowerShell("a\u2019; calc; \u2019b"));
+        assertEquals("'$(calc)'", RunCommand.quotePowerShell("$(calc)"));
+    }
+
+    @Test
+    void aValueWithALineBreakOrDoubleQuoteIsRefused() {
+        for (String clientId : new String[]{"jllm\ncalc", "jllm\"&calc&\""}) {
+            drafts.saveChoices(new WizardChoices("web", new WizardChoices.Store("directory", dir.resolve("t").toString(), null),
+                    "standard", "oidc", new WizardChoices.Oidc("https://idp.example.com", clientId, "https://jllm.example.com"),
+                    null, null, null));
+            assertThrows(org.kendar.llm.setup.SetupException.class, () -> RunCommand.compose(drafts), clientId);
+        }
+    }
+
+    @Test
+    void aNoteNeverBreaksOutOfItsCommentLine() {
+        drafts.saveChoices(new WizardChoices("cli", new WizardChoices.Store("directory", dir.resolve("t").toString(), null),
+                "standard", null, null, null, null, null));
+        // the note names the missing jar; the jar itself is an argument and is refused, so check the script writer alone
+        String note = RunCommand.oneLine("The jar /x\nrm -rf ~\r\nis missing");
+        assertFalse(note.contains("\n") || note.contains("\r"));
+        assertEquals("The jar /x rm -rf ~ is missing", note);
+    }
+
+    @Test
+    void onlyPlainlyNamedJarsAreFound() throws Exception {
+        Path folder = java.nio.file.Files.createDirectories(dir.resolve("found"));
+        java.nio.file.Files.writeString(folder.resolve("jllm-web-zz$(calc).jar"), "");
+        java.nio.file.Files.writeString(folder.resolve("jllm-web-1.0.jar"), "");
+        assertEquals(folder.resolve("jllm-web-1.0.jar").toAbsolutePath().normalize().toString(),
+                RunCommand.jar(null, dir.resolve("none"), folder, "jllm-web"));
+        java.nio.file.Files.delete(folder.resolve("jllm-web-1.0.jar"));
+        assertNull(RunCommand.jar(null, dir.resolve("none"), folder, "jllm-web"));
+    }
+
+    @Test
+    void everyPasswordFormIsStrippedFromTheStoredUrl() {
+        assertEquals("jdbc:mysql://jllm@db:3306/jllm", Applier.withoutPassword("jdbc:mysql://jllm:s3cr@t@db:3306/jllm"));
+        assertEquals("jdbc:mysql://db/jllm?user=a", Applier.withoutPassword("jdbc:mysql://db/jllm?user=a&password1=x&password2=y"));
+        assertEquals("jdbc:mysql://address=(host=db)(port=3306)/jllm",
+                Applier.withoutPassword("jdbc:mysql://address=(host=db)(port=3306)(password=x)/jllm"));
+        assertEquals("jdbc:mysql://db:3306,db2:3306/jllm", Applier.withoutPassword("jdbc:mysql://db:3306,db2:3306/jllm"));
+    }
 }

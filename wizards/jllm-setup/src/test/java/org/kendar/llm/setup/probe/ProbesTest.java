@@ -248,4 +248,43 @@ class ProbesTest {
             out.write(bytes);
         }
     }
+
+    @Test
+    void openApiHeadersGoOnlyToTheHostOfTheDocument() throws Exception {
+        HttpServer other = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        java.util.concurrent.atomic.AtomicReference<String> leaked = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> sent = new java.util.concurrent.atomic.AtomicReference<>();
+        other.createContext("/schema.json", exchange -> {
+            leaked.set(String.valueOf(exchange.getRequestHeaders().getFirst("X-Api-Key")));
+            reply(exchange, 200, "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"}}}");
+        });
+        other.start();
+        try {
+            String spec = "{\"openapi\":\"3.0.3\",\"info\":{\"title\":\"Orders\",\"version\":\"1\"},\"paths\":{\"/orders\":"
+                    + "{\"get\":{\"responses\":{\"200\":{\"description\":\"ok\",\"content\":{\"application/json\":"
+                    + "{\"schema\":{\"$ref\":\"http://127.0.0.1:" + other.getAddress().getPort() + "/schema.json\"}}}}}}}}}";
+            server.createContext("/ref-openapi.json", exchange -> {
+                sent.set(exchange.getRequestHeaders().getFirst("X-Api-Key"));
+                reply(exchange, 200, spec);
+            });
+            Probes.Probe result = probes.openApi(MAPPER.readTree("{\"name\":\"orders\",\"openApiUrl\":\"" + base
+                    + "/ref-openapi.json\",\"headers\":{\"X-Api-Key\":\"${PROBE_KEY}\"}}"));
+
+            assertTrue(result.ok(), result.message());
+            assertEquals(KEY, sent.get());
+            assertEquals("null", leaked.get(), "the schema host is another origin: it must not get the key");
+        } finally {
+            other.stop(0);
+        }
+    }
+
+    @Test
+    void sameOriginComparesSchemeHostAndPort() throws Exception {
+        var matcher = Probes.sameOrigin("https://api.example.com/openapi.json");
+        assertTrue(matcher.test(java.net.URI.create("https://API.example.com:443/x").toURL()));
+        assertFalse(matcher.test(java.net.URI.create("http://api.example.com/x").toURL()));
+        assertFalse(matcher.test(java.net.URI.create("https://api.example.com:8443/x").toURL()));
+        assertFalse(matcher.test(java.net.URI.create("https://evil.example.com/x").toURL()));
+        assertFalse(Probes.sameOrigin(null).test(java.net.URI.create("https://api.example.com/x").toURL()));
+    }
 }

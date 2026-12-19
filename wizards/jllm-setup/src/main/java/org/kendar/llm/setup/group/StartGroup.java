@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Group 0: the interface, where apply writes, the security level, the auth mode and the global Docker cleanup. Level
@@ -27,6 +28,7 @@ public final class StartGroup {
     /** The hardened configuration guide, relative to the jllm documentation. */
     public static final String HARDENED_GUIDE = "docs/enterprise/hardened-config.md";
     static final List<String> AUTH_MODES = List.of("password", "oidc", "both");
+    private static final Pattern CLIENT_ID = Pattern.compile("[A-Za-z0-9._~:@/+=-]{1,255}");
 
     public ObjectNode get(DraftService drafts) {
         WizardChoices choices = drafts.choices().orElse(null);
@@ -164,6 +166,10 @@ public final class StartGroup {
         }
         Fields.httpUrl("OIDC issuer", issuer);
         Fields.httpUrl("Public URL", publicUrl);
+        // the client id goes into the start command and scripts as it is
+        if (!CLIENT_ID.matcher(clientId).matches()) {
+            throw SetupException.badRequest("The OIDC client id is 1 to 255 of letters, digits and . _ ~ : @ / + = -");
+        }
         return new WizardChoices.Oidc(issuer, clientId, publicUrl);
     }
 

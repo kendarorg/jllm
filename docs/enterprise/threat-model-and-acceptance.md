@@ -86,7 +86,7 @@ Tick each item with evidence (link, date, owner). Unticked means not allowed to 
 | 8 | Rootless Docker; `hardened` profile and `none` network for untrusted roles | operator check |
 | 9 | `JLLM_TOKEN_KEY` set and backed up; web node not started with clear-text tokens | operator check |
 | 10 | `AUDIT` hook sink configured and tested; log retention agreed | operator check |
-| 11 | Backup and restore of settings and workspaces tested | built in ([Backup and restore](backup-and-restore.md)); automated round trip on the file and SQLite stores; **open until the manual restore exercise of that page is done on the pilot store and recorded** |
+| 11 | Backup and restore of settings and workspaces tested | built in ([Backup and restore](backup-and-restore.md)); automated restore tests on the file, SQLite, PostgreSQL and MySQL stores; **open until the manual restore exercise of that page is done on the pilot store and recorded** |
 | 12 | Disaster recovery exercise done | **open** |
 | 13 | Multi-instance failure test done (node loss with in-flight runs) | scripted: `scripts/test/cluster_nodes.py` (two nodes on Redis, PostgreSQL, MinIO and a Docker host; a node killed mid-run and while it holds a container; Redis stopped); **run it on the release build and record the result** |
 | 14 | External penetration test done, findings fixed or accepted in writing | **open** |

@@ -68,7 +68,7 @@ public final class Workflows {
         this.tasks = tasks;
         this.rolesOf = rolesOf;
         this.adminRole = adminRole;
-        this.engine = new FlowEngine(registry, runs, library);
+        this.engine = new FlowEngine(registry, runs, library).rolesOf(rolesOf);
         registry.commandUsers(this::mayRunCommands);
     }
 
@@ -551,6 +551,43 @@ public final class Workflows {
     public void cancel(String user, String runId) {
         run(user, runId);
         engine.cancel(runId);
+    }
+
+    /** The processes sharing the run store (see {@link RunNodes}). */
+    public Workflows nodes(RunNodes nodes) {
+        engine.nodes(nodes);
+        return this;
+    }
+
+    public RunNodes nodes() {
+        return engine.nodes();
+    }
+
+    /** System task: ends the waiting runs whose waiting time passed. */
+    public List<FlowEngine.RunResult> expire(long nowMs) {
+        return engine.expire(nowMs);
+    }
+
+    /**
+     * System task: continues the runs a stopped process left pending or running. {@code own}: those of this node (a
+     * restart; nothing of this process walks them yet). Otherwise those of nodes no longer alive, and those stored
+     * without a node.
+     */
+    public List<FlowEngine.RunResult> recover(boolean own) {
+        RunNodes n = engine.nodes();
+        String self = n.nodeId();
+        return engine.recover(own ? r -> self.equals(r.node)
+                : r -> r.node == null || (!self.equals(r.node) && !n.alive(r.node)));
+    }
+
+    /** Every stored run; for system tasks only. */
+    List<RunRecord> allRuns() {
+        return engine.store().listAll();
+    }
+
+    /** A run of any user; for system tasks only. */
+    java.util.Optional<RunRecord> find(String runId) {
+        return engine.store().load(runId);
     }
 
     /**

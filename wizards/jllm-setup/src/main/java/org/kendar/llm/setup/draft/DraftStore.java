@@ -9,6 +9,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -30,6 +31,28 @@ public final class DraftStore {
 
     public DraftStore(Path root) {
         this.root = root;
+    }
+
+    /**
+     * Creates the draft folder when missing, readable by its owner only where the file system has POSIX permissions:
+     * it holds password hashes and, in {@code backups/}, exports of the target. A folder that exists is left as it is.
+     */
+    public void createRoot() {
+        if (Files.isDirectory(root)) {
+            return;
+        }
+        try {
+            Files.createDirectories(root.toAbsolutePath().getParent());
+            if (root.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+                Files.createDirectory(root, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            } else {
+                Files.createDirectory(root);
+            }
+        } catch (java.nio.file.FileAlreadyExistsException e) {
+            // created meanwhile
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot create the draft folder " + root, e);
+        }
     }
 
     public Path root() {
@@ -72,8 +95,8 @@ public final class DraftStore {
 
     /** A new empty folder inside the draft folder, to build roles and users in before they replace the draft's. */
     public Path newStage() {
+        createRoot();
         try {
-            Files.createDirectories(root);
             return Files.createTempDirectory(root, ".start-stage-");
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot create a staging folder in " + root, e);
@@ -180,7 +203,8 @@ public final class DraftStore {
         }
     }
 
-    private static void writeAtomically(Path target, Object value) {
+    private void writeAtomically(Path target, Object value) {
+        createRoot();
         try {
             Files.createDirectories(target.getParent());
             Path tmp = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".tmp");

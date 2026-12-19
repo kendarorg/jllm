@@ -39,6 +39,10 @@ public final class RunCommand {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Pattern SAFE = Pattern.compile("[A-Za-z0-9_@%+=:,./-]+");
     private static final Pattern SAFE_WINDOWS = Pattern.compile("[A-Za-z0-9_@%+=:,./\\\\-]+");
+    /** Bare words PowerShell passes unchanged: no {@code @} (splatting), no {@code ,} (array), no {@code %}. */
+    private static final Pattern SAFE_POWERSHELL = Pattern.compile("[A-Za-z0-9_+=:./\\\\-]+");
+    /** After the name, a found jar is {@code .jar} or {@code -<version>.jar}: nothing a shell could read as code. */
+    private static final Pattern FOUND_JAR_SUFFIX = Pattern.compile("(-[A-Za-z0-9._+-]+)?\\.jar");
     private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase().startsWith("windows");
     private static final boolean LINUX = System.getProperty("os.name", "").toLowerCase().startsWith("linux");
     static final String ALLOW_MISSING_BWRAP = "--jllm.web.allow-missing-bwrap=true";
@@ -162,8 +166,8 @@ public final class RunCommand {
         try (Stream<Path> list = Files.list(dir)) {
             return list.filter(p -> {
                         String file = p.getFileName().toString();
-                        return file.equals(name + ".jar") || (file.startsWith(name + "-") && file.endsWith(".jar")
-                                && !file.endsWith("-sources.jar") && !file.endsWith("-javadoc.jar"));
+                        return file.startsWith(name) && FOUND_JAR_SUFFIX.matcher(file.substring(name.length())).matches()
+                                && !file.endsWith("-sources.jar") && !file.endsWith("-javadoc.jar");
                     })
                     .filter(Files::isRegularFile)
                     .max(Comparator.comparing(p -> p.getFileName().toString()))
@@ -291,6 +295,7 @@ public final class RunCommand {
     }
 
     private static ObjectNode entry(String solution, List<String> args, List<String> notes) {
+        args.forEach(RunCommand::checkArg);
         ObjectNode out = MAPPER.createObjectNode();
         out.put("solution", solution);
         out.put("command", args.stream().map(arg -> quote(arg, WINDOWS)).reduce((a, b) -> a + " " + b).orElse(""));
@@ -307,18 +312,46 @@ public final class RunCommand {
                                  java.util.function.Function<String, String> quoter, String prefix, String suffix) {
         StringBuilder out = new StringBuilder(head);
         for (String note : notes) {
-            out.append(comment).append(note).append(eol);
+            // a note can name a path: a line break in it would end the comment and start a command
+            out.append(comment).append(oneLine(note)).append(eol);
         }
         out.append(prefix).append(args.stream().map(quoter).reduce((a, b) -> a + " " + b).orElse(""))
                 .append(suffix).append(eol);
         return out.toString();
     }
 
+    static String oneLine(String text) {
+        return text.replaceAll("[\\r\\n\\u0085\\u2028\\u2029]+", " ");
+    }
+
+    /**
+     * Refuses a value that cannot be written into a start command safely: a control character (a line break ends the
+     * command and starts another) or a double quote (cmd has no escape for it inside a quoted argument).
+     */
+    static void checkArg(String arg) {
+        for (int i = 0; i < arg.length(); i++) {
+            char c = arg.charAt(i);
+            if (Character.isISOControl(c) || c == '"' || c == '\u2028' || c == '\u2029') {
+                throw SetupException.badRequest("This value cannot be written into a start command safely (it holds a "
+                        + "double quote or a control character): " + oneLine(arg).replaceAll("\\p{Cntrl}", "?"));
+            }
+        }
+    }
+
+    /**
+     * One argument of a PowerShell script: single quotes, every quote doubled (PowerShell also reads the typographic
+     * single quotes as quotes). A word that starts with a single {@code -} and holds a dot is quoted too: Windows
+     * PowerShell splits {@code -Dloader.path=x} into {@code -Dloader} and {@code .path=x}.
+     */
     static String quotePowerShell(String arg) {
-        if (SAFE_WINDOWS.matcher(arg).matches()) {
+        if (BUNDLE_SETTINGS.equals(arg) || (SAFE_POWERSHELL.matcher(arg).matches() && !splitByPowerShell(arg))) {
             return arg;
         }
-        return "'" + arg.replace("'", "''") + "'";
+        return "'" + arg.replaceAll("(['\u2018\u2019\u201A\u201B])", "$1$1") + "'";
+    }
+
+    private static boolean splitByPowerShell(String arg) {
+        return arg.startsWith("-") && !arg.startsWith("--") && arg.contains(".");
     }
 
     /**
@@ -326,7 +359,11 @@ public final class RunCommand {
      * quotes, which both cmd and PowerShell accept (single quotes work only in PowerShell).
      */
     static String quote(String arg, boolean windows) {
-        if ((windows ? SAFE_WINDOWS : SAFE).matcher(arg).matches()) {
+        boolean bare = windows
+                ? SAFE_WINDOWS.matcher(arg).matches() && !splitByPowerShell(arg) && !arg.startsWith("@")
+                && !arg.contains(",")
+                : SAFE.matcher(arg).matches();
+        if (bare) {
             return arg;
         }
         if (windows) {

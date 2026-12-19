@@ -64,7 +64,7 @@ final class ProviderChooser {
                     : "; fix defaultProvider in settings or use --provider"));
         }
         ProviderSettings from = base != null ? base : new ProviderSettings(name, "openai", null, null, null,
-                maxTokens, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+                maxTokens, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 ask == null ? null : askPricing(ask), null, null, null);
         catalog.setCustom(from.overridden(a.get("api-key"), a.get("base-url"), a.get("model"), maxTokens)
                 .withThinking(thinking).withTemperature(temperature));

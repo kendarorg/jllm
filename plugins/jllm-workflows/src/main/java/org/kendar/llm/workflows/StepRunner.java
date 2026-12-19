@@ -61,6 +61,16 @@ final class StepRunner {
         }
     }
 
+    /**
+     * Thrown when a walk tries to save its run after the run ended elsewhere (cancelled, or removed with its user): the
+     * walk stops at once and leaves the stored state as it is. No stack trace: it is control flow.
+     */
+    static final class RunEnded extends HarnessException {
+        RunEnded(String runId, String status) {
+            super("Run " + runId + " is " + status, null, false, false);
+        }
+    }
+
     private final Registry registry;
     private final RunStore store;
     private final FlowLibrary library;
@@ -195,7 +205,7 @@ final class StepRunner {
         try {
             JsonNode r = a.run(call(id, key, step, taskResult));
             return r == null ? Json.M.nullNode() : r;
-        } catch (FlowException | WaitSignal e) {
+        } catch (FlowException | WaitSignal | RunEnded e) {
             throw e;
         } catch (Exception e) { // boundary: action boundary: any failure is a FlowException
             throw new FlowException(FlowException.Kind.ACTION, "Action '" + name + "' failed: " + HarnessFailure.publicMessage(e), e);
@@ -390,7 +400,7 @@ final class StepRunner {
                         prompt, taskTools(task), Set.copyOf(approved),
                         unattended() ? RunRequest.Approvals.DENY : RunRequest.Approvals.COLLECT, title,
                         null, timeoutOf(task), toolLimit()));
-            } catch (FlowException | WaitSignal e) {
+            } catch (FlowException | WaitSignal | RunEnded e) {
                 throw e;
             } catch (org.kendar.llm.harness.auth.LoginRequiredException e) {
                 // the user of the run has no credential: retrying cannot help, the user connects and resumes
@@ -532,7 +542,7 @@ final class StepRunner {
         try {
             if (c instanceof Registry.ExplainingChooser e) return e.explain(call(id, key, s, null));
             return new Registry.Choice(c.choose(call(id, key, s, null)), null);
-        } catch (FlowException | WaitSignal e) {
+        } catch (FlowException | WaitSignal | RunEnded e) {
             throw e;
         } catch (Exception e) { // boundary: chooser boundary: any failure is a FlowException
             throw new FlowException(FlowException.Kind.CHOOSER, "Chooser failed: " + HarnessFailure.publicMessage(e), e);
@@ -554,7 +564,7 @@ final class StepRunner {
                         + r.status().name().toLowerCase() + (r.text().isBlank() ? "" : ": " + r.text()));
             }
             return r.text();
-        } catch (FlowException e) {
+        } catch (FlowException | RunEnded e) {
             throw e;
         } catch (Exception e) { // boundary: chooser boundary: any failure is a FlowException
             throw new FlowException(FlowException.Kind.CHOOSER, "Model chooser failed: " + HarnessFailure.publicMessage(e), e);

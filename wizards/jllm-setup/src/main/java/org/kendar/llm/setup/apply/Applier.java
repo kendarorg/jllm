@@ -59,7 +59,12 @@ public final class Applier {
     static final String SKILLS = "global-skills";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneOffset.UTC);
-    private static final Pattern PASSWORD_PARAM = Pattern.compile("(?i)([?&;])password=[^&;]*");
+    /** {@code password=}, and MySQL's {@code password1=} to {@code password3=} (multi-factor). */
+    private static final Pattern PASSWORD_PARAM = Pattern.compile("(?i)([?&;])password\\d?=[^&;]*");
+    /** MySQL key-value host: {@code address=(host=h)(password=x)}. */
+    private static final Pattern PASSWORD_PROPERTY = Pattern.compile("(?i)\\(password\\d?=[^)]*\\)");
+    /** MySQL user info: {@code jdbc:mysql://user:password@host}. */
+    private static final Pattern USER_INFO_PASSWORD = Pattern.compile("(//|,)([^/:@,?;]*):[^/,?;]*@");
 
     private final DraftService drafts;
 
@@ -153,6 +158,8 @@ public final class Applier {
             return null;
         }
         String out = PASSWORD_PARAM.matcher(jdbcUrl).replaceAll("$1");
+        out = PASSWORD_PROPERTY.matcher(out).replaceAll("");
+        out = USER_INFO_PASSWORD.matcher(out).replaceAll("$1$2@");
         return out.replace("?&", "?").replace("&&", "&").replaceAll("[?&;]$", "");
     }
 

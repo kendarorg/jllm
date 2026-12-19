@@ -12,7 +12,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 
-/** The {@link BackupRestoreTest} round trip on a real PostgreSQL (Testcontainers; skipped without Docker); source and target are two databases. */
+/** The {@link BackupRestoreTest} scenarios (round trip, restore over changes, refusals, rollback after a failure) on a real PostgreSQL (Testcontainers; skipped without Docker); source and target are two databases. */
 @Testcontainers
 @RequiresDocker
 class PostgresBackupRestoreTest {
@@ -25,10 +25,29 @@ class PostgresBackupRestoreTest {
 
     @Test
     void aPopulatedInstanceRestoresIntoAnEmptyOne() throws Exception {
+        scenario().roundTrip("sql");
+    }
+
+    @Test
+    void aRestoreUndoesChangesMadeAfterTheBackup() throws Exception {
+        scenario().restoreOverChanges("sql");
+    }
+
+    @Test
+    void refusalsLeaveTheTargetUnchanged() throws Exception {
+        scenario().refusals("sql");
+    }
+
+    @Test
+    void aFailureMidwayRollsBackAndStaysInMaintenance() throws Exception {
+        scenario().failureRollsBack("sql");
+    }
+
+    private BackupRestoreTest scenario() {
         BackupRestoreTest t = new BackupRestoreTest();
         t.tmp = tmp;
         t.sqlArgs = this::database;
-        t.roundTrip("sql");
+        return t;
     }
 
     private String[] database(String name) {

@@ -65,6 +65,8 @@ public final class WorkflowsPlugin implements HarnessPlugin {
                         .<java.util.function.Predicate<Set<String>>>map(u -> u::allowed).orElse(null),
                 commandRoles,
                 () -> services.lookup(org.kendar.llm.harness.workflows.RunStartGate.class).orElse(null));
+        // runs record the node that walks them, so a restarted or surviving node knows which runs to continue
+        api.workflows().nodes(new ClusterRunNodes(services));
         services.publish(WorkflowApi.class, api);
         // a deleted or expired user: their runs are cancelled and removed, so a run never outlives its owner
         services.lookup(org.kendar.llm.harness.identity.UserLifecycle.class)

@@ -28,8 +28,10 @@ public final class SetupMain {
         // setup.json next to the setup jar (the release folder); in the default draft folder when that is not writable
         SetupFile setup = SetupFile.beside(runningJar(), defaultDraftDir);
         Path draftDir = draftDir(args, setup, defaultDraftDir);
+        DraftStore store = new DraftStore(draftDir);
+        store.createRoot();
         setup.writeDraftDir(draftDir);
-        DraftService drafts = new DraftService(new DraftStore(draftDir), setup, Path.of("").toAbsolutePath(), home, Clock.systemUTC());
+        DraftService drafts = new DraftService(store, setup, Path.of("").toAbsolutePath(), home, Clock.systemUTC());
         String token = newToken();
         try (SetupServer server = new SetupServer(token, 0, new SetupApi(drafts))) {
             URI uri = URI.create("http://127.0.0.1:" + server.port() + "/#token=" + token);

@@ -142,3 +142,62 @@ Next to the command, the step offers a zip built from the draft as apply writes 
 
 Editing flows, downloading plugins, remote access to the wizard, and administration beyond the first setup (use the
 admin screens of jllm-web for that).
+
+## Security notes
+
+Every production setup passes through the wizard, so it was audited as part of the security boundary (December 2026).
+What was checked, what changed, and what stays as it is.
+
+### Checked, no change needed
+
+- **HTTP server**: bound to the loopback address only; every `/api/` call needs the per-start token (32 random bytes,
+  compared in constant time); the page and its scripts need no token and hold no data. Requests whose `Host` is not
+  `127.0.0.1:<port>` or `localhost:<port>` are refused, which blocks DNS rebinding. There is no CORS answer and the
+  token travels in a custom header, so another page in the browser can neither read an answer nor send an authorized
+  call; there is no WebSocket. The page drops the token from the address bar at load. Bodies are capped at 1 MiB,
+  answers carry `no-store`, `nosniff` and a `default-src 'self'` CSP, and the page builds its DOM without `innerHTML`.
+- **Requests run one at a time** (one server thread, and the draft service is synchronized), so apply, review and
+  edits cannot interleave.
+- **Names that become file names** (users, roles, skills, plugin ids) are checked against the same patterns jllm uses,
+  and the jllm repositories check them again when they write.
+- **Apply**: staged in a folder next to the target, validated with jllm's own readers, live files moved to
+  `backups/apply-<time>` and moved back when a step fails; the SQL target is exported first and restored from that
+  export when the write fails. Draft files are written to a temporary file and renamed.
+- **SQL script of the bundle**: table and column names come from jllm's schema, values are quoted literals (`''`, and
+  `\` doubled for MySQL); nothing typed in the wizard is concatenated into SQL.
+- **Docker check**: runs `docker info` and `docker manifest inspect <reference>` as an argument list (no shell), and the
+  reference must start with a letter or digit, so it cannot be read as an option.
+- **Secrets**: provider keys, header and OAuth secrets must be `${ENV_VAR}` references; the connection test's typed key
+  is never stored; the SQL user and password are never written; answers mask literal secrets.
+
+### Fixed
+
+| Severity | Finding | Fix |
+|---|---|---|
+| Medium | The OpenAPI check sent the API's headers (keys) to every host a `$ref` of the document pointed to | headers go only to the scheme, host and port of the document address (of `baseUrl` for a file) |
+| Medium | The hardened review did not list Docker values set weaker than the guide (`scope`, `network`, `user` root, `pidsLimit`, `memory`, `cpus`), a role whose containers get a network or whose users may choose scope `user`, nor users still on a demo or default password | listed, each needs a confirmation |
+| Medium | Windows PowerShell split `-Dloader.path=...` and `-Djllm.graal.dir=...` at the dot, so the `.ps1` script (and the command pasted into PowerShell) did not start jllm; typographic quotes ended a quoted value early | such arguments are quoted; every PowerShell quote form is doubled |
+| Low | A line break in a value written into a start script (a note naming a jar path, an OIDC client id) ended the comment or the command and started a new one; a `"` broke the `.bat` quoting | line breaks are removed from comments; a value with a control character or `"` is refused |
+| Low | A jar found by name next to the setup (`jllm-web-*.jar`) could carry shell syntax in its file name into the command | only `<name>.jar` and `<name>-<version>.jar` with letters, digits and `._+-` are picked up |
+| Low | The OIDC client id was not checked | 1 to 255 of letters, digits and `._~:@/+=-` |
+| Low | The JDBC URL kept in `setup.json` and in the command kept MySQL passwords given as `user:password@`, `password1=` to `password3=` or `(password=...)` | removed like `password=` |
+| Low | A literal secret outside the provider, MCP and REST lists (for example `sandbox.docker.trustStorePassword`) was not listed by the review | every section is scanned |
+| Low | An invalid path (a NUL character) closed the connection without an answer | answered 400; any other unexpected error 500 |
+| Low | The draft folder, which holds password hashes and backups, was created world-readable under a default umask | created owner-only (`rwx------`) where the file system has POSIX permissions |
+
+### Remaining (accepted or outside the wizard)
+
+- **Local administrator tool**: whoever holds the token can list folders, read files it names (skills, prompt files,
+  OpenAPI files), run an MCP command for its check, and reach any address with the connection tests (with the wizard's
+  environment expanded into `${VAR}` references). That is the job of the tool; keep the token private, and do not run
+  the MCP check of a draft started from a `.jllm` folder you do not trust.
+- **The windows command shown for copying** is one line for both cmd and PowerShell: a value the administrator types
+  with `$` or `%` in it is read by the shell it is pasted into. The downloaded `.sh`, `.bat` and `.ps1` scripts quote it.
+- **SQL apply is not one transaction**: a failed write is undone by writing back the export taken just before.
+- **The draft folder on Windows** keeps the inherited permissions of the user profile.
+- **Not set by the wizard**: the `application.properties` values of [Hardened configuration](../enterprise/hardened-config.md)
+  (`server.address`, `jllm.web.use-real-password`, `jllm.admin.provider-env-allow`, ...), the hardened `permissions.deny`
+  rules once removed by hand (they are guard rails, filled again when group 0 is saved), and `allowList` / `denyList` on
+  every MCP server and REST API.
+- **jllm itself** reads an OpenAPI document of a REST API with its headers on every `$ref` host as well (the wizard's
+  check no longer does); a document under the API owner's control is assumed.

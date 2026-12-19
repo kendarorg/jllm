@@ -81,10 +81,18 @@ sessions:
   messages queued for the run (steering, follow-ups), its open dialogs (their calls are reported as interrupted), its
   sub-agents, a declined compaction rewrite (it may be offered again), the calls rejected in the run (they may be asked
   again), and the trace or span it had open (the new node opens new ones). The spend reserved for the interrupted turn
-  stays counted until the spend is reset or the period ends. A node that was only cut from Redis keeps its run until
-  it reaches Redis again, then stops it without writing the chat; until then both nodes may work on the chat. A run
-  that lasts over a day cannot fail over.
-- Flows survive restarts: a waiting run resumes without repeating finished steps.
+  stays counted until the spend is reset or the period ends. A run that lasts over a day cannot fail over.
+- Limit, split run: a node cut off from Redis for longer than the 5-second run lease is not stopped at once. It keeps
+  running its turn while another node takes the run over, so for that window both nodes may call the model and run
+  tools (shell commands, file edits, outside calls) for the same turn, on the same workspace. The first node stops its
+  run only when it reaches Redis again. The chat history is not overwritten: each chat row carries a version and every
+  save is conditional on it, and a run's history save is refused once another writer changed the log the run started
+  from. The refused node logs an error and its run ends with an error event; the history the taking-over node saved
+  is kept. What the stale run did outside the history (tool effects, workspace changes, spend) is not undone. Keep
+  the network between the nodes and Redis reliable (Redis next to the nodes, a highly available Redis, alerting on
+  `/api/health/ready` and on the Redis errors of the admin health detail) so this window stays rare; jllm does not
+  fence the stale node's tool calls.
+- Flows survive restarts: a waiting run resumes without repeating finished steps, and a run that was walking when its node stopped goes on when that node starts again, or on another node once the node is no longer alive ([Runs, history and resume](../guides/workflow.md#12-runs-history-and-resume)).
 - Cluster coordination: `jllm.cluster=memory` (default) keeps sign-in handshakes, sign-in locks, rate-limit counters,
   sweep leadership and settings change signals in one process. `jllm.cluster=redis` shares them through Redis 6.2 or
   later ([jllm-cluster-redis-spring-starter](../../frameworks/jllm-cluster-redis-spring-starter/README.md), shipped in

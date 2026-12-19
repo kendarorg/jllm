@@ -100,7 +100,7 @@ public class AnthropicModelClient implements ConfigurableModelClient {
         }
         boolean binding = bindsThinking(body);
         JsonNode json = StreamingCall.run(http, () -> request(payload, binding, auth), auth, cancel, listener, props.maxRetries(),
-                backoffBaseMs, s -> s == 429 || s == 529 || s >= 500, s -> "Anthropic API error " + s,
+                backoffBaseMs, props.streamIdleSeconds() * 1000L, s -> s == 429 || s == 529 || s >= 500, s -> "Anthropic API error " + s,
                 "Anthropic API call failed: ", ResponseHooks.NONE, () -> this::assemble);
         return toResponse(json);
     }

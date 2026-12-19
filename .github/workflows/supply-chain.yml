@@ -38,6 +38,16 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: sbom/bom.json
+      - name: Cache GraalJS libraries and JDBC drivers
+        uses: actions/cache@v4
+        with:
+          path: |
+            .downloaded-libs/graal
+            .downloaded-libs/mysql
+            .downloaded-libs/postgres
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          restore-keys: |
+            setup-libs-${{ runner.os }}-
       # License check: report only (no failing policy yet); the third-party list is uploaded as an artifact.
       - name: License report
         run: |
@@ -90,6 +100,16 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Cache GraalJS libraries and JDBC drivers
+        uses: actions/cache@v4
+        with:
+          path: |
+            .downloaded-libs/graal
+            .downloaded-libs/mysql
+            .downloaded-libs/postgres
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          restore-keys: |
+            setup-libs-${{ runner.os }}-
       - name: Set up GraalJS (build prerequisite)
         run: scripts/setup/setup.sh --accept-license --no-build
       - name: Build web image

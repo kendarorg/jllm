@@ -250,16 +250,23 @@ public class AgentLoop {
             return Outcome.FAILED;
         }
         ChatSessionData session = sessions.get(chatId);
-        ArrayNode messages = sessions.messages(session);
-        ObjectNode user = messages.addObject();
-        user.put("role", "user");
-        ArrayNode content = user.putArray("content");
-        content.addObject().put("type", "text").put("text", userText);
-        if (prompt.addedContext() != null) content.addObject().put("type", "text").put("text", prompt.addedContext());
-        sessions.saveMessages(chatId, messages);
-        // untrusted output read earlier keeps gating side effects while it is still in the context
-        taint.prune(chatId, messages, true);
-        return drive(chatId, userText, session, messages, sink, cancelled, inbox);
+        // the saves of this run are refused once another writer (a node that took the run over) changed the log
+        ArrayNode messages = sessions.runMessages(session);
+        try {
+            ObjectNode user = messages.addObject();
+            user.put("role", "user");
+            ArrayNode content = user.putArray("content");
+            content.addObject().put("type", "text").put("text", userText);
+            if (prompt.addedContext() != null) {
+                content.addObject().put("type", "text").put("text", prompt.addedContext());
+            }
+            sessions.saveMessages(chatId, messages);
+            // untrusted output read earlier keeps gating side effects while it is still in the context
+            taint.prune(chatId, messages, true);
+            return drive(chatId, userText, session, messages, sink, cancelled, inbox);
+        } finally {
+            sessions.endRun(chatId);
+        }
     }
 
     /** Runs the main agent over the stored log to the end of the turn (after the user message was added). */
@@ -339,10 +346,21 @@ public class AgentLoop {
      */
     public Outcome resume(String chatId, String userText, Failover f, EventSink sink, BooleanSupplier cancelled,
                           Inbox inbox) {
-        var mapper = deps.mapper();
         var sessions = deps.sessions();
         ChatSessionData session = sessions.get(chatId);
-        ArrayNode messages = sessions.messages(session);
+        // as in run: the saves of this run are refused once another writer changed the log
+        ArrayNode messages = sessions.runMessages(session);
+        try {
+            return resume(chatId, userText, f, sink, cancelled, inbox, session, messages);
+        } finally {
+            sessions.endRun(chatId);
+        }
+    }
+
+    private Outcome resume(String chatId, String userText, Failover f, EventSink sink, BooleanSupplier cancelled,
+                           Inbox inbox, ChatSessionData session, ArrayNode messages) {
+        var mapper = deps.mapper();
+        var sessions = deps.sessions();
         if (messages.size() <= f.start() && !userText.equals(lastPlainUserText(messages))) {
             failedOver(chatId, f, sink, "restarted", false, 0);
             return run(chatId, userText, sink, cancelled, inbox);

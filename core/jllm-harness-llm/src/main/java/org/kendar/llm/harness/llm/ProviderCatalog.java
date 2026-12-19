@@ -106,7 +106,7 @@ public final class ProviderCatalog {
         if (CUSTOM.equals(name)) return custom;
         String key = name.trim().toLowerCase(Locale.ROOT);
         if (BUILT_INS.contains(key)) {
-            return new ProviderSettings(key, key, null, null, null, defaultMaxTokens, null, null, null, null, null,
+            return new ProviderSettings(key, key, null, null, null, defaultMaxTokens, null, null, null, null, null, null,
                     null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         }
         return null;
@@ -116,7 +116,7 @@ public final class ProviderCatalog {
     public String setCustom(ProviderSettings settings) {
         custom = new ProviderSettings(CUSTOM, settings.type(), settings.baseUrl(), settings.apiKey(),
                 settings.model(), settings.maxTokens() != null ? settings.maxTokens() : defaultMaxTokens,
-                settings.maxRetries(), settings.timeoutSeconds(), settings.requireApiKey(),
+                settings.maxRetries(), settings.timeoutSeconds(), settings.streamIdleSeconds(), settings.requireApiKey(),
                 settings.useMaxCompletionTokens(), settings.contextTokens(), settings.smallModel(),
                 settings.temperature(), settings.order(), settings.thinking(), settings.stream(),
                 null, null, null, settings.headers(), null, settings.grounding(), settings.pricing(), settings.latencyMs(), null, settings.cacheControl()); // a session override never keeps a user's login

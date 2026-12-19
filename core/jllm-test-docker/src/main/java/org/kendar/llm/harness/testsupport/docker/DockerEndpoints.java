@@ -33,8 +33,9 @@ import java.util.function.Predicate;
  *   <li>the local socket: on Linux the unix socket {@value #UNIX_SOCKET}, on Windows the named pipe {@value #WINDOWS_PIPE}
  *   (Docker Desktop).</li>
  * </ol>
- * A candidate is used only when the daemon behind it answers a ping within a short time; otherwise the next one is
- * tried. {@link #resolve()} gives the first that answers (computed once per JVM); tests skip when it is empty
+ * A candidate is used only when the daemon behind it answers within a short time and runs Linux containers (a Docker
+ * in Windows-containers mode, as on Windows CI runners, cannot start the Linux images of the tests); otherwise the next
+ * one is tried. {@link #resolve()} gives the first that answers (computed once per JVM); tests skip when it is empty
  * ({@link RequiresDocker}) and hand the endpoint to the code under test ({@link Endpoint#uri()},
  * {@link Endpoint#applyTo(ProcessBuilder)}, {@link Endpoint#cliArgs()}). Testcontainers gets the same endpoint through
  * {@link ResolvedDockerStrategy}. Nothing here starts docker.
@@ -129,9 +130,9 @@ public final class DockerEndpoints {
     }
 
     /**
-     * True when a docker daemon answers at {@code uri} within a short time. {@code tcp://} and {@code unix://} get an HTTP
-     * {@code /_ping}; other schemes ({@code ssh://}, {@code npipe://}) are asked through {@code docker -H uri version}.
-     * Never throws and never takes more than a few seconds.
+     * True when a docker daemon running Linux containers answers at {@code uri} within a short time. {@code tcp://} and
+     * {@code unix://} get an HTTP {@code /version}; other schemes ({@code ssh://}, {@code npipe://}) are asked through
+     * {@code docker -H uri version}. Never throws and never takes more than a few seconds.
      */
     public static boolean answers(String uri) {
         URI u;
@@ -165,13 +166,19 @@ public final class DockerEndpoints {
         }
     }
 
-    private static final byte[] PING = "GET /_ping HTTP/1.0\r\nHost: docker\r\nConnection: close\r\n\r\n"
+    private static final byte[] PING = "GET /version HTTP/1.0\r\nHost: docker\r\nConnection: close\r\n\r\n"
             .getBytes(StandardCharsets.US_ASCII);
+    /** The most of a {@code /version} response read (a real one is about 1 KiB). */
+    private static final int MAX_RESPONSE = 16 * 1024;
+    private static final java.util.regex.Pattern LINUX_OS = java.util.regex.Pattern.compile("\"Os\"\\s*:\\s*\"linux\"");
 
-    /** 200 is a daemon; 400 is a TLS daemon refusing plain http, still a daemon. */
+    /**
+     * 200 with {@code "Os":"linux"} in the {@code /version} body is a Linux daemon; 400 is a TLS daemon refusing plain
+     * http, still a daemon (its platform cannot be read, so it is taken as one).
+     */
     static boolean pong(String response) {
-        return response.startsWith("HTTP/1.") && (response.startsWith("HTTP/1.0 200") || response.startsWith("HTTP/1.1 200")
-                || response.startsWith("HTTP/1.0 400") || response.startsWith("HTTP/1.1 400"));
+        if (response.startsWith("HTTP/1.0 400") || response.startsWith("HTTP/1.1 400")) return true;
+        return (response.startsWith("HTTP/1.0 200") || response.startsWith("HTTP/1.1 200")) && LINUX_OS.matcher(response).find();
     }
 
     private static boolean tcpAnswers(URI u) {
@@ -184,10 +191,11 @@ public final class DockerEndpoints {
             out.write(PING);
             out.flush();
             InputStream in = s.getInputStream();
-            ByteArrayOutputStream head = new ByteArrayOutputStream();
-            int b;
-            while (head.size() < 16 && (b = in.read()) >= 0) head.write(b);
-            return pong(head.toString(StandardCharsets.US_ASCII));
+            ByteArrayOutputStream resp = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while (resp.size() < MAX_RESPONSE && (n = in.read(buf)) >= 0) resp.write(buf, 0, n);
+            return pong(resp.toString(StandardCharsets.UTF_8));
         } catch (IOException | RuntimeException e) { // boundary: unreachable is an answer, not an error
             return false;
         }
@@ -199,11 +207,11 @@ public final class DockerEndpoints {
             c.connect(UnixDomainSocketAddress.of(path));
             ByteBuffer req = ByteBuffer.wrap(PING);
             while (req.hasRemaining()) c.write(req);
-            ByteBuffer resp = ByteBuffer.allocate(16);
+            ByteBuffer resp = ByteBuffer.allocate(MAX_RESPONSE);
             while (resp.hasRemaining() && c.read(resp) >= 0) {
-                // fill the status line start
+                // read the whole response (the daemon closes after it)
             }
-            return pong(new String(resp.array(), 0, resp.position(), StandardCharsets.US_ASCII));
+            return pong(new String(resp.array(), 0, resp.position(), StandardCharsets.UTF_8));
         } catch (IOException | RuntimeException e) { // boundary: no permission or nobody listening
             return false;
         }
@@ -212,16 +220,17 @@ public final class DockerEndpoints {
     private static boolean cliAnswers(String uri) {
         Process p;
         try {
-            p = new ProcessBuilder("docker", "-H", uri, "version", "--format", "{{.Server.Version}}")
+            p = new ProcessBuilder("docker", "-H", uri, "version", "--format", "{{.Server.Os}}")
                     .redirectErrorStream(true).start();
         } catch (IOException e) { // no docker binary
             return false;
         }
         try {
             p.getOutputStream().close();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
             Thread drain = new Thread(() -> {
                 try {
-                    p.getInputStream().readAllBytes();
+                    p.getInputStream().transferTo(out);
                 } catch (IOException ignored) {
                     // the process is gone
                 }
@@ -232,7 +241,8 @@ public final class DockerEndpoints {
                 p.destroyForcibly();
                 return false;
             }
-            return p.exitValue() == 0;
+            drain.join(PROBE_TIMEOUT_MS);
+            return p.exitValue() == 0 && "linux".equals(out.toString(StandardCharsets.UTF_8).strip());
         } catch (IOException e) { // stdin of the probe would not close
             p.destroyForcibly();
             return false;
