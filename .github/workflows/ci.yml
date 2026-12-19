@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: scripts/setup/setup.sh --accept-license --no-build
       - name: Build and test
-        run: mvn -B -ntp verify
+        run: mvn -B -ntp -fae verify
       - name: Sandbox agent tests
         if: runner.os == 'Linux'
         run: python -m unittest discover -s core/jllm-harness-sandbox-docker/src/test/python

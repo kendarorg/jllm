@@ -242,7 +242,8 @@ final class DockerEndpoint {
         HarnessConfig.Docker d = settings();
         String bin = d.binary();
         try {
-            DockerCommandRunner.Result r = runner.run(argv("version", "--format", "{{.Server.Version}}"), PROBE_TIMEOUT);
+            DockerCommandRunner.Result r = runner.run(argv("version", "--format", "{{.Server.Version}} {{.Server.Os}}"),
+                    PROBE_TIMEOUT);
             if (r.exitCode() != 0 || r.timedOut()) {
                 String why = "Docker sandbox unavailable: '" + bin + " version' "
                         + (r.timedOut() ? "did not answer in " + PROBE_TIMEOUT.toSeconds() + " s" : "failed")
@@ -252,6 +253,11 @@ final class DockerEndpoint {
                     probeFailedAt = System.currentTimeMillis();
                 }
                 throw new SandboxUnavailableException(why);
+            }
+            // the sandbox image is a Linux one: an engine in Windows containers mode can neither run it nor make its network
+            if (r.stdout().strip().toLowerCase(java.util.Locale.ROOT).endsWith(" windows")) {
+                throw new SandboxUnavailableException("Docker sandbox unavailable: " + describe() + " runs Windows "
+                        + "containers; the sandbox needs Linux containers (Docker Desktop: Switch to Linux containers)");
             }
             verified = true;
             probeFailure = null;

@@ -57,4 +57,27 @@ class DockerEndpointProbeTest {
         ep.reachable();
         assertEquals(2, runner.timeouts.size(), "verified: no more probes");
     }
+
+    /** A runner whose daemon answers the version probe with the given version and OS. */
+    private static DockerCommandRunner answering(String versionAndOs) {
+        return new DockerCommandRunner() {
+            @Override
+            public Result run(List<String> argv, Duration timeout) {
+                return new Result(versionAndOs + "\n", "", 0, false);
+            }
+
+            @Override
+            public Process start(List<String> argv) throws IOException {
+                throw new IOException("not used");
+            }
+        };
+    }
+
+    @Test
+    void anEngineInWindowsContainersModeIsUnavailableALinuxOneIsUsed() throws Exception {
+        DockerEndpoint windows = new DockerEndpoint(HarnessConfig.defaults(), answering("27.5.1 windows"), null, false);
+        SandboxUnavailableException e = assertThrows(SandboxUnavailableException.class, windows::reachable);
+        assertTrue(e.getMessage().contains("Linux containers"), e.getMessage());
+        new DockerEndpoint(HarnessConfig.defaults(), answering("27.5.1 linux"), null, false).reachable();
+    }
 }
