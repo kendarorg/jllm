@@ -42,10 +42,10 @@ class PathJailStrategyTest {
         }
         assertEquals(secure ? PathJail.Strategy.SECURE : PathJail.Strategy.VERIFY, PathJail.strategy(real));
         String os = System.getProperty("os.name", "").toLowerCase();
-        if (os.contains("win")) {
-            assertEquals(PathJail.Strategy.VERIFY, PathJail.strategy(real), "Windows has no secure directory streams");
-        } else if (os.contains("linux") || os.contains("mac")) {
-            assertEquals(PathJail.Strategy.SECURE, PathJail.strategy(real), "Linux and macOS: openat and O_NOFOLLOW");
+        if (os.contains("win") || os.contains("mac")) {
+            assertEquals(PathJail.Strategy.VERIFY, PathJail.strategy(real), "the JDK has no secure directory streams on Windows and macOS");
+        } else if (os.contains("linux")) {
+            assertEquals(PathJail.Strategy.SECURE, PathJail.strategy(real), "Linux: openat and O_NOFOLLOW");
         }
     }
 

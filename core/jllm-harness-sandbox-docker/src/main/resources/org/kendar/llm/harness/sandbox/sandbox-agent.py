@@ -34,6 +34,7 @@ import re
 import secrets
 import shutil
 import signal
+import socketserver
 import stat as statmod
 import subprocess
 import sys
@@ -1257,6 +1258,12 @@ class Server(ThreadingHTTPServer):
         self._held = set()
         self._held_lock = threading.Lock()
         super().__init__(*a, **kw)
+
+    def server_bind(self):
+        # HTTPServer.server_bind also resolves socket.getfqdn(host) for server_name, which is never used: a reverse
+        # lookup that can stall the start for tens of seconds (macOS, a container whose DNS does not answer)
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def get_request(self):
         sock, addr = super().get_request()

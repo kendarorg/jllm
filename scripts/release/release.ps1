@@ -9,6 +9,14 @@
 # When building it asks whether to run the tests (default yes; -Tests answers yes). JaCoCo is never run (no agent, no report module).
 param([switch]$Build, [switch]$Tests, [string]$Out)
 $ErrorActionPreference = 'Stop'
+# SHA-256 of a file, lower-case hex, through .NET: Get-FileHash lives in a module that Windows PowerShell cannot load when
+# it is started from PowerShell 7 (PSModulePath then points at the PowerShell 7 modules)
+function Get-Sha256([string]$file) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $in = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($file))
+  try { return ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLower() }
+  finally { $in.Dispose(); $sha.Dispose() }
+}
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Out) { $Out = Join-Path $root 'target\release' }
 Set-Location $root
@@ -99,9 +107,9 @@ foreach ($ed in 'community', 'oracle') {
 Copy-Item (Join-Path $root 'scripts\release\setup\setup.sh'), (Join-Path $root 'scripts\release\setup\setup.ps1') $Out
 Copy-Item (Join-Path $stage 'jllm-cli.jar'), (Join-Path $stage 'jllm-web.jar'), (Join-Path $stage 'jllm-setup.jar') $Out
 Compress-Archive -Path $stage -DestinationPath $zip
-$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+$hash = (Get-Sha256 $zip)
 $lines = @("$hash  $name.zip")
-foreach ($f in 'jllm-cli.jar', 'jllm-web.jar', 'jllm-setup.jar') { $lines += ((Get-FileHash (Join-Path $Out $f) -Algorithm SHA256).Hash.ToLower() + "  $f") }
+foreach ($f in 'jllm-cli.jar', 'jllm-web.jar', 'jllm-setup.jar') { $lines += ((Get-Sha256 (Join-Path $Out $f)) + "  $f") }
 $lines | Set-Content (Join-Path $Out 'SHA256SUMS') -Encoding ascii
 Write-Host "built $zip"
 Write-Host "publish: gh release create v$version `"$zip`" `"$(Join-Path $Out 'SHA256SUMS')`" `"$(Join-Path $Out 'setup.sh')`" `"$(Join-Path $Out 'setup.ps1')`" `"$(Join-Path $Out 'jllm-cli.jar')`" `"$(Join-Path $Out 'jllm-web.jar')`" `"$(Join-Path $Out 'jllm-setup.jar')`" --title `"jllm $version`" --notes-file scripts\release\template\README.md"

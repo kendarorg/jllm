@@ -13,6 +13,14 @@ param(
   [string]$BaseUrl = 'https://repo1.maven.org/maven2'
 )
 $ErrorActionPreference = 'Stop'
+# SHA-256 of a file, lower-case hex, through .NET: Get-FileHash lives in a module that Windows PowerShell cannot load when
+# it is started from PowerShell 7 (PSModulePath then points at the PowerShell 7 modules)
+function Get-Sha256([string]$file) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $in = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($file))
+  try { return ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLower() }
+  finally { $in.Dispose(); $sha.Dispose() }
+}
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $here = $PSScriptRoot
@@ -62,7 +70,7 @@ function Get-SqlDriver([string]$db) {
   }
   New-Item -ItemType Directory -Force $out | Out-Null
   $existing = Join-Path $out $jar
-  if ((Test-Path $existing) -and (Get-FileHash $existing -Algorithm SHA256).Hash.ToLower() -eq $sum) {
+  if ((Test-Path $existing) -and (Get-Sha256 $existing) -eq $sum) {
     if ($release) { Copy-Item $manifest (Join-Path $out "$db.manifest") -Force }
     Write-Host "$jar already in $out (SHA-256 checked)"
     return
@@ -70,7 +78,7 @@ function Get-SqlDriver([string]$db) {
   $tmp = Join-Path $out "$jar.part"
   try {
     Save-WithRetry "$BaseUrl/$path" $tmp
-    if ((Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower() -ne $sum) {
+    if ((Get-Sha256 $tmp) -ne $sum) {
       Remove-Item -Force $tmp
       throw "SHA-256 mismatch for ${path}: file deleted, nothing changed"
     }

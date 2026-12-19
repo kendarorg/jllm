@@ -12,6 +12,14 @@ param(
   [string]$Repo
 )
 $ErrorActionPreference = 'Stop'
+# SHA-256 of a file, lower-case hex, through .NET: Get-FileHash lives in a module that Windows PowerShell cannot load when
+# it is started from PowerShell 7 (PSModulePath then points at the PowerShell 7 modules)
+function Get-Sha256([string]$file) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $in = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($file))
+  try { return ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLower() }
+  finally { $in.Dispose(); $sha.Dispose() }
+}
 $here = $PSScriptRoot
 $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $here))
 $m = [regex]::Match((Get-Content (Join-Path $root 'pom.xml') -Raw), '<graalvm.version>(.*?)</graalvm.version>')
@@ -53,7 +61,7 @@ try {
   foreach ($jar in (Get-ChildItem $work -Recurse -Filter *.jar | Sort-Object FullName)) {
     if (-not $Repo) { Copy-Item $jar.FullName $Out }
     $rel = $jar.FullName.Substring($prefix.Length).Replace('\', '/')
-    $lines += ((Get-FileHash $jar.FullName -Algorithm SHA256).Hash.ToLower() + '  ' + $rel)
+    $lines += ((Get-Sha256 $jar.FullName) + '  ' + $rel)
     $count++
   }
   if ($Repo) {

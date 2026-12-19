@@ -16,6 +16,14 @@ param(
 # -Sql: also downloads the JDBC drivers of the SQL store into .downloaded-libs\<db>\<version>\ (default all; SQLite is
 # bundled): scripts\setup\fetch-sql-driver.ps1. MySQL is GPL with the FOSS exception: asked y/N unless -AcceptLicense.
 $ErrorActionPreference = 'Stop'
+# SHA-256 of a file, lower-case hex, through .NET: Get-FileHash lives in a module that Windows PowerShell cannot load when
+# it is started from PowerShell 7 (PSModulePath then points at the PowerShell 7 modules)
+function Get-Sha256([string]$file) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $in = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($file))
+  try { return ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLower() }
+  finally { $in.Dispose(); $sha.Dispose() }
+}
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $version = ([regex]::Match((Get-Content (Join-Path $root 'pom.xml') -Raw), '<graalvm.version>(.*?)</graalvm.version>')).Groups[1].Value
 if (-not $version) { throw "graalvm.version not found in $root\pom.xml" }
@@ -39,7 +47,7 @@ function Test-GraalPresent {
   foreach ($line in (Get-Content $manifest)) {
     if ($line -notmatch '^([0-9a-f]{64})\s+(\S+)$') { continue }
     $jar = Join-Path (Join-Path $target 'repo') $Matches[2]
-    if (-not (Test-Path $jar) -or (Get-FileHash $jar -Algorithm SHA256).Hash.ToLower() -ne $Matches[1]) { return $false }
+    if (-not (Test-Path $jar) -or (Get-Sha256 $jar) -ne $Matches[1]) { return $false }
     $n++
   }
   return $n -gt 0

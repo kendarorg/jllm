@@ -50,8 +50,8 @@ The check is not the only protection: `PathJail` (in `jllm-fs`) does every read,
 delete itself, walking the path again from the real root, one component at a time, without following links. A link
 whose target is inside the working directory is always followed (at most 40 hops); a dangling one is refused; one that
 leaves it follows `files.externalLinks` (below). An atomic write puts its temporary file next to the target through the jail too, so a directory swapped for a
-link between the check and the open cannot redirect the write. On Linux and macOS the walk uses `openat` with
-`O_NOFOLLOW` on directory handles and is race-free. On Windows (and any file system without secure directory streams)
+link between the check and the open cannot redirect the write. On Linux the walk uses `openat` with
+`O_NOFOLLOW` on directory handles and is race-free. On Windows and macOS (the JDK has no secure directory streams there)
 the final component is opened without following links and without sharing delete, and the real path is checked again
 after the open; **a process on the host that swaps a directory for a junction and back inside that window can still win
 the race** (accepted: creating a junction needs a host shell, which has no jail anyway). A hard link in the work dir to

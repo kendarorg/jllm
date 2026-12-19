@@ -8,6 +8,14 @@ param(
   [switch]$AcceptOracleTerms
 )
 $ErrorActionPreference = 'Stop'
+# SHA-256 of a file, lower-case hex, through .NET: Get-FileHash lives in a module that Windows PowerShell cannot load when
+# it is started from PowerShell 7 (PSModulePath then points at the PowerShell 7 modules)
+function Get-Sha256([string]$file) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $in = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($file))
+  try { return ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLower() }
+  finally { $in.Dispose(); $sha.Dispose() }
+}
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Set-Location $PSScriptRoot
@@ -49,12 +57,12 @@ try {
     $name = Split-Path $path -Leaf
     $file = Join-Path $stage $name
     $existing = Join-Path 'lib-ext' $name
-    if ((Test-Path $existing) -and (Get-FileHash $existing -Algorithm SHA256).Hash.ToLower() -eq $sum) {
+    if ((Test-Path $existing) -and (Get-Sha256 $existing) -eq $sum) {
       Copy-Item $existing $file; $n++; continue # already here and verified: not downloaded again
     }
     Write-Host "fetching $name"
     Save-WithRetry "$repo/$path" $file
-    if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLower() -ne $sum) {
+    if ((Get-Sha256 $file) -ne $sum) {
       Remove-Item -Force $file
       throw "SHA-256 mismatch for ${path}: file deleted, nothing changed"
     }

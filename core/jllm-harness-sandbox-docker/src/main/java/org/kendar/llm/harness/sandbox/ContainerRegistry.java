@@ -491,8 +491,10 @@ final class ContainerRegistry {
                     log.info("Sandbox container {} was made with other settings or another build; another node holds "
                             + "its lease, so it is used as it is", p.name());
                 }
-                if (!existing.path("State").path("Running").asBoolean(false)) ep.docker("start", p.name());
-                Container c = connect(p.name(), p, ep);
+                boolean started = !existing.path("State").path("Running").asBoolean(false);
+                if (started) ep.docker("start", p.name());
+                // a daemon just started gets the time of a new container before it is recreated
+                Container c = started ? connect(p.name(), p, ep, START_TIMEOUT) : connect(p.name(), p, ep);
                 if (c != null) return c;
                 if (!mine) return waitForHolder(p, ep);
                 warn.accept("Sandbox container " + p.name() + " does not answer (or its certificate expired); "
