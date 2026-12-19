@@ -118,6 +118,7 @@ class LostHostAndUserDropTest {
 
     @Test
     void theOwnersOfALostHostStartOnAnotherHostFromTheirNewestSnapshot() throws Exception {
+        Assumptions.assumeTrue(has("sh", "-c", "true"), "sh needed");
         RemoteExecSandboxExecutor a = node("A", null);
         RemoteExecSandboxExecutor b = node("B", null);
         store.tryAcquire("busy", "jllm-web-busy", H2, "Z", ContainerRegistry.LEASE_MILLIS); // h2 is the busier
@@ -184,6 +185,16 @@ class LostHostAndUserDropTest {
         assertTrue(store.get("chat-2").isPresent(), "another owner's row stays");
         assertTrue(a.dropUser("u1", List.of("chat-1"), List.of()).stream().noneMatch(r -> r.contains("snapshot")),
                 "idempotent");
+    }
+
+    private static boolean has(String... cmd) {
+        try {
+            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            p.getInputStream().readAllBytes();
+            return p.waitFor() == 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static ByteArrayInputStream zip() throws IOException {
