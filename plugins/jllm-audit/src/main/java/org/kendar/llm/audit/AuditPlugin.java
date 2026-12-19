@@ -1,8 +1,10 @@
 package org.kendar.llm.audit;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.kendar.llm.harness.audit.AuditHead;
 import org.kendar.llm.harness.audit.AuditRecord;
 import org.kendar.llm.harness.audit.AuditStore;
+import org.kendar.llm.harness.audit.AuditWriteException;
 import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
@@ -37,10 +39,13 @@ import java.util.function.Function;
  *   <li>{@code PRE_AGENT} / {@code POST_AGENT}: {@code run.start} / {@code run.end}, target the agent. Never the
  *       prompt or the answer.</li>
  * </ul>
- * The hooks only queue the record; one writer thread appends batches to the store. A full queue blocks the caller
+ * With {@link OnWriteFailure#LOG} (the default) the hooks only queue the record; one writer thread appends batches to
+ * the store, and a failed write is logged and counted by the store. A full queue blocks the caller
  * ({@link OnFull#BLOCK}, the default) or drops the record, counted in {@link #dropped()} and logged at WARN
- * ({@link OnFull#DROP}). The actor of a chat event is the chat's user, looked up by the writer. With a retention of
- * N days, records older than N days are purged once a day.
+ * ({@link OnFull#DROP}). With {@link OnWriteFailure#FAIL} the hook writes the record itself, before it returns, and a
+ * failed write denies the event (see {@link OnWriteFailure#FAIL} for what that stops). The actor of a chat event is the
+ * chat's user. With a retention of N days, records older than N days are purged once a day. With an anchor interval,
+ * the chain head is recorded as an {@link AuditHead#ANCHOR} record at that interval ({@link #anchor()}).
  */
 public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
 
@@ -52,6 +57,8 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
     public static final int MAX_FIELD = 255;
     /** Longest detail kept. */
     public static final int MAX_DETAIL = 2000;
+    /** The reason of an event denied by a failed write: nothing about the store, the model may read it. */
+    public static final String DENIED = "The audit trail could not be written: the operation is refused";
     private static final int BATCH = 256;
 
     /** What a hook does when the queue is full. */
@@ -62,27 +69,52 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
         DROP
     }
 
+    /** What a failed write of a record does to the operation that raised it. */
+    public enum OnWriteFailure {
+        /** Queue the record and go on; the writer logs a failed write and the store counts it. */
+        LOG,
+        /**
+         * Write the record in the hook, before the operation goes on, and deny the event when the write fails (fail
+         * closed). {@code PRE_AGENT}: the run does not start. {@code POST_TOOL}: the tool already ran; its result is
+         * replaced by an error, so the model never sees an output that is not in the trail. {@code AUDIT} and
+         * {@code ROLE_CHANGED}: the host code that raised the event fails (the request answers with an error); a change
+         * made before the event stays made. {@code POST_AGENT}: the run is over; the failure is only logged and
+         * counted. The queue settings do not apply.
+         */
+        FAIL
+    }
+
     /**
      * @param queueCapacity  records waiting for the writer, at least 1
      * @param onFull         what a full queue does
+     * @param onWriteFailure what a failed write does
      * @param toolArgs       record the arguments of tool calls (cut to {@value #MAX_ARGS} characters)
      * @param retentionDays  days records are kept; 0 = forever
+     * @param anchorInterval how often the chain head is anchored; zero = never
      * @param node           the name of this server, written in each record; may be null
      * @param actorOfChat    chat id to the user of the chat (null when unknown); may be null
      * @param clock          time of the records and of retention
      */
-    public record Options(int queueCapacity, OnFull onFull, boolean toolArgs, int retentionDays, String node,
-                          Function<String, String> actorOfChat, Clock clock) {
+    public record Options(int queueCapacity, OnFull onFull, OnWriteFailure onWriteFailure, boolean toolArgs,
+                          int retentionDays, Duration anchorInterval, String node, Function<String, String> actorOfChat,
+                          Clock clock) {
         public Options {
             if (queueCapacity < 1) throw new IllegalArgumentException("queueCapacity must be at least 1");
             if (retentionDays < 0) throw new IllegalArgumentException("retentionDays must be 0 or more");
             Objects.requireNonNull(onFull, "onFull");
+            Objects.requireNonNull(onWriteFailure, "onWriteFailure");
+            Objects.requireNonNull(anchorInterval, "anchorInterval");
+            if (anchorInterval.isNegative()) throw new IllegalArgumentException("anchorInterval must be 0 or more");
             Objects.requireNonNull(clock, "clock");
         }
 
-        /** 10000 records, block, no arguments, 365 days, no node, no chat users, the system clock. */
+        /**
+         * 10000 records, block, log write failures, no arguments, 365 days, an anchor every 15 minutes, no node, no
+         * chat users, the system clock.
+         */
         public static Options defaults() {
-            return new Options(10_000, OnFull.BLOCK, false, 365, null, null, Clock.systemUTC());
+            return new Options(10_000, OnFull.BLOCK, OnWriteFailure.LOG, false, 365, Duration.ofMinutes(15), null, null,
+                    Clock.systemUTC());
         }
     }
 
@@ -95,8 +127,13 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
     private final AtomicLong dropped = new AtomicLong();
     /** Queued or being written. */
     private final AtomicLong unwritten = new AtomicLong();
+    /** The writer thread ({@link OnWriteFailure#LOG}); null when the hooks write. */
     private final Thread writer;
-    private final ScheduledExecutorService retention;
+    /** Serialises the writes made by the hooks ({@link OnWriteFailure#FAIL}), so they do not race on the chain end. */
+    private final Object writeLock = new Object();
+    private final ScheduledExecutorService schedule;
+    /** The record id the last anchor named. */
+    private volatile String lastAnchored;
     private final Map<String, String> actors = new LinkedHashMap<>(64, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, String> e) {
@@ -106,23 +143,37 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
     private volatile boolean closed;
     private volatile long lastDropWarn;
 
-    /** Starts the writer thread, and the daily retention sweep when records do not live forever. */
+    /**
+     * Starts the writer thread ({@link OnWriteFailure#LOG}), the daily retention sweep when records do not live forever
+     * and the anchoring when it has an interval.
+     */
     public AuditPlugin(AuditStore store, Options options) {
         this.store = Objects.requireNonNull(store, "store");
         this.options = Objects.requireNonNull(options, "options");
         this.queue = new ArrayBlockingQueue<>(options.queueCapacity());
-        this.writer = new Thread(this::writeLoop, "jllm-audit-writer");
-        writer.setDaemon(true);
-        writer.start();
-        if (options.retentionDays() > 0) {
-            retention = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "jllm-audit-retention");
+        if (options.onWriteFailure() == OnWriteFailure.LOG) {
+            this.writer = new Thread(this::writeLoop, "jllm-audit-writer");
+            writer.setDaemon(true);
+            writer.start();
+        } else {
+            this.writer = null;
+        }
+        boolean anchors = !options.anchorInterval().isZero();
+        if (options.retentionDays() > 0 || anchors) {
+            schedule = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "jllm-audit-schedule");
                 t.setDaemon(true);
                 return t;
             });
-            retention.scheduleWithFixedDelay(this::sweep, 1, Duration.ofDays(1).toMinutes(), TimeUnit.MINUTES);
+            if (options.retentionDays() > 0) {
+                schedule.scheduleWithFixedDelay(this::sweep, 1, Duration.ofDays(1).toMinutes(), TimeUnit.MINUTES);
+            }
+            if (anchors) {
+                long ms = Math.max(1, options.anchorInterval().toMillis());
+                schedule.scheduleWithFixedDelay(this::anchor, ms, ms, TimeUnit.MILLISECONDS);
+            }
         } else {
-            retention = null;
+            schedule = null;
         }
     }
 
@@ -135,26 +186,11 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
     public void install(PluginRegistrar r) {
         // published so a metrics plugin can count the records the store failed to write ({@link AuditStore#failures})
         if (r.services().lookup(AuditStore.class).isEmpty()) r.services().publish(AuditStore.class, store);
-        r.hook(HookEvent.AUDIT, c -> {
-            audit(c);
-            return HookResult.allow();
-        });
-        r.hook(HookEvent.ROLE_CHANGED, c -> {
-            roleChanged(c);
-            return HookResult.allow();
-        });
-        r.hook(HookEvent.POST_TOOL, c -> {
-            tool(c);
-            return HookResult.allow();
-        });
-        r.hook(HookEvent.PRE_AGENT, c -> {
-            run(c, "run.start", null);
-            return HookResult.allow();
-        });
-        r.hook(HookEvent.POST_AGENT, c -> {
-            run(c, "run.end", c.isError() ? "error" : "ok");
-            return HookResult.allow();
-        });
+        r.hook(HookEvent.AUDIT, c -> submit(audit(c)));
+        r.hook(HookEvent.ROLE_CHANGED, c -> submit(roleChanged(c)));
+        r.hook(HookEvent.POST_TOOL, c -> submit(tool(c)));
+        r.hook(HookEvent.PRE_AGENT, c -> submit(run(c, "run.start", null)));
+        r.hook(HookEvent.POST_AGENT, c -> submit(run(c, "run.end", c.isError() ? "error" : "ok")));
     }
 
     public AuditStore store() {
@@ -173,32 +209,54 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
 
     // ---- hooks
 
-    private void audit(HookContext c) {
+    private Pending audit(HookContext c) {
         JsonNode in = c.input();
-        if (in == null) return;
+        if (in == null) return null;
         String action = text(in, "action");
-        enqueue(record(text(in, "actor"), action == null ? "audit" : action, text(in, "target"),
+        return new Pending(record(text(in, "actor"), action == null ? "audit" : action, text(in, "target"),
                 text(in, "detail"), text(in, "chatId") != null ? text(in, "chatId") : c.chatId()), false);
     }
 
-    private void roleChanged(HookContext c) {
+    private Pending roleChanged(HookContext c) {
         JsonNode in = c.input();
-        if (in == null) return;
+        if (in == null) return null;
         String detail = "from " + text(in, "from") + " to " + text(in, "to") + "; group " + text(in, "group")
                 + "; " + text(in, "reason");
-        enqueue(record("idp", "role.changed", text(in, "user"), detail, null), false);
+        return new Pending(record("idp", "role.changed", text(in, "user"), detail, null), false);
     }
 
-    private void tool(HookContext c) {
+    private Pending tool(HookContext c) {
         StringBuilder detail = new StringBuilder(c.isError() ? "error" : "ok").append(", ").append(c.durationMs())
                 .append(" ms");
         if (c.parent() != null) detail.append(", from ").append(c.parent().replaceFirst(":.*", ""));
         if (options.toolArgs() && c.input() != null) detail.append(", args: ").append(cut(c.input().toString(), MAX_ARGS));
-        enqueue(record(null, "tool.call", c.tool(), detail.toString(), c.chatId()), true);
+        return pending(record(null, "tool.call", c.tool(), detail.toString(), c.chatId()));
     }
 
-    private void run(HookContext c, String action, String detail) {
-        enqueue(record(null, action, c.agent() == null ? HookContext.MAIN : c.agent(), detail, c.chatId()), true);
+    private Pending run(HookContext c, String action, String detail) {
+        return pending(record(null, action, c.agent() == null ? HookContext.MAIN : c.agent(), detail, c.chatId()));
+    }
+
+    /** A chat event: its actor is the chat's user. */
+    private static Pending pending(AuditRecord r) {
+        return new Pending(r, r.chatId() != null);
+    }
+
+    /** Queues the record ({@link OnWriteFailure#LOG}) or writes it, denying the event when that fails. */
+    private HookResult submit(Pending p) {
+        if (p == null) return HookResult.allow();
+        if (options.onWriteFailure() == OnWriteFailure.LOG) {
+            enqueue(p);
+            return HookResult.allow();
+        }
+        try {
+            writeNow(p);
+            return HookResult.allow();
+        } catch (RuntimeException e) { // boundary: fail closed, whatever the store threw
+            log.warn("Audit record {} {} not written, the event is denied: {}", p.record().action(),
+                    p.record().target(), e.getMessage());
+            return HookResult.deny(DENIED);
+        }
     }
 
     private AuditRecord record(String actor, String action, String target, String detail, String chatId) {
@@ -209,8 +267,8 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
 
     // ---- queue and writer
 
-    private void enqueue(AuditRecord r, boolean actorFromChat) {
-        Pending p = new Pending(r, actorFromChat && r.chatId() != null);
+    private void enqueue(Pending p) {
+        AuditRecord r = p.record();
         if (closed) {
             log.warn("Audit record after close, not written: {} {}", r.action(), r.target());
             return;
@@ -249,6 +307,8 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
                 write(batch);
             } catch (InterruptedException e) {
                 if (!closed) continue;
+            } catch (AuditWriteException e) { // counted by the store
+                log.warn("{}", e.getMessage());
             } catch (RuntimeException e) { // boundary: the writer never dies
                 log.warn("Audit writer failed: {}", e.toString());
             } finally {
@@ -258,13 +318,31 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
     }
 
     private void write(List<Pending> batch) {
-        List<AuditRecord> records = new ArrayList<>(batch.size());
-        for (Pending p : batch) records.add(p.actorFromChat() ? p.record().withActor(actorOf(p.record().chatId())) : p.record());
         try {
-            store.append(records);
+            store.append(resolved(batch));
         } finally {
             unwritten.addAndGet(-batch.size());
         }
+    }
+
+    /**
+     * Writes one record in the calling thread ({@link OnWriteFailure#FAIL}), one write at a time.
+     *
+     * @throws AuditWriteException when it is not written
+     */
+    private void writeNow(Pending p) {
+        if (closed) throw new AuditWriteException("The audit plugin is closed");
+        List<AuditRecord> records = resolved(List.of(p));
+        synchronized (writeLock) {
+            store.append(records);
+        }
+    }
+
+    /** The records with the actor of chat events filled in. */
+    private List<AuditRecord> resolved(List<Pending> batch) {
+        List<AuditRecord> records = new ArrayList<>(batch.size());
+        for (Pending p : batch) records.add(p.actorFromChat() ? p.record().withActor(actorOf(p.record().chatId())) : p.record());
+        return records;
     }
 
     private String actorOf(String chatId) {
@@ -297,6 +375,26 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
         }
     }
 
+    /**
+     * One anchor pass; never throws. Records the chain head as an {@link AuditHead#ANCHOR} record (actor
+     * {@code system}, target the head's record id, detail its position and hash) through the same path as every other
+     * record, so the systems the trail is forwarded to hold a copy of the head. Skipped when the store is empty, when
+     * the head is an anchor itself (nothing new since; also what keeps several nodes from anchoring each other's
+     * anchors) and when the head is the record the last anchor named (one still queued).
+     */
+    public void anchor() {
+        try {
+            AuditHead h = store.head().orElse(null);
+            if (h == null || h.anchor() || h.id().equals(lastAnchored)) return;
+            Pending p = new Pending(record("system", AuditHead.ANCHOR, h.id(), h.anchorDetail(), null), false);
+            if (options.onWriteFailure() == OnWriteFailure.LOG) enqueue(p);
+            else writeNow(p);
+            lastAnchored = h.id();
+        } catch (RuntimeException e) { // boundary: the schedule goes on
+            log.warn("Audit anchor failed: {}", e.toString());
+        }
+    }
+
     /** Waits until the queue is written (at most {@code timeout}); for tests and shutdown. */
     public boolean flush(Duration timeout) {
         long end = System.nanoTime() + timeout.toNanos();
@@ -312,12 +410,13 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
         return unwritten.get() == 0;
     }
 
-    /** Writes what is queued (up to 10 s), then stops the writer and the sweep. The store stays open. */
+    /** Writes what is queued (up to 10 s), then stops the writer, the sweep and the anchoring. The store stays open. */
     @Override
     public void close() {
         if (closed) return;
         closed = true;
-        if (retention != null) retention.shutdownNow();
+        if (schedule != null) schedule.shutdownNow();
+        if (writer == null) return;
         try {
             writer.join(10_000);
         } catch (InterruptedException e) {

@@ -23,10 +23,6 @@ class JsLimitsTest {
         return JsTest.box(engine, kv);
     }
 
-    private static org.graalvm.polyglot.Source lib() {
-        return new ToolLibrary().source(List.of(tool("slow", "G", ToolKind.READ_ONLY, (c, i) -> "")));
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {"constrained", "isolated"})
     void theWallCeilingStopsAScriptThatSleepsInToolCalls(String engine) {
@@ -34,15 +30,15 @@ class JsLimitsTest {
             long t = System.nanoTime();
 
             // each call is long, the script's own clock stands still during it: only the wall ceiling ends this
-            JsResult r = box.run("for (let i = 0; i < 1000; i++) tools.slow({}); return 'done';", 60, lib(),
-                    (n, a) -> {
+            JsResult r = box.run(JsTest.slowRequest(box, "for (let i = 0; i < 1000; i++) tools.slow({}); return 'done';",
+                    60, (n, a) -> {
                         try {
                             Thread.sleep(300);
                         } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
                         }
                         return "ok";
-                    }, null);
+                    }));
 
             long ms = (System.nanoTime() - t) / 1_000_000;
             assertFalse(r.ok(), r.toString());
@@ -58,14 +54,14 @@ class JsLimitsTest {
         try (JsSandbox box = open(engine, "maxWallSeconds", "1")) {
             long t = System.nanoTime();
 
-            JsResult r = box.run("tools.slow({}); return 'done';", 60, lib(), (n, a) -> {
+            JsResult r = box.run(JsTest.slowRequest(box, "tools.slow({}); return 'done';", 60, (n, a) -> {
                 try {
                     Thread.sleep(2500);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
                 return "ok";
-            }, null);
+            }));
 
             assertFalse(r.ok(), r.toString());
             assertTrue(r.error().contains("tool calls included"), r.error());
@@ -79,12 +75,12 @@ class JsLimitsTest {
         try (JsSandbox box = open(engine, "maxInnerCalls", "3")) {
             AtomicInteger executed = new AtomicInteger();
 
-            JsResult r = box.run("let ok = 0, msg = '';"
+            JsResult r = box.run(JsTest.slowRequest(box, "let ok = 0, msg = '';"
                     + "for (let i = 0; i < 6; i++) { try { tools.slow({}); ok++; } catch (e) { msg = e.message; } }"
-                    + "return {ok, msg};", 30, lib(), (n, a) -> {
+                    + "return {ok, msg};", 30, (n, a) -> {
                 executed.incrementAndGet();
                 return "ok";
-            }, null);
+            }));
 
             assertTrue(r.ok(), r.toString());
             assertEquals(3, executed.get(), "the bridge ran only the allowed calls");
@@ -98,8 +94,8 @@ class JsLimitsTest {
         try (JsSandbox box = open(engine, "maxConcurrentRuns", "1")) {
             CountDownLatch inside = new CountDownLatch(1);
             CountDownLatch release = new CountDownLatch(1);
-            CompletableFuture<JsResult> first = CompletableFuture.supplyAsync(() -> box.run("tools.slow({}); return 1;",
-                    30, lib(), (n, a) -> {
+            CompletableFuture<JsResult> first = CompletableFuture.supplyAsync(() -> box.run(JsTest.slowRequest(box,
+                    "tools.slow({}); return 1;", 30, (n, a) -> {
                         inside.countDown();
                         try {
                             release.await(30, TimeUnit.SECONDS);
@@ -107,7 +103,7 @@ class JsLimitsTest {
                             Thread.currentThread().interrupt();
                         }
                         return "ok";
-                    }, null));
+                    })));
             assertTrue(inside.await(30, TimeUnit.SECONDS));
 
             JsResult second = box.run("return 2;");
@@ -177,7 +173,7 @@ class JsLimitsTest {
 
             assertTrue(r.ok(), r.toString());
             assertEquals("[2,4]", r.value());
-            assertTrue(box.describeProfile().contains("untrusted"), box.describeProfile());
+            assertTrue(box.describe().contains("untrusted"), box.describe());
         }
     }
 }

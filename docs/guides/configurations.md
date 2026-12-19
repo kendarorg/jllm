@@ -13,7 +13,9 @@ Three ready-made configurations ship in the repository (`samples/runConfigs/`) a
 Without it the safe one runs; `unsafe` must be named explicitly. From source the web app runs in `samples/runConfigs/<name>/tmp`
 with its chats in `tmp/chats`; the CLI works on the current directory.
 
-Even `webSafe` and `cliSafe` are a baseline for one trusted user, not a ceiling. For shared or exposed deployments go
+Even `webSafe` and `cliSafe` are a baseline for one trusted user, not a ceiling: all three are for testing. A real
+setup is built with the [guided setup](../getting-started/setup-wizard.md), which starts from a `.jllm` directory, a SQL
+store, one of its ready-made setups or an empty draft. For shared or exposed deployments go
 further with [Hardened configuration](../enterprise/hardened-config.md). `webSafe` runs `docker-isolated` with
 `scope=user`: the user's chats share one container (see [Scope](sandbox.md#scope-one-container-per-chat-or-per-user)).
 

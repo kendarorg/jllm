@@ -49,6 +49,11 @@ editor and a runs screen. It is meant for localhost or a trusted network; for an
 [security model](../enterprise/security-model.md) and [Deployment](../enterprise/deployment.md). Properties, REST and
 SSE API: [jllm-web](../../jllm-web/README.md).
 
+## Guided setup
+
+`jllm-setup` writes the configuration of either front end (providers, plugins, MCP, roles, users) from a local browser
+wizard and composes the start command: [Guided setup](setup-wizard.md).
+
 ## Permission modes
 
 | Mode | Runs without asking |

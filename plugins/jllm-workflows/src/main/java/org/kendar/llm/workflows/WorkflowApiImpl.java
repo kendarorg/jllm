@@ -301,6 +301,61 @@ public final class WorkflowApiImpl implements WorkflowApi {
         return workflows.history(user, runId);
     }
 
+    /** While an administrator switched runs off, the host walks nothing either: refused like a start, asked again later. */
+    private void refuseWhenRunsOff() {
+        RunStartGate g = gate.get();
+        String refusal = g == null ? null : g.refusal(false);
+        if (refusal != null) throw new RunsDisabledException(refusal);
+    }
+
+    @Override
+    public JsonNode expireWaiting(java.time.Duration period) {
+        ArrayNode out = Json.M.createArrayNode();
+        refuseWhenRunsOff();
+        workflows.nodes().runAsLeader("flow-expire", period, () -> {
+            seedRoles();
+            workflows.expire(System.currentTimeMillis()).forEach(r -> out.add(changed(r.runId())));
+        });
+        return out;
+    }
+
+    @Override
+    public JsonNode recoverRuns(boolean atStart, java.time.Duration period) {
+        ArrayNode out = Json.M.createArrayNode();
+        refuseWhenRunsOff();
+        if (atStart) {
+            seedRoles();
+            workflows.recover(true).forEach(r -> out.add(changed(r.runId())));
+        }
+        workflows.nodes().runAsLeader("flow-recover", period, () -> {
+            seedRoles();
+            workflows.recover(false).forEach(r -> out.add(changed(r.runId())));
+        });
+        return out;
+    }
+
+    /**
+     * A walk the host starts has no caller: the owner's roles are those seen at their last call in this process, else
+     * the ones the run recorded at that call (a restart forgets the first).
+     */
+    private void seedRoles() {
+        for (RunRecord r : workflows.allRuns()) {
+            if (r.ownerRoles == null || RunRecord.COMPLETED.equals(r.status) || RunRecord.FAILED.equals(r.status)
+                    || RunRecord.CANCELLED.equals(r.status)) continue;
+            Set<String> s = new java.util.HashSet<>();
+            r.ownerRoles.forEach(n -> s.add(n.asText()));
+            roles.putIfAbsent(r.user, Set.copyOf(s));
+        }
+    }
+
+    /** What the host tells the owner's streams about a run it walked. */
+    private ObjectNode changed(String runId) {
+        RunRecord rec = workflows.find(runId).orElse(null);
+        ObjectNode o = Json.M.createObjectNode().put("runId", runId);
+        if (rec == null) return o.put("status", RunRecord.CANCELLED);
+        return o.put("user", rec.user).put("status", rec.status).put("waiting", workflows.waiting(rec.user).size());
+    }
+
     static ObjectNode view(RunRecord rec) {
         ObjectNode o = Json.M.createObjectNode();
         o.put("runId", rec.runId).put("status", rec.status).put("flow", rec.flow.path("name").asText(""));

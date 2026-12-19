@@ -283,7 +283,7 @@ own login (the reply is a link to open); other logins are reserved to the admini
 ### Providers and temperature
 
 `providers` is a list of named model definitions (`name`, `type` = `anthropic` | `openai` | `openaiGpt62` | `gemini` | `grok` | `qwen` | `llamacpp` |
-`ollama` | `fake`, `baseUrl`, `apiKey`, `model`, `maxTokens`, `maxRetries`, `timeoutSeconds`, `requireApiKey`,
+`ollama` | `fake`, `baseUrl`, `apiKey`, `model`, `maxTokens`, `maxRetries`, `timeoutSeconds`, `streamIdleSeconds`, `requireApiKey`,
 `useMaxCompletionTokens`, `contextTokens`, `smallModel`, `temperature`, `order`, `thinking`, `stream`, `fast`, `pricing`, `grounding` (gemini only), `latencyMs` (fake only), and for per-user credentials `userAuth`, `oauth`, `allowGlobalFallback`, `headers`: see [Provider authentication](../guides/provider-auth.md)). The old names `anthropic`, `openai`, `openaiGpt62`, `gemini`, `grok`, `qwen`,
 `llamacpp`, `ollama`, `fake` stay valid without a definition. `gemini` uses the native Gemini API
 (`https://generativelanguage.googleapis.com/v1beta`, `generateContent` and `streamGenerateContent` with server-sent
@@ -379,7 +379,8 @@ the character-based size estimate; the per-agent calibration against measured us
   to `false` for a server whose streaming misbehaves. Helper calls (classifier, summaries, tool-group selection)
   never stream. OpenAI-compatible servers that send no usage in the stream leave the usage of that call empty.
   A call is retried, or passed to a fallback provider, only before its first delta; a stream that breaks after it
-  is retried as a whole (`text_reset` event first).
+  is retried as a whole (`text_reset` event first). A stream that sends no data for `streamIdleSeconds` (default
+  300, 1800 for `ollama`, `llamacpp` and `fake`) is aborted and retried like a broken stream.
 - An agent type may set `"provider": "<name>"`, `"temperature"` and `"thinking"`. The inline `model` of an agent was removed: define the model under `providers` and name it here.
 - `temperature` (0 to 2) is resolved agent type, then provider, then unset; unset means nothing is sent.
   `explore` uses 0.2 and `plan` 0.3. OpenAI-compatible clients send it, and retry once without it if the server
@@ -392,7 +393,10 @@ the character-based size estimate; the per-agent calibration against measured us
     thinking off. `max_tokens` is raised to fit the budget. Opus/Sonnet 4.6 and later, every 5.x (the default), Fable and Mythos think adaptively:
     the level is sent as `output_config.effort` (`minimal` and `low` both `low`), thinking cannot be turned off, and a forced `toolChoice` is ignored.
   - `openaiGpt62`: sent as `reasoning.effort`; `minimal` is `low`.
-  - OpenAI-compatible (openai, gemini, grok, qwen, llamacpp, ollama): sent as `reasoning_effort`; `minimal` is `minimal`, or `none`
+  - OpenAI-compatible, a model whose name contains `qwen` or `gemma`: sent as
+    `chat_template_kwargs: {"enable_thinking": true}` (`false` for `minimal`, except on `ollama`, which gets
+    `reasoning_effort: none`), without a `reasoning_effort`.
+  - OpenAI-compatible (openai, gemini, grok, qwen, llamacpp, ollama), other models: sent as `reasoning_effort`; `minimal` is `minimal`, or `none`
     on Ollama. A server that rejects it gets a retry: `minimal`/`none` steps down to `low`, anything else is
     dropped, and a warning is logged. The run continues.
 

@@ -12,7 +12,8 @@ import java.util.Map;
 
 /**
  * {@code /api/admin/audit}: the audit trail, read-only (the admin gate has already run). {@code GET} a filtered page,
- * {@code GET /export?format=jsonl|csv} a download, {@code GET /verify} the check of the hash chain.
+ * {@code GET /export?format=jsonl|csv} a download, {@code GET /verify} the check of the hash chain,
+ * {@code GET /forwarding} the delivery lag of each SIEM sink.
  */
 @RestController
 @RequestMapping("/api/admin/audit")
@@ -37,5 +38,10 @@ public class AuditController {
     @GetMapping("/verify")
     public Map<String, Object> verify() {
         return audit.verify();
+    }
+
+    @GetMapping("/forwarding")
+    public Map<String, Object> forwarding() {
+        return audit.forwarding();
     }
 }

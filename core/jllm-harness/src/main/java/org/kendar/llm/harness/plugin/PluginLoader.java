@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -58,21 +57,28 @@ public final class PluginLoader {
             throw new UncheckedIOException("Cannot list plugin directory " + pluginDir, e);
         }
         Set<String> ignore = JarIgnore.read(pluginDir);
+        List<PeerClassLoader> peers = new ArrayList<>();
+        Map<Path, PeerClassLoader> loaders = new java.util.LinkedHashMap<>();
         for (Path jar : jars) {
             if (JarIgnore.ignored(ignore, jar)) { // before any class loader: none of its code runs
                 warnings.add("plugin jar " + jar.getFileName() + " ignored by .jarignore");
                 continue;
             }
             try {
-                // one loader per jar: two versions of a plugin are both seen (and fail as a duplicate id)
-                URLClassLoader loader = new URLClassLoader(new URL[]{jar.toUri().toURL()},
-                        PluginLoader.class.getClassLoader()); // kept open for the life of the process
-                for (var provider : ServiceLoader.load(HarnessPlugin.class, loader).stream().toList()) {
-                    if (provider.type().getClassLoader() != loader) continue; // already found on the classpath
-                    out.add(new Candidate(provider.get(), jar.toString()));
-                }
+                // one loader per jar: two versions of a plugin are both seen (and fail as a duplicate id); kept open
+                // for the life of the process; a class a jar lacks is looked up in the other jars (plugin on plugin)
+                PeerClassLoader loader = new PeerClassLoader(jar.toUri().toURL(),
+                        PluginLoader.class.getClassLoader(), peers);
+                peers.add(loader);
+                loaders.put(jar, loader);
             } catch (IOException e) {
                 throw new UncheckedIOException("Cannot open plugin jar " + jar, e);
+            }
+        }
+        for (var e : loaders.entrySet()) { // all loaders exist before any plugin class is instantiated
+            for (var provider : ServiceLoader.load(HarnessPlugin.class, e.getValue()).stream().toList()) {
+                if (provider.type().getClassLoader() != e.getValue()) continue; // already found on the classpath
+                out.add(new Candidate(provider.get(), e.getKey().toString()));
             }
         }
         return out;

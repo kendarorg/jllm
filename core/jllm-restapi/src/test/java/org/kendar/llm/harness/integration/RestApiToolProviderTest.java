@@ -214,4 +214,56 @@ class RestApiToolProviderTest {
         assertThrows(ToolNames.CollisionException.class, () -> RestApiToolProvider.discover(api, http, MAPPER,
                 org.kendar.llm.harness.auth.Identity.ANONYMOUS, claims, Map.of(), org.kendar.llm.harness.tools.TruncationMode.HEAD));
     }
+
+    @Test
+    void configuredHeadersAreSentToTheSpecOriginButNotToAReferencedHost() throws Exception {
+        List<String> specKeys = new CopyOnWriteArrayList<>();
+        List<String> foreignKeys = new CopyOnWriteArrayList<>();
+        HttpServer foreign = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        foreign.createContext("/schemas.yaml", ex -> {
+            foreignKeys.add(String.valueOf(ex.getRequestHeaders().getFirst("X-Key")));
+            reply(ex, "Pet: {type: object, properties: {name: {type: string}}}\n", "application/yaml");
+        });
+        foreign.start();
+        try {
+            String foreignBase = "http://127.0.0.1:" + foreign.getAddress().getPort();
+            String spec = """
+                    openapi: 3.0.0
+                    info: {title: t, version: "1"}
+                    paths:
+                      /pet:
+                        get:
+                          operationId: getPet
+                          responses:
+                            '200':
+                              description: ok
+                              content:
+                                application/json:
+                                  schema: {$ref: '%s/schemas.yaml#/Pet'}
+                    """.formatted(foreignBase);
+            server.createContext("/ref.yaml", ex -> {
+                specKeys.add(String.valueOf(ex.getRequestHeaders().getFirst("X-Key")));
+                reply(ex, spec, "application/yaml");
+            });
+            RestApiToolProvider.discover(new RestApiSettings("t", base + "/api", base + "/ref.yaml", null,
+                            Map.of("X-Key", "secret"), null, null, null, null, null), http, MAPPER,
+                    org.kendar.llm.harness.auth.Identity.ANONYMOUS, null, Map.of(),
+                    org.kendar.llm.harness.tools.TruncationMode.HEAD);
+            assertEquals(List.of("secret"), specKeys);
+            assertFalse(foreignKeys.isEmpty(), "the referenced document was fetched");
+            assertTrue(foreignKeys.stream().allMatch("null"::equals), foreignKeys.toString());
+        } finally {
+            foreign.stop(0);
+        }
+    }
+
+    @Test
+    void sameOriginMatchesSchemeHostAndDefaultPort() throws Exception {
+        var p = RestApiToolProvider.sameOrigin("https://api.example.com/spec.json");
+        assertTrue(p.test(new java.net.URL("https://API.example.com:443/other.json")));
+        assertFalse(p.test(new java.net.URL("http://api.example.com/other.json")));
+        assertFalse(p.test(new java.net.URL("https://evil.example.com/other.json")));
+        assertFalse(p.test(new java.net.URL("https://api.example.com:8443/other.json")));
+        assertFalse(RestApiToolProvider.sameOrigin(null).test(new java.net.URL("https://api.example.com/")));
+    }
 }

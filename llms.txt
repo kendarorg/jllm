@@ -15,6 +15,7 @@ for development only.
 
 - [README and Quickstart](https://github.com/kendarorg/jllm/blob/main/README.md): web, terminal and embedded use, from the release zip or from source
 - [CLI and web](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/cli-and-web.md): build, run, permission modes
+- [Guided setup](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/setup-wizard.md): jllm-setup, a local browser wizard that writes providers, plugins, roles and users
 - [Embed in Java](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/embed-in-java.md): build a harness, run a chat, add tools
 - [Spring Boot](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/spring-boot.md): web API auto-configuration and harness beans
 - [Configurations](https://github.com/kendarorg/jllm/blob/main/docs/guides/configurations.md): unsafe, webSafe, cliSafe
@@ -25,7 +26,9 @@ for development only.
 - [Hardened configuration](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/hardened-config.md): the strictest value of each security setting
 - [Security model](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/security-model.md): threats, controls, what is not covered
 - [Threat model and acceptance](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/threat-model-and-acceptance.md): Docker sandbox threats, acceptance checklist
-- [Deployment](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/deployment.md): shapes, state and scaling
+- [Deployment](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/deployment.md): shapes, state and scaling, several nodes with `jllm.cluster=redis`
+- [Several web nodes](https://github.com/kendarorg/jllm/blob/main/frameworks/jllm-cluster-redis-spring-starter/README.md): Redis coordination, outage behaviour per port, run and container failover
+- [Backup and restore](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/backup-and-restore.md): SQL store and workspace snapshots
 - [Identity and access](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/identity-and-access.md): sign-in, roles, whose credentials a call uses
 - [Per-role limits](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/role-limits.md): model limits and cost budget per role
 - [Governance and audit](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/governance-and-audit.md): approvals, hooks, events
@@ -35,7 +38,7 @@ for development only.
 - [Tools](https://github.com/kendarorg/jllm/blob/main/docs/guides/tools.md): built-in and custom tools
 - [MCP and REST](https://github.com/kendarorg/jllm/blob/main/docs/guides/mcp.md): MCP servers and REST APIs from OpenAPI
 - [Sandboxes](https://github.com/kendarorg/jllm/blob/main/docs/guides/sandbox.md): local, Docker, daemon, remote
-- [JavaScript sandbox](https://github.com/kendarorg/jllm/blob/main/docs/guides/js.md): run_js on GraalJS
+- [JavaScript sandbox](https://github.com/kendarorg/jllm/blob/main/docs/guides/js.md): run_js on GraalJS, in process or inside the chat's sandbox container
 - [Flows](https://github.com/kendarorg/jllm/blob/main/docs/guides/workflow.md): deterministic business processes
 - [Provider authentication](https://github.com/kendarorg/jllm/blob/main/docs/guides/provider-auth.md): global keys, per-user keys and OAuth
 - [LiteLLM](https://github.com/kendarorg/jllm/blob/main/docs/guides/litellm.md): one proxy key per user, budgets and rate limits by role
@@ -50,6 +53,7 @@ for development only.
 - [jllm-cli](https://github.com/kendarorg/jllm/blob/main/jllm-cli/README.md): flags, slash commands, local models
 - [jllm-web](https://github.com/kendarorg/jllm/blob/main/jllm-web/README.md): properties, REST and SSE API
 - [jllm-harness](https://github.com/kendarorg/jllm/blob/main/core/jllm-harness/README.md): library API
+- [History](https://github.com/kendarorg/jllm/blob/main/docs/reference/history.md): how the project evolved, by stage
 
 ## Optional
 
@@ -57,3 +61,5 @@ for development only.
 - [JVM landscape](https://github.com/kendarorg/jllm/blob/main/docs/comparisons/jvm-landscape.md): Spring AI, LangChain4j, ADK, Koog
 - [Roadmap and limits](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/roadmap-and-limits.md): known gaps
 - [INTERNALS](https://github.com/kendarorg/jllm/blob/main/docs/reference/internals.md): architecture details
+- [Evaluation](https://github.com/kendarorg/jllm/blob/main/eval/README.md): feature suite, harness-bench and SWE-bench runs against opencode and mini agents, the eval runner
+- [Eval results](https://github.com/kendarorg/jllm/blob/main/eval/index.md): one row per recorded run

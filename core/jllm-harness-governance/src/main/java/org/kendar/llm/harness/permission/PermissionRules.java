@@ -241,14 +241,22 @@ public final class PermissionRules {
         }
     }
 
-    static String mainArgument(String tool, JsonNode input) {
-        String field = switch (tool) {
+    /**
+     * The input field an argument pattern is searched in for the tool, or null when the pattern is searched in the
+     * compact JSON of the whole input.
+     */
+    public static String argumentField(String tool) {
+        return switch (tool) {
             case "bash" -> "command";
             case "read_file", "write_file", "edit_file", "web_download" -> "path";
             case "web_fetch" -> "url";
             case "web_search", "wikipedia_search" -> "query";
             default -> null;
         };
+    }
+
+    static String mainArgument(String tool, JsonNode input) {
+        String field = argumentField(tool);
         if (field != null && input != null && input.hasNonNull(field)) {
             String v = input.get(field).asText();
             return "path".equals(field) ? v.replace('\\', '/') : v;

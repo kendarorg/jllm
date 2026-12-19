@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.sandbox;
 
+import org.kendar.llm.harness.testsupport.docker.DockerEndpoints;
+import org.kendar.llm.harness.testsupport.docker.RequiresDocker;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -19,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * writes to {@code .jllm} and {@code .git/hooks} must not reach the host, the scratchpad and other files must.
  */
 @Tag("docker")
+@RequiresDocker
 class DockerProjectProtectionTest {
 
     @TempDir
@@ -27,7 +30,7 @@ class DockerProjectProtectionTest {
     private int docker(List<String> args) throws Exception {
         List<String> cmd = new ArrayList<>(List.of("docker"));
         cmd.addAll(args);
-        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        Process p = DockerEndpoints.require().applyTo(new ProcessBuilder(cmd)).redirectErrorStream(true).start();
         p.getInputStream().readAllBytes();
         if (!p.waitFor(120, TimeUnit.SECONDS)) {
             p.destroyForcibly();
@@ -39,7 +42,7 @@ class DockerProjectProtectionTest {
     @Test
     void containerCannotWriteJllmOrGitHooksToTheHost() throws Exception {
         try {
-            Assumptions.assumeTrue(docker(List.of("version")) == 0, "no docker daemon");
+            Assumptions.assumeTrue(docker(List.of("version")) == 0, "the docker CLI cannot reach " + DockerEndpoints.require().uri());
         } catch (java.io.IOException e) {
             Assumptions.abort("no docker binary");
         }

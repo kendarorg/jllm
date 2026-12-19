@@ -32,6 +32,12 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <!-- the cluster ports; the in-memory cluster is the single-node default -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>com.nimbusds</groupId>
             <artifactId>nimbus-jose-jwt</artifactId>
             <version>10.10</version>
@@ -39,6 +45,14 @@
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- SharedTestBackend: several nodes over one in-memory cluster backend -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
             <scope>test</scope>
         </dependency>
         <dependency>

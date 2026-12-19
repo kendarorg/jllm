@@ -48,7 +48,7 @@ class RoleModesWebTest {
             public ModelResponse complete(ModelRequest request) {
                 var content = MAPPER.createArrayNode();
                 content.addObject().put("type", "text").put("text", "ok");
-                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
+                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0, 0));
             }
 
             @Override
@@ -105,10 +105,10 @@ class RoleModesWebTest {
                 String tool = calls.next();
                 content.addObject().put("type", "tool_use").put("id", "t-" + tool).put("name", tool)
                         .set("input", MAPPER.createObjectNode());
-                return new ModelResponse(content, "tool_use", new Usage(1, 1, 0, 0, 0, 0, 0));
+                return new ModelResponse(content, "tool_use", new Usage(1, 1, 0, 0, 0, 0, 0, 0));
             }
             content.addObject().put("type", "text").put("text", "done");
-            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
+            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0, 0));
         }
 
         @Override

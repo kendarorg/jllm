@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.hooks.HookEvent;
+import org.kendar.llm.harness.hooks.HookResult;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -55,8 +56,11 @@ class RateLimitsTest {
     private RateLimits limits(int anonymous) {
         return new RateLimits(id -> limitsOf.getOrDefault(id, RoleLimits.NONE), id -> running.getOrDefault(id, 0),
                 id -> chats.getOrDefault(id, 0),
-                ctx -> audit.add(ctx.input().path("action").asText() + " " + ctx.input().path("target").asText()
-                        + " " + ctx.input().path("detail").asText()), clock, new InMemoryRateLimiter(clock), anonymous);
+                ctx -> {
+                    audit.add(ctx.input().path("action").asText() + " " + ctx.input().path("target").asText()
+                            + " " + ctx.input().path("detail").asText());
+                    return HookResult.allow();
+                }, new InMemoryRateLimiter(clock), new LocalUsageLedger(clock), anonymous);
     }
 
     private static RoleLimits only(String key, long n) {
@@ -239,7 +243,7 @@ class RateLimitsTest {
     void aBrokenStoredEntryLimitsNobody() {
         RateLimits l = new RateLimits(id -> {
             throw new IllegalArgumentException("bad");
-        }, id -> 0, id -> 0, null, clock, new InMemoryRateLimiter(clock), 0);
+        }, id -> 0, id -> 0, null, new InMemoryRateLimiter(clock), new LocalUsageLedger(clock), 0);
         assertNull(l.request("u"));
     }
 

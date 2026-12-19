@@ -118,4 +118,24 @@ public interface WorkflowApi {
     JsonNode run(String user, Set<String> roles, String runId);
 
     JsonNode history(String user, Set<String> roles, String runId);
+
+    /**
+     * System task, for the host's scheduler (never a user call): ends every waiting run whose waiting time passed; the
+     * step takes its timeout path or fails. With several nodes on one store only one node does it per {@code period}.
+     *
+     * @param period how often the host calls it
+     * @return {@code [{runId, user, status, waiting}]}: the runs walked, with their owner's number of waiting runs
+     * @throws RunsDisabledException while runs are switched off (nothing is walked; call again later)
+     */
+    JsonNode expireWaiting(java.time.Duration period);
+
+    /**
+     * System task, for the host's scheduler: continues the runs left pending or running by a process that stopped.
+     * {@code atStart} (once, when the host starts) takes this node's own runs; every call takes the runs of nodes that
+     * are no longer alive, on one node per {@code period}. A run another live node walks is never taken.
+     *
+     * @return the runs walked, as for {@link #expireWaiting}
+     * @throws RunsDisabledException while runs are switched off (nothing is walked; call again later, still at start)
+     */
+    JsonNode recoverRuns(boolean atStart, java.time.Duration period);
 }

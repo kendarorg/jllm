@@ -37,7 +37,7 @@ class RemoteExecSandboxExecutorTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        Assumptions.assumeTrue(has("python", "--version") || has("python3", "--version"), "python needed");
+        Assumptions.assumeTrue(TestPython.available(), "python needed (python, python3 or py)");
         Assumptions.assumeTrue(has("sh", "-c", "true"), "sh needed");
         System.setProperty("jllm.home", tmp.resolve("home").toString());
         docker = new FakeDocker(tmp.resolve("ws"));
@@ -217,7 +217,10 @@ class RemoteExecSandboxExecutorTest {
         assertTrue(create.contains("--label jllm.owner=chat-1"), create);
         assertEquals(1, docker.count("run"), "volume handed to the container user");
         box.deleteWorkDir("chat-1");
-        assertEquals(List.of("rm", "-f", "-v", "jllm-web-chat-1"), docker.last("rm").subList(0, 4));
+        // the chat's container, then its script container (if any)
+        assertTrue(docker.calls.stream().anyMatch(c -> c.size() >= 5 && c.subList(1, 5).equals(List.of("rm", "-f", "-v", "jllm-web-chat-1"))),
+                docker.calls.toString());
+        assertEquals(List.of("rm", "-f", "-v", "jllm-web-chat-1-js"), docker.last("rm").subList(0, 4));
         assertFalse(Files.exists(base.resolve("chat-1")));
     }
 
@@ -567,7 +570,7 @@ class RemoteExecSandboxExecutorTest {
         RemoteExecSandboxExecutor box = web(base);
         box.execute("chat-1", "echo kept > keep.txt", Duration.ofSeconds(30));
         box.close(); // backs up, then removes the container
-        assertTrue(Files.isRegularFile(base.resolve(".backups/chat/chat-1.bin")));
+        assertTrue(Files.isDirectory(base.resolve(".snapshots/chat/chat-1")));
         assertTrue(docker.count("rm") >= 1);
         docker.stopDaemon();
         ExecutionResult r = web(base).execute("chat-1", "cat keep.txt", Duration.ofSeconds(30));
@@ -601,7 +604,7 @@ class RemoteExecSandboxExecutorTest {
                 ".jllm/settings.json", "evil", "sub/.git/x", "kept", WorkspaceArchive.EXEC_MANIFEST,
                 ".git/hooks/pre-commit\nok.txt");
         Path dst = tmp.resolve("dst");
-        assertEquals(2, WorkspaceArchive.unpack(zip, dst));
+        assertEquals(2, WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(zip), dst));
         assertTrue(Files.isRegularFile(dst.resolve("ok.txt")));
         assertFalse(Files.exists(dst.resolve(".git")), "no .git comes back");
         assertFalse(Files.exists(dst.resolve(".jllm")));
@@ -629,7 +632,10 @@ class RemoteExecSandboxExecutorTest {
         box.execute("chat-1", "mkdir -p .git/hooks .jllm && echo x > .git/hooks/pre-commit && echo y > .jllm/s.json"
                 + " && echo kept > keep.txt", Duration.ofSeconds(30));
         box.close();
-        byte[] zip = Files.readAllBytes(base.resolve(".backups/chat/chat-1.bin"));
+        byte[] zip;
+        try (var f = box.openBackup("chat/chat-1")) {
+            zip = f.readAllBytes();
+        }
         List<String> names = entriesOf(zip);
         assertTrue(names.contains("keep.txt"), names.toString());
         assertTrue(names.stream().noneMatch(n -> n.startsWith(".git/") || n.startsWith(".jllm/")), names.toString());
@@ -657,7 +663,7 @@ class RemoteExecSandboxExecutorTest {
         Files.writeString(src.resolve(".jllm/checkpoints/c/k"), "k");
         byte[] zip = WorkspaceArchive.pack(src);
         Path dst = tmp.resolve("dst");
-        assertEquals(1, WorkspaceArchive.unpack(zip, dst));
+        assertEquals(1, WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(zip), dst));
         assertTrue(Files.exists(dst.resolve("a/b/f.txt")));
         assertFalse(Files.exists(dst.resolve(".jllm")), "nothing under .jllm comes back to the host");
         assertFalse(Files.exists(dst.resolve(".jllm/history")));
@@ -671,7 +677,7 @@ class RemoteExecSandboxExecutorTest {
             z.write(1);
             z.closeEntry();
         }
-        assertThrows(IOException.class, () -> WorkspaceArchive.unpack(bad.toByteArray(), dst));
+        assertThrows(IOException.class, () -> WorkspaceArchive.unpack(new java.io.ByteArrayInputStream(bad.toByteArray()), dst));
     }
 
     /** Fake docker CLI: remembers the calls and starts the real daemon on {@code start}. */
@@ -692,6 +698,8 @@ class RemoteExecSandboxExecutorTest {
         boolean exists;
         final java.util.Set<String> volumes = new java.util.HashSet<>();
         final java.util.Set<String> networks = new java.util.HashSet<>();
+        /** Images committed and not removed, as {@code repository:tag}. */
+        final java.util.Set<String> images = new java.util.LinkedHashSet<>();
         int port;
         Process daemon;
         String agentDir;
@@ -777,6 +785,18 @@ class RemoteExecSandboxExecutorTest {
                 case "rm":
                     stopDaemon();
                     return new Result("", "", 0, false);
+                case "commit":
+                    images.add(argv.get(argv.size() - 1));
+                    return new Result("", "", 0, false);
+                case "rmi":
+                    images.remove(argv.get(argv.size() - 1));
+                    return new Result("", "", 0, false);
+                case "images": {
+                    String repo = argv.stream().filter(a -> a.startsWith("reference=")).findFirst().orElse("reference=")
+                            .substring("reference=".length());
+                    return new Result(String.join("\n", images.stream().filter(i -> i.startsWith(repo + ":")).toList()),
+                            "", 0, false);
+                }
                 case "image":
                     if (imageSize >= 0 && argv.contains("{{.Size}}")) return new Result(imageSize + "\n", "", 0, false);
                     return new Result("", "", 0, false);
@@ -825,7 +845,7 @@ class RemoteExecSandboxExecutorTest {
             try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
                 port = s.getLocalPort();
             }
-            ProcessBuilder pb = new ProcessBuilder(has("python", "--version") ? "python" : "python3",
+            ProcessBuilder pb = new ProcessBuilder(TestPython.command(),
                     Path.of(agentDir, "sandbox-agent.py").toString());
             stateDir = Files.createTempDirectory(workspace.getParent(), "state");
             pb.environment().put("JLLM_STATE_DIR", stateDir.toString());

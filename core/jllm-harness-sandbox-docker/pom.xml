@@ -27,12 +27,17 @@
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <central-publish.skip>true</central-publish.skip>
         <!-- tests tagged "slow" or "docker" are skipped; run them with: mvn test -DexcludedGroups=none -Dgroups=slow|docker -->
         <excludedGroups>slow,docker</excludedGroups>
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-test-docker</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-harness-sandbox</artifactId>
@@ -41,6 +46,17 @@
         <dependency>
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-harness-sandbox-local</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <!-- the workspace snapshot store: where the workspace of a container is kept -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-snapshot</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

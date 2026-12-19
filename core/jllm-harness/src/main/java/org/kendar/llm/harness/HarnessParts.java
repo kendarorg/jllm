@@ -25,5 +25,6 @@ record HarnessParts(AgentService service, ChatSessionService sessions, HarnessTo
                     PermissionRules permissionRules, ContentWarnings contentWarnings,
                     ServiceRegistry services, ProviderCatalog providers, ModelSwitch modelSwitch, ModelSwitch fastSwitch, int maxParallel,
                     Checkpoints checkpoints, StorageQuota quota, HarnessAuth auth, Hooks hooks, RunExecutor runs,
-                    HarnessMetrics metrics, String defaultProvider) {
+                    HarnessMetrics metrics, String defaultProvider,
+                    org.kendar.llm.harness.state.StateStore stateStore) {
 }

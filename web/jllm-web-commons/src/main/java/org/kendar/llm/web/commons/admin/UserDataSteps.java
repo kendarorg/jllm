@@ -49,17 +49,15 @@ public final class UserDataSteps {
                                 Permissions permissions, LoginSessionRepository sessions, LoginThrottle throttle) {
         // ---- revoke: nothing new is written while the data goes
         lifecycle.register("sessions", Phase.REVOKE, id -> sessions.revokeUser(id, null));
-        lifecycle.register("runs", Phase.REVOKE, id -> {
-            for (ChatSessionData c : harness.sessions().list(id)) {
-                if (harness.isRunning(c.chatId())) harness.cancel(c.chatId(), true);
-            }
-        });
+        lifecycle.register("runs", Phase.REVOKE, id -> stopRuns(harness, id, RUNS_STOP_WAIT));
 
         // ---- data
         lifecycle.register("chats", id -> {
-            // history, sub-agent runs and uploaded files live with the chat; the workspace first (the sandbox looks up
-            // the chat's owner to find the container), then the chat itself
+            // history, sub-agent runs and uploaded files live with the chat; the run state the cluster keeps (stopped
+            // with an error while its backend is down, before anything of the chat goes, so a retry finds the chat);
+            // the workspace (the sandbox looks up the chat's owner to find the container), then the chat itself
             for (ChatSessionData c : harness.sessions().list(id)) {
+                harness.forgetRunState(c.chatId());
                 harness.sandbox().deleteWorkDir(c.chatId());
                 harness.deleteChat(c.chatId());
             }
@@ -149,6 +147,37 @@ public final class UserDataSteps {
             m.put("connected", names);
             sink.json("connections.json", m);
         });
+    }
+
+    /** How long the {@code runs} step waits for the cancelled runs of a user to end, on every node. */
+    static final java.time.Duration RUNS_STOP_WAIT = java.time.Duration.ofSeconds(30);
+
+    /**
+     * Cancels the user's runs, on whichever node, and waits until none is left: a run that is still ending would
+     * write to the chat, its events and its workspace while the data goes.
+     *
+     * @throws IllegalStateException when a run is still going after {@code wait} (the delete stops there and can be
+     *                               retried)
+     */
+    static void stopRuns(AgentHarness harness, String userId, java.time.Duration wait) {
+        List<String> chats = harness.sessions().list(userId).stream().map(ChatSessionData::chatId).toList();
+        for (String c : chats) {
+            if (harness.isRunning(c)) harness.cancel(c, true);
+        }
+        long end = System.nanoTime() + wait.toNanos();
+        while (true) {
+            List<String> running = chats.stream().filter(harness::isRunning).toList();
+            if (running.isEmpty()) return;
+            if (System.nanoTime() > end) {
+                throw new IllegalStateException("runs still ending after " + wait.toSeconds() + " s: " + running);
+            }
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while the runs end", e);
+            }
+        }
     }
 
     private static JsonNode parse(String json) throws IOException {

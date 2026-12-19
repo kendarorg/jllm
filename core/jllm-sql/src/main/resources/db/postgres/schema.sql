@@ -97,16 +97,33 @@ CREATE TABLE agents (
     name TEXT NOT NULL PRIMARY KEY,
     doc  TEXT NOT NULL
 );
--- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); tarball is a BigFilesStorage key.
+-- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); snapshot is the id of the
+-- workspace snapshot taken with it (in the snapshot store), image the docker commit of the container.
 CREATE TABLE sandbox_backups (
     owner_key   TEXT PRIMARY KEY,
     image       TEXT,
-    tarball     TEXT NOT NULL,
+    snapshot    TEXT NOT NULL,
     docker_host TEXT NOT NULL,
     created_at  BIGINT NOT NULL,
     expires_at  BIGINT NOT NULL,
     user_id     TEXT
 );
+-- The workspace snapshot of a conversation step: the snapshot (owner and id in the snapshot store) and the chat step it
+-- matches (the number of messages of the chat), with its size, what it added to the store and how long it took.
+CREATE TABLE workspace_snapshots (
+    owner_key   TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    chat_id     TEXT NOT NULL,
+    step        BIGINT NOT NULL,
+    reason      TEXT NOT NULL,
+    backend     TEXT NOT NULL,
+    created_at  BIGINT NOT NULL,
+    size_bytes  BIGINT NOT NULL,
+    added_bytes BIGINT NOT NULL,
+    duration_ms BIGINT NOT NULL,
+    PRIMARY KEY (owner_key, snapshot_id)
+);
+CREATE INDEX idx_wsnap_chat ON workspace_snapshots(chat_id);
 CREATE TABLE chats (
     chat_id                 TEXT PRIMARY KEY,
     agent_id                TEXT,
@@ -126,7 +143,10 @@ CREATE TABLE chats (
     chat_tools              TEXT,
     tainted_tool_uses       TEXT,
     cost_usd                DOUBLE PRECISION NOT NULL DEFAULT 0,
-    unpriced_turns          INTEGER NOT NULL DEFAULT 0
+    reasoning_tokens        BIGINT NOT NULL DEFAULT 0,
+    estimated_reasoning_tokens BIGINT NOT NULL DEFAULT 0,
+    unpriced_turns          INTEGER NOT NULL DEFAULT 0,
+    version                 BIGINT NOT NULL DEFAULT 1
 );
 CREATE INDEX idx_chats_updated ON chats(updated_at);
 CREATE INDEX idx_chats_principal ON chats(principal, updated_at);
@@ -203,5 +223,11 @@ CREATE TABLE audit_events (
 CREATE INDEX idx_audit_at ON audit_events(at);
 CREATE INDEX idx_audit_actor ON audit_events(actor);
 CREATE INDEX idx_audit_action ON audit_events(action);
+
+CREATE TABLE audit_forward (
+    sink       TEXT NOT NULL PRIMARY KEY,
+    last_seq   BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+);
 
 CREATE TABLE schema_version (version INTEGER NOT NULL PRIMARY KEY);

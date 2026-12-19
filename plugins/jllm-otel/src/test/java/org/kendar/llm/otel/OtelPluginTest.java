@@ -58,7 +58,7 @@ class OtelPluginTest {
     @Test
     void spansNestByAgentRun() throws Exception {
         fire(HookContext.before(HookEvent.PRE_AGENT, "c1", HookContext.MAIN, "p"));
-        fire(HookContext.afterLlm("c1", HookContext.MAIN, "t", false, 200, new Usage(100, 20, 5, 3, 8, 0.125, 0)));
+        fire(HookContext.afterLlm("c1", HookContext.MAIN, "t", false, 200, new Usage(100, 20, 5, 3, 8, 0, 0.125, 0)));
         fire(HookContext.before(HookEvent.PRE_AGENT, "c1", "explore", "p"));
         fire(HookContext.postTool("c1", "read_file", null, "o", true, 50));
         fire(HookContext.after(HookEvent.POST_AGENT, "c1", "explore", "x", false));

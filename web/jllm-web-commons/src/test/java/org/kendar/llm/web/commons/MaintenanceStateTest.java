@@ -65,10 +65,10 @@ class MaintenanceStateTest {
         var check = HealthChecks.maintenance(state);
         assertNull(check.probe().run());
         state.enter(null);
-        var e = assertThrows(IllegalStateException.class, () -> check.probe().run());
+        var e = assertThrows(HealthApi.CheckFailed.class, () -> check.probe().run());
         assertTrue(e.getMessage().contains("ENTERING"));
         state.on();
-        assertThrows(IllegalStateException.class, () -> check.probe().run());
+        assertThrows(HealthApi.CheckFailed.class, () -> check.probe().run());
         state.leave();
         assertNull(check.probe().run());
     }

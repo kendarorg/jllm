@@ -33,6 +33,12 @@
     <dependencies>
         <dependency>
             <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-test-docker</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-commons</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -151,6 +157,25 @@
             <artifactId>jllm-harness-agent</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- not shaded: the public API (AgentService, WebPluginHost, SandboxFactory) uses their types, and plugins
+             (cluster backends, snapshot stores) implement them; declared so the reduced pom keeps them for consumers.
+             jllm-commons is excluded: it is shaded in. -->
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster</artifactId>
+            <version>${project.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.kendar.llm</groupId>
+                    <artifactId>jllm-commons</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-snapshot</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <dependency>
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-mcp</artifactId>
@@ -216,6 +241,26 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <!-- RedisClusterRunsTest: the runs over several nodes on a real Redis -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster-redis</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- SharedTestBackend: several nodes over one in-memory cluster backend -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-cluster</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
@@ -248,6 +293,8 @@
                         </goals>
                         <configuration>
                             <createDependencyReducedPom>true</createDependencyReducedPom>
+                            <!-- the bundled modules' third-party runtime deps (jsoup, swagger-parser, ...) must stay in the reduced pom -->
+                            <promoteTransitiveDependencies>true</promoteTransitiveDependencies>
                             <shadedArtifactAttached>false</shadedArtifactAttached>
                             <createSourcesJar>true</createSourcesJar>
                             <artifactSet>
@@ -299,6 +346,7 @@
                         <phase>verify</phase>
                         <goals><goal>check</goal></goals>
                         <configuration>
+                            <skip>${skipTests}</skip>
                             <rules>
                                 <rule>
                                     <element>PACKAGE</element>
@@ -312,6 +360,23 @@
                                     </limits>
                                 </rule>
                             </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- the shade plugin replaces the project pom with dependency-reduced-pom.xml, which still has the unresolved ${revision} parent
+                 (and, under -Pdeploy, no license/developers: Central rejects it). Flatten again AFTER shade so the installed/published pom is the reduced one, flattened. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>flatten-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>flatten-after-shade</id>
+                        <phase>package</phase>
+                        <goals><goal>flatten</goal></goals>
+                        <!-- resolveCiFriendliesOnly rewrites the original model and would ignore the reduced pom: ossrh reads the current pom file -->
+                        <configuration>
+                            <flattenMode>ossrh</flattenMode>
                         </configuration>
                     </execution>
                 </executions>

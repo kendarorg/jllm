@@ -2,6 +2,7 @@ package org.kendar.llm.harness.permission;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.kendar.llm.harness.audit.AuditWriteException;
 import org.kendar.llm.harness.state.InMemoryStateStore;
 import org.kendar.llm.harness.state.StateStore;
 import org.kendar.llm.harness.util.Uuids;
@@ -72,16 +73,18 @@ public class ApprovalService {
      */
     public ApprovalDecision await(String chatId, String type, String title, String preview, String proposed,
                                   Consumer<PendingApproval> onCreated, BooleanSupplier cancelled) {
-        return await(chatId, type, title, preview, proposed, onCreated, cancelled, null);
+        return await(chatId, type, title, preview, proposed, onCreated, cancelled, null, null);
     }
 
     /**
      * As above; {@code alreadyAllowed} is re-checked once this call's turn comes, so a grant given to an earlier
      * dialog of the same chat (e.g. "allow writes in this folder") covers the calls queued behind it.
+     * {@code onApproved} stores such a grant while this chat's dialog lock is still held, so the next queued call
+     * already sees it (it is called only for an approved decision).
      */
     public ApprovalDecision await(String chatId, String type, String title, String preview, String proposed,
                                   Consumer<PendingApproval> onCreated, BooleanSupplier cancelled,
-                                  BooleanSupplier alreadyAllowed) {
+                                  BooleanSupplier alreadyAllowed, Consumer<ApprovalDecision> onApproved) {
         ReentrantLock lock = dialogs.computeIfAbsent(chatId, k -> new ReentrantLock(true));
         try {
             while (!lock.tryLock(500, TimeUnit.MILLISECONDS)) {
@@ -96,7 +99,9 @@ public class ApprovalService {
             if (alreadyAllowed != null && alreadyAllowed.getAsBoolean()) {
                 return new ApprovalDecision(true, null, false, false);
             }
-            return show(chatId, type, title, preview, proposed, onCreated, cancelled);
+            ApprovalDecision d = show(chatId, type, title, preview, proposed, onCreated, cancelled);
+            if (onApproved != null && d.approved()) onApproved.accept(d);
+            return d;
         } finally {
             lock.unlock();
         }
@@ -110,35 +115,36 @@ public class ApprovalService {
         ApprovalDecision d = ApprovalDecision.REJECTED;
         String how = "timeout";
         try {
+            notify(onShown, approval);
             if (onCreated != null) onCreated.accept(approval);
             long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
             while (System.currentTimeMillis() < deadline) {
                 if (cancelled != null && cancelled.getAsBoolean()) {
                     how = "cancelled";
-                    return d;
+                    break;
                 }
                 try {
                     d = p.future().get(500, TimeUnit.MILLISECONDS);
                     how = "user";
-                    return d;
+                    break;
                 } catch (TimeoutException ignored) {
                     // poll again
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     how = "cancelled";
-                    return d;
+                    break;
                 } catch (Exception e) { // boundary: an approval listener failing means rejected
                     log.debug("Approval failed, rejected: {}", e.toString());
                     how = "error";
-                    return d;
+                    break;
                 }
             }
-            return d;
         } finally {
             Map<String, Pending> m = pending.get(chatId);
             if (m != null) m.remove(approval.id());
-            decided(new Decided(approval, d, how));
+            if (!decided(new Decided(approval, d, how))) d = ApprovalDecision.REJECTED;
         }
+        return d;
     }
 
     /**
@@ -150,20 +156,56 @@ public class ApprovalService {
     public record Decided(PendingApproval approval, ApprovalDecision decision, String how) {
     }
 
-    private volatile Consumer<Decided> onDecided;
+    private final List<Consumer<Decided>> onDecided = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<Consumer<PendingApproval>> onShown = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-    /** Called on the waiting thread after every dialog shown (not for calls allowed by an earlier grant). */
+    /**
+     * Adds a listener called on the waiting thread after every dialog shown (not for calls allowed by an earlier
+     * grant): the audit trail, and the copy other nodes read is removed.
+     */
     public void onDecided(Consumer<Decided> listener) {
-        this.onDecided = listener;
+        onDecided.add(listener);
     }
 
-    private void decided(Decided d) {
-        Consumer<Decided> l = onDecided;
-        if (l == null) return;
-        try {
-            l.accept(d);
-        } catch (RuntimeException e) { // boundary: the audit listener never changes the decision
-            log.warn("Approval listener failed: {}", e.toString());
+    /**
+     * Adds a listener called on the waiting thread when a dialog is shown, before the caller's own callback: the copy
+     * other nodes of a cluster list and answer.
+     */
+    public void onShown(Consumer<PendingApproval> listener) {
+        onShown.add(listener);
+    }
+
+    /** How long a dialog waits for an answer before it counts as rejected. */
+    public int timeoutSeconds() {
+        return timeoutSeconds;
+    }
+
+    /**
+     * Tells the listeners; false when the decision could not be recorded ({@link AuditWriteException}): the dialog
+     * then counts as rejected. Any other listener failure is logged and leaves the decision as it is.
+     */
+    private boolean decided(Decided d) {
+        boolean recorded = true;
+        for (Consumer<Decided> l : onDecided) {
+            try {
+                l.accept(d);
+            } catch (AuditWriteException e) {
+                log.warn("Approval {} not recorded, rejected: {}", d.approval().id(), e.getMessage());
+                recorded = false;
+            } catch (RuntimeException e) { // boundary: a failing listener leaves the decision as it is
+                log.warn("Approval listener failed: {}", e.toString());
+            }
+        }
+        return recorded;
+    }
+
+    private static <T> void notify(List<Consumer<T>> listeners, T value) {
+        for (Consumer<T> l : listeners) {
+            try {
+                l.accept(value);
+            } catch (RuntimeException e) { // boundary: a listener never changes the decision
+                log.warn("Approval listener failed: {}", e.toString());
+            }
         }
     }
 
@@ -440,6 +482,14 @@ public class ApprovalService {
             if (n != null && n.isArray()) n.forEach(t -> set.add(t.asText()));
             return set;
         });
+    }
+
+    /**
+     * Drops the grants of the chat kept in memory: the next check reads them from the state store again (a run starts
+     * on this node after another node added grants).
+     */
+    public void reload(String chatId) {
+        grants.remove(chatId);
     }
 
     /** Drops the grants of a deleted chat. */

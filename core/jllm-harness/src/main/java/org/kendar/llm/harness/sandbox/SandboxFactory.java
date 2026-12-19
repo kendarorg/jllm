@@ -25,7 +25,7 @@ public final class SandboxFactory {
     private Function<String, SandboxPolicy> policy;
     private Consumer<String> warn;
     private BackupRecordStore backupStore;
-    private BigFilesStorage bigFiles;
+    private org.kendar.llm.snapshot.Snapshots snapshots;
     private boolean confinePaths = true;
 
     /** The docker CLI runner; default: the docker binary as a subprocess. */
@@ -52,15 +52,15 @@ public final class SandboxFactory {
         return this;
     }
 
-    /** Where backup records are kept (default: a file next to each tarball). */
+    /** Where backup records are kept (default: a file per owner). */
     public SandboxFactory backupStore(BackupRecordStore store) {
         this.backupStore = store;
         return this;
     }
 
-    /** Where workspace tarballs are kept (default: {@link LocalBigFilesStorage} on {@code <layout>/.backups}). */
-    public SandboxFactory bigFiles(BigFilesStorage files) {
-        this.bigFiles = files;
+    /** Where workspaces are kept (default: a local snapshot store in {@code <layout>/.snapshots}). */
+    public SandboxFactory snapshots(org.kendar.llm.snapshot.Snapshots snapshots) {
+        this.snapshots = snapshots;
         return this;
     }
 
@@ -86,7 +86,7 @@ public final class SandboxFactory {
             return confinePaths ? new LocalSandboxExecutor(layout) : LocalSandboxExecutor.unconfined(layout);
         }
         RemoteExecSandboxExecutor box = new RemoteExecSandboxExecutor(config, runner, System.getenv("DOCKER_HOST"),
-                layout, kind, layout.location(), userOf, policy, backupStore, bigFiles);
+                layout, kind, layout.location(), userOf, policy, backupStore, snapshots);
         if (warn != null) box.onWarning(warn);
         return box;
     }

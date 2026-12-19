@@ -35,6 +35,30 @@ public interface Lifecycle {
     }
 
     /**
+     * Stores a snapshot of the chat's workspace in the snapshot store, linked to conversation step {@code step} (the
+     * number of messages of the chat). Called between tool calls, never while one runs: {@code reason} {@code step}
+     * after a round of calls that may have changed files, {@code run-end} when a run ends with changes not yet
+     * stored. Runners whose workspace lives on the host keep none ({@link SnapshotOutcome#NONE}).
+     */
+    default SnapshotOutcome snapshot(String chatId, long step, String reason) {
+        return SnapshotOutcome.NONE;
+    }
+
+    /**
+     * Puts the chat's workspace back to the snapshot linked to conversation step {@code step}: what the workspace held
+     * is replaced, files made since are removed. Used when a node takes over the run of a node that died in the middle
+     * of a step. In a {@code chat}-scope container the commands still running in it are stopped first; in a
+     * {@code user}-scope one only the chat's own directory is replaced and the commands of the other chats are left
+     * alone. Runners whose workspace lives on the host keep no snapshots and restore nothing.
+     *
+     * @return whether the workspace was restored; false when the runner keeps no snapshots, no snapshot of the chat is
+     * linked to that step, or the restore failed (the workspace is then left as it is, or partly replaced)
+     */
+    default boolean restoreSnapshot(String chatId, long step) {
+        return false;
+    }
+
+    /**
      * Removes the sandbox resources of one chat that live outside the work dir (the container). Returns what was
      * removed, or null when the runner has none. Project files are never removed.
      */

@@ -29,6 +29,7 @@
         <module>jllm-web-spring-starter</module>
         <module>jllm-harness-spring-starter</module>
         <module>jllm-sql-spring-starter</module>
+        <module>jllm-cluster-redis-spring-starter</module>
         <module>jllm-otel-spring-starter</module>
         <module>jllm-micrometer-spring-starter</module>
     </modules>

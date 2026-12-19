@@ -13,6 +13,9 @@ public interface StateStore {
 
     void save(String chatId, String name, JsonNode value);
 
+    /** The names of the documents of the chat, sorted (as {@link #load} takes them). */
+    java.util.List<String> names(String chatId);
+
     /** Drops every document of the chat. */
     void delete(String chatId);
 }

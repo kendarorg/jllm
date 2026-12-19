@@ -4,19 +4,21 @@
 # Layout: next to this script jllm-<version>.zip; after setup, jllm-<version>/ holds the jars, run-*.sh/.cmd, plugins/,
 # configs/ (unsafe, webSafe, cliSafe) and lib-ext/ (filled with the chosen GraalJS edition; manifests/ lists the pinned jars).
 # Usage: ./setup.sh [--zip FILE] [--dir DIR] [--edition community|commercial] [--accept-license] [--repo URL]
-#        [--sql mysql|postgres|all|none]
+#        [--sql mysql|postgres|all|none] [--no-wizard]
 # - --zip: the distribution (default: the only jllm-*.zip next to this script)
 # - --dir: where to unzip (default: next to the zip)
 # - --edition: skip the question; --accept-license accepts the commercial terms silently
 # - --sql: the JDBC drivers of the SQL store to download into lib-ext/ (default all; SQLite is bundled). MySQL is GPL with the
 #   FOSS exception: asked y/N unless --accept-license. At run time only the driver of the jdbc url is used
+# - --no-wizard: do not offer the guided setup (run-setup.sh) at the end; it is offered only on a terminal
 # - --repo: Maven repository the pinned GraalJS jars come from (default Maven Central; SHA-256 checked either way)
 # Needs Java 21+ only to run jllm, not for this script. Without a terminal, give --edition (and --accept-license).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-zip=""; dir=""; edition=""; accept=0; sql=all
+zip=""; dir=""; edition=""; accept=0; sql=all; wizard=1
 while [ $# -gt 0 ]; do
   case $1 in
+    --no-wizard) wizard=0;;
     --zip) zip=$2; shift;;
     --dir) dir=$2; shift;;
     --edition) case $2 in community) edition=community;; commercial|oracle) edition=oracle;; *) echo "edition is community or commercial" >&2; exit 2;; esac; shift;;
@@ -72,4 +74,8 @@ if [ "$sql" != none ]; then
   [ -z "${JLLM_MAVEN_REPO:-}" ] || args+=(--base-url "$JLLM_MAVEN_REPO")
   ./fetch-sql-driver.sh "${args[@]}"
 fi
-echo "jllm is ready in $home: ./run-cli.sh or ./run-web.sh (Java 21+ needed)"
+echo "jllm is ready in $home: ./run-cli.sh or ./run-web.sh (Java 21+ needed); ./run-setup.sh for the guided setup"
+# the guided setup (a local browser wizard) only on a terminal and when asked; it runs until Ctrl+C
+if [ "$wizard" = 1 ] && ask "Start the guided setup now? [y/N] "; then
+  case ${REPLY:-n} in y|Y|yes|YES|Yes) exec ./run-setup.sh;; esac
+fi

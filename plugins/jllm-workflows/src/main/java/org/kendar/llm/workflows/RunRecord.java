@@ -53,6 +53,18 @@ public final class RunRecord {
     /** Differences between {@link #pinned} and the settings at the last (re)start, by name; null when none. */
     public ObjectNode drift;
 
+    /** The node that last walked or prepared the run (see {@link RunNodes}); null for a run stored before nodes. */
+    public String node;
+    /**
+     * The step being executed now ({@code key, step, type}), saved before it starts and cleared when it ends; still set
+     * when a run is read back, the process stopped in the middle of that step.
+     */
+    public ObjectNode inStep;
+    /** The owner's roles at the last call of theirs that touched the run; what a walk started by the host uses. */
+    public ArrayNode ownerRoles;
+    /** Whether the run was saved to or read from a store (not serialized): a stored run that is gone was removed. */
+    public transient boolean persisted;
+
     public RunRecord(String runId, String user, JsonNode flow, JsonNode input) {
         this.runId = runId;
         this.user = user;
@@ -87,6 +99,9 @@ public final class RunRecord {
         if (redirectTo != null) o.put("redirectTo", redirectTo);
         if (pinned != null) o.set("pinned", pinned);
         if (drift != null) o.set("drift", drift);
+        if (node != null) o.put("node", node);
+        if (inStep != null) o.set("inStep", inStep);
+        if (ownerRoles != null) o.set("ownerRoles", ownerRoles);
         return o;
     }
 
@@ -121,6 +136,10 @@ public final class RunRecord {
         if (o.has("redirectTo")) r.redirectTo = o.get("redirectTo").asText();
         if (o.path("pinned").isObject()) r.pinned = (ObjectNode) o.get("pinned");
         if (o.path("drift").isObject()) r.drift = (ObjectNode) o.get("drift");
+        if (o.hasNonNull("node")) r.node = o.get("node").asText();
+        if (o.path("inStep").isObject()) r.inStep = (ObjectNode) o.get("inStep");
+        if (o.path("ownerRoles").isArray()) r.ownerRoles = (ArrayNode) o.get("ownerRoles");
+        r.persisted = true;
         return r;
     }
 }

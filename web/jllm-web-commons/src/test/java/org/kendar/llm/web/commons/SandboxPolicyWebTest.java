@@ -48,7 +48,7 @@ class SandboxPolicyWebTest {
         assertEquals("128m", pol.memory());
         assertNull(pol.cpus(), "an unset limit keeps the default");
         assertEquals(32, pol.pidsLimit());
-        assertEquals(new HarnessConfig.Cleanup(10, "remove", 0, HarnessConfig.Cleanup.DEFAULT_MAX_WORKSPACE_BYTES, 5), pol.cleanup());
+        assertEquals(new HarnessConfig.Cleanup(10, "remove", 0, HarnessConfig.Cleanup.DEFAULT_MAX_WORKSPACE_BYTES, 5, 0), pol.cleanup());
         assertSame(spec, pol.dockerHost());
         var d = pol.over(config.sandbox().docker());
         assertEquals("128m", d.memory());

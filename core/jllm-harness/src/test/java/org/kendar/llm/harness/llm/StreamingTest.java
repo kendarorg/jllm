@@ -70,11 +70,11 @@ class StreamingTest {
     }
 
     private AnthropicModelClient anthropic() {
-        return new AnthropicModelClient(new AnthropicSettings("k", url(), "m", 1024, 2, "1h", 0, 10, false), M, 1);
+        return new AnthropicModelClient(new AnthropicSettings("k", url(), "m", 1024, 2, "1h", 0, 10, 300, false), M, 1);
     }
 
     private OpenAiCompatModelClient openai() {
-        return new OpenAiCompatModelClient(new LlmSettings("openai", url() + "/v1", "k", "m", 1024, 2, 10, true, false, false, 0),
+        return new OpenAiCompatModelClient(new LlmSettings("openai", url() + "/v1", "k", "m", 1024, 2, 10, 300, true, false, false, 0, false),
                 M, 1);
     }
 
@@ -303,6 +303,56 @@ class StreamingTest {
         assertEquals(1, calls.get());
     }
 
+    /** The first {@code stalled} calls send some events and then nothing until the test ends; later calls complete. */
+    private void stallFirst(int stalled, CountDownLatch release) {
+        handler = (ex, body, n) -> sse(ex, n < stalled ? anthropicEvents(true).subList(0, 10) : anthropicEvents(true),
+                i -> {
+                    if (n < stalled && i == 9) {
+                        try {
+                            release.await(30, TimeUnit.SECONDS);
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                });
+    }
+
+    private AnthropicModelClient anthropicIdle(int retries) {
+        return new AnthropicModelClient(new AnthropicSettings("k", url(), "m", 1024, retries, "1h", 0, 10, 1, false), M, 1);
+    }
+
+    @Test
+    void aStalledStreamFailsWithTheIdleTimeout() {
+        CountDownLatch release = new CountDownLatch(1);
+        stallFirst(1, release);
+        long start = System.nanoTime();
+        try {
+            ModelException e = assertThrows(ModelException.class,
+                    () -> anthropicIdle(0).stream(request(), CancelToken.NONE, new Recorder()));
+            assertTrue(e.getMessage().contains("idle") && e.getMessage().contains("streamIdleSeconds"), e.getMessage());
+        } finally {
+            release.countDown();
+        }
+        assertTrue(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - start) < 10);
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void aStalledStreamIsRetried() {
+        CountDownLatch release = new CountDownLatch(1);
+        stallFirst(1, release);
+        Recorder r = new Recorder();
+        try {
+            ModelResponse resp = anthropicIdle(1).stream(request(), CancelToken.NONE, r);
+            assertEquals(3, resp.content().size());
+        } finally {
+            release.countDown();
+        }
+        assertEquals(1, r.resets);
+        assertEquals("Hello, world. Calling a tool.", r.text.toString());
+        assertEquals(2, calls.get());
+    }
+
     @Test
     void streamingOffMakesAPlainCall() {
         handler = (ex, body, n) -> json(ex, A_MESSAGE);
@@ -313,7 +363,7 @@ class StreamingTest {
     // ---------------------------------------------------------------- OpenAI-compatible
 
     private static final String O_PLAIN = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Sure, "
-            + "doing it.\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"bash\","
+            + "doing it.\",\"reasoning_content\":\"hmm\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"bash\","
             + "\"arguments\":\"{\\\"command\\\":\\\"ls -la\\\"}\"}},{\"id\":\"call_2\",\"type\":\"function\","
             + "\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"x\\\"}\"}}]},"
             + "\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":9,"

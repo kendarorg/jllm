@@ -60,7 +60,7 @@ Provider (Admin, Providers tab, or `providers[]` of the settings):
 | `POST /api/admin/litellm/sync[?user=<id>]` | makes or updates the key of one user, or of everybody, now. The answer has `users`, `created`, `updated` and `failed` (user and reason, never a key) |
 | `GET /api/admin/litellm/status` | `configured`, `providers`, `users`, `usersWithKey`, `defaultLimits`, `lastSync` |
 
-Both endpoints are admin only. Without a configured proxy, or without a provider flagged `provisioned`, the sync answers `409`; an unknown `user` is `404`. Creation is idempotent: an existing key of the alias is replaced. A user without a key (a
+Both endpoints are admin only. Without a configured proxy, or without a provider flagged `provisioned`, the sync answers `409`; an unknown `user` is `404`. Creation is idempotent: when `/key/generate` is refused with 400 or 409, the proxy is asked (`GET /key/list?key_alias=<alias>&return_full_object=true`) whether the alias exists; only then the key of the alias is deleted and made again. The error text is not parsed; a refusal for another reason (alias free) or a failing lookup is reported as the failure. A user without a key (a
 failed create) gets the *connect your account* error until an admin runs the sync.
 
 ## Runs without a key

@@ -24,13 +24,14 @@ public record DockerSettings(String binary, String image, String memory, String 
 
     /** {@code sandbox.docker.cleanup}: unset values keep the defaults. */
     public record CleanupSettings(Integer idleMinutes, String action, Integer retentionDays, Long maxWorkspaceBytes,
-                                  Long maxImageBytes) {
+                                  Long maxImageBytes, Integer keepImages) {
 
         HarnessConfig.Cleanup over(HarnessConfig.Cleanup d) {
             return new HarnessConfig.Cleanup(idleMinutes != null ? idleMinutes : d.idleMinutes(),
                     notBlank(action, d.action()), retentionDays != null ? retentionDays : d.retentionDays(),
                     maxWorkspaceBytes != null ? maxWorkspaceBytes : d.maxWorkspaceBytes(),
-                    maxImageBytes != null ? maxImageBytes : d.maxImageBytes());
+                    maxImageBytes != null ? maxImageBytes : d.maxImageBytes(),
+                    keepImages != null ? keepImages : d.keepImages());
         }
     }
 

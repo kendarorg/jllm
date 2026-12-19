@@ -2,7 +2,9 @@ package org.kendar.llm.web.commons.auth;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.audit.AuditWriteException;
 import org.kendar.llm.harness.hooks.HookContext;
+import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.identity.LoginSessionRepository;
 import org.kendar.llm.harness.identity.UnknownRoleException;
 import org.kendar.llm.harness.identity.User;
@@ -26,8 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Sign-in through an OpenID Connect identity provider (authorization code flow with PKCE), ending in the same session
@@ -56,10 +57,8 @@ public class OidcApi {
     static final Duration TTL = Duration.ofMinutes(10);
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private static final int MAX_PENDING = 10_000;
-
-    private record Pending(String verifier, String nonce, String binding, Instant expires) {
-    }
+    /** Prefix of a pending sign-in in the cluster's expiring store; the key ends with the state. */
+    static final String PENDING = "oidc:pending:";
 
     private final OidcProperties props;
     private final OidcClient client;
@@ -68,11 +67,11 @@ public class OidcApi {
     private final LoginThrottle throttle;
     private final RoleMappingSettings mapping;
     private final Permissions permissions;
-    private final Consumer<HookContext> hooks;
+    private final Function<HookContext, HookResult> hooks;
     private final Duration sessionMaxAge;
     private final Clock clock;
     private final org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm;
-    private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    private final org.kendar.llm.cluster.Cluster cluster;
     private volatile org.kendar.llm.web.commons.DisabledUsers disabled = org.kendar.llm.web.commons.DisabledUsers.none();
     private volatile String abuseContact;
     private final Object provisionLock = new Object();
@@ -112,12 +111,14 @@ public class OidcApi {
      * @param permissions the roles, whose {@code idp} settings the mapping reads
      * @param hooks       where role changes are raised ({@link HookContext#roleChanged})
      * @param sessionMaxAge absolute lifetime of a session; the role mapping's {@code maxAge}, when shorter, wins
+     * @param cluster     where the pending sign-ins wait for their callback, which may reach any node
      */
     public OidcApi(OidcProperties props, OidcClient client, UserRepository users,
                    LoginSessionRepository sessions, LoginThrottle throttle, RoleMappingSettings mapping,
-                   Permissions permissions, Consumer<HookContext> hooks, Duration sessionMaxAge, Clock clock,
-                   org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm) {
+                   Permissions permissions, Function<HookContext, HookResult> hooks, Duration sessionMaxAge, Clock clock,
+                   org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm, org.kendar.llm.cluster.Cluster cluster) {
         this.liteLlm = liteLlm;
+        this.cluster = cluster;
         this.sessionMaxAge = sessionMaxAge;
         this.props = props;
         this.client = client;
@@ -149,8 +150,6 @@ public class OidcApi {
     public Reply<Void> login(String remoteAddress, boolean secure) {
         if (!props.oidcEnabled()) return Reply.empty(404);
         if (throttle.lockedFor(key(remoteAddress)) > 0) return Reply.empty(429);
-        purge();
-        if (pending.size() >= MAX_PENDING) return Reply.empty(429);
         String state = random(24);
         String nonce = random(24);
         String verifier = random(48);
@@ -162,7 +161,14 @@ public class OidcApi {
             log.warn("OIDC discovery failed: {}", e.toString());
             return Reply.empty(502);
         }
-        pending.put(state, new Pending(verifier, nonce, binding, clock.instant().plus(TTL)));
+        ObjectNode p = JsonNodeFactory.instance.objectNode().put("verifier", verifier).put("nonce", nonce)
+                .put("binding", binding);
+        try {
+            cluster.expiring().put(PENDING + state, p.toString(), TTL);
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            log.warn("OIDC sign-in not started: {}", e.getMessage());
+            return Reply.empty(503);
+        }
         return Reply.empty(302).header("Location", url).cookie(bindingCookie(binding, TTL.toSeconds(), secure));
     }
 
@@ -180,19 +186,25 @@ public class OidcApi {
             audit("anonymous", "auth.signin.failed", null, "oidc, locked, from " + remoteAddress);
             return failure("denied", secure);
         }
-        purge();
-        Pending p = state == null ? null : pending.remove(state); // single use, whatever follows
+        com.fasterxml.jackson.databind.JsonNode p;
         try {
-            if (p == null || p.expires().isBefore(clock.instant())) throw new OidcException("expired", "Unknown or old state");
+            p = state == null ? null : cluster.expiring().take(PENDING + state) // single use, whatever follows
+                    .map(OidcApi::parse).orElse(null);
+        } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+            log.warn("OIDC sign-in failed: {}", e.getMessage());
+            return failure("unavailable", secure);
+        }
+        try {
+            if (p == null) throw new OidcException("expired", "Unknown or old state");
             String bound = bindingOf(cookies);
             if (bound == null || !MessageDigest.isEqual(bound.getBytes(StandardCharsets.UTF_8),
-                    p.binding().getBytes(StandardCharsets.UTF_8))) {
+                    p.path("binding").asText().getBytes(StandardCharsets.UTF_8))) {
                 throw new OidcException("denied", "State not bound to this browser");
             }
             if (error != null) throw new OidcException("denied", "The provider refused: " + error.length() + " chars");
             if (code == null || code.isBlank()) throw new OidcException("denied", "No code");
             RoleMappingOptions options = mapping.current();
-            OidcClient.Identity id = client.exchange(code, p.verifier(), p.nonce(),
+            OidcClient.Identity id = client.exchange(code, p.path("verifier").asText(), p.path("nonce").asText(),
                     options.enabled() ? options.claim() : null);
             User user;
             Instant notAfter = clock.instant().plus(sessionMaxAge);
@@ -209,7 +221,12 @@ public class OidcApi {
             throttle.success(key);
             liteLlm.signedIn(user); // best effort: never fails the sign-in
             String token = sessions.create(user.id(), notAfter);
-            audit(user.id(), "auth.signin", user.id(), "oidc, from " + remoteAddress);
+            try {
+                audit(user.id(), "auth.signin", user.id(), "oidc, from " + remoteAddress);
+            } catch (AuditWriteException e) { // not recorded: no session
+                sessions.revoke(token);
+                throw e;
+            }
             return Reply.empty(302).header("Location", "/")
                     .cookie(AuthApi.sessionCookie(token, Math.min(LoginSessionRepository.TTL.toSeconds(),
                             Duration.between(clock.instant(), notAfter).toSeconds()), secure))
@@ -298,12 +315,16 @@ public class OidcApi {
         change.put("to", to);
         change.put("group", group);
         change.put("reason", reason);
+        HookResult r;
         try {
-            hooks.accept(HookContext.roleChanged(change, "Role of " + user + " changed from " + from + " to " + to
+            r = hooks.apply(HookContext.roleChanged(change, "Role of " + user + " changed from " + from + " to " + to
                     + " by the identity provider mapping"));
-        } catch (RuntimeException e) { // boundary: an audit hook never breaks a sign-in
+        } catch (RuntimeException e) { // boundary: a failing hook (not a denial) never breaks a sign-in
             log.warn("Role change hook failed: {}", e.toString());
+            return;
         }
+        // the change could not be recorded: the sign-in fails
+        if (r != null && r.denied()) throw new AuditWriteException("Role change of " + user + " refused: " + r.denyReason());
     }
 
     // ---- user resolution
@@ -396,9 +417,12 @@ public class OidcApi {
         return "oidc:" + remoteAddress;
     }
 
-    private void purge() {
-        Instant now = clock.instant();
-        pending.values().removeIf(p -> p.expires().isBefore(now));
+    private static com.fasterxml.jackson.databind.JsonNode parse(String json) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
+        } catch (IOException e) {
+            return null; // unreadable: treated as unknown
+        }
     }
 
     private Reply<Void> failure(String code, boolean secure) {

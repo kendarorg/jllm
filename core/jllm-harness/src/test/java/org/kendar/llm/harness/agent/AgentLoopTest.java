@@ -116,7 +116,7 @@ class AgentLoopTest {
     @Test
     void toolExceptionBecomesErrorResult() {
         rig.register(tool("boom", "Misc", ToolKind.READ_ONLY, (c, in) -> {
-            throw new IllegalStateException("kaput");
+            throw new org.kendar.llm.harness.error.ToolRefusedException("kaput");
         }));
         rig.model.enqueue(toolUse("tu1", "boom", "{}"), text("ok"));
 
@@ -267,7 +267,8 @@ class AgentLoopTest {
         Events ev = run("go"); // nothing scripted -> model throws
 
         assertEquals(1, ev.ofType("error").size());
-        assertTrue(ev.ofType("error").get(0).get("message").asText().contains("No scripted"));
+        String shown = ev.ofType("error").get(0).get("message").asText();
+        assertEquals("Unexpected IllegalStateException", shown); // not a HarnessFailure: its message stays in the log
     }
 
     @Test
@@ -330,7 +331,7 @@ class AgentLoopTest {
         ArrayNode content = MAPPER.createArrayNode();
         content.addObject().put("type", "tool_use").put("id", "w1").put("name", "write_file").putObject("input")
                 .put(PartialToolCall.RAW, "{\"path\": \"src/A.kt\", \"content\": \"l1\\nl2\\npar");
-        rig.model.enqueue(new ModelResponse(content, "max_tokens", new Usage(10, 1024, 0, 0, 0, 0, 0)), text("ok"));
+        rig.model.enqueue(new ModelResponse(content, "max_tokens", new Usage(10, 1024, 0, 0, 0, 0, 0, 0)), text("ok"));
 
         run("go");
 
@@ -376,7 +377,7 @@ class AgentLoopTest {
 
     @Test
     void usageEventsCarryCacheCounters() {
-        rig.model.enqueue(resp("end_turn", "[{'type':'text','text':'x'}]", new Usage(1, 2, 300, 40, 0, 0, 0)));
+        rig.model.enqueue(resp("end_turn", "[{'type':'text','text':'x'}]", new Usage(1, 2, 300, 40, 0, 0, 0, 0)));
 
         Events ev = run("go");
 

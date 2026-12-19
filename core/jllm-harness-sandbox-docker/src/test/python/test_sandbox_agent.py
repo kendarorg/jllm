@@ -405,6 +405,52 @@ class BackupTest(Base):
         self.assertEqual(400, self.call("POST", "/setup", buf.getvalue())[0])
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.ws), "evil.txt")))
 
+    def test_setup_with_replace_puts_the_workspace_back(self):
+        self.call("PUT", "/file?path=rp/a.txt", b"before")
+        code, data = self.call("GET", "/backup", raw=True)
+        self.assertEqual(200, code)
+        self.call("PUT", "/file?path=rp/a.txt", b"after")
+        self.call("PUT", "/file?path=rp/new.txt", b"made since")
+        self.call("PUT", "/file?path=.jllm/scratchpad/main/keep.txt", b"scratch")
+        self.call("PUT", "/file?path=.git/HEAD", b"ref: refs/heads/main")
+        code, res = self.call("POST", "/setup?replace=", data)
+        self.assertEqual(200, code, res)
+        self.assertEqual(b"before", self.call("GET", "/file?path=rp/a.txt", raw=True)[1])
+        self.assertFalse(self.call("GET", "/stat?path=rp/new.txt")[1]["exists"], "made since: removed")
+        self.assertTrue(os.path.exists(os.path.join(self.ws, ".jllm", "scratchpad", "main", "keep.txt")),
+                        "left out of snapshots: kept")
+        self.assertTrue(os.path.exists(os.path.join(self.ws, ".git", "HEAD")), "left out of snapshots: kept")
+
+    def test_setup_with_replace_of_one_directory_leaves_the_others(self):
+        import io
+        import zipfile
+        self.call("PUT", "/file?path=chat-a/old.txt", b"old")
+        self.call("PUT", "/file?path=chat-b/other.txt", b"other chat")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("chat-a/", "")
+            z.writestr("chat-a/restored.txt", "restored")
+        code, res = self.call("POST", "/setup?replace=chat-a", buf.getvalue())
+        self.assertEqual(200, code, res)
+        self.assertFalse(self.call("GET", "/stat?path=chat-a/old.txt")[1]["exists"])
+        self.assertEqual(b"restored", self.call("GET", "/file?path=chat-a/restored.txt", raw=True)[1])
+        self.assertEqual(b"other chat", self.call("GET", "/file?path=chat-b/other.txt", raw=True)[1])
+
+    def test_setup_with_replace_refuses_a_bad_directory_or_archive_before_removing_anything(self):
+        import io
+        import zipfile
+        self.call("PUT", "/file?path=kept/f.txt", b"kept")
+        good = io.BytesIO()
+        with zipfile.ZipFile(good, "w") as z:
+            z.writestr("x.txt", "x")
+        for bad in ("../up", "a/b", ".."):
+            self.assertEqual(400, self.call("POST", "/setup?replace=" + urllib.parse.quote(bad), good.getvalue())[0])
+        evil = io.BytesIO()
+        with zipfile.ZipFile(evil, "w") as z:
+            z.writestr("../evil.txt", "x")
+        self.assertEqual(400, self.call("POST", "/setup?replace=", evil.getvalue())[0])
+        self.assertEqual(b"kept", self.call("GET", "/file?path=kept/f.txt", raw=True)[1])
+
     def test_backup_needs_token(self):
         self.assertEqual(401, self.call("GET", "/backup", token=None, raw=True)[0])
 

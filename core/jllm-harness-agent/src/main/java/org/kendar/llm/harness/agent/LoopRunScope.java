@@ -2,6 +2,7 @@ package org.kendar.llm.harness.agent;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.error.HarnessFailure;
 import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.permission.PermissionMode;
 import org.kendar.llm.harness.sandbox.SandboxUnavailableException;
@@ -147,8 +148,11 @@ final class LoopRunScope implements RunScope {
             }
             out = r.path("content").asText("");
             boolean failed = r.path("is_error").asBoolean(false);
-            deps.hooks().run(HookContext.postTool(ctx.chatId(), name, az.input(), out, failed,
+            var post = deps.hooks().run(HookContext.postTool(ctx.chatId(), name, az.input(), out, failed,
                     (System.nanoTime() - start) / 1_000_000L, parent));
+            if (post.denied()) { // a denial after the fact: the tool ran, its output is withheld
+                throw new ToolCatalog.ToolCallException("Denied by a hook after the call: " + post.denyReason());
+            }
             if (failed) {
                 throw new ToolCatalog.ToolCallException(out.startsWith("Error: ") ? out.substring(7) : out);
             }
@@ -158,7 +162,7 @@ final class LoopRunScope implements RunScope {
             throw e;
         } catch (RuntimeException e) { // boundary: tool call boundary: a hook or permission failure still ends in an error result
             // a hook or the permission check failed: the call still ends with an error result
-            error = "Tool execution failed: " + e.getMessage();
+            error = "Tool execution failed: " + HarnessFailure.publicMessage(e);
             throw e;
         } finally {
             ObjectNode ev = mapper.createObjectNode();

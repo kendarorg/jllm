@@ -160,7 +160,7 @@ class VirtualConfigWebTest {
             requests.add(request);
             ArrayNode content = MAPPER.createArrayNode();
             content.addObject().put("type", "text").put("text", "ok");
-            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
+            return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0, 0));
         }
 
         @Override
@@ -175,7 +175,7 @@ class VirtualConfigWebTest {
 
     private AgentHarness build(JllmProperties p, ConfigProvider provider, ModelClient model) {
         return HarnessFactory.harness(p, model, MAPPER, HarnessIdentity.NONE, provider,
-                null, null, null, null, null, null, java.util.List.of(), new ServiceRegistry());
+                null, null, null, null, null, null, null, java.util.List.of(), new ServiceRegistry());
     }
 
     private static void write(Path file, String text) throws IOException {

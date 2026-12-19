@@ -14,6 +14,8 @@ import java.util.Map;
  *                       OpenAI-compatible kind ({@code openai}, {@code qwen},
  *                       {@code llamacpp}, {@code ollama}), {@code litellm} (a LiteLLM proxy), or {@code fake} (offline echo model);
  *                       default: the name
+ * @param streamIdleSeconds a streamed response that sends no data for this many seconds is aborted and retried like
+ *                       a broken stream; default 1800 for local types (ollama, llamacpp, fake), 300 otherwise
  * @param contextTokens  context window of the model; used by the fit check when switching models
  * @param smallModel     the model is small: the system prompt gets the stricter small-model rules
  * @param temperature    sampling temperature (0 to 2; above 1 is ignored for Anthropic); null = not sent
@@ -41,14 +43,18 @@ import java.util.Map;
  *                       (default 0); rejected for other types
  * @param provisioned    {@code litellm} only: the server makes the key of each user, with the limits of the role;
  *                       users cannot enter one; needs {@code userAuth: token}; rejected for other types
+ * @param cacheControl   {@code litellm} only: add an Anthropic {@code cache_control} breakpoint to the system
+ *                       message and the trailing message of every request; use only when the model behind this
+ *                       proxy entry is an Anthropic or Bedrock Claude model, since other backends may not
+ *                       recognize the field; default false; rejected for other types
  */
 public record ProviderSettings(String name, String type, String baseUrl, String apiKey, String model,
-                               Integer maxTokens, Integer maxRetries, Integer timeoutSeconds,
+                               Integer maxTokens, Integer maxRetries, Integer timeoutSeconds, Integer streamIdleSeconds,
                                Boolean requireApiKey, Boolean useMaxCompletionTokens, Integer contextTokens,
                                Boolean smallModel, Double temperature, Integer order, ThinkingLevel thinking,
                                Boolean stream, String userAuth, OAuthSettings oauth, Boolean allowGlobalFallback,
                                Map<String, String> headers, Boolean fast, Boolean grounding, ModelPricing pricing,
-                               Integer latencyMs, Boolean provisioned) {
+                               Integer latencyMs, Boolean provisioned, Boolean cacheControl) {
 
     public static final String USER_AUTH_TOKEN = "token";
     public static final String USER_AUTH_OAUTH = "oauth";
@@ -101,6 +107,9 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
         if (Boolean.TRUE.equals(grounding) && !"gemini".equals(effectiveType(type, name))) {
             throw new IllegalArgumentException("Provider '" + name + "': grounding is only supported by type gemini");
         }
+        if (streamIdleSeconds != null && streamIdleSeconds <= 0) {
+            throw new IllegalArgumentException("Provider '" + name + "': streamIdleSeconds must be positive");
+        }
         if (latencyMs != null && latencyMs < 0) {
             throw new IllegalArgumentException("Provider '" + name + "': latencyMs must not be negative");
         }
@@ -114,6 +123,9 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
             if (!USER_AUTH_TOKEN.equals(userAuth)) {
                 throw new IllegalArgumentException("Provider '" + name + "': provisioned needs userAuth token");
             }
+        }
+        if (Boolean.TRUE.equals(cacheControl) && !ProviderNames.LITELLM.equals(effectiveType(type, name))) {
+            throw new IllegalArgumentException("Provider '" + name + "': cacheControl is only supported by type litellm");
         }
         headers = headers == null ? Map.of() : Map.copyOf(headers);
     }
@@ -149,9 +161,27 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
     public ProviderSettings overridden(String newApiKey, String newBaseUrl, String newModel, int defaultMaxTokens) {
         return new ProviderSettings(name, type, blank(newBaseUrl) ? baseUrl : newBaseUrl,
                 blank(newApiKey) ? apiKey : newApiKey, blank(newModel) ? model : newModel,
-                maxTokens != null ? maxTokens : defaultMaxTokens, maxRetries, timeoutSeconds, requireApiKey,
+                maxTokens != null ? maxTokens : defaultMaxTokens, maxRetries, timeoutSeconds, streamIdleSeconds, requireApiKey,
                 useMaxCompletionTokens, contextTokens, smallModel, temperature, null, thinking, stream, null, null,
-                null, headers, null, grounding, pricing, latencyMs, null);
+                null, headers, null, grounding, pricing, latencyMs, null, cacheControl);
+    }
+
+    /** This provider with another default reasoning effort; null keeps the current one. */
+    public ProviderSettings withThinking(ThinkingLevel level) {
+        if (level == null) return this;
+        return new ProviderSettings(name, type, baseUrl, apiKey, model, maxTokens, maxRetries, timeoutSeconds, streamIdleSeconds,
+                requireApiKey, useMaxCompletionTokens, contextTokens, smallModel, temperature, order, level, stream,
+                userAuth, oauth, allowGlobalFallback, headers, fast, grounding, pricing, latencyMs, provisioned,
+                cacheControl);
+    }
+
+    /** This provider with another sampling temperature; null keeps the current one. */
+    public ProviderSettings withTemperature(Double value) {
+        if (value == null) return this;
+        return new ProviderSettings(name, type, baseUrl, apiKey, model, maxTokens, maxRetries, timeoutSeconds, streamIdleSeconds,
+                requireApiKey, useMaxCompletionTokens, contextTokens, smallModel, value, order, thinking, stream,
+                userAuth, oauth, allowGlobalFallback, headers, fast, grounding, pricing, latencyMs, provisioned,
+                cacheControl);
     }
 
     private static boolean blank(String s) {
@@ -209,9 +239,10 @@ public record ProviderSettings(String name, String type, String baseUrl, String 
         return new LlmSettings(t, baseUrl != null ? baseUrl : defUrl, key == null ? "" : key,
                 model != null ? model : defModel, maxTokens != null ? maxTokens : 8192,
                 maxRetries != null ? maxRetries : t.equals(ProviderNames.FAKE) ? 0 : local ? 2 : 5, timeoutSeconds != null ? timeoutSeconds : local ? 1800 : 600,
+                streamIdleSeconds != null ? streamIdleSeconds : local ? 1800 : 300,
                 requireApiKey != null ? requireApiKey : !local,
                 useMaxCompletionTokens != null ? useMaxCompletionTokens
                         : t.equals("openai") || t.equals(ProviderNames.OPENAI_RESPONSES), grounded(),
-                latencyMs != null ? latencyMs : 0);
+                latencyMs != null ? latencyMs : 0, Boolean.TRUE.equals(cacheControl));
     }
 }

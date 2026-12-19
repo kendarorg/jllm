@@ -7,9 +7,17 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Walks a flow: the engine, not the model, decides the order. Chaining of results, retries, turning points,
@@ -18,6 +26,11 @@ import java.util.UUID;
  * <p>Resuming works by walking the flow again over the run's journal: a step already journaled returns its recorded
  * result without executing, a decision returns its recorded outcome, a question its recorded answer. The walk is
  * deterministic, so it reaches the first unanswered question again and stops there.
+ *
+ * <p>Concurrency: the calls that walk or change one run (proceed, answer, request, expiry, recovery) hold a lock per run
+ * id, so one run is never walked twice at once in this process. A cancel does not wait for that lock: it writes the
+ * cancelled state at once, and the walk stops before its next step (or at its next save) without overwriting it. No
+ * walk ever overwrites a run that ended.
  */
 public final class FlowEngine {
     private static final int MAX_STEP_EXECUTIONS = 1000;
@@ -41,15 +54,148 @@ public final class FlowEngine {
 
 
     private final Registry registry;
+    /** The store as given; only {@link #cancel} writes to it directly. */
+    private final RunStore raw;
+    /** The store every walk and answer writes through: it never overwrites a run that ended (see {@link Guarded}). */
     private final RunStore store;
     private final FlowLibrary library;
     private final FlowRequests requests;
+    /** One lock per run id while someone holds it: walks, answers, requests and expiry of one run go one at a time. */
+    private final ConcurrentHashMap<String, RunLock> locks = new ConcurrentHashMap<>();
+    /** Short locks for the check-then-write of a save and of a cancel; never held while a step runs. */
+    private final Object[] saveLocks = new Object[64];
+    private volatile RunNodes nodes = RunNodes.SINGLE;
+    private volatile Function<String, Set<String>> rolesOf;
 
     public FlowEngine(Registry registry, RunStore store, FlowLibrary library) {
         this.registry = registry;
-        this.store = store;
+        this.raw = store;
+        this.store = new Guarded();
         this.library = library;
-        this.requests = new FlowRequests(registry, store, this::cancel, rec -> execute(rec, true));
+        for (int i = 0; i < saveLocks.length; i++) saveLocks[i] = new Object();
+        this.requests = new FlowRequests(registry, this.store, this::cancel, rec -> execute(rec, true));
+    }
+
+    /** The processes sharing the store; {@link RunNodes#SINGLE} unless set. */
+    public FlowEngine nodes(RunNodes nodes) {
+        this.nodes = nodes;
+        return this;
+    }
+
+    public RunNodes nodes() {
+        return nodes;
+    }
+
+    /**
+     * The roles of a user, recorded in a run at each call of its owner (start, answer) so a walk the host starts later
+     * (expiry, recovery) can use them; null: none recorded.
+     */
+    public FlowEngine rolesOf(Function<String, Set<String>> rolesOf) {
+        this.rolesOf = rolesOf;
+        return this;
+    }
+
+    private void stampOwner(RunRecord rec) {
+        Function<String, Set<String>> f = rolesOf;
+        Set<String> roles = f == null ? null : f.apply(rec.user);
+        if (roles == null) return;
+        ArrayNode a = Json.M.createArrayNode();
+        new java.util.TreeSet<>(roles).forEach(a::add);
+        rec.ownerRoles = a;
+    }
+
+    private static boolean ended(String status) {
+        return RunRecord.COMPLETED.equals(status) || RunRecord.FAILED.equals(status)
+                || RunRecord.CANCELLED.equals(status);
+    }
+
+    private Object saveLock(String runId) {
+        return saveLocks[Math.floorMod(runId.hashCode(), saveLocks.length)];
+    }
+
+    /** Writes a run unless it ended in the store meanwhile (cancelled) or was removed: then the writer stops. */
+    private final class Guarded implements RunStore {
+        @Override
+        public void save(RunRecord run) {
+            synchronized (saveLock(run.runId)) {
+                Optional<RunRecord> cur = raw.load(run.runId);
+                if (cur.isEmpty() && run.persisted) throw new StepRunner.RunEnded(run.runId, "removed");
+                if (cur.isPresent() && ended(cur.get().status)) throw new StepRunner.RunEnded(run.runId, cur.get().status);
+                raw.save(run);
+                run.persisted = true;
+            }
+        }
+
+        @Override
+        public Optional<RunRecord> load(String runId) {
+            return raw.load(runId);
+        }
+
+        @Override
+        public List<RunRecord> list(String user) {
+            return raw.list(user);
+        }
+
+        @Override
+        public List<RunRecord> listAll() {
+            return raw.listAll();
+        }
+
+        @Override
+        public void delete(String runId) {
+            synchronized (saveLock(runId)) {
+                raw.delete(runId);
+            }
+        }
+
+        @Override
+        public List<RunRecord> waiting(String user) {
+            return raw.waiting(user);
+        }
+    }
+
+    private static final class RunLock {
+        final ReentrantLock lock = new ReentrantLock();
+        int holders; // changed only inside ConcurrentHashMap.compute for the run id
+    }
+
+    private RunLock enter(String runId) {
+        return locks.compute(runId, (k, v) -> {
+            RunLock l = v == null ? new RunLock() : v;
+            l.holders++;
+            return l;
+        });
+    }
+
+    private void leave(String runId) {
+        locks.computeIfPresent(runId, (k, v) -> --v.holders == 0 ? null : v);
+    }
+
+    /** Runs {@code body} holding the run's lock. A parent's lock may be held while a child's is taken, never the reverse. */
+    private <T> T locked(String runId, Supplier<T> body) {
+        RunLock l = enter(runId);
+        l.lock.lock();
+        try {
+            return body.get();
+        } finally {
+            l.lock.unlock();
+            leave(runId);
+        }
+    }
+
+    /** As {@link #locked}, but gives up at once (returns empty) when someone in this process holds the run. */
+    private <T> Optional<T> tryLocked(String runId, Supplier<T> body) {
+        RunLock l = enter(runId);
+        if (!l.lock.tryLock()) {
+            leave(runId);
+            return Optional.empty();
+        }
+        try {
+            return Optional.ofNullable(body.get());
+        } finally {
+            l.lock.unlock();
+            leave(runId);
+        }
     }
 
     /** In-memory store, no child flows. */
@@ -91,6 +237,8 @@ public final class FlowEngine {
         rec.chain.add(flow.scope() + "/" + flow.name());
         recorded.forEach(rec.decisions::put);
         rec.pinned = currentSettings();
+        rec.node = nodes.nodeId();
+        stampOwner(rec);
         store.save(rec);
         return rec;
     }
@@ -123,14 +271,18 @@ public final class FlowEngine {
      * {@link #proceed} does the walking. A refused answer throws and leaves the question open.
      */
     public void accept(String runId, JsonNode answer, String by) {
-        RunRecord rec = requests.waitingRun(runId);
-        if (rec.pending.has("childRunId")) {
-            accept(rec.pending.get("childRunId").asText(), answer, by);
-            return;
-        }
-        FlowRequests.storeAnswer(rec, answer, by);
-        rec.status = RunRecord.RUNNING;
-        store.save(rec);
+        locked(runId, () -> {
+            RunRecord rec = requests.waitingRun(runId);
+            if (rec.pending.has("childRunId")) {
+                accept(rec.pending.get("childRunId").asText(), answer, by);
+                return null;
+            }
+            FlowRequests.storeAnswer(rec, answer, by);
+            rec.status = RunRecord.RUNNING;
+            stampOwner(rec);
+            store.save(rec);
+            return null;
+        });
     }
 
     /** Walks a run made by {@link #prepare} or {@link #accept}; for a run waiting on a child, the child that was accepted. */
@@ -141,7 +293,24 @@ public final class FlowEngine {
             rec = store.load(rec.pending.get("childRunId").asText()).orElse(null);
             if (rec == null) return;
         }
-        if (RunRecord.PENDING.equals(rec.status) || RunRecord.RUNNING.equals(rec.status)) execute(rec, true);
+        walkIf(rec.runId, r -> RunRecord.PENDING.equals(r.status) || RunRecord.RUNNING.equals(r.status), r -> { });
+    }
+
+    /**
+     * Under the run's lock, reads it again and walks it when {@code when} still holds, after {@code before} changed it;
+     * then continues the parent that waits for it. Returns null when the run was not walked.
+     */
+    private RunResult walkIf(String runId, Predicate<RunRecord> when, java.util.function.Consumer<RunRecord> before) {
+        RunRecord[] walked = new RunRecord[1];
+        RunResult res = locked(runId, () -> {
+            RunRecord rec = store.load(runId).orElse(null);
+            if (rec == null || !when.test(rec)) return null;
+            before.accept(rec);
+            walked[0] = rec;
+            return walk(rec);
+        });
+        if (walked[0] != null) continueParent(walked[0]);
+        return res;
     }
 
     /**
@@ -154,40 +323,89 @@ public final class FlowEngine {
     }
 
     private RunResult resume(String runId, JsonNode answer, String by, boolean propagate) {
-        RunRecord rec = requests.waitingRun(runId);
-        if (rec.pending.has("childRunId")) { // waiting propagates upward: the answer belongs to the child
-            resume(rec.pending.get("childRunId").asText(), answer, by, false);
-        } else {
-            FlowRequests.storeAnswer(rec, answer, by);
-        }
-        return execute(rec, propagate);
+        RunRecord[] walked = new RunRecord[1];
+        RunResult res = locked(runId, () -> {
+            RunRecord rec = requests.waitingRun(runId);
+            if (rec.pending.has("childRunId")) { // waiting propagates upward: the answer belongs to the child
+                resume(rec.pending.get("childRunId").asText(), answer, by, false);
+            } else {
+                FlowRequests.storeAnswer(rec, answer, by);
+            }
+            stampOwner(rec);
+            walked[0] = rec;
+            return walk(rec);
+        });
+        if (propagate) continueParent(walked[0]);
+        return res;
+    }
+
+    private static boolean overdue(RunRecord r, long nowMs) {
+        return RunRecord.WAITING.equals(r.status) && r.pending != null && r.pending.has("deadline")
+                && r.pending.get("deadline").asLong() <= nowMs
+                && !r.pending.has("childRunId"); // the child that waits is expired on its own
     }
 
     /** Ends every waiting run whose waiting time has passed: the step takes its timeout path or fails. */
     public List<RunResult> expire(long nowMs) {
         List<RunResult> out = new ArrayList<>();
         for (RunRecord r : store.listAll()) {
-            if (RunRecord.WAITING.equals(r.status) && r.pending != null && r.pending.has("deadline")
-                    && r.pending.get("deadline").asLong() <= nowMs) {
-                if (r.pending.has("childRunId")) continue; // the child that waits is expired on its own
+            if (!overdue(r, nowMs)) continue;
+            RunResult res = walkIf(r.runId, cur -> overdue(cur, nowMs), cur -> {
                 ObjectNode a = Json.M.createObjectNode();
                 a.put("timeout", true);
-                r.answers.set(r.pending.path("key").asText(), a);
-                out.add(execute(r, true));
+                cur.answers.set(cur.pending.path("key").asText(), a);
+            });
+            if (res != null) out.add(res);
+        }
+        return out;
+    }
+
+    /**
+     * Continues the runs a stopped process left pending or running, the deepest child first (a parent then finds its
+     * child ended or waiting). A step that was executing when the process stopped is handled by the walk (see
+     * {@link Run#interrupted}). A run this process is walking now is skipped.
+     *
+     * @param take which of those runs to continue (by their {@code node})
+     */
+    public List<RunResult> recover(Predicate<RunRecord> take) {
+        List<RunResult> out = new ArrayList<>();
+        Predicate<RunRecord> open = r -> (RunRecord.PENDING.equals(r.status) || RunRecord.RUNNING.equals(r.status))
+                && take.test(r);
+        List<RunRecord> found = store.listAll().stream().filter(open)
+                .sorted(Comparator.comparingInt((RunRecord r) -> r.depth).reversed()).toList();
+        for (RunRecord r : found) {
+            RunRecord[] walked = new RunRecord[1];
+            try {
+                tryLocked(r.runId, () -> {
+                    RunRecord cur = store.load(r.runId).orElse(null);
+                    if (cur == null || !open.test(cur)) return null;
+                    walked[0] = cur;
+                    return walk(cur);
+                }).ifPresent(out::add);
+                if (walked[0] != null) continueParent(walked[0]);
+            } catch (RuntimeException e) { // boundary: one broken run does not keep the others from going on
+                System.getLogger(FlowEngine.class.getName()).log(System.Logger.Level.ERROR,
+                        "flow run " + r.runId + " could not be recovered: " + e, e);
             }
         }
         return out;
     }
 
-    /** Cancelling is its own end state; it does not go through the error handler. */
+    /**
+     * Cancelling is its own end state; it does not go through the error handler. It does not wait for a walk in
+     * progress: the walk sees the cancellation before its next step (or at its next save) and stops.
+     */
     public void cancel(String runId) {
-        RunRecord rec = store.load(runId).orElseThrow(() -> new FlowException(FlowException.Kind.INVALID_FLOW,
-                "Unknown run " + runId));
-        if (rec.status.equals(RunRecord.COMPLETED) || rec.status.equals(RunRecord.FAILED)) return;
-        rec.status = RunRecord.CANCELLED;
-        rec.endedAt = System.currentTimeMillis();
-        rec.pending = null;
-        store.save(rec);
+        RunRecord rec;
+        synchronized (saveLock(runId)) {
+            rec = raw.load(runId).orElseThrow(() -> new FlowException(FlowException.Kind.INVALID_FLOW,
+                    "Unknown run " + runId));
+            if (ended(rec.status)) return;
+            rec.status = RunRecord.CANCELLED;
+            rec.endedAt = System.currentTimeMillis();
+            rec.pending = null;
+            raw.save(rec);
+        }
         rec.children.fields().forEachRemaining(c -> cancel(c.getValue().asText())); // cancelling a parent cancels below
     }
 
@@ -196,21 +414,47 @@ public final class FlowEngine {
      * upward. Kinds nobody accepts go to a question-only helper if declared, else are refused.
      */
     public RequestOutcome request(String runId, String kind, JsonNode payload, String by) {
-        return requests.request(runId, kind, payload, by);
+        return locked(runId, () -> requests.request(runId, kind, payload, by));
     }
 
     /** @param propagate when the run ends or changes while a parent waits for it, continue the parent too */
     private RunResult execute(RunRecord rec, boolean propagate) {
+        RunResult res = locked(rec.runId, () -> walk(rec));
+        if (propagate) continueParent(rec);
+        return res;
+    }
+
+    /** Stops a walk whose run ended in the store (cancelled) or was removed since it was read. */
+    private void checkOpen(RunRecord rec) {
+        Optional<RunRecord> cur = raw.load(rec.runId);
+        if (cur.isEmpty()) {
+            if (rec.persisted) throw new StepRunner.RunEnded(rec.runId, "removed");
+        } else if (ended(cur.get().status)) {
+            throw new StepRunner.RunEnded(rec.runId, cur.get().status);
+        }
+    }
+
+    /** The parent that waits for {@code child} goes on; taken after the child's lock is let go. */
+    private void continueParent(RunRecord child) {
+        if (child.parentRunId == null) return;
+        walkIf(child.parentRunId, p -> RunRecord.WAITING.equals(p.status), p -> { });
+    }
+
+    /** Walks a run; the caller holds its lock. A run that ended in the store (cancelled) is not walked again. */
+    private RunResult walk(RunRecord rec) {
         FlowDef flow = FlowDef.parse(rec.flow.toString());
         Run r = new Run(rec, flow);
-        rec.status = RunRecord.RUNNING;
-        store.save(rec); // visible as running while the walk (a model call can take minutes) is in progress
-        RunResult res = r.go();
-        store.save(rec);
-        if (propagate && rec.parentRunId != null) {
-            store.load(rec.parentRunId).filter(p -> RunRecord.WAITING.equals(p.status)).ifPresent(p -> execute(p, true));
+        try {
+            rec.status = RunRecord.RUNNING;
+            rec.node = nodes.nodeId();
+            store.save(rec); // visible as running while the walk (a model call can take minutes) is in progress
+            RunResult res = r.go();
+            rec.inStep = null; // a marker the walk never reached again (a redirect took another path) is void
+            store.save(rec);
+            return res;
+        } catch (StepRunner.RunEnded e) { // cancelled (or removed) meanwhile: the stored state stays as it is
+            return r.result(Status.CANCELLED, null, null, null);
         }
-        return res;
     }
 
     private final class Run {
@@ -361,6 +605,7 @@ public final class FlowEngine {
         Finish walk(JsonNode steps, String start, String prefix) {
             String cur = start;
             while (true) {
+                checkOpen(rec); // between steps: a run cancelled meanwhile goes no further
                 if (++executions > MAX_STEP_EXECUTIONS) {
                     throw new StepRunner.StepFailure(cur, new FlowException(FlowException.Kind.LIMIT,
                             "More than " + MAX_STEP_EXECUTIONS + " step executions; the flow loops"), 0);
@@ -395,11 +640,16 @@ public final class FlowEngine {
                 } else if (rec.failures.has(key)) {
                     throw failureFrom(rec.failures.get(key));
                 } else {
+                    interrupted(at, key, type);
+                    rec.inStep = Json.M.createObjectNode().put("key", key).put("step", at).put("type", type);
                     try {
+                        store.save(rec); // the marker is stored before the step starts
                         out = runner.runStep(at, key, s);
                     } catch (StepRunner.StepFailure sf) {
                         rec.failures.set(key, errorNode(sf));
                         throw sf;
+                    } finally {
+                        rec.inStep = null; // ended, failed or waiting: the step is no longer executing
                     }
                     rec.results.set(key, out);
                     log(at, type, "", out);
@@ -407,6 +657,29 @@ public final class FlowEngine {
                 ctx.putResult(at, out);
                 cur = s.path("next").asText();
             }
+        }
+
+        /**
+         * A step that was executing when the process stopped (its marker is still stored, with no result or failure).
+         * Actions (which get {@code idempotencyKey()} for this), checklists (which keep their ticks) and child calls
+         * (whose child run is continued on its own) run again. A model task may have called tools with effects outside
+         * the run, so it is not run again: it fails with an {@code INTERRUPTED} error and the error handler decides
+         * ({@code retry} runs it again).
+         */
+        void interrupted(String id, String key, String type) {
+            if (rec.inStep == null || !key.equals(rec.inStep.path("key").asText())) return;
+            rec.inStep = null;
+            if (!type.equals("task")) {
+                log(id, "interrupted", "the process stopped during the step; it runs again", null);
+                return;
+            }
+            log(id, "interrupted", "the process stopped during the step; it may have had effects and is not run again",
+                    null);
+            StepRunner.StepFailure sf = new StepRunner.StepFailure(id, new FlowException(FlowException.Kind.INTERRUPTED,
+                    "Step '" + id + "' was interrupted when the process stopped; it may have had effects, so it was not"
+                            + " run again"), 1);
+            rec.failures.set(key, errorNode(sf));
+            throw sf;
         }
 
         String ask(String id, String key, JsonNode s) {

@@ -1,6 +1,8 @@
 package org.kendar.llm.harness.llm;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.auth.AuthProvider;
 import org.kendar.llm.harness.auth.CallerScope;
@@ -56,6 +58,26 @@ public class LiteLlmModelClient extends OpenAiCompatModelClient {
         ObjectNode meta = body.putObject(METADATA_FIELD);
         if (req.chatId() != null && !req.chatId().isBlank()) meta.put(CHAT_KEY, req.chatId());
         meta.put(CREDENTIAL_KEY, credentialKind(auth));
+        if (cfg().cacheControl()) addCacheControl(body);
+    }
+
+    /**
+     * Marks the system message and the trailing message with an Anthropic {@code cache_control} breakpoint, in the
+     * message-level shape LiteLLM recognizes for string content ({@code {"cache_control": {"type": "ephemeral"}}}
+     * next to {@code role}/{@code content}). Only meaningful when the LiteLLM model behind this provider is an
+     * Anthropic/Bedrock Claude model: LiteLLM translates it for those, and otherwise it is either ignored (OpenAI,
+     * whose caching is automatic) or passed through unrecognized, which is why {@link LlmSettings#cacheControl()}
+     * must be opted into per provider rather than always on.
+     */
+    static void addCacheControl(ObjectNode body) {
+        JsonNode messages = body.path("messages");
+        if (!messages.isArray() || messages.isEmpty()) return;
+        ArrayNode msgs = (ArrayNode) messages;
+        for (JsonNode m : msgs) {
+            if ("system".equals(m.path("role").asText())) ((ObjectNode) m).putObject("cache_control").put("type", "ephemeral");
+        }
+        JsonNode last = msgs.get(msgs.size() - 1);
+        if (!last.has("cache_control")) ((ObjectNode) last).putObject("cache_control").put("type", "ephemeral");
     }
 
     /**

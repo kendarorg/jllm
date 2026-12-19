@@ -53,8 +53,7 @@ class FileChatSessionStoreSafetyTest {
     @Test
     void rewriteGoesThroughATemporaryFileAndAFailedSaveIsNotCached() throws Exception {
         FileChatSessionStore store = new FileChatSessionStore(root, MAPPER);
-        ChatSessionData c = ChatSessionData.create("c1", "a1", "t");
-        store.save(c.withMessagesJson(U1 + "\n" + A1));
+        ChatSessionData c = store.save(ChatSessionData.create("c1", "a1", "t").withMessagesJson(U1 + "\n" + A1));
         Path log = logOf("c1", "a1");
         Path tmp = log.resolveSibling(FileChatSessionStore.LOG + ".tmp");
         Files.createDirectories(tmp); // the next full rewrite cannot write its temporary file
@@ -63,6 +62,25 @@ class FileChatSessionStoreSafetyTest {
         Files.delete(tmp);
         store.save(c.withMessagesJson(A1 + "\n" + U1));
         assertEquals(A1 + "\n" + U1, Files.readString(log));
+    }
+
+    @Test
+    void aSaveFromAStaleCopyIsRefusedAndTheVersionSurvivesAReopen() throws Exception {
+        FileChatSessionStore store = new FileChatSessionStore(root, MAPPER);
+        ChatSessionData first = store.save(ChatSessionData.create("c1", "a1", "t").withMessagesJson(U1));
+        assertEquals(1, first.version());
+        ChatSessionData second = store.save(first.withMessagesJson(U1 + "\n" + A1));
+        assertEquals(2, second.version());
+        assertThrows(ChatSaveConflictException.class, () -> store.save(first.withMessagesJson(A1)));
+        assertThrows(ChatSaveConflictException.class, () -> store.save(ChatSessionData.create("c1", "a1", "t")),
+                "an insert over a stored chat");
+        assertEquals(U1 + "\n" + A1, Files.readString(logOf("c1", "a1")), "the stale save wrote nothing");
+
+        FileChatSessionStore reopened = new FileChatSessionStore(root, MAPPER);
+        ChatSessionData row = reopened.find("c1").orElseThrow();
+        assertEquals(2, row.version());
+        assertThrows(ChatSaveConflictException.class, () -> reopened.save(first.withTitle("x")));
+        assertEquals(3, reopened.save(row.withTitle("x")).version());
     }
 
     @Test

@@ -126,7 +126,7 @@ class NoiseCommandPrunerTest {
             @Override public String simpleComplete(String chatId, String s, String u, int m, Double t, Consumer<Usage> sink) {
                 temperature.set(t);
                 prompt.set(u);
-                sink.accept(new Usage(7, 1, 0, 0, 0, 0, 0));
+                sink.accept(new Usage(7, 1, 0, 0, 0, 0, 0, 0));
                 return "drop";
             }
         };

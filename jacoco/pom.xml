@@ -18,7 +18,6 @@
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <central-publish.skip>true</central-publish.skip>
         <coverage.dir>${maven.multiModuleProjectDirectory}/docs/coverage</coverage.dir>
         <coverage.html.dir>${coverage.dir}/html</coverage.html.dir>
         <!-- the report (and the committed README.md) is written only with -Pcoverage -->
@@ -45,17 +44,20 @@
                                     <executiondata>
                                         <fileset dir="${basedir}/..">
                                             <include name="**/target/jacoco.exec"/>
+                                            <exclude name="**/.*/**"/>
                                         </fileset>
                                     </executiondata>
                                     <structure name="jllm coverage">
                                         <sourcefiles encoding="UTF-8">
                                             <dirset dir="${basedir}/..">
                                                 <include name="**/src/main/java"/>
+                                                <exclude name="**/.*/**"/>
                                             </dirset>
                                         </sourcefiles>
                                         <classfiles>
                                             <fileset dir="${basedir}/..">
                                                 <include name="**/target/classes/org/kendar/**/*.class"/>
+                                                <exclude name="**/.*/**"/>
                                             </fileset>
                                         </classfiles>
                                     </structure>

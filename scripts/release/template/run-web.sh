@@ -13,7 +13,8 @@ if [ "$cfg" = unsafe ]; then
 else
   echo "Open http://localhost:8080  (the administrator password is in the startup log, shown once)"
 fi
-# GraalJS (run_js) comes from lib-ext, the SQL store from lib-ext/sql, through the loader path; an empty lib-ext starts normally
+# GraalJS (run_js) comes from lib-ext, the SQL store from lib-ext/sql, the Redis cluster (jllm.cluster=redis) from
+# lib-ext/cluster, through the loader path; an empty lib-ext starts normally
 # (MySQL only: ./fetch-sql-driver.sh puts its driver into .downloaded-libs, see configs/<name>/application.properties)
-exec java -Dloader.path=lib-ext,lib-ext/sql -jar jllm-web.jar --spring.config.additional-location="file:./configs/$cfg/" \
+exec java -Dloader.path=lib-ext,lib-ext/sql,lib-ext/cluster -jar jllm-web.jar --spring.config.additional-location="file:./configs/$cfg/" \
   --jllm.plugin-dir=./plugins --jllm.config-dir="./configs/$cfg/config" --jllm.webauth-dir="./configs/$cfg/webauth" --jllm.chats-dir="./chats/$cfg" "$@"

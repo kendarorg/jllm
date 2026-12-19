@@ -26,7 +26,7 @@ import java.util.function.BooleanSupplier;
  * Runs one script in a fresh context of the selected {@link JsProfile}, closed at the end of the run whatever happens.
  * Limit errors are ordinary failures ({@code ok = false}), never exceptions.
  */
-public final class JsSandbox implements AutoCloseable {
+public final class JsSandbox implements ScriptEngine {
 
     static final int CONSOLE_MAX_BYTES = 50 * 1024;
     static final int DEFAULT_TIMEOUT_SECONDS = 30;
@@ -43,16 +43,10 @@ public final class JsSandbox implements AutoCloseable {
         return t;
     });
 
-    /** The one callback JS has: runs a tool by its real name with JSON arguments, returns its raw output. */
-    @FunctionalInterface
-    public interface Bridge {
-        /** @throws RuntimeException with the tool's message; it reaches the script as a thrown {@code Error} */
-        String invoke(String toolName, String argsJson);
-    }
-
     private final JsSettings settings;
     private final JsProfile profile;
     private final Semaphore slots;
+    private final ToolLibrary library = new ToolLibrary();
 
     JsSandbox(JsSettings settings, JsProfile profile) {
         this.settings = settings;
@@ -80,7 +74,13 @@ public final class JsSandbox implements AutoCloseable {
         return profile.name();
     }
 
-    public String describeProfile() {
+    @Override
+    public String strategy() {
+        return profile.name();
+    }
+
+    @Override
+    public String describe() {
         return profile.describe();
     }
 
@@ -89,24 +89,22 @@ public final class JsSandbox implements AutoCloseable {
     }
 
     public JsResult run(String code, int timeoutSeconds) {
-        return run(code, timeoutSeconds, null, null, null);
+        return run(ScriptRequest.of(code, timeoutSeconds));
     }
 
     /**
-     * Runs {@code code} as a function body; the JSON of its {@code return} value is the result. A limit, a timeout or a
-     * cancel end the run with {@code ok = false}; they do not throw.
-     *
-     * @param library the tools module evaluated before the script, or null for none
-     * @param bridge  the callback behind {@code tools}; null for none
-     * @param cancelled the user's stop flag; after it is set the script is killed once the grace period is over
+     * Runs the code as a function body; the JSON of its {@code return} value is the result. A limit, a timeout or a
+     * cancel end the run with {@code ok = false}; they do not throw. Tool calls go to {@code request.policy()}.
      */
-    public JsResult run(String code, int timeoutSeconds, Source library, Bridge bridge, BooleanSupplier cancelled) {
-        return run(code, timeoutSeconds, library, bridge, cancelled, null);
-    }
-
-    /** @param killNow true when the user asked to stop the script at once, without the grace period */
-    public JsResult run(String code, int timeoutSeconds, Source library, Bridge bridge, BooleanSupplier cancelled,
-                        BooleanSupplier killNow) {
+    @Override
+    public JsResult run(ScriptRequest request) {
+        String code = request.code();
+        int timeoutSeconds = request.timeoutSeconds();
+        Source library = request.policy() == null && request.tools().isEmpty() ? null
+                : this.library.source(request.tools());
+        ScriptPolicy bridge = request.policy();
+        BooleanSupplier cancelled = request.cancelled();
+        BooleanSupplier killNow = request.killNow();
         if (slots != null) {
             try {
                 if (!slots.tryAcquire(QUEUE_WAIT_MILLIS, TimeUnit.MILLISECONDS)) {
@@ -130,7 +128,7 @@ public final class JsSandbox implements AutoCloseable {
      * threads), and the allocation counter of the memory watchdog is per thread. The caller waits; if it is
      * interrupted the script is stopped.
      */
-    private JsResult onPlatformThread(String code, int timeoutSeconds, Source library, Bridge bridge,
+    private JsResult onPlatformThread(String code, int timeoutSeconds, Source library, ScriptPolicy bridge,
                                       BooleanSupplier cancelled, BooleanSupplier killNow) {
         AtomicBoolean abandoned = new AtomicBoolean();
         BooleanSupplier stop = () -> abandoned.get() || cancelled != null && cancelled.getAsBoolean();
@@ -156,16 +154,14 @@ public final class JsSandbox implements AutoCloseable {
     /** What the bridge needs of the run in progress. */
     private static final class Run {
         final RunClock clock;
-        final int maxInnerCalls;
         int innerCalls;
 
-        Run(RunClock clock, int maxInnerCalls) {
+        Run(RunClock clock) {
             this.clock = clock;
-            this.maxInnerCalls = maxInnerCalls;
         }
     }
 
-    private JsResult runOne(String code, int timeoutSeconds, Source library, Bridge bridge, BooleanSupplier cancelled,
+    private JsResult runOne(String code, int timeoutSeconds, Source library, ScriptPolicy bridge, BooleanSupplier cancelled,
                             BooleanSupplier killNow) {
         int secs = Math.max(1, Math.min(timeoutSeconds, settings.maxTimeoutSeconds()));
         CappedOutput console = new CappedOutput(CONSOLE_MAX_BYTES);
@@ -181,7 +177,7 @@ public final class JsSandbox implements AutoCloseable {
         RunClock clock = new RunClock(secs * 1000L, settings.gracefulSeconds() * 1000L,
                 settings.maxWallSeconds() * 1000L, profile.usesWatchdog() ? settings.maxRunAllocatedBytes() : 0,
                 cancelled, killNow, () -> closeQuietly(ctx, true));
-        Run run = new Run(clock, settings.maxInnerCalls());
+        Run run = new Run(clock);
         try {
             if (library != null) {
                 ctx.getBindings("js").putMember("__invoke", (ProxyExecutable) args -> call(bridge, run, args));
@@ -278,22 +274,18 @@ public final class JsSandbox implements AutoCloseable {
     }
 
     /** The bridge as JS sees it: a JSON envelope, {value} or {error}; errors are rethrown as Error by the library. */
-    private Object call(Bridge bridge, Run run, Value[] args) {
+    private Object call(ScriptPolicy bridge, Run run, Value[] args) {
         ObjectNode env = MAPPER.createObjectNode();
         if (run.clock.wallElapsed()) {
             env.put("error", wallMessage() + ": return what you have");
             return env.toString();
         }
-        if (++run.innerCalls > run.maxInnerCalls) {
-            env.put("error", "Too many tool calls in one script (limit " + run.maxInnerCalls
-                    + "): return what you have");
-            return env.toString();
-        }
+        int number = ++run.innerCalls; // the policy decides on allow list, budget, gating, taint and audit
         // the tool may wait for the user or for the network: that time is not the script's
         run.clock.pause();
         try {
             if (bridge == null) throw new IllegalStateException("No tools are available");
-            env.put("value", bridge.invoke(args[0].asString(), args[1].asString()));
+            env.put("value", bridge.call(number, args[0].asString(), args[1].asString()));
         } catch (RuntimeException t) { // boundary: a failed tool is the error of the script; Errors (OOM, stack) are not swallowed
             String m = t.getMessage();
             env.put("error", m == null || m.isBlank() ? t.getClass().getSimpleName() : m);

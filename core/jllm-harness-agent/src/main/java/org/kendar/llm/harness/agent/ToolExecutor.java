@@ -23,6 +23,7 @@ import org.kendar.llm.harness.tools.ToolInputValidator;
 import org.kendar.llm.harness.tools.ToolKind;
 import org.kendar.llm.harness.tools.TruncationMode;
 import org.kendar.llm.harness.tools.ValidationMode;
+import org.kendar.llm.harness.error.HarnessFailure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,6 +31,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -140,16 +142,19 @@ public final class ToolExecutor {
                     if (TodoTools.WRITE.equals(name) && !result.path("is_error").asBoolean(false)) {
                         guards.markPlanned(ctx.chatId(), label);
                     }
-                    result = withHookContext(result, az.pre().addedContext(),
-                            deps.hooks().run(HookContext.postTool(ctx.chatId(), name, input,
-                                    result.path("content").asText(""), result.path("is_error").asBoolean(false),
-                                    (System.nanoTime() - toolStart) / 1_000_000L, ctx.parent())).addedContext());
+                    HookResult post = deps.hooks().run(HookContext.postTool(ctx.chatId(), name, input,
+                            result.path("content").asText(""), result.path("is_error").asBoolean(false),
+                            (System.nanoTime() - toolStart) / 1_000_000L, ctx.parent()));
+                    // a denial after the fact: the tool ran, its output is withheld
+                    result = post.denied() ? result(id, "Denied by a hook after the call: " + post.denyReason(), true)
+                            : withHookContext(result, az.pre().addedContext(), post.addedContext());
                 }
             }
         } catch (RuntimeException e) { // boundary: tool call boundary
             // a hook, the permission check or the sandbox fallback failed: the call still gets its result event
-            log.warn("Tool call {} ({}) failed outside the tool: {}", id, name, e.toString());
-            result = result(id, "Tool execution failed: " + e.getMessage(), true);
+            if (e instanceof HarnessFailure) log.warn("Tool call {} ({}) failed outside the tool: {}", id, name, e.toString());
+            else log.error("Tool call {} ({}) failed unexpectedly outside the tool", id, name, e);
+            result = result(id, "Tool execution failed: " + HarnessFailure.publicMessage(e), true);
         }
 
         boolean failed = result.path("is_error").asBoolean(false);
@@ -377,14 +382,14 @@ public final class ToolExecutor {
         return new AuthorizeOutcome(decision, taintWarning, unavailable);
     }
 
-    /** Validates (and in lenient mode repairs) the arguments; a failing validator never blocks the call. */
+    /** Validates (and in lenient mode repairs) the arguments; a failing validator refuses the call. */
     ToolInputValidator.Outcome checkInput(HarnessTool tool, JsonNode input, ToolContext ctx) {
         try {
             var o = deps.inputValidator().validate(tool, input, validationMode(ctx.chatId()));
             return o.input() == null ? new ToolInputValidator.Outcome(input, o.errors()) : o;
-        } catch (RuntimeException e) { // boundary: a failing validator never blocks the call
-            log.warn("Input validator failed for tool '{}', the call goes on unvalidated: {}", tool.name(), e.toString());
-            return ToolInputValidator.Outcome.ok(input);
+        } catch (RuntimeException e) { // boundary: a failing validator refuses the call
+            log.warn("Input validator failed for tool '{}', the call is refused: {}", tool.name(), e.toString());
+            return ToolInputValidator.Outcome.invalid(input, List.of("the argument validator failed: " + e.getMessage()));
         }
     }
 
@@ -406,6 +411,17 @@ public final class ToolExecutor {
                 ? input.get("command").asText() : null;
     }
 
+    /** A typed path (carried in "edited") replaces the offered directory; one outside the work dir is invalid. */
+    private static String typedOrOfferedDir(ApprovalService.ApprovalDecision d, ToolContext ctx, String offered) {
+        boolean typed = d.edited() != null && !d.edited().isBlank();
+        return typed ? ApprovalService.grantDirOf(ctx.workDir(), d.edited()) : offered;
+    }
+
+    private static boolean invalidTypedDir(ApprovalService.ApprovalDecision d, ToolContext ctx) {
+        return d.rememberDir() && d.edited() != null && !d.edited().isBlank()
+                && ApprovalService.grantDirOf(ctx.workDir(), d.edited()) == null;
+    }
+
     private boolean approve(HarnessTool tool, JsonNode input, ToolContext ctx, EventSink sink,
                             BooleanSupplier cancelled, String label) {
         var approvals = deps.approvals();
@@ -425,25 +441,22 @@ public final class ToolExecutor {
             if (writeDir != null) ev.put("writeDir", writeDir);
             sink.emit("approval_request", ev);
         }, cancelled, () -> !protectedWrite && !taint.isTainted(ctx.chatId()) && (approvals.granted(ctx.chatId(), tool.name())
-                || approvals.dirGranted(ctx.chatId(), writeDir)));
-        boolean ok = d.approved();
-        if (ok && d.rememberDir()) {
-            // A typed path (carried in "edited") replaces the offered directory; an invalid one (outside the work
-            // dir, absolute) rejects the call: the user approved a grant that cannot be given
-            boolean typed = d.edited() != null && !d.edited().isBlank();
-            String dir = typed ? ApprovalService.grantDirOf(ctx.workDir(), d.edited()) : writeDir;
-            if (typed && dir == null) {
-                sink.emit("warning", deps.mapper().createObjectNode().put("message",
-                        "Invalid folder '" + d.edited() + "': the call was rejected"));
-                ok = false;
-            } else {
-                approvals.grantDir(ctx.chatId(), dir);
+                || approvals.dirGranted(ctx.chatId(), writeDir)), dec -> {
+            // stored under the dialog lock: the calls queued behind this one see the grant and do not ask again
+            if (invalidTypedDir(dec, ctx)) return;
+            if (dec.rememberDir()) approvals.grantDir(ctx.chatId(), typedOrOfferedDir(dec, ctx, writeDir));
+            // nothing is stored unless the user asked to remember: an approved command is asked again next time
+            if (dec.remember()) {
+                approvals.grant(ctx.chatId(), tool.name());
+                approvals.grantCommand(ctx.chatId(), tool.name(), commandOf(tool.name(), input));
             }
-        }
-        // nothing is stored unless the user asked to remember: an approved command is asked again next time
-        if (ok && d.remember()) {
-            approvals.grant(ctx.chatId(), tool.name());
-            approvals.grantCommand(ctx.chatId(), tool.name(), commandOf(tool.name(), input));
+        });
+        boolean ok = d.approved();
+        if (ok && invalidTypedDir(d, ctx)) {
+            // the user approved a grant that cannot be given
+            sink.emit("warning", deps.mapper().createObjectNode().put("message",
+                    "Invalid folder '" + d.edited() + "': the call was rejected"));
+            ok = false;
         }
         deps.metrics().approval("tool", ok);
         return ok;
@@ -531,7 +544,8 @@ public final class ToolExecutor {
             loginRequired(ctx, e.source());
             return result(id, "Error: " + e.getMessage(), true);
         } catch (Exception e) { // boundary: tool boundary: any failure becomes the error result of the call
-            String m = e instanceof IOException ? e.getClass().getSimpleName() + ": " + e.getMessage() : e.getMessage();
+            if (!(e instanceof HarnessFailure) && !(e instanceof IOException)) log.warn("Tool {} failed unexpectedly", tool.name(), e);
+            String m = e instanceof IOException ? e.getClass().getSimpleName() + ": " + e.getMessage() : HarnessFailure.publicMessage(e);
             return result(id, "Error: " + m, true);
         }
     }

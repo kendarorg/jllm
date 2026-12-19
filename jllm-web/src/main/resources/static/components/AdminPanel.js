@@ -7,6 +7,7 @@ import ConfigPanel from './ConfigPanel.js';
 import ProvidersPanel from './ProvidersPanel.js';
 import LimitsPanel from './LimitsPanel.js';
 import DockerHostsPanel from './DockerHostsPanel.js';
+import SnapshotsPanel from './SnapshotsPanel.js';
 import ImagesPanel from './ImagesPanel.js';
 import SpendPanel from './SpendPanel.js';
 import BackupPanel from './BackupPanel.js';
@@ -14,7 +15,7 @@ import SafetyPanel from './SafetyPanel.js';
 import UsagePanel from './UsagePanel.js';
 import FeedbackPanel from './FeedbackPanel.js';
 
-const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers'], ['limits', 'Limits'], ['spend', 'Spend'], ['hosts', 'Docker hosts'], ['images', 'Images'], ['backup', 'Backup and maintenance'], ['safety', 'Safety'], ['usage', 'Usage'], ['feedback', 'Feedback']];
+const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers'], ['limits', 'Limits'], ['spend', 'Spend'], ['hosts', 'Docker hosts'], ['snapshots', 'Snapshots'], ['images', 'Images'], ['backup', 'Backup and maintenance'], ['safety', 'Safety'], ['usage', 'Usage'], ['feedback', 'Feedback']];
 const enc = encodeURIComponent;
 
 /**
@@ -22,7 +23,7 @@ const enc = encodeURIComponent;
  * (skills live in the Skills screen).
  */
 export default {
-  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel, LimitsPanel, DockerHostsPanel, ImagesPanel, SpendPanel, BackupPanel, SafetyPanel, UsagePanel, FeedbackPanel},
+  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel, LimitsPanel, DockerHostsPanel, SnapshotsPanel, ImagesPanel, SpendPanel, BackupPanel, SafetyPanel, UsagePanel, FeedbackPanel},
   props: {me: {type: Object, required: true}},
   setup(props) {
     const tab = ref('users');
@@ -362,6 +363,9 @@ export default {
       </div>
       <div v-if="tab === 'hosts'" role="tabpanel">
         <DockerHostsPanel @changed="loadUsers" />
+      </div>
+      <div v-if="tab === 'snapshots'" role="tabpanel">
+        <SnapshotsPanel />
       </div>
       <div v-if="tab === 'images'" role="tabpanel">
         <ImagesPanel @changed="loadRoles" />

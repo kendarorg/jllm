@@ -6,7 +6,7 @@ import org.kendar.llm.harness.identity.Principal;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.identity.UserLifecycle;
 import org.kendar.llm.harness.identity.UserRepository;
-import org.kendar.llm.harness.identity.UserSpendRepository;
+import org.kendar.llm.harness.identity.SpendingManager;
 import org.kendar.llm.web.commons.Api;
 import org.kendar.llm.web.commons.ApiException;
 import org.kendar.llm.web.commons.DisabledUsers;
@@ -44,11 +44,11 @@ public class AbuseControlApi {
     private final DisabledUsers disabled;
     private final UserActivity activity;
     private final RateLimits limits;
-    private final UserSpendRepository spend;
+    private final SpendingManager spend;
     private final Clock clock;
 
     public AbuseControlApi(UserRepository users, UserLifecycle lifecycle, AgentHarness harness, RunsSwitch runs,
-                           DisabledUsers disabled, UserActivity activity, RateLimits limits, UserSpendRepository spend,
+                           DisabledUsers disabled, UserActivity activity, RateLimits limits, SpendingManager spend,
                            Clock clock) {
         this.users = users;
         this.lifecycle = lifecycle;

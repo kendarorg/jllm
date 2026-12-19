@@ -9,7 +9,7 @@ standard tools. Entry point `org.kendar.llm.cli.Main`, packaged as a shaded runn
 
 ```sh
 mvn -pl jllm-cli -am package
-java -jar jllm-cli/target/jllm-cli-2.3.0-jllm.jar --provider anthropic --mode edit
+java -jar jllm-cli/target/jllm-cli-3.0.0-jllm.jar --provider anthropic --mode edit
 ```
 
 The API key comes from `--api-key` or the `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GROK_API_KEY` / `QWEN_API_KEY` environment variable.
@@ -18,9 +18,9 @@ The API key comes from `--api-key` or the `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`
 ## Flags
 
 ```text
-Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] [--model M] [--base-url U] [--api-key K]
+Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] [--model M] [--base-url U] [--thinking minimal|low|medium|high] [--api-key K]
      [--mode default|plan|edit|auto] [--workdir DIR] [--prompt TEXT] [--timeout SECONDS] [--json-result FILE] [--settings FILE] [--system-prompt TEXT] [--system-prompt-file FILE] [--system-prompt-replace FILE]
-     [--max-turns N] [--context-tokens TOKENS] [--max-tokens TOKENS] [--resume prompt|no|CHAT_ID] [--plugin-dir DIR]
+     [--max-turns N] [--context-tokens TOKENS] [--max-tokens TOKENS] [--temperature N] [--resume prompt|no|CHAT_ID] [--plugin-dir DIR]
      [--context-strategy compaction|mnemonic|scope] [--search-api-key BRAVE_KEY] [--small-model]
      [--sandbox local|docker|none] [--docker-image IMAGE] [--sandbox-scope chat|user] [--sandbox-profile standard|hardened]
      [--docker-remote] [--docker-remote-host ADDRESS]
@@ -46,8 +46,10 @@ Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] 
 | `--max-turns` | 40 (0 or less: default) | model calls per user turn |
 | `--context-tokens` | 100000 | the model's context window; wins over `context.maxTokens` |
 | `--max-tokens` | 32000 | output limit of one response, not the window |
+| `--temperature` | the provider's own | sampling temperature (0 to 2, decimal) of the model calls of this session; wins over the provider's `temperature` setting. An agent type with its own `temperature` keeps it. Not sent to `anthropic` and `openaiGpt62`, which reject it |
 | `--context-strategy` | `compaction` | `compaction`, `mnemonic` or `scope`; wins over `context.strategy` |
 | `--search-api-key` | `BRAVE_API_KEY` env var | Brave key for `web_search`; without it DuckDuckGo is scraped |
+| `--thinking` | the provider's own | `minimal`, `low`, `medium` or `high`: default reasoning effort of the agent's requests for this session; wins over the provider's `thinking` setting |
 | `--small-model` | off | bare, or `=false`; adds the small-model rules to the system prompt |
 | `--resume` | `prompt` | `prompt` asks to continue the newest saved chat, `no` starts a new one, anything else is a chat id or prefix; `--prompt` and piped input never ask |
 | `--plugin-dir` | `./plugins` if it exists | directory of plugin jars (see Plugins) |
@@ -105,7 +107,7 @@ is null and `outcome` is `failed`):
   "outcome": "completed",
   "turns": 2,
   "durationMs": 1830,
-  "usage": {"input": 2410, "output": 312, "cacheRead": 0, "cacheCreation": 0},
+  "usage": {"input": 2410, "output": 312, "cacheRead": 0, "cacheCreation": 0, "thinking": 120, "thinkingSource": "reported"},
   "costUsd": 0.0119,
   "toolCalls": [{"name": "write_file", "input": {"path": "out.txt", "content": "..."}, "isError": false}],
   "error": null
@@ -119,6 +121,8 @@ is null and `outcome` is `failed`):
 | `turns` | model calls of the main agent |
 | `durationMs` | wall time from the CLI start |
 | `usage` | tokens of this run, sub-agents included (a resumed chat's earlier turns are not counted) |
+| `usage.thinking` | the part of `usage.output` spent on thinking (reasoning); already counted in `output`, never add it |
+| `usage.thinkingSource` | `reported` when the count comes from the provider (also when it is 0), `estimated` when the provider of any call reported none and it was estimated from the reasoning text (4 characters per token) |
 | `costUsd` | estimate from the `pricing` of the providers that answered; 0 when unpriced |
 | `toolCalls` | the main agent's calls in order (script calls included); `isError` true also for a call that got no result |
 | `error` | the last error message, `timeout after N s`, or null |
@@ -201,6 +205,7 @@ included.
 | `/back` | one level up in a menu (also Esc or `b`) |
 | `/cost` | tokens (input, output, cache read, cache write) and estimated cost; partial when turns were unpriced (`$1.23+ (2 turns unpriced)`) |
 | `/price [provider [input output cacheRead cacheWrite reasoning \| clear]]` | USD per 1M tokens: no argument lists the providers' prices, a provider shows its price, numbers set and save it in `~/.jllm/settings.json` (`-` leaves one unset, `clear` removes them); `custom` changes the session entry only; a provider defined in the project or `--settings` file is changed there. The custom-provider chooser asks for the prices on a terminal (skippable) |
+| `/settings export <file>` \| `/settings import <file>` | writes the sections of `~/.jllm/settings.json` to a JSON file, or puts each section of such a file into it (a section is replaced whole, the others stay) and reloads the providers; secrets are `env:NAME` references, never values |
 | `/where` | working and scratch directory |
 | `/sandbox clean|backup` | remove the sandbox container (project files stay) or copy the container workspace back |
 | `/status` | context strategy, estimated context size against the window, usage, chat count, sandbox (runner, profile, scope, container, work dir, whether `run_js` uses the container storage) |

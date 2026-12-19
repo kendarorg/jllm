@@ -1,9 +1,12 @@
 package org.kendar.llm.micrometer;
 
 import io.micrometer.core.instrument.FunctionCounter;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
+import org.kendar.llm.cluster.Cluster;
 import org.kendar.llm.harness.audit.AuditStore;
+import org.kendar.llm.harness.audit.SequencedAuditStore;
 import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
@@ -31,6 +34,11 @@ import java.time.Duration;
  *       {@code sandbox.create.failed} and {@code budget.blocked})</li>
  *   <li>{@code jllm.audit.failures} counter: records the audit store failed to write since the process started
  *       (present when the audit plugin is installed)</li>
+ *   <li>{@code jllm.cluster.errors} counter: calls of this node that did not reach the cluster backend (Redis), and
+ *       {@code jllm.cluster.fail.open} counter: checks let through meanwhile (rate limits); 0 on {@code memory}</li>
+ *   <li>{@code jllm.audit.forward.pending} gauge: records not yet delivered by the most behind SIEM sink, and
+ *       {@code jllm.audit.forward.age} gauge (seconds): how long that sink's cursor has not moved while records are
+ *       pending (both 0 without SIEM forwarding or on a store without delivery cursors)</li>
  * </ul>
  * Without an argument the plugin records into {@link Metrics#globalRegistry}.
  */
@@ -75,6 +83,33 @@ public final class MicrometerPlugin implements HarnessPlugin {
         FunctionCounter.builder("jllm.audit.failures", services,
                         s -> s.lookup(AuditStore.class).map(AuditStore::failures).orElse(0L))
                 .description("Audit records the store failed to write").register(registry);
+        // the cluster the host published (jllm.cluster): 0 on the single-node memory backend
+        FunctionCounter.builder("jllm.cluster.errors", services,
+                        s -> s.lookup(Cluster.class).map(Cluster::errorCount).orElse(0L))
+                .description("Calls of this node that did not reach the cluster backend").register(registry);
+        FunctionCounter.builder("jllm.cluster.fail.open", services,
+                        s -> s.lookup(Cluster.class).map(Cluster::failOpenCount).orElse(0L))
+                .description("Checks let through because the cluster backend was down").register(registry);
+        Gauge.builder("jllm.audit.forward.pending", services, s -> forwardLag(s, false))
+                .description("Audit records not yet delivered to a SIEM sink (the most behind sink)").register(registry);
+        Gauge.builder("jllm.audit.forward.age", services, s -> forwardLag(s, true)).baseUnit("seconds")
+                .description("How long the most behind SIEM sink has not delivered while records are pending")
+                .register(registry);
+    }
+
+    /** The worst sink: its pending records, or how long (seconds) its cursor has not moved while records are pending. */
+    private static double forwardLag(org.kendar.llm.harness.plugin.ServiceRegistry services, boolean age) {
+        if (!(services.lookup(AuditStore.class).orElse(null) instanceof SequencedAuditStore store)) return 0;
+        long last = store.lastSeq();
+        long now = System.currentTimeMillis();
+        double worst = 0;
+        for (SequencedAuditStore.Cursor c : store.cursors()) {
+            long pending = Math.max(0, last - c.seq());
+            if (pending == 0) continue;
+            double v = age ? Math.max(0, now - c.updatedAt().toEpochMilli()) / 1000.0 : pending;
+            worst = Math.max(worst, v);
+        }
+        return worst;
     }
 
     private static String outcome(boolean error) {

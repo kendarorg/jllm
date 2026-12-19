@@ -43,7 +43,7 @@ class PricingModelClientTest {
         }
     }
 
-    private static final Usage TOKENS = new Usage(1000, 100, 0, 0, 0, 0, 0);
+    private static final Usage TOKENS = new Usage(1000, 100, 0, 0, 0, 0, 0, 0);
     private static final ModelPricing PRICE = new ModelPricing(0.001, 0.01, null, null, null); // 1.0 + 1.0 per call
 
     private static ModelRequest request() {

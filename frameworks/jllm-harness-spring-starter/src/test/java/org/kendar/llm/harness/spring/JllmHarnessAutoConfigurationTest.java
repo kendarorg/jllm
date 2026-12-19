@@ -148,7 +148,7 @@ class JllmHarnessAutoConfigurationTest {
             assertTrue(p.toString().contains("<redacted>"));
             assertFalse(c.getBean(ModelClient.class).toString().contains(SECRET));
         });
-        assertFalse(new LlmSettings("openai", "u", SECRET, "m", 1, 1, 1, true, false, false, 0).toString().contains(SECRET));
+        assertFalse(new LlmSettings("openai", "u", SECRET, "m", 1, 1, 1, 300, true, false, false, 0, false).toString().contains(SECRET));
         assertFalse(AnthropicSettings.defaults(SECRET).toString().contains(SECRET));
     }
 
@@ -165,7 +165,7 @@ class JllmHarnessAutoConfigurationTest {
             public ModelResponse complete(org.kendar.llm.harness.llm.ModelRequest request) {
                 var content = JsonNodeFactory.instance.arrayNode();
                 content.addObject().put("type", "text").put("text", "hi");
-                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
+                return new ModelResponse(content, "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0, 0));
             }
 
             @Override

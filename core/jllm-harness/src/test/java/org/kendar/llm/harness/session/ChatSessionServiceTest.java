@@ -40,12 +40,21 @@ class ChatSessionServiceTest {
     }
 
     @Test
+    void thinkingTokensAreSummedWithoutTouchingTheOutput() {
+        ChatSessionData a = svc.create("A");
+        svc.addUsage(a.chatId(), new Usage(10, 50, 0, 0, 20, 0, 0, 0));
+        svc.addUsage(a.chatId(), new Usage(10, 50, 0, 0, 5, 5, 0, 0));
+    
+        assertEquals(new Usage(20, 100, 0, 0, 25, 5, 0, 0), svc.get(a.chatId()).usage());
+    }
+    
+    @Test
     void sessionsAreIsolatedByChatId() {
         ChatSessionData a = svc.create("A");
         ChatSessionData b = svc.create(null);
 
         svc.saveMessages(a.chatId(), msgs("only in A"));
-        svc.addUsage(a.chatId(), new Usage(100, 20, 30, 40, 0, 0, 0));
+        svc.addUsage(a.chatId(), new Usage(100, 20, 30, 40, 0, 0, 0, 0));
         svc.setMode(a.chatId(), PermissionMode.AUTO);
         svc.setTitle(a.chatId(), "renamed");
 
@@ -105,8 +114,8 @@ class ChatSessionServiceTest {
         CountDownLatch done = new CountDownLatch(2 * n);
         try (var ex = Executors.newFixedThreadPool(8)) {
             for (int i = 0; i < n; i++) {
-                ex.submit(() -> { svc.addUsage(a.chatId(), new Usage(1, 0, 0, 0, 0, 0, 0)); done.countDown(); });
-                ex.submit(() -> { svc.addUsage(b.chatId(), new Usage(2, 0, 0, 0, 0, 0, 0)); done.countDown(); });
+                ex.submit(() -> { svc.addUsage(a.chatId(), new Usage(1, 0, 0, 0, 0, 0, 0, 0)); done.countDown(); });
+                ex.submit(() -> { svc.addUsage(b.chatId(), new Usage(2, 0, 0, 0, 0, 0, 0, 0)); done.countDown(); });
             }
             done.await();
         }

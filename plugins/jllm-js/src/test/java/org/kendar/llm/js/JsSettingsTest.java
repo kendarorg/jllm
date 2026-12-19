@@ -51,7 +51,30 @@ class JsSettingsTest {
                 + "\"maxStackFrames\":10,\"maxAstDepth\":11,\"maxRunAllocatedBytes\":4096,\"heapKillRatio\":0.5}");
 
         assertEquals(new JsSettings(5, 6, 7, false, 8, 9, 0, JsSettings.EngineChoice.CONSTRAINED,
-                JsSettings.Policy.UNTRUSTED, 64L << 20, 2L << 30, 10, 11, 4096, 0.5), s);
+                JsSettings.Policy.UNTRUSTED, 64L << 20, 2L << 30, 10, 11, 4096, 0.5, "in-process", java.util.Map.of(), true), s);
+    }
+
+    @Test
+    void strategyDefaultsToInProcessAndRoleStrategiesAreRead() throws Exception {
+        assertEquals("in-process", JsSettings.defaults().strategy());
+        assertTrue(JsSettings.defaults().roleStrategies().isEmpty());
+
+        JsSettings s = parse("{\"strategy\":\"Isolated\",\"roleStrategies\":{\"admin\":\"container\",\"dev\":\"in-process\"}}");
+
+        assertEquals("isolated", s.strategy());
+        assertEquals(java.util.Map.of("admin", "container", "dev", "in-process"), s.roleStrategies());
+        assertTrue(s.inProcessAllowed());
+        assertFalse(parse("{\"inProcessAllowed\":false}").inProcessAllowed());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"strategy|3", "strategy|\"Bad Id\"", "roleStrategies|[]",
+            "roleStrategies|{\"a\":5}", "roleStrategies|{\"a\":\"x y\"}"})
+    void invalidStrategySettingsNameTheKey(String key, String value) {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> parse("{\"" + key + "\":" + value + "}"));
+
+        assertTrue(e.getMessage().contains("plugins.js.settings." + key), e.getMessage());
     }
 
     @ParameterizedTest

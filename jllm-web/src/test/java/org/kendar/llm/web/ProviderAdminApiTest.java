@@ -62,7 +62,7 @@ class ProviderAdminApiTest {
         config = new RemoteFileConfigProvider(root.resolve("config"), MAPPER, skills);
         store = new FileTokenStore(root.resolve("tokens"));
         ProviderSettings live = new ProviderSettings("work", "openai", "http://127.0.0.1:9/v1", "${WORK_KEY}", "m", null,
-                0, 1, null, null, null, null, null, null, null, null, "token", null, null, null, null, null, null, null, null);
+                0, 1, null, null, null, null, null, null, null, null, null, "token", null, null, null, null, null, null, null, null, null);
         AgentHarness harness = new AgentHarnessBuilder().modelClient(new ModelClient() {
                     @Override
                     public ModelResponse complete(ModelRequest request) {
@@ -77,7 +77,7 @@ class ProviderAdminApiTest {
                 .settings(HarnessSettings.builder().providers(List.of(live)).build()).tokenStore(store).build();
         config.envAllow(List.of("PATH", "WORK_KEY", "JLLM_*"));
         sink = new FileSettingsSink(root.resolve("stored-settings.json"));
-        api = new ProviderAdminApi(config, sink, harness, users);
+        api = new ProviderAdminApi(config, sink, harness, users, org.kendar.llm.cluster.Cluster.memory());
     }
 
     /** What the provider administration stored: the sections of the settings sink. */
@@ -276,7 +276,7 @@ class ProviderAdminApiTest {
         AgentHarness bare = new AgentHarnessBuilder().noProviderMessage("no provider yet")
                 .sessionStore(new InMemoryChatSessionStore()).objectMapper(MAPPER).withoutStandardTools()
                 .settings(HarnessSettings.builder().build()).tokenStore(store).build();
-        ProviderAdminApi admin = new ProviderAdminApi(config, sink, bare, users);
+        ProviderAdminApi admin = new ProviderAdminApi(config, sink, bare, users, org.kendar.llm.cluster.Cluster.memory());
         AgentRuns runs = bare.services().lookup(AgentRuns.class).orElseThrow();
         assertThrows(Exception.class, () -> runs.classify(null, "s", "u"));
 

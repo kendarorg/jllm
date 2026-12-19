@@ -1,5 +1,7 @@
 package org.kendar.llm.eval;
 
+import org.kendar.llm.eval.report.SecretMask;
+
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -8,7 +10,7 @@ import java.util.List;
  * The secret values of one configuration. Everything printed, logged or written goes through {@link #mask}. Immutable:
  * each {@link EvalConfig} owns its own, so tests loading their own configuration never see or clear another's.
  */
-public final class Secrets {
+public final class Secrets implements SecretMask {
 
     public static final String MASK = "***";
     public static final Secrets NONE = new Secrets(List.of());
@@ -27,6 +29,7 @@ public final class Secrets {
                 .sorted(Comparator.comparingInt(String::length).reversed()).toList();
     }
 
+    @Override
     public String mask(String text) {
         if (text == null) return null;
         String out = text;
@@ -38,6 +41,7 @@ public final class Secrets {
      * As {@link #mask}, for serialized JSON: an occurrence that starts on the letter of an escape sequence ({@code \n}
      * followed by the rest of the secret) is text, not the secret, and replacing it would break the JSON.
      */
+    @Override
     public String maskJson(String json) {
         if (json == null) return null;
         String out = json;

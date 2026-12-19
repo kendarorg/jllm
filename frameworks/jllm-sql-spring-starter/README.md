@@ -90,4 +90,4 @@ The store checks are shared (`AbstractSqlStoresTest`) and run on SQLite (`SqlSto
 (`PostgresContainerStoresTest`) and MySQL (`MysqlContainerStoresTest`); the last two start the database with Testcontainers
 (a new database per test) and are skipped when no docker daemon answers. The daemon is looked for in this order:
 `DOCKER_HOST`, `tcp://localhost:2375`, the unix socket `/var/run/docker.sock` (Linux and macOS); the choice lives in
-`jllm-test-support` (`DockerEndpoints`, `LocalhostTcpDockerStrategy`).
+`jllm-test-docker` (`DockerEndpoints`, `ResolvedDockerStrategy`).

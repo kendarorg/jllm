@@ -26,6 +26,7 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiCompatModelClient.class);
     private static final String LLAMACPP = "llamacpp";
+    private static final String OLLAMA = "ollama";
 
     private final LlmSettings cfg;
     private final ObjectMapper mapper;
@@ -117,7 +118,7 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
             }
             try {
                 return parseResponse(StreamingCall.run(http, () -> request(payload, auth), auth, cancel, listener,
-                        cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500,
+                        cfg.maxRetries(), backoffBaseMs, cfg.streamIdleSeconds() * 1000L, s -> s == 429 || s >= 500,
                         s -> cfg.name() + " API error " + s, cfg.name() + " API call failed: ",
                         hooks(), () -> this::assemble));
             } catch (ModelException e) {
@@ -241,6 +242,11 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
             body.remove("temperature");
             return true;
         }
+        if (body.has("chat_template_kwargs") && msg.contains("chat_template_kwargs")) {
+            log.warn("{} rejected chat_template_kwargs; retrying without it", cfg.name());
+            body.remove("chat_template_kwargs");
+            return true;
+        }
         if (body.has("reasoning_effort") && msg.contains("reasoning")) {
             String effort = body.path("reasoning_effort").asText();
             if ("minimal".equals(effort) || "none".equals(effort)) {
@@ -282,11 +288,10 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
             body.put("temperature", req.temperature());
         }
         if (req.thinkingLevel() != null) {
-            body.put("reasoning_effort", req.thinkingLevel().reasoningEffort(cfg.name()));
-            // llama.cpp does not map reasoning_effort for every model: Qwen-style chat templates turn thinking off
-            // through this template variable
-            if (req.thinkingLevel() == ThinkingLevel.MINIMAL && LLAMACPP.equals(cfg.name())) {
-                body.putObject("chat_template_kwargs").put("enable_thinking", false);
+            if (usesTemplateSwitch(req.thinkingLevel())) {
+                body.putObject("chat_template_kwargs").put("enable_thinking", req.thinkingLevel() != ThinkingLevel.MINIMAL);
+            } else {
+                body.put("reasoning_effort", req.thinkingLevel().reasoningEffort(cfg.name()));
             }
         }
 
@@ -330,6 +335,19 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
             if (req.disableParallelToolUse()) body.put("parallel_tool_calls", false);
         }
         return body;
+    }
+
+    /**
+     * Qwen and Gemma switch thinking through a variable of their chat template on every server, and no
+     * {@code reasoning_effort} goes with it (servers ignore it or reject the combination). Turning thinking off on
+     * Ollama is the exception: it takes {@code reasoning_effort: none}. llama.cpp does not map
+     * {@code reasoning_effort} for every model, so there thinking is turned off through the template for any model.
+     */
+    private boolean usesTemplateSwitch(ThinkingLevel level) {
+        String model = cfg.model() == null ? "" : cfg.model().toLowerCase(java.util.Locale.ROOT);
+        boolean templateModel = model.contains("qwen") || model.contains("gemma");
+        if (level != ThinkingLevel.MINIMAL) return templateModel;
+        return LLAMACPP.equals(cfg.name()) || templateModel && !OLLAMA.equals(cfg.name());
     }
 
     private void translateMessage(JsonNode msg, ArrayNode out) {
@@ -456,7 +474,9 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
         if (!hasCalls && "tool_use".equals(stop)) stop = "end_turn";
         if ("max_tokens".equals(stop) && !hasCalls) content = recoverCutTextCall(content, text);
 
-        return new ModelResponse(content, stop, parseUsage(json.path("usage")));
+        String reasoning = message.path("reasoning_content").isTextual() ? message.get("reasoning_content").asText()
+                : message.path("reasoning").isTextual() ? message.get("reasoning").asText() : "";
+        return new ModelResponse(content, stop, parseUsage(json.path("usage")).withReasoningText(reasoning.length()));
     }
 
     /** The message of an {@code error} field: an object with {@code message} (and maybe {@code code}), or plain text. */
@@ -531,7 +551,7 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
         cached = Math.min(cached, prompt);
         long reasoning = Math.min(completion,
                 u.path("completion_tokens_details").path("reasoning_tokens").asLong(0));
-        return new Usage(prompt - cached, completion, cached, 0, reasoning, 0, 0);
+        return new Usage(prompt - cached, completion, cached, 0, reasoning, 0, 0, 0);
     }
 
     // ---------------------------------------------------------------- transport
@@ -539,6 +559,11 @@ public class OpenAiCompatModelClient implements ConfigurableModelClient {
     /** Provider-specific reading of the responses; subclasses of gateway clients override it. */
     protected ResponseHooks hooks() {
         return ResponseHooks.NONE;
+    }
+
+    /** The connection settings this client was built with (subclasses only). */
+    protected LlmSettings cfg() {
+        return cfg;
     }
 
     /**

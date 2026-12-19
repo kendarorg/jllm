@@ -1,15 +1,18 @@
 package org.kendar.llm.harness.sandbox;
 
 /**
- * What is kept of a container that was backed up and removed: the workspace archive and the committed image.
+ * What is kept of a container that was backed up and removed, besides its workspace snapshots: the committed image
+ * (installed packages and other container state) and when both expire.
  *
  * @param image      {@code docker commit} image (keeps installed packages); null when none was made
- * @param tarball    absolute path of the workspace zip
+ * @param snapshot   id of the workspace snapshot taken with the backup (in the snapshot store, owner
+ *                   {@link WorkspaceBackups#storageKey}); null when none
  * @param dockerHost docker host the image lives on ({@code default} for the main one)
  * @param createdAt  epoch millis
- * @param expiresAt  epoch millis after which both are deleted; 0 = never
+ * @param expiresAt  epoch millis after which the image and, when the owner was not used since, the snapshots are
+ *                   deleted; 0 = never
  * @param userId     owner user, so dropping the user drops the backup; null when unknown
  */
-public record BackupRecord(String image, String tarball, String dockerHost, long createdAt, long expiresAt,
+public record BackupRecord(String image, String snapshot, String dockerHost, long createdAt, long expiresAt,
                            String userId) {
 }

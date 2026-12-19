@@ -2,6 +2,7 @@ package org.kendar.llm.harness.audit;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Where audit records are kept: append-only, chained by hashes ({@link AuditChain}) so an edited or removed record in
@@ -10,10 +11,14 @@ import java.util.List;
 public interface AuditStore extends AutoCloseable {
 
     /**
-     * Appends the records in order, durably (one flush or transaction per call). Never throws to the caller: a
-     * failure is logged and counted in {@link #failures()}.
+     * Appends the records in order, durably (one flush or transaction per call).
+     *
+     * @throws AuditWriteException when they could not be written; they are counted in {@link #failures()} before
      */
     void append(List<AuditRecord> records);
+
+    /** The newest record of the chain; empty when the store holds none. */
+    Optional<AuditHead> head();
 
     /** A page of records matching the query, newest first. */
     List<AuditRecord> query(AuditQuery q);
@@ -28,11 +33,12 @@ public interface AuditStore extends AutoCloseable {
 
     /**
      * Walks every record from the oldest and checks that each one carries the hash of the one before. The oldest
-     * record left after a purge is the start of the chain.
+     * record left after a purge is the start of the chain. Each {@link AuditHead#ANCHOR} record is checked against the
+     * record it names, when that one was not purged: a mismatch means the chain was rewritten from there on.
      */
     AuditVerification verify();
 
-    /** Appends that failed since the start. */
+    /** Records whose append failed since the start. */
     long failures();
 
     @Override

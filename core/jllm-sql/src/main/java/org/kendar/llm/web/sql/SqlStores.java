@@ -26,8 +26,9 @@ public record SqlStores(Database database, UserRepository users, RoleRepository 
                         SqlConfigProvider config,
                         SqlBackupRecordStore backupRecords,
                         SqlSandboxLeaseStore sandboxLeases,
-                        SqlUserSpendRepository userSpend,
-                        SqlAuditStore audit) implements AutoCloseable {
+                        SqlSpendingManager spending,
+                        SqlAuditStore audit,
+                        SqlSnapshotLinks snapshotLinks) implements AutoCloseable {
 
     public static SqlStores of(Database db, TokenCipher tokenCipher) {
         var skills = new SqlSkillRepository(db);
@@ -40,7 +41,7 @@ public record SqlStores(Database database, UserRepository users, RoleRepository 
                 new SqlSettingsSink(db), new SqlChatStores.Sessions(db), new SqlChatStores.State(db),
                 new SqlChatStores.Mnemonic(db), new SqlChatStores.Runs(db), plugins, instructions, agents,
                 new SqlConfigProvider(settings, instructions, agents, skills, plugins, sqliteFiles(db.config())), new SqlBackupRecordStore(db), new SqlSandboxLeaseStore(db),
-                new SqlUserSpendRepository(db), new SqlAuditStore(db));
+                new SqlSpendingManager(db, java.time.Clock.systemUTC()), new SqlAuditStore(db), new SqlSnapshotLinks(db));
     }
 
     /** The SQLite file and its directory (what the server keeps on disk); empty for another database or memory. */

@@ -46,6 +46,17 @@ class ProviderChooserTest {
     }
 
     @Test
+    void thinkingFlagOverridesTheReasoningEffortOfTheSessionEntryOnly() throws Exception {
+        var c = ProviderChooser.choose(args("thinking", "high"), settings(LOCAL), MAPPER, 32000, null);
+        assertNotNull(c.session(), "--thinking makes a session entry");
+        assertEquals(org.kendar.llm.harness.llm.ThinkingLevel.HIGH, c.session().thinking());
+        assertEquals("file-model", c.session().model(), "the other fields stay");
+        var e = assertThrows(IllegalArgumentException.class,
+                () -> ProviderChooser.choose(args("thinking", "extreme"), settings(LOCAL), MAPPER, 32000, null));
+        assertTrue(e.getMessage().contains("extreme"));
+    }
+
+    @Test
     void withoutSettingsAndFlagsThereIsNoProviderAndItIsAnError() {
         var e = assertThrows(IllegalArgumentException.class,
                 () -> ProviderChooser.choose(Map.of(), HarnessSettings.empty(), MAPPER, 32000, null));

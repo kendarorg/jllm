@@ -31,6 +31,12 @@
             <artifactId>jllm-harness</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- SqlSnapshotLinks implements its SnapshotLinks -->
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-snapshot</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <dependency>
             <groupId>com.zaxxer</groupId>
             <artifactId>HikariCP</artifactId>
@@ -64,9 +70,9 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <!-- docker endpoint choice for Testcontainers (DOCKER_HOST, localhost:2375, unix socket) -->
+            <!-- the one docker endpoint resolver of all tests (DOCKER_HOST, localhost:2375, unix socket on Linux) -->
             <groupId>org.kendar.llm</groupId>
-            <artifactId>jllm-test-support</artifactId>
+            <artifactId>jllm-test-docker</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>

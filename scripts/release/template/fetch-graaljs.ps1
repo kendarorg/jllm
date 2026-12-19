@@ -8,9 +8,34 @@ param(
   [switch]$AcceptOracleTerms
 )
 $ErrorActionPreference = 'Stop'
+# SHA-256 of a file, lower-case hex, through .NET: Get-FileHash lives in a module that Windows PowerShell cannot load when
+# it is started from PowerShell 7 (PSModulePath then points at the PowerShell 7 modules)
+function Get-Sha256([string]$file) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $in = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($file))
+  try { return ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLower() }
+  finally { $in.Dispose(); $sha.Dispose() }
+}
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Set-Location $PSScriptRoot
+# Download with retries: a throttled (HTTP 429) or flaky repository gets up to 6 tries with a doubling pause,
+# or the pause its Retry-After asks for
+function Save-WithRetry([string]$uri, [string]$file) {
+  for ($attempt = 1; ; $attempt++) {
+    try {
+      Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file
+      return
+    } catch {
+      if ($attempt -ge 6) { throw }
+      $wait = [math]::Pow(2, $attempt)
+      $resp = $_.Exception.Response
+      if ($resp -and $resp.Headers -and $resp.Headers['Retry-After'] -match '^\d+$') { $wait = [int]$resp.Headers['Retry-After'] }
+      Write-Host "download of $uri failed ($($_.Exception.Message)), retrying in ${wait}s"
+      Start-Sleep -Seconds $wait
+    }
+  }
+}
 $manifest = "lib-ext\manifests\graaljs-$Edition.manifest"
 if (-not (Test-Path $manifest)) { throw "missing $manifest" }
 $repo = if ($env:JLLM_MAVEN_REPO) { $env:JLLM_MAVEN_REPO } else { 'https://repo1.maven.org/maven2' }
@@ -31,9 +56,13 @@ try {
     $sum = $Matches[1]; $path = $Matches[2]
     $name = Split-Path $path -Leaf
     $file = Join-Path $stage $name
+    $existing = Join-Path 'lib-ext' $name
+    if ((Test-Path $existing) -and (Get-Sha256 $existing) -eq $sum) {
+      Copy-Item $existing $file; $n++; continue # already here and verified: not downloaded again
+    }
     Write-Host "fetching $name"
-    Invoke-WebRequest -UseBasicParsing -Uri "$repo/$path" -OutFile $file
-    if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLower() -ne $sum) {
+    Save-WithRetry "$repo/$path" $file
+    if ((Get-Sha256 $file) -ne $sum) {
       Remove-Item -Force $file
       throw "SHA-256 mismatch for ${path}: file deleted, nothing changed"
     }

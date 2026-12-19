@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.tools;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -68,7 +69,7 @@ public final class TextEdits {
 
         private static TextFile decode(byte[] bytes, boolean truncated) {
             for (byte b : bytes) {
-                if (b == 0) throw new IllegalArgumentException("Binary file (contains NUL bytes); not changed");
+                if (b == 0) throw new ToolInputException("Binary file (contains NUL bytes); not changed");
             }
             boolean bom = startsWithBom(bytes);
             int off = bom ? 3 : 0;
@@ -152,7 +153,7 @@ public final class TextEdits {
                 b.get(out);
                 return out;
             } catch (CharacterCodingException e) {
-                throw new IllegalArgumentException("The file is " + charset.name() + ", which cannot store some "
+                throw new ToolInputException("The file is " + charset.name() + ", which cannot store some "
                         + "characters of the new text; use characters of that charset, or convert the file to UTF-8 "
                         + "first");
             }
@@ -230,7 +231,7 @@ public final class TextEdits {
             in.mark(BINARY_PROBE_BYTES + 1);
             byte[] head = in.readNBytes(BINARY_PROBE_BYTES);
             for (byte b : head) {
-                if (b == 0) throw new IllegalArgumentException("Binary file (contains NUL bytes); not shown");
+                if (b == 0) throw new ToolInputException("Binary file (contains NUL bytes); not shown");
             }
             in.reset();
             if (startsWithBom(head)) in.skipNBytes(3);
@@ -302,20 +303,20 @@ public final class TextEdits {
 
     /** Applies all edits to the original text or none; throws IllegalArgumentException describing the first failure. */
     public static Applied apply(String text, List<Edit> edits) {
-        if (edits.isEmpty()) throw new IllegalArgumentException("No edits given");
+        if (edits.isEmpty()) throw new ToolInputException("No edits given");
         List<Range> ranges = new ArrayList<>();
         for (int i = 0; i < edits.size(); i++) {
             Edit e = edits.get(i);
             String label = edits.size() > 1 ? "edit " + (i + 1) + ": " : "";
             String oldS = normalizeEol(e.oldString());
             String newS = normalizeEol(e.newString());
-            if (oldS.isEmpty()) throw new IllegalArgumentException(label + "old_string must not be empty");
+            if (oldS.isEmpty()) throw new ToolInputException(label + "old_string must not be empty");
             for (Range r : locate(text, oldS, newS, e.replaceAll(), label)) ranges.add(r);
         }
         ranges.sort(Comparator.comparingInt(Range::start));
         for (int i = 1; i < ranges.size(); i++) {
             if (ranges.get(i).start() < ranges.get(i - 1).end()) {
-                throw new IllegalArgumentException("Edits overlap; merge them into one edit");
+                throw new ToolInputException("Edits overlap; merge them into one edit");
             }
         }
         StringBuilder sb = new StringBuilder(text);
@@ -335,7 +336,7 @@ public final class TextEdits {
         List<Integer> hits = occurrences(text, oldS);
         if (!hits.isEmpty()) {
             if (hits.size() > 1 && !all) {
-                throw new IllegalArgumentException(label + "old_string occurs " + hits.size()
+                throw new ToolInputException(label + "old_string occurs " + hits.size()
                         + " times; add context or set replace_all");
             }
             List<Range> out = new ArrayList<>();
@@ -353,11 +354,11 @@ public final class TextEdits {
                 return List.of(new Range(nt.map[s], nt.map[s + no.length()], newS));
             }
             if (fuzzy.size() > 1) {
-                throw new IllegalArgumentException(label + "old_string matches " + fuzzy.size()
+                throw new ToolInputException(label + "old_string matches " + fuzzy.size()
                         + " places after whitespace/unicode normalization; add context");
             }
         }
-        throw new IllegalArgumentException(label + "old_string not found." + closest(text, oldS));
+        throw new ToolInputException(label + "old_string not found." + closest(text, oldS));
     }
 
     private static List<Integer> occurrences(String text, String sub) {

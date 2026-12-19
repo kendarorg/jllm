@@ -55,8 +55,14 @@ fetch() { # $1 = mysql | postgres
     case $answer in y|Y|yes|YES|Yes) ;; *) echo "terms not accepted: $jar not downloaded" >&2; exit 1;; esac
   fi
   mkdir -p "$out"
+  if [ -f "$out/$jar" ] && [ "$(sha256 "$out/$jar")" = "$sum" ]; then
+    [ "$release" = 0 ] || cp "$manifest" "$out/$db.manifest"
+    echo "$jar already in $out (SHA-256 checked)"; return 0
+  fi
   local tmp="$out/$jar.part"
-  curl -fsSL -o "$tmp" "$base/$path" || { rm -f "$tmp"; echo "download failed: $base/$path" >&2; exit 1; }
+  # --retry: transient failures (timeouts, HTTP 408/429/5xx) are retried with exponential backoff, honouring Retry-After
+  curl -fsSL --retry 6 --retry-connrefused -o "$tmp" "$base/$path" \
+    || { rm -f "$tmp"; echo "download failed: $base/$path" >&2; exit 1; }
   local actual; actual=$(sha256 "$tmp")
   if [ "$actual" != "$sum" ]; then
     rm -f "$tmp"; echo "SHA-256 mismatch for $path (expected $sum, got $actual): file deleted, nothing changed" >&2; exit 1

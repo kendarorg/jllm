@@ -345,10 +345,7 @@ Cases for the hardening work (address guard, taint, symlinks, approvals, web inj
 
 **How to run** (see README, `TESTS` = comma separated test classes, `TEST_GROUPS` = `smoke`, `full`):
 
-```
-TESTS=SsrfCasesTest TEST_GROUPS=smoke,full ./scripts/run-smoke.sh <preset>.env
-$env:TESTS = "SsrfCasesTest"; $env:TEST_GROUPS = "smoke,full"; .\scripts\run-smoke.ps1 <preset>.env
-```
+On the jllm-eval page of jllm-eval-runner: a preset, **Test classes** `SsrfCasesTest`, **Test groups** `smoke,full`.
 
 | Area | Class | Smoke / full cases |
 |---|---|---|

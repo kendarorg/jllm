@@ -1,5 +1,5 @@
 # Builds target\release\jllm-<version>.zip: cli + web + plugins + configs (unsafe, webSafe, cliSafe) + runners + an empty lib-ext, and
-# copies setup.sh / setup.ps1 (scripts\release\setup) and jllm-cli.jar / jllm-web.jar next to the zip as separate release files.
+# copies setup.sh / setup.ps1 (scripts\release\setup) and jllm-cli.jar / jllm-web.jar / jllm-setup.jar next to the zip as separate release files.
 # Usage: scripts\release\release.ps1 [-Build] [-Out DIR]
 # No GraalJS jar is shipped: lib-ext\manifests\ holds the manifests of both editions (resolved with scripts\release\graaljs) and
 # the user runs setup.sh / setup.ps1, which unzips the distribution, asks the edition and fetches it with fetch-graaljs.
@@ -9,6 +9,14 @@
 # When building it asks whether to run the tests (default yes; -Tests answers yes). JaCoCo is never run (no agent, no report module).
 param([switch]$Build, [switch]$Tests, [string]$Out)
 $ErrorActionPreference = 'Stop'
+# SHA-256 of a file, lower-case hex, through .NET: Get-FileHash lives in a module that Windows PowerShell cannot load when
+# it is started from PowerShell 7 (PSModulePath then points at the PowerShell 7 modules)
+function Get-Sha256([string]$file) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $in = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($file))
+  try { return ([BitConverter]::ToString($sha.ComputeHash($in)) -replace '-', '').ToLower() }
+  finally { $in.Dispose(); $sha.Dispose() }
+}
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Out) { $Out = Join-Path $root 'target\release' }
 Set-Location $root
@@ -54,6 +62,7 @@ if (Test-Path $zip) { Remove-Item -Force $zip }
 New-Item -ItemType Directory -Force (Join-Path $stage 'plugins') | Out-Null
 Copy-Item "jllm-cli\target\jllm-cli-$version.jar" (Join-Path $stage 'jllm-cli.jar')
 Copy-Item "jllm-web\target\jllm-web-$version.jar" (Join-Path $stage 'jllm-web.jar')
+Copy-Item "wizards\jllm-setup\target\jllm-setup-$version.jar" (Join-Path $stage 'jllm-setup.jar')
 $plugins = @(Get-ChildItem target\plugins\*.jar)
 if ($plugins.Count -lt 8) { throw "expected 8 plugin jars in target\plugins, found $($plugins.Count)" }
 Copy-Item $plugins.FullName (Join-Path $stage 'plugins')
@@ -70,11 +79,15 @@ foreach ($c in 'webSafe', 'cliSafe') {
 New-Item -ItemType Directory -Force (Join-Path $stage 'lib-ext\sql') | Out-Null
 Copy-Item "frameworks\jllm-sql-spring-starter\target\jllm-sql-spring-starter-$version.jar" (Join-Path $stage 'lib-ext\sql')
 Copy-Item frameworks\jllm-sql-spring-starter\target\lib-sql\*.jar (Join-Path $stage 'lib-ext\sql')
+# cluster coordination (jllm.cluster=redis): the Redis starter, Lettuce and Netty go to lib-ext\cluster
+New-Item -ItemType Directory -Force (Join-Path $stage 'lib-ext\cluster') | Out-Null
+Copy-Item "frameworks\jllm-cluster-redis-spring-starter\target\jllm-cluster-redis-spring-starter-$version.jar" (Join-Path $stage 'lib-ext\cluster')
+Copy-Item frameworks\jllm-cluster-redis-spring-starter\target\lib-cluster\*.jar (Join-Path $stage 'lib-ext\cluster')
 Copy-Item scripts\setup\fetch-sql-driver.sh, scripts\setup\fetch-sql-driver.ps1, scripts\setup\fetch-sql-driver.cmd $stage
 Copy-Item LICENSE, NOTICE $stage
-# neither front end may carry GraalJS (it is provided through lib-ext)
+# neither front end nor the setup may carry GraalJS (it is provided through lib-ext)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-foreach ($j in 'jllm-cli.jar', 'jllm-web.jar') {
+foreach ($j in 'jllm-cli.jar', 'jllm-web.jar', 'jllm-setup.jar') {
   $zf = [IO.Compression.ZipFile]::OpenRead((Join-Path $stage $j))
   try { $bad = @($zf.Entries | Where-Object { $_.FullName -match '^org/graalvm/|^com/oracle/truffle/|(^|/)(polyglot|truffle-[a-z]+|js-language|js-isolate[a-z0-9-]*|regex|graaljs)-[0-9][^/]*\.jar$' }) } finally { $zf.Dispose() }
   if ($bad.Count -gt 0) { throw "$j contains GraalJS classes or jars: it must be provided through lib-ext, not bundled" }
@@ -92,11 +105,11 @@ foreach ($ed in 'community', 'oracle') {
   } finally { Remove-Item -Recurse -Force $tmpEd -ErrorAction SilentlyContinue }
 }
 Copy-Item (Join-Path $root 'scripts\release\setup\setup.sh'), (Join-Path $root 'scripts\release\setup\setup.ps1') $Out
-Copy-Item (Join-Path $stage 'jllm-cli.jar'), (Join-Path $stage 'jllm-web.jar') $Out
+Copy-Item (Join-Path $stage 'jllm-cli.jar'), (Join-Path $stage 'jllm-web.jar'), (Join-Path $stage 'jllm-setup.jar') $Out
 Compress-Archive -Path $stage -DestinationPath $zip
-$hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+$hash = (Get-Sha256 $zip)
 $lines = @("$hash  $name.zip")
-foreach ($f in 'jllm-cli.jar', 'jllm-web.jar') { $lines += ((Get-FileHash (Join-Path $Out $f) -Algorithm SHA256).Hash.ToLower() + "  $f") }
+foreach ($f in 'jllm-cli.jar', 'jllm-web.jar', 'jllm-setup.jar') { $lines += ((Get-Sha256 (Join-Path $Out $f)) + "  $f") }
 $lines | Set-Content (Join-Path $Out 'SHA256SUMS') -Encoding ascii
 Write-Host "built $zip"
-Write-Host "publish: gh release create v$version `"$zip`" `"$(Join-Path $Out 'SHA256SUMS')`" `"$(Join-Path $Out 'setup.sh')`" `"$(Join-Path $Out 'setup.ps1')`" `"$(Join-Path $Out 'jllm-cli.jar')`" `"$(Join-Path $Out 'jllm-web.jar')`" --title `"jllm $version`" --notes-file scripts\release\template\README.md"
+Write-Host "publish: gh release create v$version `"$zip`" `"$(Join-Path $Out 'SHA256SUMS')`" `"$(Join-Path $Out 'setup.sh')`" `"$(Join-Path $Out 'setup.ps1')`" `"$(Join-Path $Out 'jllm-cli.jar')`" `"$(Join-Path $Out 'jllm-web.jar')`" `"$(Join-Path $Out 'jllm-setup.jar')`" --title `"jllm $version`" --notes-file scripts\release\template\README.md"

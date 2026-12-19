@@ -60,6 +60,12 @@ public final class Tx {
         return !query(sql, rs -> 1, args).isEmpty();
     }
 
+    /** The database's current time (epoch ms), read in this transaction. */
+    public long nowMillis() {
+        return one(dialect.nowMillisQuery(), rs -> rs.getLong(1))
+                .orElseThrow(() -> new DbException("The database did not answer its current time", null));
+    }
+
     /** Insert or update; parameters: key values, then value values. */
     public int upsert(String table, List<String> keyCols, List<String> valueCols, Object... args) {
         return update(dialect.upsert(table, keyCols, valueCols), args);

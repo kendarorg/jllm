@@ -2,12 +2,13 @@ package org.kendar.llm.harness.sandbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.HarnessConfig;
 import org.kendar.llm.harness.permission.PermissionMode;
+import org.kendar.llm.harness.testsupport.docker.DockerEndpoints;
+import org.kendar.llm.harness.testsupport.docker.RequiresDocker;
 import org.kendar.llm.harness.tools.Checkpoints;
 import org.kendar.llm.harness.tools.FileSystemAgentTools;
 import org.kendar.llm.harness.tools.HarnessTool;
@@ -27,15 +28,14 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Real containers. The docker daemon is found automatically: the {@code docker} of this machine as configured
- * (DOCKER_HOST or context), else a daemon listening on {@code tcp://127.0.0.1:2375} (e.g. dockerd in WSL). Force a WSL
- * distribution with {@code -Djllm.it.wsl=Ubuntu}. If no daemon answers, the tests are skipped with a warning. Windows paths cannot be bind-mounted into WSL's docker, so this exercises remote docker mode: the
+ * Real containers, against the daemon {@code DockerEndpoints} resolves (DOCKER_HOST, then {@code tcp://localhost:2375}, then
+ * {@code /var/run/docker.sock} on Linux); skipped when none answers. Windows paths cannot be bind-mounted into a remote docker, so this exercises remote docker mode: the
  * workspace is a volume, uploaded at creation and downloaded by the backup.
  */
+@RequiresDocker
 class DockerWslIntegrationTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String DISTRO = System.getProperty("jllm.it.wsl");
 
     @TempDir
     Path tmp;
@@ -46,48 +46,13 @@ class DockerWslIntegrationTest {
     final List<String> createdVolumes = new ArrayList<>();
     final List<String> createdImages = new ArrayList<>();
 
-    /** Local TCP endpoint of a docker daemon (e.g. dockerd in WSL listening on localhost). */
-    private static final String LOCAL_TCP = "tcp://127.0.0.1:2375";
-
     @BeforeEach
     void setUp() throws Exception {
         System.setProperty("jllm.home", tmp.resolve("home").toString());
         ProcessDockerCommandRunner real = new ProcessDockerCommandRunner();
-        // candidates in order: an explicit -Djllm.it.wsl (a distro name, or "host"), then the docker of this machine
-        // as configured (DOCKER_HOST / context), then a daemon listening on localhost:2375
-        List<String> prefix = null; // command words put in front of "docker"
-        List<String> inserted = List.of(); // words put right after "docker"
-        String tried = "";
-        List<List<List<String>>> candidates = new ArrayList<>();
-        if (DISTRO != null && !DISTRO.isBlank() && !DISTRO.equals("host")) {
-            candidates.add(List.of(List.of("wsl", "-d", DISTRO, "-e"), List.of()));
-        } else {
-            candidates.add(List.of(List.of(), List.of()));
-            candidates.add(List.of(List.of(), List.of("-H", LOCAL_TCP)));
-        }
-        for (List<List<String>> c : candidates) {
-            tried += " [" + String.join(" ", c.get(0)) + " docker " + String.join(" ", c.get(1)) + "]";
-            try {
-                List<String> probe = new ArrayList<>(c.get(0));
-                probe.add("docker");
-                probe.addAll(c.get(1));
-                probe.addAll(List.of("version", "--format", "{{.Server.Version}}"));
-                if (real.run(probe, Duration.ofSeconds(15)).exitCode() == 0) {
-                    prefix = c.get(0);
-                    inserted = c.get(1);
-                    break;
-                }
-            } catch (IOException e) {
-                // no such binary: next candidate
-            }
-        }
-        if (prefix == null) {
-            String why = "No docker daemon reachable (tried" + tried + "; also localhost:2375): skipping the real-container tests.";
-            System.err.println("WARNING: " + why);
-            Assumptions.abort(why);
-        }
-        final List<String> pre = prefix;
-        final List<String> ins = inserted;
+        DockerEndpoints.Endpoint endpoint = DockerEndpoints.require();
+        final List<String> pre = List.of(); // command words put in front of "docker"
+        final List<String> ins = endpoint.cliArgs(); // words put right after "docker": the resolved daemon
         wslDocker = new DockerCommandRunner() {
             private List<String> wrap(List<String> argv) {
                 List<String> a = new ArrayList<>(pre);
@@ -108,14 +73,8 @@ class DockerWslIntegrationTest {
                 return real.start(wrap(argv));
             }
         };
-        // published ports are reachable on the host the daemon runs on: the DOCKER_HOST one when the docker of this
-        // machine is used as configured, else localhost
-        daemonHost = "127.0.0.1";
-        String env = System.getenv("DOCKER_HOST");
-        if (pre.isEmpty() && ins.isEmpty() && env != null && env.startsWith("tcp://")) {
-            String h = URI.create(env.strip()).getHost();
-            if (h != null) daemonHost = h;
-        }
+        // published ports are reachable on the host the daemon runs on
+        daemonHost = endpoint.publishedHost();
         config = HarnessConfig.defaults().withDockerRemote(true, daemonHost).withDockerScope("user");
         // this test reads the published port over plain http: the explicit opt-out of the default TLS
         var d0 = config.sandbox().docker();
@@ -133,7 +92,13 @@ class DockerWslIntegrationTest {
             // containers made behind the test's back (restores, sweeps) have networks too: drop every unused jllm one
             wslDocker.run(List.of("docker", "network", "prune", "-f", "--filter", "label=jllm=1"), Duration.ofSeconds(60));
             for (String v : createdVolumes) wslDocker.run(List.of("docker", "volume", "rm", "-f", v), Duration.ofSeconds(60));
-            for (String i : createdImages) wslDocker.run(List.of("docker", "rmi", "-f", i), Duration.ofSeconds(60));
+            for (String repo : createdImages) { // a backup is a tag per generation: every tag of the repository
+                String tags = wslDocker.run(List.of("docker", "images", "--filter", "reference=" + repo, "--format",
+                        "{{.Repository}}:{{.Tag}}"), Duration.ofSeconds(60)).stdout();
+                for (String t : tags.split("\\R")) {
+                    if (!t.isBlank()) wslDocker.run(List.of("docker", "rmi", "-f", t.strip()), Duration.ofSeconds(60));
+                }
+            }
         }
         System.clearProperty("jllm.home");
     }
@@ -272,7 +237,17 @@ class DockerWslIntegrationTest {
         assertEquals(2, countCreates());
         assertEquals(List.of(name), RemoteExecSandboxExecutor.cleanStartupDir(config, wslDocker, project));
         assertTrue(inspectMissing(name));
-        assertEquals(List.of(), RemoteExecSandboxExecutor.cleanAllCli(config, wslDocker));
+
+        // --sandbox-clean-all removes every CLI container of the daemon: never run it over containers that are not
+        // this test's (a developer's real ones), so it is exercised only when ours is the single one
+        // a fresh executor: `again` still holds the container removed behind its back by the startup clean
+        ok(cli(project), "true");
+        String others = docker("ps", "-a", "--filter", "label=jllm.kind=cli", "--format", "{{.Names}}");
+        List<String> existing = others == null ? List.of() : others.lines().map(String::strip).filter(s -> !s.isEmpty()).toList();
+        if (existing.equals(List.of(name))) {
+            assertEquals(List.of(name), RemoteExecSandboxExecutor.cleanAllCli(config, wslDocker));
+            assertTrue(inspectMissing(name));
+        }
     }
 
     @Test
@@ -347,7 +322,7 @@ class DockerWslIntegrationTest {
         config = config.withDockerScope("user");
         Path base = Files.createDirectories(tmp.resolve("web"));
         var stopAfterIdle = new SandboxPolicy(null, null, null, null, null, null, null,
-                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0), null);
+                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0, 0), null);
         RemoteExecSandboxExecutor box = web(base, c -> user, c -> stopAfterIdle);
         created.add("jllm-web-user-" + user);
         createdVolumes.add("jllm-" + user);
@@ -408,30 +383,33 @@ class DockerWslIntegrationTest {
     void backupCommitsAnImageTheNextContainerRestoresFromAndRetentionDeletesIt() throws Exception {
         String chat = id();
         config = config.withDockerScope("chat");
-        String image = "jllm-backup/web-chat-" + chat.toLowerCase();
-        createdImages.add(image);
+        String repo = "jllm-backup/web-chat-" + chat.toLowerCase();
+        createdImages.add(repo);
         created.add("jllm-web-" + chat);
         Path base = Files.createDirectories(tmp.resolve("web"));
         RemoteExecSandboxExecutor box = web(base, c -> "alice", null);
         sh(box, chat, "echo precious > data.txt");
-        box.close(); // backup (tarball, image, record), then the container goes
+        box.close(); // backup (snapshot, image, record), then the container goes
+        String image = new FileBackupRecordStore(k -> base.resolve(chat + "/.jllm"), base).get("chat/" + chat)
+                .orElseThrow().image();
+        assertTrue(image.startsWith(repo + ":g"), image);
         assertNull(docker("inspect", "jllm-web-" + chat));
         assertNotNull(docker("image", "inspect", image), "the committed image");
-        assertTrue(Files.isRegularFile(base.resolve(".backups/chat/" + chat + ".bin")));
+        assertTrue(Files.isDirectory(base.resolve(".snapshots/chat/" + chat)));
         assertTrue(Files.isRegularFile(base.resolve(chat + "/.jllm/backup.json")));
 
         RemoteExecSandboxExecutor next = web(base, c -> "alice", null);
         assertEquals("precious", sh(next, chat, "cat data.txt").strip());
         assertEquals(image, JSON.readTree(docker("inspect", "jllm-web-" + chat)).get(0).path("Config").path("Image")
                 .asText(), "created from the image");
-        // retention over: tarball, image and record are deleted
+        // retention over: snapshots, image and record are deleted
         BackupRecordStore store = new FileBackupRecordStore(k -> base.resolve(chat + "/.jllm"), base);
         BackupRecord rec = store.get("chat/" + chat).orElseThrow();
-        store.put("chat/" + chat, new BackupRecord(rec.image(), rec.tarball(), rec.dockerHost(), rec.createdAt(),
+        store.put("chat/" + chat, new BackupRecord(rec.image(), rec.snapshot(), rec.dockerHost(), rec.createdAt(),
                 System.currentTimeMillis() - 1000, rec.userId()));
         assertEquals(List.of("expired backup chat/" + chat), next.sweep());
         assertNull(docker("image", "inspect", image));
-        assertFalse(Files.exists(base.resolve(".backups/chat/" + chat + ".bin")));
+        assertFalse(Files.exists(base.resolve(".snapshots/chat/" + chat)));
     }
 
     @Test
@@ -443,7 +421,7 @@ class DockerWslIntegrationTest {
         created.add("jllm-web-" + chat2);
         Path base = Files.createDirectories(tmp.resolve("web"));
         var removeAfterIdle = new SandboxPolicy(null, null, null, null, null, null, null,
-                new HarnessConfig.Cleanup(1, "backup-remove", 0, 0, 0), null);
+                new HarnessConfig.Cleanup(1, "backup-remove", 0, 0, 0, 0), null);
         RemoteExecSandboxExecutor box = web(base, null, c -> removeAfterIdle);
         sh(box, chat, "echo idle > i.txt");
         assertEquals(List.of(), box.sweep(System.currentTimeMillis()));
@@ -453,7 +431,7 @@ class DockerWslIntegrationTest {
         assertEquals("idle", sh(box, chat, "cat i.txt").strip());
 
         var stopAfterIdle = new SandboxPolicy(null, null, null, null, null, null, null,
-                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0), null);
+                new HarnessConfig.Cleanup(1, "stop", 0, 0, 0, 0), null);
         RemoteExecSandboxExecutor s = web(base, null, c -> stopAfterIdle);
         sh(s, chat2, "echo s > s.txt");
         assertEquals(List.of("stopped jllm-web-" + chat2), s.sweep(System.currentTimeMillis() + 2 * 60_000));
@@ -473,13 +451,14 @@ class DockerWslIntegrationTest {
         RemoteExecSandboxExecutor box = web(base, c -> user, null);
         sh(box, chat, "echo mine > m.txt");
         assertTrue(box.backup(chat).startsWith("Backed up"));
-        assertTrue(Files.isRegularFile(base.resolve(".backups/user/" + user + ".bin")));
+        assertTrue(Files.isDirectory(base.resolve(".snapshots/user/" + user)));
         List<String> removed = box.dropUser(user);
         assertTrue(removed.contains("jllm-web-user-" + user), removed.toString());
         assertNull(docker("inspect", "jllm-web-user-" + user));
         assertNull(docker("volume", "inspect", "jllm-" + user));
-        assertNull(docker("image", "inspect", "jllm-backup/web-user-" + user.toLowerCase()));
-        assertFalse(Files.exists(base.resolve(".backups/user/" + user + ".bin")));
+        assertEquals("", docker("images", "--filter", "reference=jllm-backup/web-user-" + user.toLowerCase(), "-q").strip(),
+                "no image generation is left");
+        assertFalse(Files.exists(base.resolve(".snapshots/user/" + user)));
     }
 
 

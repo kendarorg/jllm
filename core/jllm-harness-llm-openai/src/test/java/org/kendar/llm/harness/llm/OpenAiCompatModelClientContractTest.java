@@ -18,7 +18,7 @@ class OpenAiCompatModelClientContractTest extends ModelClientContract {
 
     @Override
     protected ModelClient newClient(String baseUrl, String key, int maxRetries) {
-        return new OpenAiCompatModelClient(new LlmSettings("test", baseUrl + "/v1", key, "m1", 777, maxRetries, 10,
-                true, true, false, 0), new ObjectMapper(), 1);
+        return new OpenAiCompatModelClient(new LlmSettings("test", baseUrl + "/v1", key, "m1", 777, maxRetries, 10, 300,
+                true, true, false, 0, false), new ObjectMapper(), 1);
     }
 }

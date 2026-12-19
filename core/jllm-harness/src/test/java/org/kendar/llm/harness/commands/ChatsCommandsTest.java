@@ -34,8 +34,8 @@ class ChatsCommandsTest {
     /** A chat last updated {@code daysAgo} days ago. */
     private String chatAged(String title, int daysAgo) {
         ChatSessionData c = harness.sessions().create(title);
-        ChatSessionData aged = new ChatSessionData(c.chatId(), c.agentId(), title, c.mode(), "", null, 0, 0, 0, 0,
-                c.createdAt(), Instant.now().minus(daysAgo, ChronoUnit.DAYS), 0, 0, 0, c.principal(), null, null, 0, 0);
+        ChatSessionData aged = new ChatSessionData(c.chatId(), c.agentId(), title, c.mode(), "", null, 0, 0, 0, 0, 0, 0,
+                c.createdAt(), Instant.now().minus(daysAgo, ChronoUnit.DAYS), 0, 0, 0, c.principal(), null, null, 0, 0, c.version());
         store.save(aged);
         return c.chatId();
     }
@@ -111,11 +111,11 @@ class ChatsCommandsTest {
     @Test
     void usageShowsAPartialCostWhenSomeTurnsWereUnpriced() {
         String id = harness.sessions().create("u").chatId();
-        harness.sessions().addUsage(id, new org.kendar.llm.harness.llm.Usage(10, 5, 0, 0, 0, 1.23, 0));
+        harness.sessions().addUsage(id, new org.kendar.llm.harness.llm.Usage(10, 5, 0, 0, 0, 0, 1.23, 0));
         String full = harness.commands().execute(id, "/cost").output();
         assertTrue(full.contains("cost $1.2300"), full);
         assertFalse(full.contains("unpriced"), full);
-        harness.sessions().addUsage(id, new org.kendar.llm.harness.llm.Usage(10, 5, 0, 0, 0, 0, 2));
+        harness.sessions().addUsage(id, new org.kendar.llm.harness.llm.Usage(10, 5, 0, 0, 0, 0, 0, 2));
         String partial = harness.commands().execute(id, "/cost").output();
         assertTrue(partial.contains("cost $1.2300+ (2 turns unpriced)"), partial);
     }

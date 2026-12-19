@@ -34,6 +34,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.URI;
+import java.net.URL;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -42,6 +43,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -109,6 +111,39 @@ public final class RestApiToolProvider {
         return out;
     }
 
+    /** An operation the API turns into a tool: {@code method} upper case, {@code path} the spec template. */
+    public record ApiOperation(String method, String path, String tool, String summary) {
+    }
+
+    /**
+     * The operations that pass {@code allowedPaths}/{@code denyPaths}, with the tool name each gets, without building
+     * the tools.
+     *
+     * @throws ToolNames.CollisionException when two operations get the same tool name
+     */
+    public static List<ApiOperation> operations(RestApiSettings api, Map<String, String> specHeaders) {
+        OpenAPI spec = readSpec(api, specHeaders);
+        List<ApiOperation> out = new ArrayList<>();
+        if (spec.getPaths() == null) return out;
+        Filter filter = new Filter(ToolFilter.restKeys(api.allowedPaths()), ToolFilter.restKeys(api.denyPaths()),
+                List.copyOf(spec.getPaths().keySet()));
+        ToolNames.SourceNames names = new ToolNames.SourceNames();
+        spec.getPaths().forEach((path, item) -> item.readOperationsMap().forEach((method, op) -> {
+            if (!filter.visible(method + " " + path)) return;
+            String name = names.add(rawName(api, path, method, op), origin(api, path, method));
+            out.add(new ApiOperation(method.name(), path, name, op.getSummary()));
+        }));
+        return out;
+    }
+
+    private static String rawName(RestApiSettings api, String path, PathItem.HttpMethod method, Operation op) {
+        return api.name() + "__" + (op.getOperationId() != null ? op.getOperationId() : method + "_" + path);
+    }
+
+    private static String origin(RestApiSettings api, String path, PathItem.HttpMethod method) {
+        return "REST API '" + api.name() + "' operation " + method + " " + path;
+    }
+
     /** Base URL the tools call: the settings value, else the first server of the spec. */
     public static String resolveBaseUrl(RestApiSettings api) {
         return baseUrl(api, readSpec(api, Map.of()));
@@ -171,14 +206,41 @@ public final class RestApiToolProvider {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);
         options.setResolveFully(true);
+        // Headers carry credentials: send them only to the origin of the spec (or of the API for a spec file),
+        // never to the host of a $ref the document points to.
+        Predicate<URL> origin = sameOrigin(api.openApiUrl() != null ? api.openApiUrl() : api.baseUrl());
         List<AuthorizationValue> auth = new ArrayList<>();
-        api.headers().forEach((k, v) -> auth.add(new AuthorizationValue(k, v, "header")));
-        if (specHeaders != null) specHeaders.forEach((k, v) -> auth.add(new AuthorizationValue(k, v, "header")));
+        api.headers().forEach((k, v) -> auth.add(new AuthorizationValue(k, v, "header", origin)));
+        if (specHeaders != null) {
+            specHeaders.forEach((k, v) -> auth.add(new AuthorizationValue(k, v, "header", origin)));
+        }
         SwaggerParseResult result = new OpenAPIV3Parser().readLocation(location, auth, options);
         if (result.getOpenAPI() == null) {
             throw new IllegalStateException("cannot parse " + location + ": " + result.getMessages());
         }
         return result.getOpenAPI();
+    }
+
+    /** Matches a URL with the scheme, host and port of {@code address}; matches nothing when it has none. */
+    static Predicate<URL> sameOrigin(String address) {
+        URI origin;
+        try {
+            origin = address == null ? null : URI.create(address);
+        } catch (IllegalArgumentException e) {
+            origin = null;
+        }
+        if (origin == null || origin.getScheme() == null || origin.getHost() == null) return url -> false;
+        String scheme = origin.getScheme().toLowerCase(Locale.ROOT);
+        String host = origin.getHost().toLowerCase(Locale.ROOT);
+        int port = defaultPort(scheme, origin.getPort());
+        return url -> url != null && scheme.equalsIgnoreCase(url.getProtocol()) && url.getHost() != null
+                && host.equals(url.getHost().toLowerCase(Locale.ROOT))
+                && port == defaultPort(url.getProtocol().toLowerCase(Locale.ROOT), url.getPort());
+    }
+
+    private static int defaultPort(String scheme, int port) {
+        if (port != -1) return port;
+        return "https".equals(scheme) ? 443 : "http".equals(scheme) ? 80 : -1;
     }
 
     private static String baseUrl(RestApiSettings api, OpenAPI spec) {
@@ -242,9 +304,7 @@ public final class RestApiToolProvider {
             required.forEach(req::add);
         }
 
-        String opName = op.getOperationId() != null ? op.getOperationId() : method + "_" + path;
-        String name = names.add(api.name() + "__" + opName,
-                "REST API '" + api.name() + "' operation " + method + " " + path);
+        String name = names.add(rawName(api, path, method, op), origin(api, path, method));
         String description = (op.getSummary() != null ? op.getSummary() : method + " " + path)
                 + (op.getDescription() != null ? "\n" + op.getDescription() : "")
                 // fixed at discovery, the same for every user: the tool list (and the prompt cache) never depends on

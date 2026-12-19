@@ -55,9 +55,9 @@ class JllmMicrometerAutoConfigurationTest {
         runner.withBean(MeterRegistry.class, () -> registry).run(ctx -> {
             var m = ctx.getBean(org.kendar.llm.harness.HarnessMetrics.class);
             m.sandboxEvent("start");
-            m.sandboxContainers(2);
+            m.sandboxContainers(Map.of("default", 2));
             assertEquals(1.0, registry.get("jllm.sandbox.events").tag("action", "start").counter().count());
-            assertEquals(2.0, registry.get("jllm.sandbox.containers").gauge().value());
+            assertEquals(2.0, registry.get("jllm.sandbox.containers").tag("host", "default").gauge().value());
         });
     }
 

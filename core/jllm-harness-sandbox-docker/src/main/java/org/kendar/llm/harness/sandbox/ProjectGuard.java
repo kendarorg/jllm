@@ -59,43 +59,81 @@ public final class ProjectGuard {
         return r;
     }
 
-    /** Records the protected content of {@code project} as it is now. */
-    public static ProjectGuard snapshot(Path project) {
-        Path p = project.toAbsolutePath().normalize();
-        List<String> roots = protectedRoots(p);
-        return new ProjectGuard(p, roots, scan(p, roots));
+    /** A protected path could not be read: the snapshot would be incomplete, so nothing may run. */
+    public static final class IncompleteSnapshotException extends IOException {
+        IncompleteSnapshotException(List<String> unreadable) {
+            super("protected project files could not be read: " + String.join(", ", unreadable));
+        }
     }
 
     /**
-     * Compares with the snapshot and puts back what differs.
+     * What {@link #restore} did.
      *
-     * @return the relative paths that were changed (restored, or removed when they are new); empty when nothing was
+     * @param changed  the relative paths put back (restored, or removed when they are new)
+     * @param failures what could not be compared or put back (unreadable, not removed, not restored); when not
+     *                 empty the protected files may still hold what the command left there
      */
-    public List<String> restore() {
-        Map<String, Entry> now = scan(root, roots);
+    public record Restored(List<String> changed, List<String> failures) {
+        public Restored {
+            changed = List.copyOf(changed);
+            failures = List.copyOf(failures);
+        }
+
+        /** True when every protected path was compared and is as it was. */
+        public boolean complete() {
+            return failures.isEmpty();
+        }
+    }
+
+    private record Scan(Map<String, Entry> entries, List<String> unreadable) {
+    }
+
+    /**
+     * Records the protected content of {@code project} as it is now.
+     *
+     * @throws IncompleteSnapshotException when a protected path cannot be read: a later {@link #restore} could not
+     *                                     tell what the command changed from what was never seen
+     */
+    public static ProjectGuard snapshot(Path project) throws IncompleteSnapshotException {
+        Path p = project.toAbsolutePath().normalize();
+        List<String> roots = protectedRoots(p);
+        Scan s = scan(p, roots);
+        if (!s.unreadable().isEmpty()) throw new IncompleteSnapshotException(s.unreadable());
+        return new ProjectGuard(p, roots, s.entries());
+    }
+
+    /**
+     * Compares with the snapshot and puts back what differs. The snapshot is complete, so whatever is seen now and
+     * was not there is new; what cannot be read now is reported in {@link Restored#failures}, never ignored.
+     */
+    public Restored restore() {
+        Scan s = scan(root, roots);
+        Map<String, Entry> now = s.entries();
         List<String> changed = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
+        for (String u : s.unreadable()) failures.add(u + " (unreadable)");
         List<String> extra = new ArrayList<>();
         for (String k : now.keySet()) if (!before.containsKey(k)) extra.add(k);
         extra.sort(Collections.reverseOrder()); // children before their directory
         for (String k : extra) {
-            changed.add(k);
             try {
                 Files.deleteIfExists(root.resolve(k));
+                changed.add(k);
             } catch (IOException e) {
-                changed.set(changed.size() - 1, k + " (not removed: " + e.getMessage() + ")");
+                failures.add(k + " (not removed: " + e.getMessage() + ")");
             }
         }
         for (var e : before.entrySet()) {
             String k = e.getKey();
             if (e.getValue().same(now.get(k))) continue;
-            changed.add(k);
             try {
                 put(k, e.getValue(), now.get(k));
+                changed.add(k);
             } catch (IOException ex) {
-                changed.set(changed.size() - 1, k + " (not restored: " + ex.getMessage() + ")");
+                failures.add(k + " (not restored: " + ex.getMessage() + ")");
             }
         }
-        return changed;
+        return new Restored(changed, failures);
     }
 
     private void put(String rel, Entry want, Entry have) throws IOException {
@@ -116,11 +154,18 @@ public final class ProjectGuard {
         }
     }
 
-    private static Map<String, Entry> scan(Path root, List<String> roots) {
+    /** The protected entries; every path that could not be read (a file, a directory that cannot be listed) is named. */
+    private static Scan scan(Path root, List<String> roots) {
         Map<String, Entry> out = new LinkedHashMap<>();
+        List<String> unreadable = new ArrayList<>();
         for (String r : roots) {
             Path start = root.resolve(r);
-            if (!Files.exists(start, LinkOption.NOFOLLOW_LINKS)) continue;
+            if (!Files.exists(start, LinkOption.NOFOLLOW_LINKS)) {
+                // missing, or a parent that cannot be searched: only the latter is a failure
+                if (Files.notExists(start, LinkOption.NOFOLLOW_LINKS)) continue;
+                unreadable.add(r);
+                continue;
+            }
             try {
                 Files.walkFileTree(start, Set.of(), Integer.MAX_VALUE, new SimpleFileVisitor<>() {
                     @Override
@@ -132,23 +177,34 @@ public final class ProjectGuard {
                     }
 
                     @Override
-                    public FileVisitResult visitFile(Path f, BasicFileAttributes a) throws IOException {
+                    public FileVisitResult visitFile(Path f, BasicFileAttributes a) {
                         String rel = rel(root, f);
-                        if (a.isSymbolicLink()) out.put(rel, new Entry('L', null, String.valueOf(Files.readSymbolicLink(f))));
-                        else if (a.isRegularFile()) out.put(rel, new Entry('F', Files.readAllBytes(f), null));
+                        try {
+                            if (a.isSymbolicLink()) out.put(rel, new Entry('L', null, String.valueOf(Files.readSymbolicLink(f))));
+                            else if (a.isRegularFile()) out.put(rel, new Entry('F', Files.readAllBytes(f), null));
+                        } catch (IOException e) {
+                            unreadable.add(rel);
+                        }
                         return FileVisitResult.CONTINUE;
                     }
 
                     @Override
                     public FileVisitResult visitFileFailed(Path f, IOException e) {
+                        unreadable.add(rel(root, f));
+                        return FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public FileVisitResult postVisitDirectory(Path d, IOException e) {
+                        if (e != null) unreadable.add(rel(root, d));
                         return FileVisitResult.CONTINUE;
                     }
                 });
             } catch (IOException e) {
-                // unreadable: compared as missing
+                unreadable.add(r);
             }
         }
-        return out;
+        return new Scan(out, unreadable);
     }
 
     private static String rel(Path root, Path p) {
