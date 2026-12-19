@@ -114,6 +114,9 @@ class TwoNodeDockerAcceptanceTest {
     void twoNodesStartingTogetherMakeOneContainer() throws Exception {
         RemoteExecSandboxExecutor a = node("A", config);
         RemoteExecSandboxExecutor b = node("B", config);
+        // both alive: a node without its liveness lease is dead, and its lease may be taken over mid-create
+        assertTrue(locks.acquire("node:A", "A#test", Duration.ofDays(1)), "A is alive");
+        assertTrue(locks.acquire("node:B", "B#test", Duration.ofDays(1)), "B is alive");
         var fa = CompletableFuture.supplyAsync(() -> a.execute(chat, "echo a", T));
         var fb = CompletableFuture.supplyAsync(() -> b.execute(chat, "echo b", T));
         assertEquals("a", fa.join().stdout().strip(), fa.join().stderr());
