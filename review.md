@@ -1,12 +1,16 @@
 # Enterprise-worthiness review
 
 Date: 2026-12-18. Branch `reorganize261210`, commit `9385155f`.
+Status updated: 2026-12-19, commit `a1688687` (five commits, 138 files since the review).
 
 ## Scope and method
 
 - Read-only inspection of sources, build files, workflows and docs. Nothing was built, run or tested.
 - Excluded on request, not scored: single committer, no third-party review, large commits, coverage level.
 - Sections 3 and 4 come from two code audits; the High findings and the items marked (checked) were re-read.
+- Status update: every finding was read again against the code, workflows and docs at `a1688687`; nothing was built,
+  run or tested. Each finding carries a status: **Fixed**, **Partly fixed** or **Open**. Measured counts (section 2,
+  test counts, section 9) are those of `9385155f` and were not measured again.
 
 ## 1. Verdict
 
@@ -23,44 +27,45 @@ remains after reading the reported ones against the documented decisions.
 
 What blocks production:
 
-- Flow engine correctness: cancel does not stop a run, waiting deadlines are never enforced, runs are not recovered
-  at start (4.1, 4.2, 4.3).
-- A long-lived server leaks per-chat state and has no idle timeout on model streams (4.6, 4.7).
-- CI gates nothing: `main` is unprotected, the head commit has no green test run, and the sandbox isolation tests
-  are manual (5.1, 5.2, 5.9, 5.10).
-- There is no release or compatibility contract for the artifacts on Maven Central (section 7).
-- Multi-node and database restore are exercised by hand, at small scale (6.1, 6.2).
+- ~~Flow engine correctness: cancel does not stop a run, waiting deadlines are never enforced, runs are not recovered
+  at start (4.1, 4.2, 4.3).~~ **Fixed.**
+- ~~A long-lived server leaks per-chat state and has no idle timeout on model streams (4.6, 4.7).~~ **Fixed.**
+- CI gates nothing: `main` is unprotected and the sandbox isolation tests are manual (5.1, 5.2, 5.9). **Open**; the
+  setup step no longer fails on throttling (5.10, fixed).
+- There is no release or compatibility contract for the artifacts on Maven Central (section 7). **Open.**
+- Multi-node is exercised by hand, at small scale (6.1). **Open.** Database restore is now automated on PostgreSQL
+  and MySQL (6.2, fixed).
 
 ## 1a. Scores by part
 
 Out of 10, for enterprise use of a real setup (wizard, SQL store). 10 means nothing to ask for; 5 means it works
 but has open defects that matter in production. A score marked * rests on documentation or an audit report, not on
 code read for this review. The scores are a reading of the findings of each section, not a measurement: a difference
-of one point is noise.
+of one point is noise. "Was" is the score of 2026-12-18 where it changed.
 
-| Part | Score | Why | Section |
-|---|---:|---|---|
-| Architecture and module structure | 9 | framework-free core, layering enforced by a test, ports with two implementations each | 2, 4 |
-| Agent runtime and tool gate | 9 | one choke point that fails closed; sub-agents, scripts and flow tasks re-enter it | 3 |
-| Security enforcement | 8 | several recorded hardening passes; two Medium points open (taint under `ALLOW`, read deny rules) | 3 |
-| Sandboxing | 8 | hardened Docker kinds per role, path jail, seccomp and AppArmor profiles; confinement off Linux needs Docker | 3 |
-| Identity and sign-in | 7 | careful OIDC and session code; one provider, no SAML, no SCIM, role mapping at sign-in only | 3, 6 |
-| SQL persistence | 8 | prepared statements, versioned migrations under a lock; whole-blob chat save, unbounded listing | 4 |
-| Multi-node | 6 | deliberate lease design with node-death takeover; split-run window accepted, tested on two nodes only | 4, 6 |
-| Long-running server behaviour | 6 | bounded queues, retries and timeouts; per-chat state never evicted, no stream idle timeout | 4 |
-| Flow engine | 5 | durable journal and step model; cancel, waiting deadlines and recovery at start are not wired | 4 |
-| Setup wizard * | 7 | covers the whole first setup with a review and a safe apply; one instance only, code not audited | 4a |
-| Deployment artefacts | 8 | non-root read-only image, hardened compose stack, health probes | 6 |
-| Supply chain | 8 | dependency and image scans that fail the build, SBOM with attestation, CodeQL, secret scanning; actions by tag, Dependabot off | 5 |
-| CI | 6 | broad workflows, mostly green; `main` unprotected, setup step fails on throttling, isolation tests manual, Linux only | 5 |
-| Tests | 8 | 3,644 tests, real databases and Redis, adversarial cases; 54 files sleep, one order-dependent security test | 4, 5, 9 |
-| Audit and observability * | 7 | hash-chained audit, OpenTelemetry, Micrometer, alerting guide; no correlation context in logs | 4 |
-| Backup and restore * | 6 | checksums, dry run, rollback point; PostgreSQL and MySQL restore only exercised by hand | 6 |
-| Documentation | 8 | complete enterprise set with candid limits; a few stale statements | 8 |
-| Release and compatibility | 3 | no release notes, no compatibility rule, fixes on the latest release only | 7 |
-| **Overall** | **7** | strong engineering and security core; flows, CI gating and the release contract hold it back | 1 |
+| Part | Score | Was | Why | Section |
+|---|---:|---:|---|---|
+| Architecture and module structure | 9 | | framework-free core, layering enforced by a test, ports with two implementations each | 2, 4 |
+| Agent runtime and tool gate | 9 | | one choke point that fails closed; sub-agents, scripts and flow tasks re-enter it | 3 |
+| Security enforcement | 8 | | several recorded hardening passes; two Medium points open (taint under `ALLOW`, read deny rules) | 3 |
+| Sandboxing | 8 | | hardened Docker kinds per role, path jail, seccomp and AppArmor profiles; confinement off Linux needs Docker | 3 |
+| Identity and sign-in | 7 | | careful OIDC and session code; one provider, no SAML, no SCIM, role mapping at sign-in only | 3, 6 |
+| SQL persistence | 8 | | prepared statements, versioned migrations under a lock, versioned chat save; whole-log chat save, unbounded listing | 4 |
+| Multi-node | 7 | 6 | deliberate lease design with node-death takeover; split-run window documented and no longer overwrites history; tested on two nodes only | 4, 6 |
+| Long-running server behaviour | 8 | 6 | bounded queues, retries and timeouts; idle chats evicted, stream idle timeout, runs stopped at close | 4 |
+| Flow engine | 7 | 5 | durable journal and step model; lock per run, cancel honoured, deadlines swept, recovery at start | 4 |
+| Setup wizard * | 8 | 7 | covers the whole first setup with a review and a safe apply; audited, findings fixed; one instance only | 4a |
+| Deployment artefacts | 8 | | non-root read-only image, hardened compose stack, health probes | 6 |
+| Supply chain | 8 | | dependency and image scans that fail the build, SBOM with attestation, CodeQL, secret scanning; actions by tag, Dependabot off | 5 |
+| CI | 7 | 6 | broad workflows, OS matrix, cached and retried setup; `main` unprotected, isolation tests manual | 5 |
+| Tests | 8 | | 3,644 tests, real databases and Redis, adversarial cases; 54 files sleep | 4, 5, 9 |
+| Audit and observability * | 7 | | hash-chained audit, OpenTelemetry, Micrometer, alerting guide; no correlation context in logs | 4 |
+| Backup and restore * | 8 | 6 | checksums, dry run, rollback point; automated restore tests on file, SQLite, PostgreSQL and MySQL | 6 |
+| Documentation | 8 | | complete enterprise set with candid limits; a few stale statements | 8 |
+| Release and compatibility | 3 | | no release notes, no compatibility rule, fixes on the latest release only | 7 |
+| **Overall** | **7** | | strong engineering and security core; CI gating and the release contract hold it back | 1 |
 
-## 2. Size and structure (measured)
+## 2. Size and structure (measured at `9385155f`)
 
 | Area | Main lines | Test lines |
 |---|---:|---:|
@@ -75,7 +80,7 @@ of one point is noise.
 
 - Test code is 68% of main code by lines.
 - Two main classes exceed 1,000 lines (`ContainerRegistry` 1,480, `RemoteExecSandboxExecutor` 1,210); the next is
-  `AgentService` at 975.
+  `AgentService` at 975 (larger since the fixes of 4.7 and 4.8).
 - 5 `TODO`/`FIXME`/`XXX`/`HACK` lines in main sources; 670 test files, none `@Disabled`.
 - Provider, sandbox, MCP, context and store code are separate modules with `-test` support modules
   (`jllm-harness-llm-test`, `jllm-harness-sandbox-test`, `jllm-mcp-test`); Spring is confined to `frameworks/` starters.
@@ -142,13 +147,13 @@ Reviewed and not counted as findings:
 
 Remaining points:
 
-| # | Severity | Finding | Evidence | Scenario |
-|---|---|---|---|---|
-| 3.5 | Medium, to decide | An administrator `ALLOW` on a tool skips taint gating | `ToolExecutor.java:352-354, 370`; no statement found in the docs | injected web content triggers an allow-listed tool with side effects, without a prompt. Either intended (then state it in the security model) or to change |
-| 3.6 | Medium, to verify | A `read_file(...)` deny rule does not cover `ls`, `glob`, `grep` or `bash` | `PermissionRules.java:169-174` | a file denied for reading is read through `grep` (not traced end to end) |
-| 3.8 | Low | PBKDF2-SHA256 at 210,000 iterations | `PasswordHasher.java:32` | below current OWASP guidance |
-| 3.9 | Low | The CSP allows `'unsafe-eval'`; `server.error.include-message=always` | `SecurityHeadersFilter.java:21`, `application.properties:26` | weaker XSS containment; internal messages reach clients |
-| 3.10 | Low | Input changed by a pre-hook is not validated again against the schema | `ToolExecutor.java:214` | a faulty hook passes malformed input to a tool |
+| # | Severity | Status | Finding | Evidence | Scenario |
+|---|---|---|---|---|---|
+| 3.5 | Medium, to decide | Open | An administrator `ALLOW` on a tool skips taint gating | `ToolExecutor.java:352-354, 370`; no statement found in the docs | injected web content triggers an allow-listed tool with side effects, without a prompt. Either intended (then state it in the security model) or to change |
+| 3.6 | Medium, to verify | Open | A `read_file(...)` deny rule does not cover `ls`, `glob`, `grep` or `bash` | `PermissionRules.java:169-174` | a file denied for reading is read through `grep` (not traced end to end) |
+| 3.8 | Low | Open | PBKDF2-SHA256 at 210,000 iterations | `PasswordHasher.java:32` | below current OWASP guidance |
+| 3.9 | Low | Open | The CSP allows `'unsafe-eval'`; `server.error.include-message=always` | `SecurityHeadersFilter.java:21`, `application.properties:26` | weaker XSS containment; internal messages reach clients |
+| 3.10 | Low | Open | Input changed by a pre-hook is not validated again against the schema | `ToolExecutor.java:214` | a faulty hook passes malformed input to a tool |
 
 Not verified: REST tool base-URL authority (no address policy in `RestApiToolProvider`), `FilesApi` and `OAuthApi`
 internals, audit tamper evidence, the log redaction pattern set, the backup module.
@@ -184,19 +189,19 @@ Strengths:
 
 Defects and risks:
 
-| # | Severity | Finding | Evidence | Scenario |
-|---|---|---|---|---|
-| 4.1 | High | A cancelled flow run is not stopped: `cancel` saves `CANCELLED`, the walking thread never checks it and saves its own record; there is no lock per run (cancel path checked) | `FlowEngine.java:183-190, 209, 239` | a cancelled run goes on and ends "completed"; two answers at the same time walk one run twice |
-| 4.2 | High | Flow waiting deadlines are never enforced: `FlowEngine.expire` has no caller in main sources (checked) | `FlowEngine.java:167` | a question with a waiting time waits for ever |
-| 4.3 | High | Flow runs in progress at a crash are not recovered at start; a step interrupted mid-way runs again on the next `proceed` | `FlowEngine.java:137-144`, `WorkflowWebPlugin.java:174` | the README states "runs resume after restarts"; they resume only when someone calls the API, and the interrupted step is repeated |
-| 4.4 | Medium, accepted | A node cut off from Redis for more than the 5 s lease keeps running while another node takes the run over (checked; stated in the class comment) | `RunCluster.java:52-54, 64, 287, 385-432` | both nodes run tools for the same turn until the first reaches Redis again. This is the recorded design decision (no lapse or token fencing); it must be in the deployment doc as a limit |
-| 4.5 | Medium | Chat history is saved as one whole text column with no version check | `SqlChatStores.java:73` | under 4.4 the last writer wins; write volume grows with the square of the chat length |
-| 4.6 | Medium | No idle timeout on a streamed model response | `StreamingCall.java:60-64` | a provider that stalls mid-stream holds the run and its slot until a user cancels (rests on the JDK request timeout not covering the body) |
-| 4.7 | Medium | Per-chat run state is never removed from memory (checked: no `runs.remove`) | `AgentService.java:99`; up to 2,000 events per entry (`:46`) | memory grows with every chat touched until restart |
-| 4.8 | Medium | On one node, `close()` returns at once and runs are not stopped (checked) | `AgentService.java:965-966` | runs in progress are abandoned at shutdown |
-| 4.9 | Low | Chat listing has no limit and `Tx.query` loads every row | `SqlChatStores.java:108`, `Tx.java:41-52` | a user with many chats makes slow, large responses |
-| 4.10 | Low | One Redis connection per subscribed stream, two streams per watched chat | `RedisClusterEvents.java:118`, `RunCluster.java:564-569` | the connection count grows with the watched chats |
-| 4.11 | Low | Retry backoff without jitter; migration probes read any `SQLException` as "column absent"; no MDC in logs | `RetryBudget.java:23`, `Schema.java:273-289` | synchronized retries; a transient error during migration is misread; logs cannot be correlated by user or chat |
+| # | Severity | Status | Finding | Evidence | Scenario |
+|---|---|---|---|---|---|
+| 4.1 | High | Fixed | A cancelled flow run is not stopped: `cancel` saves `CANCELLED`, the walking thread never checks it and saves its own record; there is no lock per run (cancel path checked) | `FlowEngine.java:183-190, 209, 239` | a cancelled run goes on and ends "completed"; two answers at the same time walk one run twice. Now: a lock per run id (`FlowEngine.locked`), a check between steps (`checkOpen`), and a save that stops when the run ended in the store |
+| 4.2 | High | Fixed | Flow waiting deadlines are never enforced: `FlowEngine.expire` has no caller in main sources (checked) | `FlowEngine.java:167` | a question with a waiting time waits for ever. Now: the sweep of `WorkflowWebPlugin` calls `expireWaiting` every `sweepSeconds` (default 30), as leader on several nodes |
+| 4.3 | High | Fixed | Flow runs in progress at a crash are not recovered at start; a step interrupted mid-way runs again on the next `proceed` | `FlowEngine.java:137-144`, `WorkflowWebPlugin.java:174` | Now: the sweep recovers the node's own runs at start and those of dead nodes; an interrupted `task` step fails with `INTERRUPTED` instead of running again, other steps run again as documented in `workflow.md` |
+| 4.4 | Medium, accepted | Fixed (documented) | A node cut off from Redis for more than the 5 s lease keeps running while another node takes the run over (checked; stated in the class comment) | `RunCluster.java:52-54, 64, 287, 385-432` | both nodes run tools for the same turn until the first reaches Redis again. The recorded design decision; now stated as a limit in `deployment.md`, with the history protected by 4.5 |
+| 4.5 | Medium | Partly fixed | Chat history is saved as one whole text column with no version check | `SqlChatStores.java:73` | Now: each chat row carries a version and the save is conditional on it (`ChatSaveConflictException`), so the last writer no longer wins. Open: the whole log is still written on every save (`chat_log` upsert), so write volume grows with the square of the chat length |
+| 4.6 | Medium | Fixed | No idle timeout on a streamed model response | `StreamingCall.java:60-64` | Now: `StreamingCall.IdleGuard` closes a body that sends no data for the idle timeout |
+| 4.7 | Medium | Fixed | Per-chat run state is never removed from memory (checked: no `runs.remove`) | `AgentService.java:99`; up to 2,000 events per entry (`:46`) | Now: idle chats are evicted by a periodic sweep; their last seq is kept so a stream continues |
+| 4.8 | Medium | Fixed | On one node, `close()` returns at once and runs are not stopped (checked) | `AgentService.java:965-966` | Now: `close()` cancels the running runs, fencing them on a cluster |
+| 4.9 | Low | Open | Chat listing has no limit and `Tx.query` loads every row | `SqlChatStores.java:116-134`, `Tx.java:41-52` | a user with many chats makes slow, large responses |
+| 4.10 | Low | Open | One Redis connection per subscribed stream, two streams per watched chat | `RedisClusterEvents.java:118`, `RunCluster.java:564-569` | the connection count grows with the watched chats |
+| 4.11 | Low | Open | Retry backoff without jitter; migration probes read any `SQLException` as "column absent"; no MDC in logs | `RetryBudget.java:23`, `Schema.java:273-289` | synchronized retries; a transient error during migration is misread; logs cannot be correlated by user or chat |
 
 Not verified: container and exec leak paths in the Docker sandbox, descendants of stdio MCP processes, the content of
 the OpenTelemetry and Micrometer plugins, whether Docker-dependent tests skip silently without Docker.
@@ -205,7 +210,8 @@ the OpenTelemetry and Micrometer plugins, whether Docker-dependent tests skip si
 
 The wizard is required to build a real setup: the defaults, `webSafe` and `cliSafe` are test configurations. It is
 therefore part of the security boundary of every production installation and carries much of the enterprise case.
-Read from `docs/getting-started/setup-wizard.md` and the module layout; its code was not audited.
+Read from `docs/getting-started/setup-wizard.md` and the module layout; its code was not read for this review. Its
+audit is recorded in the "Security notes" of that page.
 
 Strengths:
 
@@ -219,18 +225,19 @@ Strengths:
   SQL export) and restored when the write fails; nothing outside the draft is written before the review is confirmed.
 - Secrets: provider keys are written only as `${ENV_VAR}` references, the SQL password is never written, an empty user
   password is refused.
-- The wizard itself listens on loopback only and requires a random token per start on every call.
+- The wizard itself listens on loopback only and requires a random token per start on every call; the `Host` header is
+  checked against DNS rebinding.
 - It writes a SQL script and start scripts for the target database, with `jllm.sql.seed=false`, so the seed accounts
   of the defaults never exist in that deployment.
 - 13 test classes (`ApplierTest`, `ReviewTest`, `PresetsTest`, `RunCommandTest`, `DockerProbeTest`, ...).
 
 Gaps:
 
-| # | Gap | Evidence | Effect |
-|---|---|---|---|
-| 4a.5 | The wizard stops at one instance: its run command never adds the Redis cluster, and the guide does not mention the token key or trusted proxies | `setup-wizard.md`, "Run command" | a multi-node or proxied installation is finished by hand from the deployment doc, outside the review step |
-| 4a.6 | The wizard ships only in the release zip and its code was not part of the two audits | `setup-wizard.md`, first paragraph | the component every real setup passes through has the least review evidence in this document |
-| 4a.4 | Flows, plugin download and later administration are outside the wizard | `setup-wizard.md`, "Not covered" | stated; the admin screens take over |
+| # | Status | Gap | Evidence | Effect |
+|---|---|---|---|---|
+| 4a.5 | Partly fixed | The wizard stops at one instance: its run command never adds the Redis cluster, and the guide does not mention the token key or trusted proxies | `setup-wizard.md`, "Run command"; `deployment.md`, "Building the configuration" | the docs now state that the proxy, bind address, `JLLM_TOKEN_KEY` and Redis are set by hand from the deployment doc; they remain outside the review step |
+| 4a.6 | Fixed | The wizard ships only in the release zip and its code was not part of the two audits | `setup-wizard.md`, "Security notes" | audited in December 2026: 2 Medium and 8 Low findings fixed, the rest accepted and listed. `wizards/run-setup.sh` starts it from source |
+| 4a.4 | Stated | Flows, plugin download and later administration are outside the wizard | `setup-wizard.md`, "Not covered" | stated; the admin screens take over |
 
 ## 5. Build, CI and supply chain
 
@@ -245,20 +252,23 @@ Strengths:
   fetched in the image build and verified against a SHA-256.
 - Transitive versions with open CVEs are overridden above the Spring Boot BOM (netty, `pom.xml:184`).
 - Signed publication to Maven Central with an explicit publish/deny list of modules.
+- The main build runs on Linux, Windows and macOS; the GraalJS libraries and JDBC drivers are cached in every
+  workflow, and the download scripts retry.
 
 Gaps:
 
-| # | Gap | Evidence | Effect |
-|---|---|---|---|
-| 5.1 | Sandbox isolation tests run only by hand | `sandbox-isolation.yml`: `workflow_dispatch` only | a regression of the seccomp profile is not caught by CI; the README says CI includes these tests |
-| 5.2 | Docker integration tests run nightly, not on pull requests | `docker-it.yml`: `schedule` and `workflow_dispatch` | a break is found the day after the merge |
-| 5.3 | Build and tests run on Linux only | `ci.yml` job `build`: `ubuntu-latest`; only the launcher job has an OS matrix | Windows and macOS behaviour (path jail, scripts) is not verified by CI |
-| 5.5 | No dynamic scan or load test in CI | `scripts/test/zap_baseline.py` and `load_test.py` exist, no workflow calls them | results are not reproducible evidence |
-| 5.6 | No automated dependency updates | no Dependabot or Renovate configuration | updates depend on the maintainer noticing a failed scan |
-| 5.7 | GitHub Actions referenced by tag | all 26 `uses:` lines, for example `aquasecurity/trivy-action@v0.36.0` | a moved tag runs foreign code in workflows that hold `id-token: write` |
-| 5.8 | License check is report-only | `supply-chain.yml`: "no failing policy yet" | a copyleft dependency can enter unnoticed |
+| # | Status | Gap | Evidence | Effect |
+|---|---|---|---|---|
+| 5.1 | Open | Sandbox isolation tests run only by hand | `sandbox-isolation.yml`: `workflow_dispatch` only | a regression of the seccomp profile is not caught by CI; the README says CI includes these tests |
+| 5.2 | Open | Docker integration tests run nightly, not on pull requests | `docker-it.yml`: `schedule` and `workflow_dispatch` | a break is found the day after the merge |
+| 5.3 | Fixed | Build and tests run on Linux only | `ci.yml` job `build`: matrix `ubuntu-latest`, `windows-latest`, `macos-latest` | Docker-dependent tests and the sandbox agent tests still run on Linux only |
+| 5.5 | Open | No dynamic scan or load test in CI | `scripts/test/zap_baseline.py` and `load_test.py` exist, no workflow calls them | results are not reproducible evidence |
+| 5.6 | Open | No automated dependency updates | no Dependabot or Renovate configuration | updates depend on the maintainer noticing a failed scan |
+| 5.7 | Open | GitHub Actions referenced by tag | all `uses:` lines, for example `aquasecurity/trivy-action@v0.36.0`, `actions/cache@v4` | a moved tag runs foreign code in workflows that hold `id-token: write` |
+| 5.8 | Open | License check is report-only | `supply-chain.yml`: "no failing policy yet" | a copyleft dependency can enter unnoticed |
 
-State of the runs on GitHub (read through the GitHub API on 2026-12-18; nothing was started):
+State of the runs on GitHub (read through the GitHub API on 2026-12-18; nothing was started; not read again on
+2026-12-19):
 
 - CodeQL default setup is configured in the repository settings (Java, JavaScript, Python, Actions; on pull requests
   and weekly): every recent run is green. It is not visible in `.github/`, which is why a reader of the repository
@@ -268,22 +278,21 @@ State of the runs on GitHub (read through the GitHub API on 2026-12-18; nothing 
   manual runs in December, all green, the last on 2026-12-13.
 - CI: 21 of the last 25 runs green. The four failures:
   - two from Maven Central throttling the setup step (`curl` 429 on the MySQL driver; a plugin prefix that could not be
-    resolved): `scripts/setup/setup.sh` downloads on every run, without cache or retry;
+    resolved): `scripts/setup/setup.sh` downloaded on every run, without cache or retry (fixed, 5.10);
   - one from a cancelled matrix job;
   - one test failure, `FakeProviderPermissionMatrixTest.aDeniedMcpServerAndASingleDeniedMcpToolAreBlocked:209`: the
-    test reads the tool results by position and they arrived in another order. The commit changed no code, so it is a
-    test that depends on ordering, not a permission bypass.
-- The head commit `9385155f` (322 files changed) has no test run in CI: its build stopped in the setup step.
+    test read the tool results by position and they arrived in another order (fixed, 5.11).
+- The commit `9385155f` (322 files changed) had no test run in CI: its build stopped in the setup step.
 
 CI gaps found there:
 
-| # | Gap | Evidence | Effect |
-|---|---|---|---|
-| 5.9 | `main` has no branch protection and no ruleset | GitHub API: "Branch not protected" | a red CI does not stop a merge; the checks inform, they do not gate |
-| 5.10 | The setup step fails on Maven Central throttling | runs of 2026-12-17 and 2026-12-18 | red builds without a code cause; the head commit is untested in CI. Cache `.downloaded-libs` and the drivers, and retry downloads |
-| 5.11 | One permission test depends on the order of tool results | `FakeProviderPermissionMatrixTest.java:205-212` | an intermittent red on a security test teaches to ignore it; match results by tool name |
-| 5.12 | Dependabot security updates are disabled | repository settings | see 5.6 |
-| 5.13 | `actions/checkout@v4` and `actions/setup-java@v4` target the deprecated Node.js 20 | warning in the run log | move to the current major versions when pinning by commit (5.7) |
+| # | Status | Gap | Evidence | Effect |
+|---|---|---|---|---|
+| 5.9 | Not re-checked | `main` has no branch protection and no ruleset | GitHub API: "Branch not protected" (2026-12-18) | a red CI does not stop a merge; the checks inform, they do not gate |
+| 5.10 | Fixed | The setup step fails on Maven Central throttling | runs of 2026-12-17 and 2026-12-18 | Now: `actions/cache` on `.downloaded-libs/graal`, `mysql`, `postgres`; downloads retried in `fetch-sql-driver` and `fetch-graaljs` |
+| 5.11 | Fixed | One permission test depends on the order of tool results | `FakeProviderPermissionMatrixTest.java:205-212` | Now matched by tool name |
+| 5.12 | Open | Dependabot security updates are disabled | repository settings | see 5.6 |
+| 5.13 | Open | `actions/checkout@v4` and `actions/setup-java@v4` target the deprecated Node.js 20 | warning in the run log | move to the current major versions when pinning by commit (5.7) |
 
 ## 6. Deployment and operations
 
@@ -298,24 +307,24 @@ Strengths:
 
 Gaps (all stated in `docs/enterprise/roadmap-and-limits.md`):
 
-| # | Gap | Effect |
-|---|---|---|
-| 6.1 | Multi-node tested with two nodes on one machine, not load-tested | capacity and failover at real scale are unknown |
-| 6.2 | Restore on PostgreSQL and MySQL covered only by a manual exercise | SQL is the store of a real setup, and its two server databases have the weakest restore evidence |
-| 6.3 | The limits doc says sign-in lockout is the only rate limit, while per-role limits and an anonymous request limit exist (`RoleLimits`, `RateLimiter`, `AnonymousLimitInterceptor`, history section 27) | the doc undersells the code; which requests of a signed-in user are limited was not traced |
-| 6.4 | One OIDC provider, no SAML, no SCIM, group mapping at sign-in only | deprovisioning in the IdP does not remove access until the session ends or an admin acts |
-| 6.5 | Network guard covers only `web_fetch` and `web_download` | MCP, REST and shell traffic need an egress proxy or firewall |
-| 6.6 | Workspace quota checked by a sweep, not enforced by the volume | a run can fill the disk between sweeps |
-| 6.7 | GraalJS is fetched by a setup script, not shipped | air-gapped installs need an extra, undocumented-for-offline step |
+| # | Status | Gap | Effect |
+|---|---|---|---|
+| 6.1 | Open | Multi-node tested with two nodes on one machine, not load-tested | capacity and failover at real scale are unknown |
+| 6.2 | Fixed | Restore on PostgreSQL and MySQL covered only by a manual exercise | Now: `PostgresBackupRestoreTest` and `MysqlBackupRestoreTest` run round trip, restore over changes, refusals and rollback after a failure in Testcontainers, in the normal build where Docker answers |
+| 6.3 | Fixed | The limits doc says sign-in lockout is the only rate limit, while per-role limits and an anonymous request limit exist | the limits doc now lists the sign-in lockout and the other limits |
+| 6.4 | Open | One OIDC provider, no SAML, no SCIM, group mapping at sign-in only | deprovisioning in the IdP does not remove access until the session ends or an admin acts |
+| 6.5 | Open | Network guard covers only `web_fetch` and `web_download` | MCP, REST and shell traffic need an egress proxy or firewall |
+| 6.6 | Open | Workspace quota checked by a sweep, not enforced by the volume | a run can fill the disk between sweeps |
+| 6.7 | Partly fixed | GraalJS is fetched by a setup script, not shipped | `fetch-graaljs` now reuses verified jars found in `lib-ext/` and retries downloads; no offline install procedure found in the docs |
 
 ## 7. Release and compatibility
 
-| # | Gap | Evidence | Effect |
-|---|---|---|---|
-| 7.1 | No release notes | `RELEASE-NOTES.md` | an upgrade cannot be assessed without reading the history |
-| 7.2 | No compatibility policy for the library API | `RELEASE-NOTES.md`: "no compatibility shims"; tags went `v1.4.0` to `v2.3.0`, compose names `3.0.0` | an embedder of `jllm-harness` must expect source breaks at any release |
-| 7.3 | Only the latest release gets security fixes | `SECURITY.md` | a security fix forces taking every breaking change since |
-| 7.4 | No support channel besides one e-mail address, no response target | `SECURITY.md` | no commitment a risk owner can cite |
+| # | Status | Gap | Evidence | Effect |
+|---|---|---|---|---|
+| 7.1 | Open | No release notes | `RELEASE-NOTES.md` | an upgrade cannot be assessed without reading the history |
+| 7.2 | Open | No compatibility policy for the library API | `RELEASE-NOTES.md`: "no compatibility shims"; tags went `v1.4.0` to `v2.3.0`, compose names `3.0.0` | an embedder of `jllm-harness` must expect source breaks at any release |
+| 7.3 | Open | Only the latest release gets security fixes | `SECURITY.md` | a security fix forces taking every breaking change since |
+| 7.4 | Open | No support channel besides one e-mail address, no response target | `SECURITY.md` | no commitment a risk owner can cite |
 
 ## 8. Documentation
 
@@ -324,19 +333,21 @@ Strengths:
 - A full enterprise set exists: threat model with acceptance, security model, identity, governance and audit, pilot
   guide, legal templates.
 - Limits are stated precisely and per feature; the README status table separates implemented, experimental and planned.
+- The README, deployment, hardened configuration, pilot guide and securing pages now send a real setup through the
+  wizard and say what it does not set.
 
 Defects:
 
-| # | Defect | Evidence |
-|---|---|---|
-| 8.1 | The committed coverage index shows 5.1% lines (2,158 of 42,052), most packages at 0% | `docs/coverage/README.md`, linked from the README "Quality" section; it is a partial run and contradicts the real figure |
-| 8.2 | The contributing guide says the OWASP scan has no CI | `CONTRIBUTING.md` against `ci.yml` job `dependency-scan` |
-| 8.3 | The commit rules forbid placeholder subjects; the history uses them | `CONTRIBUTING.md` against `git log` ("Clauding", "Fix", four times "Runner cleanup") |
-| 8.4 | The README claims "CI with Docker sandbox isolation tests" | see 5.1 and 5.2 |
+| # | Status | Defect | Evidence |
+|---|---|---|---|
+| 8.1 | Fixed | The committed coverage index showed 5.1% lines, most packages at 0% | `docs/coverage/README.md` regenerated: 84.8% lines (45,958 of 54,196) |
+| 8.2 | Open | The contributing guide says the OWASP scan has no CI | `CONTRIBUTING.md:69` against `ci.yml` job `dependency-scan` |
+| 8.3 | Open | The commit rules forbid placeholder subjects; the history uses them | `CONTRIBUTING.md` against `git log` ("Clauding", "Fix", "Runner cleanup"; since the review "Cleanup" three times, "Docs" twice) |
+| 8.4 | Open | The README claims "CI with Docker sandbox isolation tests" | `README.md:281`; see 5.1 and 5.2 |
 
 ## 9. Code hygiene signals to follow up
 
-Counts on tracked files only; each needs a read before it is called a defect.
+Counts on tracked files only, at `9385155f`; each needs a read before it is called a defect.
 
 - 84 `catch` clauses in main sources name the exception `ignored` or `ignore`; 52 catch `Exception` or `Throwable`.
 - 54 of 670 test files call `Thread.sleep`.
@@ -344,19 +355,26 @@ Counts on tracked files only; each needs a read before it is called a defect.
 
 ## 10. Order of work
 
-1. Wizard: audit its code, since every real setup passes through it (4a.6).
-2. Flow engine: a lock per run, a cancellation check between steps, a scheduled call of `expire`, recovery of
-   running runs at start (4.1, 4.2, 4.3).
-3. Evict finished entries from `AgentService.runs`; add an idle timeout on model streams; stop runs in `close()` on
-   one node (4.6, 4.7, 4.8).
-4. Run the sandbox isolation and Docker integration workflows on pull requests (5.1, 5.2).
-5. Regenerate or remove the coverage index (8.1).
-6. Protect `main` with the CI checks as required; cache and retry the setup downloads; fix the order-dependent
-   permission test (5.9, 5.10, 5.11).
-7. Pin actions by commit and add Dependabot or Renovate (5.6, 5.7).
-8. Write release notes from `v2.3.0` on and state a compatibility rule for `jllm-harness` and the SPI (7.1, 7.2).
-9. Make read deny rules cover `ls`, `glob` and `grep`; keep taint gating under an administrator `ALLOW` or document
-    the exception (3.5, 3.6).
-10. Automate the PostgreSQL and MySQL restore test; add an OS matrix to the main build (6.2, 5.3).
-11. State the split-run window of 4.4 in the deployment doc; add a version check to the chat save (4.5).
-12. Bring the rate-limit line of the limits doc in line with the code (6.3).
+Done:
+
+- Wizard: audit its code (4a.6).
+- Flow engine: lock per run, cancellation check between steps, scheduled `expire`, recovery at start (4.1, 4.2, 4.3).
+- Evict idle entries from `AgentService.runs`; idle timeout on model streams; stop runs in `close()` (4.6, 4.7, 4.8).
+- Regenerate the coverage index (8.1).
+- Cache and retry the setup downloads; fix the order-dependent permission test (5.10, 5.11).
+- Automate the PostgreSQL and MySQL restore test; add an OS matrix to the main build (6.2, 5.3).
+- State the split-run window in the deployment doc; add a version check to the chat save (4.4, 4.5 in part).
+- Bring the rate-limit line of the limits doc in line with the code (6.3).
+
+Remaining:
+
+1. Run the sandbox isolation and Docker integration workflows on pull requests (5.1, 5.2); then the README claim of
+   8.4 holds.
+2. Protect `main` with the CI checks as required (5.9).
+3. Write release notes from `v2.3.0` on and state a compatibility rule for `jllm-harness` and the SPI (7.1, 7.2).
+4. Pin actions by commit, move to current major versions, and add Dependabot or Renovate (5.6, 5.7, 5.12, 5.13).
+5. Make read deny rules cover `ls`, `glob` and `grep`; keep taint gating under an administrator `ALLOW` or document
+   the exception (3.5, 3.6).
+6. Append to the chat log instead of rewriting it on every save; add a limit to the chat listing (4.5, 4.9).
+7. Fix the stale OWASP line of `CONTRIBUTING.md` (8.2).
+8. Document an offline GraalJS install (6.7).
