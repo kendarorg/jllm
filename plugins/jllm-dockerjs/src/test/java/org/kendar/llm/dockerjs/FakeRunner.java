@@ -38,7 +38,6 @@ final class FakeRunner implements RunnerLauncher {
         volatile boolean killed;
         private long lastHeartbeatSent = System.nanoTime();
         volatile boolean silenceExit;
-        volatile boolean finished;
         Thread thread;
         long silenceMs = Long.MAX_VALUE;
 
@@ -131,7 +130,6 @@ final class FakeRunner implements RunnerLauncher {
             d.put("console", console == null ? "" : console);
             d.put("consoleTruncated", false);
             send(d);
-            finished = true;
         }
 
         void heartbeat() {
@@ -177,7 +175,7 @@ final class FakeRunner implements RunnerLauncher {
             } catch (Exception e) {
                 e.printStackTrace();
             } finally {
-                if (!r.finished) r.toServer.add(RunnerChannel.Frame.EOF);
+                r.toServer.add(RunnerChannel.Frame.EOF); // as jsrun, which exits after its done too
             }
         });
         return new RunnerChannel() {

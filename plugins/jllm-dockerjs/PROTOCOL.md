@@ -287,7 +287,8 @@ the agent user 1000:1000; the runner has a different user).
     container (`busy`), no private run directory or no runner (`internal`).
   - Creates the run directory `<tmp>/jllm-js/<runId>` (mode 0700, owned by `jsrunner`; the base directory must be private
     to that user or the launch fails closed); it is the runner's cwd, `HOME` and `TMPDIR`, and holds the file `pgid`
-    that `jskill` reads. It is removed when the run ends.
+    that `jskill` reads. It is removed when the run ends, before the launcher exits; after `done` the server waits for
+    the end of the launcher's output (at most 6 s) before it reports the result, so a finished run leaves no directory.
   - Starts the runner in a new session (its pid is the process group id) with a minimal environment (`HOME`, `TMPDIR`,
     `LANG` only) and `-Xmx<heapBytes>`, and rlimits: address space `2 x heapBytes + 1 GiB`, processes `256` (per OS
     user), CPU time `ceil(timeoutMs / 1000) + 10 s` (hard limit 2 s later), file size 1 MiB, open files 64, core 0.

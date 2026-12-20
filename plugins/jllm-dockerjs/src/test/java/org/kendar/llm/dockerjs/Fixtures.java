@@ -30,7 +30,7 @@ final class Fixtures {
 
     /** Short clocks: heartbeat 50 ms, silence 400 ms. */
     static Tuning fast() {
-        return new Tuning(50, 400, 1_000, 200, 4 << 20, 50 * 1024, 1 << 20, 1 << 20, 256 * 1024, 1 << 20, 1_000, 5_000);
+        return new Tuning(50, 400, 1_000, 200, 4 << 20, 50 * 1024, 1 << 20, 1 << 20, 256 * 1024, 1 << 20, 1_000, 5_000, 1_000);
     }
 
     static List<HarnessTool> tools(String... names) {

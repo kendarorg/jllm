@@ -385,6 +385,7 @@ public final class ContainerScriptEngine implements ScriptEngine {
             boolean truncated = m.path("consoleTruncated").asBoolean(false)
                     || raw != null && console.length() != Wire.sanitize(raw).length();
             if (inflight != null) inflight.result().cancel(true);
+            awaitExit();
             if (!ok) {
                 String error = cancelSent ? "Cancelled by the user"
                         : Wire.text(m, "error") != null ? Wire.text(m, "error")
@@ -398,6 +399,28 @@ public final class ContainerScriptEngine implements ScriptEngine {
                         + tuning.resultBytes() / 1024 + " KB)", truncated, null);
             }
             return new JsResult(true, Wire.sanitize(value), console, null, truncated, null);
+        }
+
+        /**
+         * After {@code done} the launcher waits for the runner to leave, removes the run directory and exits: the run is
+         * over only then. Waits for the end of its output, at most {@link Tuning#exitMs()}; anything it still sends is
+         * ignored (nothing is accepted after {@code done}).
+         */
+        private void awaitExit() {
+            long end = System.nanoTime() + tuning.exitMs() * 1_000_000L;
+            try {
+                while (true) {
+                    long left = (end - System.nanoTime()) / 1_000_000;
+                    if (left <= 0) {
+                        LOG.warn("The script runner of run {} did not exit within {} ms of its done", run, tuning.exitMs());
+                        return;
+                    }
+                    RunnerChannel.Kind k = channel.read(Math.min(left, POLL_MILLIS)).kind();
+                    if (k == RunnerChannel.Kind.EOF || k == RunnerChannel.Kind.OVERSIZED) return;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         private JsResult onRunnerError(JsonNode m) {

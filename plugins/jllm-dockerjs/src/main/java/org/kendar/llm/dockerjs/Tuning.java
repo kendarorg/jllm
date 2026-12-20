@@ -17,9 +17,11 @@ package org.kendar.llm.dockerjs;
  * @param argsBytes    arguments of one call
  * @param maxReplays   redeliveries one run may cause before it counts as flooding
  * @param slotWaitMs   how long a run waits for a free slot when {@code maxConcurrentRuns} are running
+ * @param exitMs       how long the server waits, after {@code done}, for the launcher to remove its run and exit
  */
 record Tuning(long heartbeatMs, long silenceMs, long startMs, long daemonKillMs, int messageBytes, int consoleBytes,
-              int resultBytes, int resultValueBytes, int codeBytes, int argsBytes, int maxReplays, long slotWaitMs) {
+              int resultBytes, int resultValueBytes, int codeBytes, int argsBytes, int maxReplays, long slotWaitMs,
+              long exitMs) {
 
     static final int VERSION = 1;
 
@@ -31,6 +33,6 @@ record Tuning(long heartbeatMs, long silenceMs, long startMs, long daemonKillMs,
 
     static Tuning defaults() {
         return new Tuning(5_000, 30_000, 10_000, 3_000, 4 << 20, 50 * 1024, 1 << 20, 1 << 20, 256 * 1024, 1 << 20,
-                1_000, 30_000);
+                1_000, 30_000, 6_000);
     }
 }

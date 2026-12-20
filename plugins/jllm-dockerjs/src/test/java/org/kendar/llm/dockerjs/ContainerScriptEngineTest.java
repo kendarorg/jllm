@@ -256,7 +256,7 @@ class ContainerScriptEngineTest {
     void runnerThatNeverStartsIsKilledAtTheStartTimeout() {
         FakeRunner f = new FakeRunner(r -> Thread.sleep(30_000));
         ContainerScriptEngine e = new ContainerScriptEngine(Fixtures.settings(300, 200, 4),
-                new Tuning(50, 5_000, 200, 200, 4 << 20, 51200, 1 << 20, 1 << 20, 262144, 1 << 20, 1000, 5000), f);
+                new Tuning(50, 5_000, 200, 200, 4 << 20, 51200, 1 << 20, 1 << 20, 262144, 1 << 20, 1000, 5000, 1000), f);
         JsResult res = go(e, run("a"), 30, "a");
         assertFalse(res.ok());
         assertTrue(res.error().contains("did not start"), res.error());
