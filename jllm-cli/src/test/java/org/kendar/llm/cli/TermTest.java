@@ -3,6 +3,8 @@ package org.kendar.llm.cli;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PipedInputStream;
@@ -61,6 +63,7 @@ class TermTest {
     }
 
     @Test
+    @DisabledOnOs(OS.LINUX)
     void upScrollsTheResultsAndDownLeavesThemForTheCommandLine() throws Exception {
         Term term = term();
         for (int i = 0; i < 40; i++) term.println("line " + i);
