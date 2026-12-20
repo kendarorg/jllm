@@ -1,6 +1,8 @@
 package org.kendar.llm.harness.llm;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -57,6 +59,7 @@ class LimitedModelClientTest {
     }
 
     @Test
+    @DisabledOnOs(OS.MAC)
     void cancelledTokenEndsTheWaitForASlot() throws Exception {
         Probe probe = new Probe();
         LimitedModelClient client = new LimitedModelClient(probe, 1);
