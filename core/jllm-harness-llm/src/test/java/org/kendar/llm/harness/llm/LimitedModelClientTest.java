@@ -1,16 +1,17 @@
 package org.kendar.llm.harness.llm;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LimitedModelClientTest {
 
@@ -18,6 +19,10 @@ class LimitedModelClientTest {
     private static final class Probe implements ModelClient {
         final AtomicInteger active = new AtomicInteger();
         final AtomicInteger max = new AtomicInteger();
+        /** Counted down when a simpleComplete call holds its slot. */
+        final CountDownLatch entered = new CountDownLatch(1);
+        /** When set, a simpleComplete call keeps its slot until this is counted down, instead of 50 ms. */
+        volatile CountDownLatch hold;
 
         @Override
         public ModelResponse complete(ModelRequest request) {
@@ -27,8 +32,11 @@ class LimitedModelClientTest {
         @Override
         public String simpleComplete(String chatId, String system, String user, int maxTokens) {
             max.accumulateAndGet(active.incrementAndGet(), Math::max);
+            entered.countDown();
             try {
-                Thread.sleep(50);
+                CountDownLatch h = hold;
+                if (h == null) Thread.sleep(50);
+                else h.await();
             } catch (InterruptedException e) {
                 throw new IllegalStateException(e);
             }
@@ -59,12 +67,12 @@ class LimitedModelClientTest {
     }
 
     @Test
-    @DisabledOnOs(OS.MAC)
     void cancelledTokenEndsTheWaitForASlot() throws Exception {
         Probe probe = new Probe();
+        probe.hold = new CountDownLatch(1);
         LimitedModelClient client = new LimitedModelClient(probe, 1);
         Thread holder = Thread.ofVirtual().start(() -> client.simpleComplete(null, "s", "u", 1));
-        Thread.sleep(10);
+        assertTrue(probe.entered.await(5, TimeUnit.SECONDS), "the only slot is taken");
         CancelToken token = new CancelToken();
         Thread.ofVirtual().start(() -> {
             try {
@@ -75,6 +83,7 @@ class LimitedModelClientTest {
         });
         assertThrows(ModelCancelledException.class, () -> client.complete(null, token));
         assertFalse(Thread.currentThread().isInterrupted(), "the token's interrupt must not leak");
+        probe.hold.countDown();
         holder.join();
     }
 

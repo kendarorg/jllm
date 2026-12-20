@@ -3,8 +3,6 @@ package org.kendar.llm.cli;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PipedInputStream;
@@ -37,6 +35,19 @@ class TermTest {
         keys.flush();
     }
 
+    /**
+     * Whether the text reaches the screen. On Linux and macOS JLine puts a pty between the terminal and the stream and
+     * copies its output on another thread, so what was written may arrive a moment later.
+     */
+    private boolean onScreen(String text) throws InterruptedException {
+        long end = System.nanoTime() + 5_000_000_000L;
+        while (!screen.toString(StandardCharsets.UTF_8).contains(text)) {
+            if (System.nanoTime() > end) return false;
+            Thread.sleep(10);
+        }
+        return true;
+    }
+
     @Test
     void readsALine() throws Exception {
         Term term = term();
@@ -63,7 +74,6 @@ class TermTest {
     }
 
     @Test
-    @DisabledOnOs(OS.LINUX)
     void upScrollsTheResultsAndDownLeavesThemForTheCommandLine() throws Exception {
         Term term = term();
         for (int i = 0; i < 40; i++) term.println("line " + i);
@@ -72,7 +82,7 @@ class TermTest {
         type(UP + UP + UP + "\u001b[F" + DOWN + "ok\r");
         got.set(term.readLine(Term.PROMPT, () -> { }));
         assertEquals("ok", got.get());
-        assertTrue(screen.toString(StandardCharsets.UTF_8).contains("line 39"));
+        assertTrue(onScreen("line 39"));
         term.close();
     }
 }

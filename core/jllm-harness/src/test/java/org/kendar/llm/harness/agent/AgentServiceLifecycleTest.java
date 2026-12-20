@@ -65,6 +65,20 @@ class AgentServiceLifecycleTest {
         return System.currentTimeMillis() + AgentService.IDLE_EVICT_MS + 1000;
     }
 
+    /**
+     * Sweeps after the grace period until the chat is evicted. A sweep never waits for a chat's locks, and the run
+     * thread still holds them for a moment after {@code run_finished}: such a chat is left for the next sweep.
+     */
+    private boolean evictedAfterGrace(String chat) throws InterruptedException {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (true) {
+            service.evictIdle(afterGrace());
+            if (service.events(chat, 0).isEmpty()) return true;
+            if (System.nanoTime() > end) return false;
+            Thread.sleep(5);
+        }
+    }
+
     @Test
     void anIdleChatIsEvictedAndItsSeqsGoOn() throws Exception {
         String chat = rig.newChat();
@@ -77,8 +91,7 @@ class AgentServiceLifecycleTest {
         service.evictIdle(System.currentTimeMillis());
         assertFalse(service.events(chat, 0).isEmpty(), "evicted within the grace period");
 
-        service.evictIdle(afterGrace());
-        assertTrue(service.events(chat, 0).isEmpty());
+        assertTrue(evictedAfterGrace(chat));
         assertEquals(last, service.lastSeq(chat));
 
         // a client that saw the last seq reconnects: it gets the next run's events, numbered after the ones it saw
@@ -107,8 +120,7 @@ class AgentServiceLifecycleTest {
         unsubscribe.run();
         service.evictIdle(System.currentTimeMillis());
         assertFalse(service.events(chat, 0).isEmpty(), "the grace period starts when the subscriber leaves");
-        service.evictIdle(afterGrace());
-        assertTrue(service.events(chat, 0).isEmpty());
+        assertTrue(evictedAfterGrace(chat));
     }
 
     @Test
