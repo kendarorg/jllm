@@ -2,6 +2,7 @@
 
 Date: 2026-12-18. Branch `reorganize261210`, commit `9385155f`.
 Status updated: 2026-12-19, commit `a1688687` (five commits, 138 files since the review).
+PoC analysis added: 2026-12-20, commit `0f2e653f` (section 11).
 
 ## Scope and method
 
@@ -378,3 +379,148 @@ Remaining:
 6. Append to the chat log instead of rewriting it on every save; add a limit to the chat listing (4.5, 4.9).
 7. Fix the stale OWASP line of `CONTRIBUTING.md` (8.2).
 8. Document an offline GraalJS install (6.7).
+
+## 11. PoC analysis: internal and external use (2026-12-20, commit `0f2e653f`)
+
+Method: three read-only code audits (HTTP surface and user isolation; sandbox and tool gate; operations, data and
+identity), with every High and most Medium claims read again in the code. Nothing was built or run. On this branch,
+on 2026-12-20, CI, CodeQL, Docker integration, sandbox isolation and supply chain were green on GitHub. The findings
+of sections 3 to 8 keep their status; this section adds what the PoC reading found.
+
+"Internal" means employees signing in through the company IdP. "External" means customers or partners over the
+internet: untrusted users, hostile to each other.
+
+### 11.1 Verdict
+
+- **Internal use:** fit for a PoC, on Linux with the SQL store and Docker sandboxes, provided the setup items of 11.5
+  are done by hand.
+- **External use:** not fit as a product surface. User-to-user isolation holds, but there is no tenancy, no account
+  lifecycle, no MFA, and approvals are answered by the same untrusted user.
+
+### 11.2 Verified strong in code
+
+- **Access control:** no cross-user hole found across chat, file, SSE, approval, flow, OAuth and plugin routes
+  (`ApiInterceptor`, `Gate`, `Workflows`, `OAuthApi`, `PluginApi`). The gate fails closed on odd paths.
+- **Sessions and CSRF:** 32-byte tokens stored hashed, a new token at sign-in, revoked on password change, disable and
+  delete. CSRF uses Origin, `Sec-Fetch-Site` and SameSite=Strict.
+- **Docker sandbox:** read-only root, all capabilities dropped, `no-new-privileges`, uid 1000, memory, CPU and pid
+  limits. No host bind and no Docker socket on the web path; nothing shared across users (`ContainerRegistry:617-669`).
+- **Sandbox `none`:** every file tool and `bash` refuses; there is no host fallback (`DisabledSandboxExecutor`,
+  `RoutedSandboxExecutor`).
+- **Web hardening:** stdio MCP, project settings and server instruction files are stripped on the web
+  (`HarnessFactory`).
+- **SSRF guard:** DNS is pinned (`GuardedResolverProvider`), every redirect hop is checked, IPv6-embedded IPv4 forms
+  are covered (`AddressPolicy`).
+- **Tool gate:** one choke point; `run_js`, sub-agents and flow tasks re-enter it. `run_js` is isolated by default and
+  fails closed.
+- **Secrets:** provider keys are environment references only; OAuth tokens are AES-GCM with rotation and a startup
+  guard.
+
+### 11.3 Gaps for the internal PoC
+
+| # | Severity | Status | Gap | Evidence |
+|---|---|---|---|---|
+| 11.3.1 | High | Open | A user removed in the IdP keeps their session up to 7 days sliding, 30 absolute. No SCIM, back-channel logout or refresh; roles are mapped at sign-in only (extends 6.4) | `OidcApi`, `LoginSessionRepository:13` |
+| 11.3.2 | High | Open | One chat run at a time per node by default (`serializeRuns` true, `maxParallel` 1). The wizard does not set it | `HarnessConfig:406`, `HarnessSettings:241`, `AgentService:156` |
+| 11.3.3 | High | Stated | The compose image has no Docker CLI, no plugins and no GraalJS: Docker sandboxes, workflows and `run_js` need a derived image | `docker/web/Dockerfile`; `deployment.md:231` |
+| 11.3.4 | Medium | Open | No metrics endpoint in the shipped jar: no actuator dependency, and the Micrometer starter is not in the image | `jllm-web/pom.xml` |
+| 11.3.5 | Medium | Open | The audit misses user creation, password reset, provider and config changes, role-mapping changes and administrators reading chats | `AdminApi`, `ProviderAdminApi`, `ConfigAdminApi` |
+| 11.3.6 | Medium | Open | The audit chain is unkeyed SHA-256 kept in the same table: a database writer can cut or recompute it. Only a SIEM copy would show it | `AuditChain:51-58`, `SqlAuditStore:203-215` |
+| 11.3.7 | Medium | Open | 3.5 and 3.6 confirmed again in the code | `ToolExecutor:370`, `PermissionRules` |
+| 11.3.8 | Medium | Open | The shipped seccomp and AppArmor profiles are applied only when configured; otherwise Docker's stock profile applies | `ContainerRegistry:644-649` |
+| 11.3.9 | Low | Open | A user id `_global` is valid and equals the shared plugin-storage owner, so that user's personal flows are stored as global ones. Needs OIDC auto-provision and a chosen e-mail local part; read, not run | `UserRepository:18`, `PluginStorage:13`, `PluginStores:23` |
+| 11.3.10 | Low | Open | `/api/content-warnings` shows server config paths to any signed-in user; `server.error.include-message=always` (see 3.9) | `ChatController:112`, `application.properties:26` |
+
+### 11.4 Additional blockers for external use
+
+- **No tenancy:** one flat user list with roles.
+- **No account lifecycle:** no sign-up, invitation or password reset. Accounts come from an administrator or one OIDC
+  provider.
+- **No MFA:** local passwords need 8 characters, and there is no cap per login across addresses.
+- **Approvals are not a boundary:** the untrusted user answers them, so containment rests on the role's tool list, the
+  administrator's deny rules and the container.
+- **Limits are unlimited until set:** budgets, role limits and the anonymous limiter. Nothing caps SSE streams per
+  user.
+- **Disk:** the workspace quota is a sweep every 5 minutes that blocks file-tool writes, not shell writes (see 6.6).
+  There is no container cap per user.
+- **`run_js` slots:** 4 concurrent scripts for the whole server, not per user (`JsSandbox:33`).
+- **Data handling:** chats and audit are clear text in SQL, there is no self-service export or delete, and backups and
+  the audit keep data of deleted users.
+- **Project:** section 7 (no release notes, no compatibility rule, fixes on the latest release only), no external
+  audit, one maintainer.
+
+### 11.5 PoC setup beyond the wizard
+
+- Build a derived image with the Docker CLI and a TLS `DOCKER_HOST`, a `plugins/` directory and GraalJS.
+- Set `execution.maxParallel`.
+- Set role budgets and limits, `anonymous-per-minute` and the trusted proxies.
+- Shorten the session lifetime or set the role-mapping `maxAge`.
+- Turn on the seccomp profile, the audit `onWriteFailure=fail` and the SIEM forwarder.
+- Schedule backups with chats included, and back up PostgreSQL itself.
+- Add actuator or an exporter if metrics are needed.
+
+### 11.6 Module names
+
+59 Maven modules: `core` 37, `plugins` 12, `frameworks` 6, `web` 2, `wizards` 2, `eval` 2, plus `jllm-cli`,
+`jllm-web` and `jacoco`. Every directory with a pom is in the reactor, and the directory equals the artifactId for
+every leaf module.
+
+Inconsistencies:
+
+- **Singular and plural:** `jllm-workflows` next to `jllm-workflow-web`.
+- **Module in `core`, package in `web`:** `jllm-sql` uses `org.kendar.llm.web.sql`.
+- **No `harness-` prefix:** `jllm-fs`, `jllm-webbrowse`, `jllm-mcp*` and `jllm-restapi` use the `harness.tools` or
+  `harness.integration` packages.
+- **Parent ids:** `jllm-core` and `jllm-plugins`, but `jllm-frameworks-group` and `jllm-web-group`.
+- **Three things called web:** the `web/` directory (commons, backup), the root `jllm-web`, and the `web.spring`,
+  `web.micrometer` and `web.otel` packages in `frameworks/`.
+- **Eval runner location:** `jllm-eval-runner` is in `wizards/` and is not a setup wizard.
+- **Module name against provider type:** `jllm-harness-llm-google` is type `gemini`;
+  `jllm-harness-llm-openai-responses` is type `openaiGpt62`.
+- **Split packages:** `harness.llm` spans 9 modules and `harness.context` 5. Fine with the shaded jar; rules out JPMS.
+
+### 11.7 Documentation
+
+| # | Status | Defect | Evidence |
+|---|---|---|---|
+| 11.7.1 | Open | The README links an evaluation history that no longer exists | `README.md:282`: `eval/jllm-eval/eval-results/history/INDEX.md` |
+| 11.7.2 | Open | See 8.4: the sandbox isolation workflow is still manual only | `sandbox-isolation.yml` |
+
+### 11.8 Large classes
+
+Main sources over 600 lines, on tracked files, tests excluded (916 main Java files in total). Line count only: each
+needs a read before a split is decided. Section 2 counted two classes over 1,000 lines at `9385155f`; there are three
+now, and `AgentService` went from 975 to 1,143.
+
+| Lines | Class | Module |
+|---:|---|---|
+| 1,482 | `ContainerRegistry` | `core/jllm-harness-sandbox-docker` |
+| 1,210 | `RemoteExecSandboxExecutor` | `core/jllm-harness-sandbox-docker` |
+| 1,143 | `AgentService` | `core/jllm-harness-agent` |
+| 865 | `AdminApi` | `web/jllm-web-commons` |
+| 828 | `RunCluster` | `core/jllm-harness-agent` |
+| 825 | `Main` | `jllm-cli` |
+| 790 | `BackupService` | `web/jllm-web-backup` |
+| 788 | `Term` | `jllm-cli` |
+| 772 | `JsRunner` | `docker/sandbox/jsrunner` |
+| 771 | `FlowEngine` | `plugins/jllm-workflows` |
+| 752 | `HarnessCli` | `wizards/jllm-eval-runner` |
+| 723 | `PathJail` | `core/jllm-fs` |
+| 704 | `SlashCommands` | `core/jllm-harness` |
+| 657 | `HarnessConfig` | `core/jllm-commons` |
+| 637 | `FileSystemAgentTools` | `core/jllm-fs` |
+| 633 | `ToolExecutor` | `core/jllm-harness-agent` |
+| 628 | `Checkpoints` | `core/jllm-fs` |
+| 620 | `Workflows` | `plugins/jllm-workflows` |
+| 619 | `OAuthApi` | `web/jllm-web-commons` |
+| 614 | `Applier` | `wizards/jllm-setup` |
+| 610 | `ProjectTrustFilter` | `core/jllm-harness` |
+| 607 | `OpenAiCompatModelClient` | `core/jllm-harness-llm-openai` |
+
+Other languages:
+
+| Lines | File | Module |
+|---:|---|---|
+| 1,416 | `sandbox-agent.py` | `core/jllm-harness-sandbox-docker` |
+| 980 | `runner-app.js` | `wizards/jllm-eval-runner` |
+| 754 | `setup-roles.js` | `wizards/jllm-setup` |
