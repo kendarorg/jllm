@@ -38,6 +38,16 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: sbom/bom.json
+      - name: Cache GraalJS libraries and JDBC drivers
+        uses: actions/cache@v4
+        with:
+          path: |
+            .downloaded-libs/graal
+            .downloaded-libs/mysql
+            .downloaded-libs/postgres
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          restore-keys: |
+            setup-libs-${{ runner.os }}-
       # License check: report only (no failing policy yet); the third-party list is uploaded as an artifact.
       - name: License report
         run: |
@@ -49,12 +59,30 @@ jobs:
           path: target/licenses/
           if-no-files-found: warn
 
+  # The sandbox image holds the native run_js runner, so it is built and scanned per architecture on a native runner
+  # (native-image cannot cross-compile; QEMU would take hours). Every FROM must be pinned by digest.
   image-scan:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Base images are pinned by digest
+        run: sh docker/sandbox/check-digest.sh pins
       - name: Build sandbox image
-        run: docker build -t jllm-sandbox:scan docker/sandbox
+        run: docker build --platform ${{ matrix.platform }} -t jllm-sandbox:scan docker/sandbox
+      - name: Runner and launcher are installed, owned by root
+        run: >
+          docker run --rm --entrypoint sh jllm-sandbox:scan -c
+          'test "$(stat -c %U /opt/jllm/jsrunner/runner)" = root && test -x /opt/jllm/jsrunner/jsrun
+          && test -x /opt/jllm/jsrunner/jskill && id jsrunner'
       - name: Trivy scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -72,6 +100,16 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Cache GraalJS libraries and JDBC drivers
+        uses: actions/cache@v4
+        with:
+          path: |
+            .downloaded-libs/graal
+            .downloaded-libs/mysql
+            .downloaded-libs/postgres
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          restore-keys: |
+            setup-libs-${{ runner.os }}-
       - name: Set up GraalJS (build prerequisite)
         run: scripts/setup/setup.sh --accept-license --no-build
       - name: Build web image

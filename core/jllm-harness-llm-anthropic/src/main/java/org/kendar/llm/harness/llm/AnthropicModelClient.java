@@ -100,7 +100,7 @@ public class AnthropicModelClient implements ConfigurableModelClient {
         }
         boolean binding = bindsThinking(body);
         JsonNode json = StreamingCall.run(http, () -> request(payload, binding, auth), auth, cancel, listener, props.maxRetries(),
-                backoffBaseMs, s -> s == 429 || s == 529 || s >= 500, s -> "Anthropic API error " + s,
+                backoffBaseMs, props.streamIdleSeconds() * 1000L, s -> s == 429 || s == 529 || s >= 500, s -> "Anthropic API error " + s,
                 "Anthropic API call failed: ", ResponseHooks.NONE, () -> this::assemble);
         return toResponse(json);
     }
@@ -256,8 +256,12 @@ public class AnthropicModelClient implements ConfigurableModelClient {
         ArrayNode content = json.path("content").isArray() ? (ArrayNode) json.get("content") : mapper.createArrayNode();
         JsonNode u = json.path("usage");
         Usage usage = new Usage(u.path("input_tokens").asLong(0), u.path("output_tokens").asLong(0),
-                u.path("cache_read_input_tokens").asLong(0), u.path("cache_creation_input_tokens").asLong(0), 0, 0, 0);
-        return new ModelResponse(content, json.path("stop_reason").asText("end_turn"), usage);
+                u.path("cache_read_input_tokens").asLong(0), u.path("cache_creation_input_tokens").asLong(0), 0, 0, 0, 0);
+        long thinkingChars = 0;
+        for (JsonNode b : content) {
+            if ("thinking".equals(b.path("type").asText())) thinkingChars += b.path("thinking").asText("").length();
+        }
+        return new ModelResponse(content, json.path("stop_reason").asText("end_turn"), usage.withReasoningText(thinkingChars));
     }
 
     @Override

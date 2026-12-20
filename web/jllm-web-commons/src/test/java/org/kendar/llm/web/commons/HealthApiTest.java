@@ -30,7 +30,7 @@ class HealthApiTest {
 
     private static HealthApi.Check down(String name, String error) {
         return new HealthApi.Check(name, () -> {
-            throw new IOException(error);
+            throw new HealthApi.CheckFailed(error);
         });
     }
 
@@ -41,6 +41,17 @@ class HealthApiTest {
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> checks(Map<String, Object> detail) {
         return (List<Map<String, Object>>) detail.get("checks");
+    }
+
+
+    @Test
+    void anUnexpectedFailureShowsItsTypeNotItsMessage() {
+        HealthApi.Check leaky = new HealthApi.Check("db", () -> {
+            throw new IOException("jdbc:postgresql://10.1.2.3/secret refused");
+        });
+        Map<String, Object> d = api(leaky).detail();
+        assertEquals("IOException", checks(d).get(0).get("error"));
+        assertFalse(d.toString().contains("10.1.2.3"));
     }
 
     @Test
@@ -112,7 +123,7 @@ class HealthApiTest {
     void anExtraCheckSuchAsMaintenanceModeMakesTheServerNotReady() {
         boolean[] maintenance = {false};
         HealthApi.Check hook = new HealthApi.Check("maintenance", () -> {
-            if (maintenance[0]) throw new IllegalStateException("maintenance mode is ON");
+            if (maintenance[0]) throw new HealthApi.CheckFailed("maintenance mode is ON");
             return null;
         });
         assertEquals(200, new HealthApi(List.of(up("store"), hook), Duration.ofSeconds(2)).ready().status());

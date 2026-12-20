@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.context.mnemonic;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -88,7 +89,7 @@ final class HistoryRecallTool implements HarnessTool {
         if (a == null || a.log == null) return "Nothing has been moved out of the prompt yet.";
         if (!file.isEmpty()) return file(a, file);
         if (!query.isEmpty()) return search(a, query);
-        throw new IllegalArgumentException("Give one of 'id', 'query' or 'file'");
+        throw new ToolInputException("Give one of 'id', 'query' or 'file'");
     }
 
     private String search(MnemonicStrategy.Agent a, String query) {

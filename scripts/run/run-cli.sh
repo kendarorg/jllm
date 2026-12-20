@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the built CLI (jllm-cli/target) with the GraalJS set of .downloaded-libs/graal/<graalvm.version>/repo on the class path.
-# Needs scripts/setup/setup first, then mvn -DskipTests package.
+# Needs scripts/setup/setup.sh first, then mvn -DskipTests package.
 # Usage: scripts/run/run-cli.sh [config] [cli arguments]. config is a folder of samples/runConfigs/: cliSafe (default) or unsafe
 # (development and testing only). The current directory is the project the agent works on.
 set -euo pipefail

@@ -135,6 +135,12 @@ public class JllmSqlAutoConfiguration {
         return s.backupRecords();
     }
 
+    /** Which conversation step each workspace snapshot belongs to: table {@code workspace_snapshots}. */
+    @Bean
+    public org.kendar.llm.snapshot.SnapshotLinks sqlSnapshotLinks(SqlStores s) {
+        return s.snapshotLinks();
+    }
+
     /** The shared lease and last use of sandbox containers: table {@code sandbox_leases}. */
     @Bean
     public org.kendar.llm.harness.sandbox.SandboxLeaseStore sqlSandboxLeaseStore(SqlStores s) {
@@ -143,8 +149,8 @@ public class JllmSqlAutoConfiguration {
 
     /** The estimated spend per user and period, for the role budgets: table {@code user_spend}. */
     @Bean
-    public org.kendar.llm.harness.identity.UserSpendRepository sqlUserSpendRepository(SqlStores s) {
-        return s.userSpend();
+    public org.kendar.llm.harness.identity.SpendingManager sqlSpendingManager(SqlStores s) {
+        return s.spending();
     }
 
     /**

@@ -25,7 +25,7 @@ class ProviderPrecedenceTest {
         var p = new JllmProperties(property, null, null, null, null, null, null, sub.resolve("chats").toString(), null,
                 null, null, null, null, null, null, null, null, null, null, null);
         return HarnessFactory.harness(p, null, MAPPER, HarnessIdentity.NONE, provider,
-                null, null, null, null, null, null, java.util.List.of(), new ServiceRegistry());
+                null, null, null, null, null, null, null, java.util.List.of(), new ServiceRegistry());
     }
 
     @Test

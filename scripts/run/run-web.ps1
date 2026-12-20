@@ -1,5 +1,5 @@
 # Runs the built web app (jllm-web\target) with the GraalJS set of .downloaded-libs\graal\<graalvm.version>\repo on the loader path.
-# Needs scripts\setup\setup first, then mvn -DskipTests package.
+# Needs scripts\setup\setup.ps1 first, then mvn -DskipTests package.
 # Usage: scripts\run\run-web.ps1 [config] [web arguments]. config is a folder of samples\runConfigs\: webSafe (default) or unsafe
 # (development and testing only).
 $ErrorActionPreference = 'Stop'

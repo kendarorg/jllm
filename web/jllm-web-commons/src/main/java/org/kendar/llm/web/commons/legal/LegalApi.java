@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.hooks.HookContext;
+import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.identity.Principal;
 import org.kendar.llm.harness.identity.UserLifecycle;
 import org.kendar.llm.harness.settings.SettingsSink;
@@ -15,7 +16,7 @@ import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Legal pages and acceptance (opt-in, {@code jllm.web.legal.enabled}). {@code GET /api/legal} is public (the pages and
@@ -36,11 +37,11 @@ public class LegalApi {
 
     private final LegalPages pages;
     private final SettingsSink sink;
-    private final Consumer<HookContext> hooks;
+    private final Function<HookContext, HookResult> hooks;
     private final Clock clock;
     private final String abuseContact;
 
-    public LegalApi(LegalPages pages, SettingsSink sink, Consumer<HookContext> hooks, Clock clock, String abuseContact) {
+    public LegalApi(LegalPages pages, SettingsSink sink, Function<HookContext, HookResult> hooks, Clock clock, String abuseContact) {
         this.pages = pages;
         this.sink = sink;
         this.hooks = hooks;

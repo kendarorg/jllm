@@ -22,6 +22,7 @@ import org.kendar.llm.web.commons.admin.AdminApi;
 import org.kendar.llm.web.commons.admin.ToolCatalogView;
 import org.kendar.llm.web.commons.auth.AuthApi;
 import org.kendar.llm.web.commons.auth.CookieAuthentication;
+import org.kendar.llm.web.commons.auth.LocalLoginThrottle;
 import org.kendar.llm.web.commons.auth.LoginThrottle;
 import org.kendar.llm.web.auth.InMemoryLoginSessionRepository;
 import org.kendar.llm.harness.identity.LoginSessionRepository;
@@ -71,13 +72,13 @@ final class WebauthFixture {
     final org.kendar.llm.harness.identity.UserLifecycle lifecycle = new org.kendar.llm.harness.identity.UserLifecycle();
     /** No role mapping properties: the options come from {@link #settingsSink}; default role {@code reader}. */
     final org.kendar.llm.web.commons.auth.RoleMappingSettings roleMapping;
-    final LoginThrottle throttle = new LoginThrottle();
+    final LoginThrottle throttle = new LocalLoginThrottle();
     /** The runs kill switch, the disabled users and the last-seen times (E21, E27). */
     final org.kendar.llm.web.commons.RunsSwitch runsSwitch = org.kendar.llm.web.commons.RunsSwitch.none();
     final org.kendar.llm.web.commons.DisabledUsers disabledUsers = org.kendar.llm.web.commons.DisabledUsers.none();
     final org.kendar.llm.web.commons.UserActivity activity = new org.kendar.llm.web.commons.UserActivity();
     /** The spend ledger of the fixture. */
-    final org.kendar.llm.harness.identity.UserSpendRepository spend;
+    final org.kendar.llm.harness.identity.SpendingManager spend;
     /** The container runner stand-in: backups and scope migrations are recorded here. */
     final FakeSandboxBackend sandbox = new FakeSandboxBackend();
     /** The AUDIT events the hooks received: {@code action actor target}. */
@@ -141,7 +142,7 @@ final class WebauthFixture {
 
     WebauthFixture(Path root) throws Exception {
         this.root = root;
-        this.spend = new org.kendar.llm.web.users.FileUserSpendRepository(root.resolve("spend"), MAPPER);
+        this.spend = new org.kendar.llm.web.users.FileSpendingManager(root.resolve("spend"), MAPPER, java.time.Clock.systemUTC());
         Files.createDirectories(root.resolve("users"));
         Files.createDirectories(root.resolve("permissions"));
         Files.writeString(root.resolve("permissions/reader.json"),
@@ -197,8 +198,9 @@ final class WebauthFixture {
                         .map(r -> org.kendar.llm.web.commons.limits.RoleLimits.of(r.settings()))
                         .orElse(org.kendar.llm.web.commons.limits.RoleLimits.NONE),
                 id -> (int) harness.sessions().list(id).stream().filter(s -> harness.isRunning(s.chatId())).count(),
-                id -> harness.sessions().list(id).size(), harness::runHooks, java.time.Clock.systemUTC(),
-                new org.kendar.llm.web.commons.limits.InMemoryRateLimiter(java.time.Clock.systemUTC()), perMinute);
+                id -> harness.sessions().list(id).size(), harness::runHooks,
+                new org.kendar.llm.web.commons.limits.InMemoryRateLimiter(java.time.Clock.systemUTC()),
+                new org.kendar.llm.web.commons.limits.LocalUsageLedger(java.time.Clock.systemUTC()), perMinute);
         gate = new Gate(auth, auth, harness.sessions(), limits, MaintenanceState.none()).activity(activity);
         mvc = mvc(false, true);
     }

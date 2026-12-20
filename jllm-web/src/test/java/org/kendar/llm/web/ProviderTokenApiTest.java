@@ -61,10 +61,10 @@ class ProviderTokenApiTest {
         });
         server.start();
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/v1";
-        ProviderSettings keyed = new ProviderSettings("work", "openai", url, "global", "m", null, 0, 10, null, null,
-                null, null, null, null, null, null, "token", null, true, null, null, null, null, null, null);
-        ProviderSettings plain = new ProviderSettings("plain", "openai", url, "global", "m", null, 0, 10, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+        ProviderSettings keyed = new ProviderSettings("work", "openai", url, "global", "m", null, 0, 10, null, null, null,
+                null, null, null, null, null, null, "token", null, true, null, null, null, null, null, null, null);
+        ProviderSettings plain = new ProviderSettings("plain", "openai", url, "global", "m", null, 0, 10, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         harness = new AgentHarnessBuilder().modelClient(new ModelClient() {
                     @Override
                     public ModelResponse complete(ModelRequest request) {
@@ -87,7 +87,7 @@ class ProviderTokenApiTest {
 
     private OAuthApi api(Predicate<String> may) {
         return new OAuthApi(harness, new JllmProperties(null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null), may, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled());
+                null, null, null, null, null, null, null, null, null, null), may, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled(), org.kendar.llm.cluster.Cluster.memory());
     }
 
     @SuppressWarnings("unchecked")

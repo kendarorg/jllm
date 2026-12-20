@@ -54,6 +54,30 @@ class RoutedSandboxExecutorTest {
     }
 
     @Test
+    void snapshotsAndRestoresGoToTheRunnerOfTheChat() {
+        var layout = new ChatDirLayout(tmp);
+        java.util.List<String> calls = new java.util.ArrayList<>();
+        var local = new LocalSandboxExecutor(layout) {
+            @Override
+            public SnapshotOutcome snapshot(String chatId, long step, String reason) {
+                calls.add("snapshot " + chatId + "@" + step);
+                return SnapshotOutcome.TAKEN;
+            }
+
+            @Override
+            public boolean restoreSnapshot(String chatId, long step) {
+                calls.add("restore " + chatId + "@" + step);
+                return true;
+            }
+        };
+        var box = new RoutedSandboxExecutor(chat -> RoleSandbox.of("shared-local", null, null, false, null, null),
+                Map.of(SandboxKind.NONE, new DisabledSandboxExecutor(layout), SandboxKind.SHARED_LOCAL, local), layout);
+        assertEquals(SnapshotOutcome.TAKEN, box.snapshot("c1", 3, "step"));
+        assertTrue(box.restoreSnapshot("c1", 3));
+        assertEquals(java.util.List.of("snapshot c1@3", "restore c1@3"), calls);
+    }
+
+    @Test
     void kindWithoutARunnerBehavesAsNone() {
         var box = routed(chat -> RoleSandbox.of("docker-open", null, null, false, null, null)); // no docker runner registered
         assertInstanceOf(DisabledSandboxExecutor.class, box.of("c1"));

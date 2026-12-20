@@ -115,7 +115,9 @@ class NestedFlowTest {
         var r = new FlowEngine(reg, new RunStore.Memory(), lib).run(parent, j("{}"), "u");
         assertEquals(FlowEngine.Status.COMPLETED, r.status());
         assertEquals("CHILD", r.result().path("value").path("why").asText());
-        assertTrue(r.result().path("value").path("msg").asText().contains("down"));
+        String msg = r.result().path("value").path("msg").asText();
+        assertTrue(msg.contains("Unexpected Exception"), msg); // not a HarnessFailure: its message stays in the cause
+        assertFalse(msg.contains("down"), msg);
     }
 
     @Test

@@ -24,6 +24,12 @@ final class FakeLiteLlmAdmin implements AutoCloseable {
     final Map<String, JsonNode> bodies = new ConcurrentHashMap<>();
     final List<String> requests = new CopyOnWriteArrayList<>();
     volatile int failStatus;
+    /** a generate answers 400 with this body even for a free alias (an error that is not an alias conflict) */
+    volatile String generateRefusal;
+    /** status of /key/list when not 0 */
+    volatile int listStatus;
+    /** the text of the alias-conflict error of generate */
+    volatile String conflictText = "Unique key aliases across all keys are required";
     private int counter;
 
     FakeLiteLlmAdmin() {
@@ -49,9 +55,12 @@ final class FakeLiteLlmAdmin implements AutoCloseable {
                 switch (path) {
                     case "/key/generate" -> {
                         String alias = b.path("key_alias").asText();
-                        if (keysByAlias.containsKey(alias)) {
+                        if (generateRefusal != null) {
                             status = 400;
-                            out = "{\"error\":{\"message\":\"Unique key aliases across all keys are required\"}}";
+                            out = generateRefusal;
+                        } else if (keysByAlias.containsKey(alias)) {
+                            status = 400;
+                            out = "{\"error\":{\"message\":\"" + conflictText + "\"}}";
                         } else {
                             String key = "sk-user-" + (++counter);
                             keysByAlias.put(alias, key);
@@ -75,6 +84,15 @@ final class FakeLiteLlmAdmin implements AutoCloseable {
                             if (key != null) bodies.remove(key);
                         }
                         out = "{}";
+                    }
+                    case "/key/list" -> {
+                        if (listStatus != 0) status = listStatus;
+                        String q = ex.getRequestURI().getQuery();
+                        String alias = java.net.URLDecoder.decode(q.replaceAll(".*key_alias=([^&]*).*", "$1"), StandardCharsets.UTF_8);
+                        // like the proxy: with a filter only that alias; one key object per alias
+                        out = keysByAlias.containsKey(alias)
+                                ? "{\"keys\":[{\"key_alias\":\"" + alias + "\",\"token\":\"hash\"}],\"total_count\":1}"
+                                : "{\"keys\":[],\"total_count\":0}";
                     }
                     case "/user/info" -> {
                         String uid = ex.getRequestURI().getQuery().replace("user_id=", "");

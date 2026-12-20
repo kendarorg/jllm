@@ -107,7 +107,7 @@ public class OpenAiResponsesModelClient implements ConfigurableModelClient {
             String payload = serialize(body);
             try {
                 return parseResponse(StreamingCall.run(http, () -> request(payload, auth), auth, cancel, listener,
-                        cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500,
+                        cfg.maxRetries(), backoffBaseMs, cfg.streamIdleSeconds() * 1000L, s -> s == 429 || s >= 500,
                         s -> cfg.name() + " API error " + s, cfg.name() + " API call failed: ",
                         ResponseHooks.NONE, () -> this::assemble));
             } catch (ModelException e) {
@@ -339,7 +339,11 @@ public class OpenAiResponsesModelClient implements ConfigurableModelClient {
         else if ("content_filter".equals(reason) || refused) stop = "refusal";
         else if (hasCalls) stop = "tool_use";
         else stop = "end_turn";
-        return new ModelResponse(content, stop, parseUsage(json.path("usage")));
+        long thinkingChars = 0;
+        for (JsonNode b : content) {
+            if ("thinking".equals(b.path("type").asText())) thinkingChars += b.path("thinking").asText("").length();
+        }
+        return new ModelResponse(content, stop, parseUsage(json.path("usage")).withReasoningText(thinkingChars));
     }
 
     private JsonNode parseArguments(JsonNode args) {
@@ -364,7 +368,7 @@ public class OpenAiResponsesModelClient implements ConfigurableModelClient {
         long cached = Math.min(u.path("input_tokens_details").path("cached_tokens").asLong(0), input);
         long output = u.path("output_tokens").asLong(0);
         long reasoning = Math.min(output, u.path("output_tokens_details").path("reasoning_tokens").asLong(0));
-        return new Usage(input - cached, output, cached, 0, reasoning, 0, 0);
+        return new Usage(input - cached, output, cached, 0, reasoning, 0, 0, 0);
     }
 
     /**

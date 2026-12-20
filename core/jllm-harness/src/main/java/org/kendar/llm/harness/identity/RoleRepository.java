@@ -5,7 +5,7 @@ import java.util.Optional;
 
 /**
  * Where the roles an admin defines are kept. The fixed {@code admin} role may be stored (its approval; the SQL store
- * always has its row, so users can reference it); the application enforces that it is never deleted. Read on each use. The reference application keeps one file per role.
+ * always has its row, so users can reference it); the application enforces that it is never deleted. Read on each use. jllm-web keeps one file per role in its file store.
  */
 public interface RoleRepository {
 

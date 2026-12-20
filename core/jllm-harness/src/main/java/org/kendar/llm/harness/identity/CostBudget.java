@@ -23,13 +23,16 @@ import java.util.Set;
  * @param action        what happens when the limit is reached
  * @param unpricedTurnUsd finite, at least 0: the cost charged for each turn of a model without pricing (whose real
  *                      cost is unknown); 0 = such turns are free for the budget
+ * @param blockUnpriced once a turn of a model without pricing is recorded in the budget period, the next turns are
+ *                      refused (the budget cannot be enforced); false = they are allowed (the default)
  */
-public record CostBudget(double limitUsd, Period period, int warnAtPercent, Action action, double unpricedTurnUsd) {
+public record CostBudget(double limitUsd, Period period, int warnAtPercent, Action action, double unpricedTurnUsd,
+                         boolean blockUnpriced) {
 
     /** Default share of the limit at which the warning appears. */
     public static final int DEFAULT_WARN_AT_PERCENT = 80;
     private static final Set<String> KEYS = Set.of("limitUsd", "period", "warnAtPercent", "action",
-            "unpricedTurnUsd");
+            "unpricedTurnUsd", "blockUnpriced");
 
     public enum Period {
         DAY, WEEK, MONTH, TOTAL;
@@ -80,11 +83,6 @@ public record CostBudget(double limitUsd, Period period, int warnAtPercent, Acti
         }
     }
 
-    /** A budget whose unpriced turns are free. */
-    public CostBudget(double limitUsd, Period period, int warnAtPercent, Action action) {
-        this(limitUsd, period, warnAtPercent, action, 0);
-    }
-
     public CostBudget {
         if (!Double.isFinite(unpricedTurnUsd) || unpricedTurnUsd < 0) {
             throw new IllegalArgumentException("'unpricedTurnUsd' must be a number of at least 0");
@@ -101,7 +99,8 @@ public record CostBudget(double limitUsd, Period period, int warnAtPercent, Acti
 
     /**
      * Strict read of the setting value: {@code limitUsd} is required; {@code period} defaults to month,
-     * {@code warnAtPercent} to {@value #DEFAULT_WARN_AT_PERCENT}, {@code action} to block, {@code unpricedTurnUsd} to 0.
+     * {@code warnAtPercent} to {@value #DEFAULT_WARN_AT_PERCENT}, {@code action} to block, {@code unpricedTurnUsd} to 0,
+     * {@code blockUnpriced} to false.
      *
      * @throws IllegalArgumentException on an unknown key or a value out of range
      */
@@ -144,7 +143,15 @@ public record CostBudget(double limitUsd, Period period, int warnAtPercent, Acti
             }
             unpriced = u.asDouble();
         }
-        return new CostBudget(limit.asDouble(), period, warn, action, unpriced);
+        boolean blockUnpriced = false;
+        JsonNode bu = n.get("blockUnpriced");
+        if (bu != null && !bu.isNull()) {
+            if (!bu.isBoolean()) {
+                throw new IllegalArgumentException("'" + name + "': 'blockUnpriced' must be true or false");
+            }
+            blockUnpriced = bu.asBoolean();
+        }
+        return new CostBudget(limit.asDouble(), period, warn, action, unpriced, blockUnpriced);
     }
 
     /** The stored form: every key, explicit. */
@@ -155,11 +162,12 @@ public record CostBudget(double limitUsd, Period period, int warnAtPercent, Acti
         o.put("warnAtPercent", warnAtPercent);
         o.put("action", action.json());
         o.put("unpricedTurnUsd", unpricedTurnUsd);
+        o.put("blockUnpriced", blockUnpriced);
         return o;
     }
 
     /** The same budget with another limit (the per-user override). */
     public CostBudget withLimit(double limit) {
-        return new CostBudget(limit, period, warnAtPercent, action, unpricedTurnUsd);
+        return new CostBudget(limit, period, warnAtPercent, action, unpricedTurnUsd, blockUnpriced);
     }
 }

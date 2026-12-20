@@ -16,17 +16,17 @@ class ModelPricingTest {
     @Test
     void estimateUsesTheFourPricesAndInputExcludesCacheTokens() {
         ModelPricing p = new ModelPricing(3e-6, 15e-6, 3e-7, 3.75e-6, null);
-        Usage u = new Usage(1000, 200, 5000, 400, 0, 0, 0);
+        Usage u = new Usage(1000, 200, 5000, 400, 0, 0, 0, 0);
         assertEquals(1000 * 3e-6 + 200 * 15e-6 + 5000 * 3e-7 + 400 * 3.75e-6, p.estimate(u), 1e-12);
     }
 
     @Test
     void nullIsUnpricedAndZeroIsFree() {
         ModelPricing partial = new ModelPricing(1.0, null, null, null, null);
-        assertEquals(10, partial.estimate(new Usage(10, 99, 99, 99, 0, 0, 0)), 1e-12); // unset prices add nothing
+        assertEquals(10, partial.estimate(new Usage(10, 99, 99, 99, 0, 0, 0, 0)), 1e-12); // unset prices add nothing
         assertFalse(partial.isEmpty());
         ModelPricing free = new ModelPricing(0.0, 0.0, 0.0, 0.0, 0.0);
-        assertEquals(0, free.estimate(new Usage(10, 10, 10, 10, 0, 0, 0)));
+        assertEquals(0, free.estimate(new Usage(10, 10, 10, 10, 0, 0, 0, 0)));
         assertFalse(free.isEmpty());
         assertTrue(new ModelPricing(null, null, null, null, null).isEmpty());
         assertEquals(0, partial.estimate(null));
@@ -43,12 +43,19 @@ class ModelPricingTest {
         assertNull(p.cacheReadPerMillion());
         assertEquals(3.75, p.cacheCreationPerMillion(), 1e-9);
         assertEquals(1.0, ModelPricing.fromPerMillion(1_000_000.0, null, null, null, null)
-                .estimate(new Usage(1, 0, 0, 0, 0, 0, 0)), 1e-12);
+                .estimate(new Usage(1, 0, 0, 0, 0, 0, 0, 0)), 1e-12);
     }
 
     @Test
+    void estimatedReasoningTokensArePricedAsOutput() {
+        ModelPricing p = ModelPricing.fromPerMillion(0d, 2d, 0d, 0d, 10d);
+        assertEquals(p.estimate(new Usage(0, 1000, 0, 0, 0, 0, 0, 0)),
+                p.estimate(new Usage(0, 1000, 0, 0, 400, 400, 0, 0)), 1e-12);
+    }
+    
+    @Test
     void reasoningTokensArePricedAsOutputUnlessTheyHaveTheirOwnPrice() {
-        Usage u = new Usage(0, 1000, 0, 0, 400, 0, 0); // 400 of the 1000 output tokens were reasoning
+        Usage u = new Usage(0, 1000, 0, 0, 400, 0, 0, 0); // 400 of the 1000 output tokens were reasoning
         assertEquals(1000 * 10e-6, new ModelPricing(null, 10e-6, null, null, null).estimate(u), 1e-12);
         assertEquals(600 * 10e-6 + 400 * 40e-6, new ModelPricing(null, 10e-6, null, null, 40e-6).estimate(u), 1e-12);
         assertEquals(600 * 10e-6, new ModelPricing(null, 10e-6, null, null, 0.0).estimate(u), 1e-12); // explicit 0 = free
@@ -56,7 +63,7 @@ class ModelPricingTest {
         assertEquals(400 * 40e-6, new ModelPricing(null, null, null, null, 40e-6).estimate(u), 1e-12);
         // a reasoning count above the output count (bad provider data) never makes the output negative
         assertEquals(10 * 40e-6, new ModelPricing(null, 10e-6, null, null, 40e-6)
-                .estimate(new Usage(0, 10, 0, 0, 99, 0, 0)), 1e-12);
+                .estimate(new Usage(0, 10, 0, 0, 99, 0, 0, 0)), 1e-12);
         assertEquals(40.0, ModelPricing.fromPerMillion(null, null, null, null, 40.0).reasoningPerMillion(), 1e-9);
         assertFalse(ModelPricing.fromPerMillion(null, null, null, null, 40.0).isEmpty());
     }

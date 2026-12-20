@@ -1,5 +1,7 @@
 package org.kendar.llm.harness.tools;
 
+import org.kendar.llm.harness.error.ToolRefusedException;
+import org.kendar.llm.harness.error.ToolInputException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -98,7 +100,7 @@ public final class AddressPolicy {
     public GuardedResolverProvider.Handle check(URI uri) {
         if (!blocksAnything()) return GuardedResolverProvider.NONE;
         String host = uri.getHost();
-        if (host == null) throw new IllegalArgumentException("URL has no host: " + uri);
+        if (host == null) throw new ToolInputException("URL has no host: " + uri);
         String h = host.toLowerCase(Locale.ROOT);
         if (h.startsWith("[") && h.endsWith("]")) h = h.substring(1, h.length() - 1);
         for (String b : hosts) {
@@ -109,10 +111,10 @@ public final class AddressPolicy {
         try {
             all = literal ? new InetAddress[]{InetAddress.getByName(h)} : lookup.all(h);
         } catch (UnknownHostException e) {
-            throw new IllegalStateException("Access to '" + host + "' is refused: cannot resolve the name");
+            throw new ToolRefusedException("Access to '" + host + "' is refused: cannot resolve the name");
         }
         if (all == null || all.length == 0) {
-            throw new IllegalStateException("Access to '" + host + "' is refused: cannot resolve the name");
+            throw new ToolRefusedException("Access to '" + host + "' is refused: cannot resolve the name");
         }
         for (InetAddress a : all) test(host, a);
         if (literal || !pin) return GuardedResolverProvider.NONE;
@@ -136,7 +138,7 @@ public final class AddressPolicy {
     }
 
     private static void refuse(String host, String why) {
-        throw new IllegalStateException("Access to '" + host + "' is refused: " + why);
+        throw new ToolRefusedException("Access to '" + host + "' is refused: " + why);
     }
 
     static boolean isLocal(InetAddress a) {

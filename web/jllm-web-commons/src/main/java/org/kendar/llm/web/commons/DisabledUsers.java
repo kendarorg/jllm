@@ -13,7 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * The users an administrator disabled: they cannot sign in and an existing session no longer counts, so every request
  * answers 401, but their data stays (unlike a delete). Kept in memory and mirrored to the settings store (section
- * {@value #SECTION}, a host section); with a shared SQL store the other nodes pick the change up with {@link #refresh}.
+ * {@value #SECTION}, a host section); every reload of the store updates it, so with a shared cluster the change reaches
+ * the other nodes at once ({@code ClusterSettings}); {@link #refresh} and the poll are the fallback.
  * The flag goes with the user ({@code UserLifecycle}), so a user created later under the same id starts enabled.
  */
 public final class DisabledUsers {
@@ -32,6 +33,16 @@ public final class DisabledUsers {
     public DisabledUsers(SettingsSink sink) {
         this.sink = sink;
         readStored();
+        // another node's change, reloaded on a cluster signal or by the poll: read without this object's lock
+        if (sink != null) sink.onChange(sections -> reread());
+    }
+
+    /** Replaces the entries with the stored ones, without the lock of this object. */
+    private void reread() {
+        Map<String, Entry> stored = new java.util.HashMap<>();
+        readInto(stored);
+        entries.keySet().retainAll(stored.keySet());
+        entries.putAll(stored);
     }
 
     /** Nobody disabled, memory only. */
@@ -102,6 +113,10 @@ public final class DisabledUsers {
     }
 
     private void readStored() {
+        readInto(entries);
+    }
+
+    private void readInto(Map<String, Entry> into) {
         if (sink == null) return;
         Optional<JsonNode> n = sink.get(SECTION);
         if (n.isEmpty() || !n.get().isObject()) return;
@@ -113,7 +128,7 @@ public final class DisabledUsers {
             } catch (java.time.format.DateTimeParseException e) {
                 // an unreadable time keeps the user disabled
             }
-            entries.put(f.getKey(), new Entry(since, v.hasNonNull("by") ? v.get("by").asText() : null,
+            into.put(f.getKey(), new Entry(since, v.hasNonNull("by") ? v.get("by").asText() : null,
                     v.hasNonNull("reason") ? v.get("reason").asText() : null));
         });
     }

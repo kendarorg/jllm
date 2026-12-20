@@ -3,13 +3,16 @@ package org.kendar.llm.audit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import org.kendar.llm.harness.audit.AuditHead;
 import org.kendar.llm.harness.audit.AuditQuery;
 import org.kendar.llm.harness.audit.AuditRecord;
 import org.kendar.llm.harness.audit.AuditStore;
 import org.kendar.llm.harness.audit.AuditVerification;
+import org.kendar.llm.harness.audit.AuditWriteException;
 import org.kendar.llm.harness.hooks.Hook;
 import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.hooks.HookEvent;
+import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 
 import java.time.Clock;
@@ -21,6 +24,7 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -37,6 +41,7 @@ class AuditPluginTest {
         final CountDownLatch gate;
         final CountDownLatch entered = new CountDownLatch(1);
         Instant purgedBefore;
+        volatile boolean failing;
 
         MemoryStore(CountDownLatch gate) {
             this.gate = gate;
@@ -45,12 +50,22 @@ class AuditPluginTest {
         @Override
         public void append(List<AuditRecord> batch) {
             entered.countDown();
+            if (failing) throw new AuditWriteException("disk full");
             try {
                 if (gate != null) gate.await(10, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             records.addAll(batch);
+        }
+
+        @Override
+        public Optional<AuditHead> head() {
+            synchronized (records) {
+                if (records.isEmpty()) return Optional.empty();
+                AuditRecord r = records.get(records.size() - 1);
+                return Optional.of(new AuditHead(r.id(), records.size(), "h" + records.size(), r.action()));
+            }
         }
 
         @Override
@@ -66,7 +81,7 @@ class AuditPluginTest {
 
         @Override
         public AuditVerification verify() {
-            return AuditVerification.valid(records.size());
+            return AuditVerification.valid(records.size(), null);
         }
 
         @Override
@@ -99,6 +114,19 @@ class AuditPluginTest {
                     throw new IllegalStateException(e);
                 }
             }
+        }
+
+        /** Runs the hooks of the event; the first denial, else allow. */
+        HookResult run(HookContext c) {
+            for (Hook h : hooks.getOrDefault(c.event(), List.of())) {
+                try {
+                    HookResult r = h.run(c);
+                    if (r != null && r.denied()) return r;
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            return HookResult.allow();
         }
 
         @Override
@@ -139,7 +167,8 @@ class AuditPluginTest {
     }
 
     private static AuditPlugin.Options options(int capacity, AuditPlugin.OnFull onFull, boolean toolArgs) {
-        return new AuditPlugin.Options(capacity, onFull, toolArgs, 0, "node-1", chat -> "bob", Clock.systemUTC());
+        return new AuditPlugin.Options(capacity, onFull, AuditPlugin.OnWriteFailure.LOG, toolArgs, 0, Duration.ZERO, "node-1",
+                chat -> "bob", Clock.systemUTC());
     }
 
     private static HookContext audit(String action) {
@@ -249,8 +278,8 @@ class AuditPluginTest {
     void retentionPurgesOlderThanTheDays() {
         MemoryStore store = new MemoryStore(null);
         Clock clock = Clock.fixed(Instant.parse("2026-06-10T00:00:00Z"), ZoneOffset.UTC);
-        try (AuditPlugin plugin = new AuditPlugin(store, new AuditPlugin.Options(10, AuditPlugin.OnFull.BLOCK, false,
-                30, null, null, clock))) {
+        try (AuditPlugin plugin = new AuditPlugin(store, new AuditPlugin.Options(10, AuditPlugin.OnFull.BLOCK,
+                AuditPlugin.OnWriteFailure.LOG, false, 30, Duration.ZERO, null, null, clock))) {
             plugin.sweep();
         }
         assertEquals(Instant.parse("2026-05-11T00:00:00Z"), store.purgedBefore);
@@ -265,5 +294,99 @@ class AuditPluginTest {
         for (int i = 0; i < 500; i++) h.fire(audit("a." + i));
         plugin.close();
         assertEquals(500, store.records.size());
+    }
+
+    private static AuditPlugin.Options failClosed(Duration anchors) {
+        return new AuditPlugin.Options(10, AuditPlugin.OnFull.BLOCK, AuditPlugin.OnWriteFailure.FAIL, false, 0, anchors,
+                "node-1", chat -> "bob", Clock.systemUTC());
+    }
+
+    @Test
+    void failModeWritesInTheHookAndDeniesWhenTheStoreFails() {
+        MemoryStore store = new MemoryStore(null);
+        try (AuditPlugin plugin = new AuditPlugin(store, failClosed(Duration.ZERO))) {
+            Hooks h = new Hooks();
+            plugin.install(h);
+            assertFalse(h.run(HookContext.before(HookEvent.PRE_AGENT, "c1", HookContext.MAIN, "p")).denied());
+            assertEquals(List.of("run.start"), store.records.stream().map(AuditRecord::action).toList(),
+                    "written before the hook returned");
+            assertEquals("bob", store.records.get(0).actor(), "the actor of the chat is looked up in the hook");
+
+            store.failing = true;
+            for (HookContext c : List.of(audit("role.save"),
+                    HookContext.roleChanged(MAPPER.createObjectNode().put("user", "ann"), "s"),
+                    HookContext.postTool("c1", "bash", null, "out", false, 1L),
+                    HookContext.before(HookEvent.PRE_AGENT, "c1", HookContext.MAIN, "p"),
+                    HookContext.after(HookEvent.POST_AGENT, "c1", HookContext.MAIN, "a", false))) {
+                HookResult r = h.run(c);
+                assertTrue(r.denied(), c.event() + " is denied");
+                assertEquals(AuditPlugin.DENIED, r.denyReason());
+            }
+            assertEquals(1, store.records.size());
+
+            store.failing = false;
+            assertFalse(h.run(audit("role.save")).denied());
+            assertEquals(2, store.records.size());
+        }
+    }
+
+    @Test
+    void logModeGoesOnWhenTheStoreFails() {
+        MemoryStore store = new MemoryStore(null);
+        store.failing = true;
+        try (AuditPlugin plugin = new AuditPlugin(store, options(100, AuditPlugin.OnFull.BLOCK, false))) {
+            Hooks h = new Hooks();
+            plugin.install(h);
+            assertFalse(h.run(audit("role.save")).denied());
+            assertFalse(h.run(HookContext.before(HookEvent.PRE_AGENT, "c1", HookContext.MAIN, "p")).denied());
+            assertTrue(plugin.flush(Duration.ofSeconds(10)), "the writer survives the failure");
+            store.failing = false;
+            h.fire(audit("after"));
+            assertTrue(plugin.flush(Duration.ofSeconds(10)));
+        }
+        assertEquals(List.of("after"), store.records.stream().map(AuditRecord::action).toList());
+    }
+
+    @Test
+    void anchorRecordsTheHeadAndSkipsWhenNothingChanged() {
+        MemoryStore store = new MemoryStore(null);
+        try (AuditPlugin plugin = new AuditPlugin(store, failClosed(Duration.ZERO))) {
+            Hooks h = new Hooks();
+            plugin.install(h);
+            plugin.anchor();
+            assertEquals(0, store.records.size(), "an empty store has nothing to anchor");
+
+            h.run(audit("role.save"));
+            AuditRecord named = store.records.get(0);
+            plugin.anchor();
+            assertEquals(2, store.records.size());
+            AuditRecord a = store.records.get(1);
+            assertEquals(AuditHead.ANCHOR, a.action());
+            assertEquals("system", a.actor());
+            assertEquals(named.id(), a.target());
+            assertEquals(new AuditHead(named.id(), 1, "h1", null), AuditHead.ofAnchor(a));
+
+            plugin.anchor();
+            assertEquals(2, store.records.size(), "the head is an anchor: nothing new");
+
+            h.run(audit("role.delete"));
+            plugin.anchor();
+            assertEquals(4, store.records.size());
+            assertEquals(new AuditHead(store.records.get(2).id(), 3, "h3", null), AuditHead.ofAnchor(store.records.get(3)));
+        }
+    }
+
+    @Test
+    void anchorIsScheduledAtTheInterval() throws Exception {
+        MemoryStore store = new MemoryStore(null);
+        try (AuditPlugin plugin = new AuditPlugin(store, failClosed(Duration.ofMillis(50)))) {
+            Hooks h = new Hooks();
+            plugin.install(h);
+            h.run(audit("role.save"));
+            long end = System.nanoTime() + 10_000_000_000L;
+            while (store.records.size() < 2 && System.nanoTime() < end) Thread.sleep(20);
+            Thread.sleep(300); // several more intervals: the head is the anchor, nothing is added
+            assertEquals(List.of("role.save", AuditHead.ANCHOR), store.records.stream().map(AuditRecord::action).toList());
+        }
     }
 }

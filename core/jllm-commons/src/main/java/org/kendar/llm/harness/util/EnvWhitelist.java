@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /**
  * Which environment variables of the harness process a child process (a shell command, an MCP server) may inherit.
- * Patterns use {@link Wildcard}; the default is {@code PATH, HOME, LANG, TERM}, {@code []} nothing. Whatever the
+ * Patterns use {@link Wildcard}; the default is {@code PATH, HOME, LANG, TERM, JAVA_HOME}, {@code []} nothing. Whatever the
  * patterns say, secrets never pass: {@code JLLM_*}, every name containing {@code KEY}, {@code SECRET},
  * {@code PASSWORD}, {@code PASSWD}, {@code TOKEN}, {@code CREDENTIAL} or {@code AUTH} (case-insensitive), and every
  * variable whose value is a URL carrying credentials ({@code scheme://user:password@host}) are stripped
@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 public final class EnvWhitelist {
 
     /** The names inherited when the setting is absent. */
-    public static final List<String> DEFAULT = List.of("PATH", "HOME", "LANG", "TERM");
+    public static final List<String> DEFAULT = List.of("PATH", "HOME", "LANG", "TERM", "JAVA_HOME");
 
     /** What a Windows process cannot start without. */
     private static final List<String> WINDOWS_ESSENTIAL = List.of("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP");

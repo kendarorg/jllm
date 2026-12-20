@@ -66,13 +66,13 @@ class CancellationTest {
     }
 
     private AnthropicModelClient anthropic(int retries, long backoff) {
-        AnthropicSettings p = new AnthropicSettings("k", baseUrl(), "m", 100, retries, "5m", 0, 60, true);
+        AnthropicSettings p = new AnthropicSettings("k", baseUrl(), "m", 100, retries, "5m", 0, 60, 300, true);
         return new AnthropicModelClient(p, mapper, backoff);
     }
 
     private OpenAiCompatModelClient openai(int retries, long backoff) {
-        return new OpenAiCompatModelClient(new LlmSettings("t", baseUrl() + "/v1", "k", "m", 100, retries, 60,
-                true, true, false, 0), mapper, backoff);
+        return new OpenAiCompatModelClient(new LlmSettings("t", baseUrl() + "/v1", "k", "m", 100, retries, 60, 300,
+                true, true, false, 0, false), mapper, backoff);
     }
 
     private ModelRequest req() {

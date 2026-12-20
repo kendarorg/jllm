@@ -15,7 +15,9 @@ import java.util.Optional;
  * 503 with the message of the administrator); everything else works, so users still read their chats, and
  * {@code /api/health/ready} is not affected (unlike {@link MaintenanceState}). Runs already in progress are not
  * cancelled. Kept in memory and mirrored to the settings store (section {@value #SECTION}, a host section), so a restart
- * keeps it; it stops chat turns, flow runs and task runs (published as a {@code RunStartGate}); with a shared SQL store the other nodes pick the change up with {@link #refresh} ({@link #poll}).
+ * keeps it; it stops chat turns, flow runs and task runs (published as a {@code RunStartGate}). Every reload of the
+ * store updates it: with a shared cluster the change reaches the other nodes at once ({@code ClusterSettings}); the
+ * poll ({@link #poll}) is the fallback.
  */
 public final class RunsSwitch implements org.kendar.llm.harness.workflows.RunStartGate {
 
@@ -35,6 +37,8 @@ public final class RunsSwitch implements org.kendar.llm.harness.workflows.RunSta
     public RunsSwitch(SettingsSink sink) {
         this.sink = sink;
         readStored();
+        // another node's change, reloaded on a cluster signal or by the poll: read without this object's lock
+        if (sink != null) sink.onChange(sections -> readStored());
     }
 
     /** A switch kept in memory only, runs enabled. */

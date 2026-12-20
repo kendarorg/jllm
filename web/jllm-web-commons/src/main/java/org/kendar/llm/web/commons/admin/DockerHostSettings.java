@@ -19,8 +19,11 @@ import java.util.regex.Pattern;
 
 /**
  * The docker hosts an admin allows for the sandbox containers, in the host section {@value #SECTION} of the stored
- * settings: {@code {"main": "<name>", "hosts": [{"name", "host", "trustStore", "trustStorePassword", "allowInsecure"}]}}.
- * {@code main} names the entry every user without an override gets; absent, the DOCKER_HOST of the process. A user's
+ * settings: {@code {"main": "<name>", "placement": "main|least-loaded", "hosts": [{"name", "host", "trustStore",
+ * "trustStorePassword", "allowInsecure", "lost"}]}}. {@code main} names the entry every user without an override gets;
+ * absent, the DOCKER_HOST of the process. {@code placement: least-loaded} spreads the users without an override over
+ * every entry instead: an owner goes to the host with the fewest containers when its first container is made, and
+ * stays there ({@code main} is then not used). A user's
  * override ({@code dockerHost} in their settings, admin only) can only name an entry of the list, never a free URL.
  * {@code trustStorePassword} is an {@code env:NAME} reference, never the secret.
  */
@@ -33,13 +36,27 @@ public final class DockerHostSettings {
     private static final Pattern ENDPOINT = Pattern.compile("(tcp|ssh|unix|npipe)://[^\\s]{1,500}");
     private static final int MAX_HOSTS = 50;
 
-    /** One allowlist entry as stored; the password is still its reference. */
-    public record Entry(String name, String host, String trustStore, String trustStorePassword, boolean allowInsecure) {
+    /**
+     * One allowlist entry as stored; the password is still its reference. {@code lost}: the host is gone (marked by
+     * {@link #markLost}): nobody is placed on it, an override naming it is ignored, and whenever it answers again the
+     * sweep removes the sandbox containers and volumes left on it (their owners were moved to other hosts).
+     */
+    public record Entry(String name, String host, String trustStore, String trustStorePassword, boolean allowInsecure,
+                        boolean lost) {
     }
 
-    /** The parsed section. */
-    public record Config(String main, List<Entry> hosts) {
-        public static final Config NONE = new Config(null, List.of());
+    /** Placement of the users without an override: the main host. */
+    public static final String MAIN = "main";
+    /** Placement of the users without an override: the least loaded host of the list. */
+    public static final String LEAST_LOADED = "least-loaded";
+
+    /** The parsed section; {@code placement} is {@value #MAIN} or {@value #LEAST_LOADED}. */
+    public record Config(String main, String placement, List<Entry> hosts) {
+        public static final Config NONE = new Config(null, MAIN, List.of());
+
+        public boolean leastLoaded() {
+            return LEAST_LOADED.equals(placement);
+        }
 
         Optional<Entry> find(String name) {
             return hosts.stream().filter(e -> e.name().equals(name)).findFirst();
@@ -48,6 +65,7 @@ public final class DockerHostSettings {
         public ObjectNode toJson() {
             ObjectNode n = JsonNodeFactory.instance.objectNode();
             if (main != null) n.put("main", main);
+            if (leastLoaded()) n.put("placement", placement);
             ArrayNode a = n.putArray("hosts");
             for (Entry e : hosts) {
                 ObjectNode h = a.addObject();
@@ -56,8 +74,19 @@ public final class DockerHostSettings {
                 if (e.trustStore() != null) h.put("trustStore", e.trustStore());
                 if (e.trustStorePassword() != null) h.put("trustStorePassword", e.trustStorePassword());
                 if (e.allowInsecure()) h.put("allowInsecure", true);
+                if (e.lost()) h.put("lost", true);
             }
             return n;
+        }
+
+        /** The same list with the entry {@code name} marked lost or not. */
+        Config withLost(String name, boolean lost) {
+            List<Entry> out = new ArrayList<>();
+            for (Entry e : hosts) {
+                out.add(e.name().equals(name) ? new Entry(e.name(), e.host(), e.trustStore(), e.trustStorePassword(),
+                        e.allowInsecure(), lost) : e);
+            }
+            return new Config(main, placement, List.copyOf(out));
         }
     }
 
@@ -98,7 +127,7 @@ public final class DockerHostSettings {
     public static Config parse(JsonNode n) {
         if (n == null || !n.isObject()) throw new IllegalArgumentException("docker hosts must be an object {main, hosts}");
         n.fieldNames().forEachRemaining(k -> {
-            if (!k.equals("main") && !k.equals("hosts")) throw new IllegalArgumentException("docker hosts has no field '" + k + "'");
+            if (!k.equals("main") && !k.equals("hosts") && !k.equals("placement")) throw new IllegalArgumentException("docker hosts has no field '" + k + "'");
         });
         JsonNode hs = n.path("hosts");
         if (!hs.isMissingNode() && !hs.isArray()) throw new IllegalArgumentException("'hosts' must be an array");
@@ -107,7 +136,7 @@ public final class DockerHostSettings {
         for (JsonNode h : hs) {
             if (!h.isObject()) throw new IllegalArgumentException("each docker host must be an object");
             h.fieldNames().forEachRemaining(k -> {
-                if (!List.of("name", "host", "trustStore", "trustStorePassword", "allowInsecure").contains(k)) {
+                if (!List.of("name", "host", "trustStore", "trustStorePassword", "allowInsecure", "lost").contains(k)) {
                     throw new IllegalArgumentException("a docker host has no field '" + k + "'");
                 }
             });
@@ -127,7 +156,12 @@ public final class DockerHostSettings {
             if (!ins.isMissingNode() && !ins.isNull() && !ins.isBoolean()) {
                 throw new IllegalArgumentException("Docker host '" + name + "': allowInsecure must be true or false");
             }
-            if (out.put(name, new Entry(name, host, text(h, "trustStore"), pw, ins.asBoolean(false))) != null) {
+            JsonNode lost = h.path("lost");
+            if (!lost.isMissingNode() && !lost.isNull() && !lost.isBoolean()) {
+                throw new IllegalArgumentException("Docker host '" + name + "': lost must be true or false");
+            }
+            if (out.put(name, new Entry(name, host, text(h, "trustStore"), pw, ins.asBoolean(false),
+                    lost.asBoolean(false))) != null) {
                 throw new IllegalArgumentException("Docker host '" + name + "' is listed twice");
             }
         }
@@ -135,7 +169,18 @@ public final class DockerHostSettings {
         if (main != null && !out.containsKey(main)) {
             throw new IllegalArgumentException("The main docker host '" + main + "' is not in the list");
         }
-        return new Config(main, List.copyOf(out.values()));
+        if (main != null && out.get(main).lost()) {
+            throw new IllegalArgumentException("The main docker host '" + main + "' is lost: choose another main host");
+        }
+        String placement = text(n, "placement");
+        if (placement == null) placement = MAIN;
+        if (!placement.equals(MAIN) && !placement.equals(LEAST_LOADED)) {
+            throw new IllegalArgumentException("'placement' must be " + MAIN + " or " + LEAST_LOADED);
+        }
+        if (placement.equals(LEAST_LOADED) && out.values().stream().allMatch(Entry::lost)) {
+            throw new IllegalArgumentException("'placement: " + LEAST_LOADED + "' needs at least one docker host that is not lost");
+        }
+        return new Config(main, placement, List.copyOf(out.values()));
     }
 
     private static String text(JsonNode n, String key) {
@@ -188,6 +233,40 @@ public final class DockerHostSettings {
         return new DockerHostSpec(e.name(), e.host(), e.trustStore(), pw, e.allowInsecure());
     }
 
+    /** The hosts a user without an override is placed on: every entry not lost with {@code least-loaded}, else none. */
+    public List<DockerHostSpec> pool() {
+        Config c = current();
+        return c.leastLoaded() ? c.hosts().stream().filter(e -> !e.lost()).map(this::spec).toList() : List.of();
+    }
+
+    /** The endpoints of the entries marked lost. */
+    public java.util.Set<String> lostHosts() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (Entry e : current().hosts()) if (e.lost()) out.add(e.host());
+        return out;
+    }
+
+    /**
+     * Marks an entry lost (or, with {@code lost} false, usable again) and stores the list.
+     *
+     * @return the entry
+     * @throws IllegalArgumentException for an unknown name, the main host, or the last host of the pool
+     * @throws IllegalStateException    when there is no settings sink
+     */
+    public DockerHostSpec markLost(String name, boolean lost) {
+        if (sink == null) throw new IllegalStateException("The docker hosts are read-only: no settings store");
+        Config c = current();
+        if (c.find(name).isEmpty()) throw new IllegalArgumentException("Unknown docker host '" + name + "'");
+        Config next = parse(c.withLost(name, lost).toJson());
+        sink.put(SECTION, next.toJson());
+        return spec(next.find(name).orElseThrow());
+    }
+
+    /** Whether the entry {@code name} is marked lost. */
+    public boolean lost(String name) {
+        return current().find(name).map(Entry::lost).orElse(false);
+    }
+
     /** The override a user's settings name; null when none. */
     public static String overrideOf(User u) {
         try {
@@ -200,14 +279,16 @@ public final class DockerHostSettings {
 
     /**
      * The host of each user id: their override if it still names an entry, else the main one, else null (the
-     * process's DOCKER_HOST). An override that no longer names an entry is ignored, never used as a URL.
+     * process's DOCKER_HOST). With {@code least-loaded} a user without an override gets null here and the sandbox
+     * places them on a host of {@link #pool()}. An override that no longer names an entry, or names a lost one, is
+     * ignored, never used as a URL.
      */
     public Function<String, DockerHostSpec> forUsers(UserRepository users) {
         return id -> {
             Config c = current();
             String name = id == null || users == null ? null : users.find(id).map(DockerHostSettings::overrideOf).orElse(null);
-            Optional<Entry> e = name != null ? c.find(name) : Optional.empty();
-            if (e.isEmpty() && c.main() != null) e = c.find(c.main());
+            Optional<Entry> e = name != null ? c.find(name).filter(x -> !x.lost()) : Optional.empty();
+            if (e.isEmpty() && c.main() != null && !c.leastLoaded()) e = c.find(c.main());
             return e.map(this::spec).orElse(null);
         };
     }

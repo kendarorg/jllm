@@ -20,8 +20,9 @@ if [ -n "$terms" ] && [ "$accept" != 1 ]; then
 fi
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 download() {
-  if command -v curl >/dev/null; then curl -fsSL -o "$2" "$1"
-  elif command -v wget >/dev/null; then wget -q -O "$2" "$1"
+  # transient failures (timeouts, HTTP 429/5xx) are retried with a growing pause
+  if command -v curl >/dev/null; then curl -fsSL --retry 6 --retry-connrefused -o "$2" "$1"
+  elif command -v wget >/dev/null; then wget -q --tries=6 --waitretry=30 --retry-connrefused -O "$2" "$1"
   else echo "need curl or wget" >&2; return 1; fi
 }
 stage=lib-ext/.download
@@ -31,6 +32,9 @@ while read -r sum path; do
   sum=$(printf '%s' "$sum" | tr -d '\r'); path=$(printf '%s' "$path" | tr -d '\r')
   [[ $sum =~ ^[0-9a-f]{64}$ ]] || continue
   file="$stage/$(basename "$path")"
+  if [ -f "lib-ext/$(basename "$path")" ] && [ "$(sha256 "lib-ext/$(basename "$path")")" = "$sum" ]; then
+    cp "lib-ext/$(basename "$path")" "$file"; n=$((n+1)); continue # already here and verified: not downloaded again
+  fi
   echo "fetching $(basename "$path")"
   download "$repo/$path" "$file" || { echo "download failed: $repo/$path" >&2; exit 1; }
   if [ "$(sha256 "$file")" != "$sum" ]; then

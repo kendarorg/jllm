@@ -13,7 +13,7 @@ Qwen, Grok, Ollama, llama.cpp, vLLM, plus a LiteLLM proxy with per-user keys and
 [![Maven Central](https://img.shields.io/maven-central/v/org.kendar.llm/jllm-harness)](https://central.sonatype.com/namespace/org.kendar.llm)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Benchmark](#benchmark-72-on-swe-bench-verified-mini-for-024) | [Quickstart](#quickstart) | [Features](#features-by-capability) | [Comparison](#how-it-compares) | [Status](#status-implemented-experimental-planned) | [Docs](docs/index.md) | [Securing a deployment](docs/enterprise/securing-and-enterprise-setup.md) | [Flows](docs/guides/workflow.md) | [Embed in Java](docs/getting-started/embed-in-java.md) | [Why JLLM](docs/why-jllm.md)
+[Benchmark](#benchmark-72-on-swe-bench-verified-mini-for-024) | [Quickstart](#quickstart) | [Features](#features-by-capability) | [Comparison](#how-it-compares) | [Status](#status-implemented-experimental-planned) | [Docs](docs/index.md) | [Guided setup](docs/getting-started/setup-wizard.md) | [Securing a deployment](docs/enterprise/securing-and-enterprise-setup.md) | [Flows](docs/guides/workflow.md) | [Embed in Java](docs/getting-started/embed-in-java.md) | [Why JLLM](docs/why-jllm.md)
 
 <a href="docs/images/flows_web.png"><img src="docs/images/flows_web.png" alt="JLLM web platform: flow editor with plan, implement, review, gate, test and rework steps" width="720"></a>
 
@@ -100,8 +100,21 @@ This runs `webSafe`: loopback only, random passwords (the administrator's is log
 sandbox without network, approval before writes and commands. Docker must be installed. The first argument, optional,
 names another configuration. See [Configurations](docs/guides/configurations.md).
 
-> `webSafe` is for testing on one trusted machine. Before serving other users or a network (OIDC, MySQL or PostgreSQL,
-> encrypted token store, TLS proxy), follow
+**A real setup is built with the guided setup** (`./run-setup.sh` in the release zip, `wizards/run-setup.sh` from
+source): a local browser wizard, `jllm-setup`. The shipped configurations are for testing; the wizard writes yours:
+
+- the store (files, SQLite, MySQL or PostgreSQL), the sign-in mode and the OIDC provider;
+- model providers, plugins, REST APIs and MCP servers, each with a connection test;
+- the Docker image catalog, the roles (tools, sandbox kind, budget and limits) and the users;
+- a security level (quick start, standard, hardened) and a review that lists every setting weaker than that level
+  before anything is written;
+- the start command, and a zip with the SQL script and start scripts for the target database.
+
+See [Guided setup](docs/getting-started/setup-wizard.md).
+
+> `webSafe` is for testing on one trusted machine. Before serving other users or a network, build the configuration
+> with the guided setup, then set what belongs to the server process (TLS proxy, bind address, encrypted token store,
+> several nodes) with
 > [Securing a jllm-web deployment](docs/enterprise/securing-and-enterprise-setup.md), with
 > [Hardened configuration](docs/enterprise/hardened-config.md), [Deployment](docs/enterprise/deployment.md) and the
 > [threat model](docs/enterprise/threat-model-and-acceptance.md).
@@ -248,7 +261,7 @@ detail: [JVM landscape](docs/comparisons/jvm-landscape.md), [harness comparison]
 | Flows with persistence and resume | Implemented | the `who` label of a question is not enforced |
 | Audit, OpenTelemetry, Micrometer, alerting | Implemented | |
 | Backup, restore, user data export and removal | Implemented | tested on file and SQLite; PostgreSQL and MySQL restore only by manual exercise |
-| SQL stores (SQLite, MySQL, PostgreSQL), multi-node | Implemented | a run in flight lives on its node: use sticky routing |
+| SQL stores (SQLite, MySQL, PostgreSQL), multi-node | Implemented | with `jllm.cluster=redis` any node serves any chat, and a run whose node dies goes on on another node |
 | LiteLLM per-user keys and limits | Implemented | [guide](docs/guides/litellm.md) |
 | `run_js` JavaScript sandbox | Implemented | limits are guesses pending eval data; GraalJS is fetched, not shipped |
 | `shared-local` sandbox | Implemented | confined only on Linux with `bwrap` |
@@ -273,6 +286,7 @@ no external security audit ([roadmap and limits](docs/enterprise/roadmap-and-lim
 ## More documentation
 
 - [Docs index](docs/index.md)
+- [Guided setup](docs/getting-started/setup-wizard.md): the wizard that builds a real configuration
 - [Why JLLM](docs/why-jllm.md) and [comparisons](docs/comparisons/jvm-landscape.md)
 - [Security model](docs/enterprise/security-model.md)
 - [Contributing](CONTRIBUTING.md), [Security policy](SECURITY.md), [License: Apache 2.0](LICENSE)

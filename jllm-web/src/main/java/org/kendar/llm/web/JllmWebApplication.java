@@ -37,9 +37,13 @@ public class JllmWebApplication {
             + "[--context-strategy compaction|mnemonic|scope] [--max-tokens TOKENS] [--small-model] "
             + "[--docker-scope chat|user] "
             + "[--docker-remote] [--docker-remote-host ADDRESS]"
+            + System.lineSeparator() + "Subcommands (jllm-web backup|restore|maintenance --help): " + "backup FILE, restore FILE, maintenance on|off"
             + System.lineSeparator() + "Flags take --flag value or --flag=value. Spring's own flags (--server.port=9000) work too.";
 
     public static void main(String[] args) {
+        if (BackupCli.is(args)) {
+            System.exit(backupCommand(args));
+        }
         args = normalize(args);
         for (String a : args) {
             if (a.equals("-h") || a.equals("--help")) {
@@ -55,6 +59,34 @@ public class JllmWebApplication {
         }
         waitForApiKey(args);
         SpringApplication.run(JllmWebApplication.class, args);
+    }
+
+    /**
+     * {@code backup}, {@code restore} and {@code maintenance} (see {@link BackupCli}): starts the stores like the
+     * server, without the public port and the backup schedule, runs the command and returns the exit code.
+     */
+    private static int backupCommand(String[] args) {
+        for (String a : args) {
+            if (a.equals("-h") || a.equals("--help")) {
+                System.out.println(BackupCli.USAGE);
+                return 0;
+            }
+        }
+        BackupCli.Command cmd;
+        try {
+            cmd = BackupCli.parse(args);
+        } catch (IllegalArgumentException e) {
+            System.err.println(e.getMessage());
+            System.err.println(BackupCli.USAGE);
+            return 2;
+        }
+        java.util.List<String> spring = new java.util.ArrayList<>(java.util.List.of(normalize(cmd.rest().toArray(String[]::new))));
+        spring.addAll(java.util.List.of("--server.port=0", "--server.address=127.0.0.1", "--jllm.backup.schedule=",
+                "--spring.main.banner-mode=off"));
+        try (var ctx = SpringApplication.run(JllmWebApplication.class, spring.toArray(String[]::new))) {
+            return BackupCli.run(cmd, ctx.getBean(org.kendar.llm.web.backup.BackupService.class), System::getenv, System.in,
+                    System.out, System.err);
+        }
     }
 
     /** The folder of {@code --import-config DIR} or {@code --import-config=DIR}; null when absent. */

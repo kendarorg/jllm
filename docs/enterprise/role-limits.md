@@ -30,8 +30,13 @@ change of the limits, applies at the next request of each user. The `admin` role
 ```
 
 Per minute, hour and day limits are token buckets: they refill continuously at limit per window, so after a burst the
-user gets one more call every window/limit. Counters sit behind the `RateLimiter` interface; the only implementation, `InMemoryRateLimiter`, is per node: a restart
-clears them, and behind several nodes each node counts its own (a shared Redis implementation is on the TODO). Sandbox time is charged after the command ends, so one command can overshoot.
+user gets one more call every window/limit. Counters sit behind the `RateLimiter` interface: with `jllm.cluster=memory`
+`InMemoryRateLimiter` counts per node (a restart clears them, several nodes each count their own); with
+`jllm.cluster=redis` `SharedRateLimiter` keeps one token bucket per user and key in Redis, on the server's clock, so the
+limit holds over every node. While Redis is down the check fails open: the call is let through, counted
+(`jllm.cluster.fail.open`, and `fail-open` in the admin health detail) and logged once a minute. `concurrentRuns` counts
+the runs of the user on every node (the run leases). Sandbox time is charged after the command ends, so one command can
+overshoot.
 
 **Over the limit** the API answers `429` with `Retry-After` (seconds, left out when waiting does not help, as for
 `chats`) and
@@ -78,15 +83,30 @@ that user's key.
 
 ## `cost-budget`: estimated cost
 
-`limitUsd`, `period`, `warnAtPercent`, `action`, `unpricedTurnUsd` (>= 0, default 0): checked by JLLM before each turn against the provider `pricing`
-estimate; one turn can overshoot ([Observability](observability.md#cost-control)). Independent of `litellm`; the proxy's
-budget stays authoritative for its keys.
+`limitUsd`, `period`, `warnAtPercent`, `action`, `unpricedTurnUsd` (>= 0, default 0), `blockUnpriced` (boolean, default `false`): checked by JLLM before each turn against the provider `pricing`
+estimate ([Observability](observability.md#cost-control)). Independent of `litellm`; the proxy's budget stays
+authoritative for its keys.
+
+**The budget is not a hard limit: one turn more is allowed.** A turn is admitted (atomically, also across server nodes
+with SQL) while the spend, turns in flight included, is below the limit, so the last admitted turn can end above it, and
+parallel turns (sub-agents, several chats of one user) start only while the spend is below the limit. A turn reserves
+the user's average turn cost (at least 1% of the limit) until its real cost is settled or the turn is cancelled or fails;
+a crash in between leaves the reserved amount counted until an admin resets the spend or the period ends. Only the limits of
+the user's LiteLLM key (`litellm`: `max_budget`, `rpm_limit`, `tpm_limit`) are a hard limit, enforced by the proxy;
+use them when the limit must hold.
 
 `unpricedTurnUsd` is the cost charged for each turn of a model without `pricing`, on top of the priced cost (0 = such
 turns are free for the budget). With `action: block` the budget fails closed: when the spend ledger or the budget cannot
 be read, the turn is refused with "Budget cannot be verified right now" (logged as WARN once per user and period);
-`warn` budgets go on. Spend the ledger fails to write is kept in memory, counted by the next checks and written with
-the next successful call; it is lost if the server restarts first (WARN in the log).
+`warn` budgets go on (the turn is allowed, WARN in the log). The same holds for a user whose budget cannot be resolved
+and who was not known (from an earlier turn) to have a `block` budget: the turn goes on. Cost the ledger fails to settle is lost (WARN in the log);
+the reserved amount stays counted.
+
+`blockUnpriced` (default `false`, also with `action: block`): when `true`, the turns of a user are refused once the
+ledger holds an unpriced turn for the budget period ("Budget of $X for this month cannot be enforced: a model without
+pricing was used"), whatever the `action`. The model of a turn is known only after the call, so the first unpriced turn
+of the period runs; the refusal also applies to priced models until the period ends, the spend is reset (Spend tab) or
+the provider is priced. A call with the user's own key is not unpriced. Role editor: *Cost budget*.
 
 ## Other role settings
 

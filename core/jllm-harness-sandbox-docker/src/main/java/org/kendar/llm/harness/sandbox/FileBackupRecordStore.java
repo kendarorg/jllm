@@ -4,14 +4,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 
-/** {@link BackupRecordStore} in a {@code backup.json} next to the owner's tarball. */
+/** {@link BackupRecordStore} in a {@code backup.json} per owner (in the chat's {@code .jllm}, or {@code .sandbox/<user>}). */
 public final class FileBackupRecordStore implements BackupRecordStore {
 
     static final String FILE = "backup.json";
@@ -37,7 +39,7 @@ public final class FileBackupRecordStore implements BackupRecordStore {
         try {
             return Optional.of(JSON.readValue(f.toFile(), BackupRecord.class));
         } catch (IOException e) {
-            return Optional.empty();
+            throw new CorruptRecordException(ownerKey, e);
         }
     }
 
@@ -47,8 +49,16 @@ public final class FileBackupRecordStore implements BackupRecordStore {
         try {
             Files.createDirectories(dir);
             Path tmp = Files.createTempFile(dir, "record", ".tmp");
-            JSON.writeValue(tmp.toFile(), record);
-            Files.move(tmp, dir.resolve(FILE), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            try {
+                JSON.writeValue(tmp.toFile(), record);
+                try {
+                    Files.move(tmp, dir.resolve(FILE), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(tmp, dir.resolve(FILE), StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(tmp);
+            }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

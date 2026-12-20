@@ -7,9 +7,9 @@ import java.util.Map;
 final class CliArgs {
 
     static final String USAGE = "Usage: Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama|fake] [--model M] [--base-url U] "
-            + "[--api-key K] [--mode plan|edit|auto] [--workdir DIR] [--prompt TEXT] [--timeout SECONDS] [--json-result FILE] "
+            + "[--thinking minimal|low|medium|high] [--api-key K] [--mode plan|edit|auto] [--workdir DIR] [--prompt TEXT] [--timeout SECONDS] [--json-result FILE] "
             + "[--system-prompt TEXT] [--max-turns N] [--context-tokens TOKENS] [--search-api-key BRAVE_KEY] "
-            + "[--settings FILE] [--context-strategy compaction|mnemonic|scope] [--max-tokens TOKENS] [--small-model] "
+            + "[--settings FILE] [--context-strategy compaction|mnemonic|scope] [--max-tokens TOKENS] [--temperature N] [--small-model] "
             + "[--resume prompt|no|CHAT_ID] "
             + "[--sandbox local|docker|none] [--docker-image IMAGE] [--sandbox-scope chat|user] [--sandbox-profile standard|hardened] "
             + "[--docker-remote] [--trust-project] [--dangerously-skip-permissions] [--docker-remote-host ADDRESS] [--sandbox-clean] [--sandbox-clean-all] "
@@ -30,6 +30,23 @@ final class CliArgs {
     /** A boolean flag: bare ({@code --small-model}) or with a value ({@code --small-model=false}). */
     static boolean flag(Map<String, String> a, String name) {
         return a.containsKey(name) && !"false".equalsIgnoreCase(a.get(name));
+    }
+
+    /**
+     * {@code --temperature}, null when absent.
+     *
+     * @throws IllegalArgumentException when it is not a number from 0 to 2
+     */
+    static Double temperature(Map<String, String> a) {
+        if (!a.containsKey("temperature")) return null;
+        double t;
+        try {
+            t = Double.parseDouble(a.get("temperature").strip());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("--temperature needs a number from 0 to 2: " + a.get("temperature"));
+        }
+        if (!(t >= 0 && t <= 2)) throw new IllegalArgumentException("--temperature needs a number from 0 to 2: " + t);
+        return t;
     }
 
     static double num(Map<String, String> a, String name) {

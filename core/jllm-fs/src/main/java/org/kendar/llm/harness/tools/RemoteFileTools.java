@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.tools;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.kendar.llm.harness.sandbox.FileBackend;
 
@@ -32,12 +33,12 @@ final class RemoteFileTools {
         FileBackend.Target t = fb.readTarget(in.path("path").asText());
         FileBackend.Stat st = fb.stat(t);
         if (!st.exists()) throw new NoSuchFileException(in.path("path").asText());
-        if (!st.isFile()) throw new IllegalArgumentException("Not a file: " + in.path("path").asText());
+        if (!st.isFile()) throw new ToolInputException("Not a file: " + in.path("path").asText());
         String ext = extension(in.path("path").asText());
         DocumentReader reader = readers == null ? null : readers.get(ext);
         if (reader != null) {
             if (st.size() > DocumentReaders.MAX_DOCUMENT_BYTES) {
-                throw new IllegalArgumentException("File too large (" + st.size() + " bytes)");
+                throw new ToolInputException("File too large (" + st.size() + " bytes)");
             }
             String name = in.path("path").asText();
             name = name.substring(name.replace('\\', '/').lastIndexOf('/') + 1);
@@ -88,7 +89,7 @@ final class RemoteFileTools {
         FileBackend fb = ctx.files();
         FileBackend.Target t = fb.writeTarget(shown, ctx.readOnlyWork());
         if (Checkpoints.isCheckpointPath(fb, t)) {
-            throw new IllegalArgumentException("Checkpoint data cannot be written: " + shown);
+            throw new ToolInputException("Checkpoint data cannot be written: " + shown);
         }
         return t;
     }
@@ -109,7 +110,7 @@ final class RemoteFileTools {
         String content = in.path("content").asText();
         try (PathLocks.Held ignored = lock(ctx, t)) {
             FileBackend.Stat old = fb.stat(t);
-            if (old.isDir()) throw new IllegalArgumentException("Is a directory: " + shown);
+            if (old.isDir()) throw new ToolInputException("Is a directory: " + shown);
             if (in.path("append").asBoolean(false)) {
                 byte[] part = old.exists() // keep the file's line endings and charset
                         ? TextEdits.TextFile.probe(fb.read(t, 0, TextEdits.EOL_PROBE_BYTES)).encodeAppend(content)
@@ -161,7 +162,7 @@ final class RemoteFileTools {
         try (PathLocks.Held ignored = lock(ctx, t)) { // read, change and write as one step
             FileBackend.Stat st = fb.stat(t);
             if (!st.exists()) throw new NoSuchFileException(shown);
-            if (!st.isFile()) throw new IllegalArgumentException("Not a file: " + shown);
+            if (!st.isFile()) throw new ToolInputException("Not a file: " + shown);
             FileSystemAgentTools.checkEditSize(shown, st.size(), maxReadBytes);
             TextEdits.TextFile file = TextEdits.TextFile.decode(fb.read(t, 0, -1));
             TextEdits.Applied applied = TextEdits.apply(file.text(), edits);

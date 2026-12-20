@@ -117,6 +117,68 @@ class PluginAvailabilityTest {
         assertTrue(warnings().isEmpty(), warnings().toString());
     }
 
+
+    @Test
+    void runJsIsInstalledWithOnlyAContainerProviderAndNoGraalJs() {
+        ScriptEngines.shared().register(containerProvider());
+        try {
+            List<HarnessTool> tools = new ArrayList<>();
+
+            JsInstaller.install(recorder(tools), JsSettings.defaults(), NO_GRAAL);
+
+            assertEquals(1, tools.size());
+            assertEquals("run_js", tools.get(0).name());
+            assertTrue(tools.get(0).status().contains("no in-process engine"), tools.get(0).status());
+            assertTrue(warnings().isEmpty(), warnings().toString());
+        } finally {
+            ScriptEngines.shared().unregister("container");
+        }
+    }
+
+    @Test
+    void withoutGraalJsAContainerProviderKeepsRunJsEvenWhenThePluginClassesCannotSeeGraal() throws Exception {
+        PluginLoader loader = new PluginLoader();
+        Class<?> engines = loader.loadClass("org.kendar.llm.js.ScriptEngines");
+        Class<?> providerType = loader.loadClass("org.kendar.llm.js.ScriptEngineProvider");
+        Object provider = Proxy.newProxyInstance(loader, new Class<?>[]{providerType}, (p, m, a) -> "container");
+        Object shared = engines.getMethod("shared").invoke(null);
+        engines.getMethod("register", providerType).invoke(shared, provider);
+        HarnessPlugin plugin = (HarnessPlugin) loader.loadClass("org.kendar.llm.js.JsPlugin")
+                .getDeclaredConstructor().newInstance();
+        List<HarnessTool> tools = new ArrayList<>();
+
+        plugin.install(recorder(tools), MAPPER.createObjectNode());
+
+        assertEquals(1, tools.size(), "run_js is installed for the container strategy alone");
+    }
+
+    @Test
+    void runJsIsNotInstalledWhenNothingCanRunIt() {
+        List<HarnessTool> tools = new ArrayList<>();
+
+        JsInstaller.install(recorder(tools), JsSettings.defaults(), NO_GRAAL);
+
+        assertTrue(tools.isEmpty());
+        assertEquals(1, warnings().size(), warnings().toString());
+    }
+
+    @Test
+    void blockingInProcessLeavesRunJsOnlyForAContainerProvider() throws Exception {
+        JsSettings blocked = JsSettings.from(MAPPER.readTree("{\"inProcessAllowed\":false}"));
+        List<HarnessTool> none = new ArrayList<>();
+        JsInstaller.install(recorder(none), blocked, GraalProbe.probe());
+        assertTrue(none.isEmpty(), "GraalJS is there but forbidden, and no provider");
+        assertTrue(warnings().get(0).contains("inProcessAllowed=false"), warnings().toString());
+
+        ScriptEngines.shared().register(containerProvider());
+        try {
+            List<HarnessTool> tools = new ArrayList<>();
+            JsInstaller.install(recorder(tools), blocked, GraalProbe.probe());
+            assertEquals(1, tools.size());
+        } finally {
+            ScriptEngines.shared().unregister("container");
+        }
+    }
     @Test
     void isolatedWithoutAnIsolateDisablesTheToolWithAReasonAndNoDowngrade() {
         GraalProbe.Result real = GraalProbe.probe();
@@ -186,6 +248,23 @@ class PluginAvailabilityTest {
         } finally {
             sel.profile().close();
         }
+    }
+
+    private static final GraalProbe.Result NO_GRAAL = new GraalProbe.Result(false, false, false, false, false, "", "", "",
+            GraalEdition.UNKNOWN);
+
+    private static ScriptEngineProvider containerProvider() {
+        return new ScriptEngineProvider() {
+            @Override
+            public String strategy() {
+                return "container";
+            }
+
+            @Override
+            public ScriptEngine open(JsSettings settings) {
+                throw new ScriptEngineUnavailableException("no docker in this test");
+            }
+        };
     }
 
     private static GraalProbe.Result probeOf(GraalEdition edition, boolean isolate, String note) {

@@ -22,16 +22,20 @@ public interface SandboxBackend {
     /** Owner key of the backup of the chat's container: {@code chat/<id>} or {@code user/<id>}; null when there is no runner. */
     String backupOwnerOf(String chatId);
 
-    /** The stored backup of an owner; empty when none. */
+    /** The newest workspace snapshot of an owner; empty when none. */
     Optional<RemoteExecSandboxExecutor.BackupInfo> backupInfo(String ownerKey);
 
-    /** The tarball of an owner, to be closed by the caller. @throws java.nio.file.NoSuchFileException when there is none */
+    /**
+     * The newest workspace of an owner as a zip, to be closed by the caller.
+     *
+     * @throws java.nio.file.NoSuchFileException when there is none
+     */
     InputStream openBackup(String ownerKey) throws IOException;
 
-    /** Owner keys that have a stored backup (web backup). */
+    /** Owner keys that have a workspace snapshot (web backup). */
     List<String> backupOwners();
 
-    /** Stores a tarball taken from a web backup as the backup of the owner. @throws IOException when there is no runner */
+    /** Stores a workspace zip taken from a web backup as the newest snapshot of the owner. @throws IOException when there is no runner */
     void importBackup(String ownerKey, String userId, InputStream zip) throws IOException;
 
     /** Backs the container of the chat up now; the text says what happened. */
@@ -39,6 +43,15 @@ public interface SandboxBackend {
 
     /** See {@link RemoteExecSandboxExecutor#migrateScope}. */
     RemoteExecSandboxExecutor.Migration migrate(String userId, List<String> chatIds, String from, String to);
+
+    /**
+     * A docker host (endpoint) is lost: see {@link RemoteExecSandboxExecutor#recoverHost}; the other nodes of a shared
+     * cluster forget its containers too. Empty when there is no container runner.
+     */
+    List<RemoteExecSandboxExecutor.Recovered> recoverHost(String host);
+
+    /** Whether the host answers and holds no sandbox container nor volume; false without a container runner. */
+    boolean hostEmpty(String host);
 
     /** The backend of the harness's container runner; the runner is looked up at each call (it may not exist). */
     static SandboxBackend of(AgentHarness harness) {
@@ -70,7 +83,22 @@ public interface SandboxBackend {
             public InputStream openBackup(String ownerKey) throws IOException {
                 RemoteExecSandboxExecutor r = runner();
                 if (r == null) throw new java.nio.file.NoSuchFileException(ownerKey);
-                return r.openBackup(ownerKey);
+                org.kendar.llm.snapshot.SnapshotFile f = r.openBackup(ownerKey);
+                try {
+                    return new java.io.FilterInputStream(f.open()) {
+                        @Override
+                        public void close() throws IOException {
+                            try {
+                                super.close();
+                            } finally {
+                                f.close(); // the restored temporary file goes with the stream
+                            }
+                        }
+                    };
+                } catch (IOException | RuntimeException e) {
+                    f.close();
+                    throw e;
+                }
             }
 
             @Override
@@ -97,6 +125,23 @@ public interface SandboxBackend {
                 RemoteExecSandboxExecutor r = runner();
                 return r == null ? new RemoteExecSandboxExecutor.Migration(List.of(), List.of(), List.of())
                         : r.migrateScope(userId, chatIds, from, to);
+            }
+
+            @Override
+            public List<RemoteExecSandboxExecutor.Recovered> recoverHost(String host) {
+                RemoteExecSandboxExecutor r = runner();
+                if (r == null) return List.of();
+                List<RemoteExecSandboxExecutor.Recovered> out = r.recoverHost(host);
+                harness.services().lookup(org.kendar.llm.cluster.Cluster.class)
+                        .filter(org.kendar.llm.cluster.Cluster::shared)
+                        .ifPresent(c -> c.signals().publish(org.kendar.llm.web.commons.HarnessFactory.HOST_SIGNAL, host));
+                return out;
+            }
+
+            @Override
+            public boolean hostEmpty(String host) {
+                RemoteExecSandboxExecutor r = runner();
+                return r != null && r.hostEmpty(host);
             }
         };
     }

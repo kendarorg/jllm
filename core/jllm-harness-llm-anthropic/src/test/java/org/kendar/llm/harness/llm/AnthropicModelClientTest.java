@@ -60,7 +60,7 @@ class AnthropicModelClientTest {
 
     private AnthropicModelClient client(int retries, boolean citations, int thinking) {
         AnthropicSettings p = new AnthropicSettings("k-123", "http://127.0.0.1:" + server.getAddress().getPort(),
-                "claude-test", 2048, retries, "1h", thinking, 10, citations);
+                "claude-test", 2048, retries, "1h", thinking, 10, 300, citations);
         return new AnthropicModelClient(p, mapper, 1);
     }
 
@@ -111,7 +111,7 @@ class AnthropicModelClientTest {
     @Test
     void replayedSignedReasoningAsksTheApiToDropVoidedBlocks() throws Exception {
         AnthropicModelClient c = new AnthropicModelClient(new AnthropicSettings("k-123",
-                "http://127.0.0.1:" + server.getAddress().getPort(), "claude-haiku-5-5", 2048, 0, "1h", 0, 10, false),
+                "http://127.0.0.1:" + server.getAddress().getPort(), "claude-haiku-5-5", 2048, 0, "1h", 0, 10, 300, false),
                 mapper, 1);
         ArrayNode inTurn = msgs("[{\"role\":\"user\",\"content\":\"a\"},"
                 + "{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"s\"},"

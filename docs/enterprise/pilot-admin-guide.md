@@ -8,7 +8,7 @@ the named administrator on the customer side follows. Pilot users report problem
 ## 0. Before you start
 
 - Read [Security model](security-model.md) and the [threat model](threat-model-and-acceptance.md); the accepted limits are
-  section 6 of the pilot template (single node, role evaluated at sign-in only, no SCIM, prompt injection not solved).
+  section 6 of the pilot template (one node unless the pilot runs several with `jllm.cluster=redis` and the [two-node test](open-test-recipes.md#two-node-test) was run on its build; role evaluated at sign-in only, no SCIM, prompt injection not solved).
 - Decide: the identity provider (OIDC, or SAML through a broker), the model provider and its data terms, whether Docker
   sandboxes are used, whether LiteLLM enforces spend.
 
@@ -19,6 +19,11 @@ Set `JLLM_TOKEN_KEY` and the database password, the public host name and `jllm.w
 so Docker sandboxes need a derived image or the jar. Check `https://<host>/api/health/ready` answers 200 over TLS (503
 until a default model provider is chosen, step 4). Settings reference: [Securing a deployment](securing-and-enterprise-setup.md),
 [Hardened configuration](hardened-config.md).
+
+The model providers, roles and users of steps 2 to 6 can be prepared before the first start with the
+[guided setup](../getting-started/setup-wizard.md), at its Hardened level: it applies them to the SQL store by JDBC
+URL, or exports a SQL script for an empty PostgreSQL database, and its review lists every setting weaker than the
+level. The administration screens named below then serve for the changes during the pilot.
 
 ## 2. Sign-in and the first admin
 

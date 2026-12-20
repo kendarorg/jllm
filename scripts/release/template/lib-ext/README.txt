@@ -20,4 +20,7 @@ drivers are not shipped: setup, or fetch-sql-driver (.sh/.cmd/.ps1 one directory
 MySQL is GPLv2 with the FOSS exception and asks for acceptance. fetch-graaljs never removes them. Only the driver of
 jllm.sql.url is used. SQLite is bundled and needs nothing.
 
+Cluster: lib-ext/cluster holds the Redis coordination of several web nodes (shipped; used only with
+jllm.cluster=redis, see the deployment guide). fetch-graaljs never removes it.
+
 Licences are those declared by the poms of the shipped version; see NOTICE.

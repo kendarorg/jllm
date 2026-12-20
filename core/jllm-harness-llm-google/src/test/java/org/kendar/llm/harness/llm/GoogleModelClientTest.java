@@ -54,8 +54,8 @@ class GoogleModelClientTest {
     }
 
     private GoogleModelClient client(String url, boolean grounding) {
-        return new GoogleModelClient(new LlmSettings("gemini", url, "secret-key-123", "gemini-2.5-flash", 100, 0, 10,
-                true, false, grounding, 0), mapper, 1);
+        return new GoogleModelClient(new LlmSettings("gemini", url, "secret-key-123", "gemini-2.5-flash", 100, 0, 10, 300,
+                true, false, grounding, 0, false), mapper, 1);
     }
 
     private ModelRequest req(List<HarnessTool> tools) {
@@ -94,7 +94,7 @@ class GoogleModelClientTest {
         assertEquals("sys\n\nextra", sent.path("systemInstruction").path("parts").get(0).path("text").asText());
         assertEquals("user", sent.path("contents").get(0).path("role").asText());
         assertEquals(100, sent.path("generationConfig").path("maxOutputTokens").asInt());
-        assertEquals(new Usage(6, 5, 4, 0, 2, 0, 0), r.usage());
+        assertEquals(new Usage(6, 5, 4, 0, 2, 0, 0, 0), r.usage());
         assertEquals("end_turn", r.stopReason());
     }
 
@@ -286,10 +286,10 @@ class GoogleModelClientTest {
     @Test
     void missingKeyAndBadModelFailBeforeAnyCall() {
         GoogleModelClient noKey = new GoogleModelClient(new LlmSettings("gemini", "http://127.0.0.1:1/v1beta", "", "m",
-                10, 0, 1, true, false, false, 0), mapper, 1);
+                10, 0, 1, 300, true, false, false, 0, false), mapper, 1);
         assertThrows(ModelException.class, () -> noKey.complete(req(List.of())));
         GoogleModelClient bad = new GoogleModelClient(new LlmSettings("gemini", "http://127.0.0.1:1/v1beta", "k",
-                "m/../x?key=1", 10, 0, 1, true, false, false, 0), mapper, 1);
+                "m/../x?key=1", 10, 0, 1, 300, true, false, false, 0, false), mapper, 1);
         ModelException e = assertThrows(ModelException.class, () -> bad.complete(req(List.of())));
         assertTrue(e.getMessage().contains("Invalid Gemini model"));
     }
@@ -310,8 +310,8 @@ class GoogleModelClientTest {
     void geminiProviderUsesTheNativeClient() {
         assertInstanceOf(GoogleModelClient.class,
                 ModelClientFactory.create("gemini", "k", null, null, 1000, mapper));
-        LlmSettings s = new ProviderSettings("gemini", null, null, "k", null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null).toLlmSettings();
+        LlmSettings s = new ProviderSettings("gemini", null, null, "k", null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null).toLlmSettings();
         assertEquals("https://generativelanguage.googleapis.com/v1beta", s.baseUrl());
         assertEquals("gemini-2.5-pro", s.model());
         assertFalse(s.grounding());

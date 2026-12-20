@@ -75,9 +75,10 @@ public record RoleSandbox(SandboxKind kind, String scope, String network, boolea
      * @param retentionDays     days a backup is kept; 0 = forever
      * @param maxWorkspaceBytes quota of the workspace (checked at backup and by the sweep); 0 = none
      * @param maxImageBytes     largest {@code docker commit} image kept; over it only the zip is kept; 0 = none
+     * @param keepImages        backup images kept besides the newest one; 0 = only the newest
      */
     public record Cleanup(Integer idleMinutes, String action, Integer retentionDays, Long maxWorkspaceBytes,
-                          Long maxImageBytes) {
+                          Long maxImageBytes, Integer keepImages) {
         public Cleanup {
             action = blank(action) == null ? null : action.trim().toLowerCase(Locale.ROOT).replace('+', '-');
             if (action != null && !ACTIONS.contains(action)) {
@@ -95,11 +96,14 @@ public record RoleSandbox(SandboxKind kind, String scope, String network, boolea
             if (maxImageBytes != null && maxImageBytes < 0) {
                 throw new IllegalArgumentException("sandbox cleanup.maxImageBytes must be 0 or more (0 = no limit)");
             }
+            if (keepImages != null && (keepImages < 0 || keepImages > 100)) {
+                throw new IllegalArgumentException("sandbox cleanup.keepImages must be 0 to 100 (0 = only the newest)");
+            }
         }
 
         boolean empty() {
             return idleMinutes == null && action == null && retentionDays == null && maxWorkspaceBytes == null
-                    && maxImageBytes == null;
+                    && maxImageBytes == null && keepImages == null;
         }
 
         /** The configured clean-up with this role's fields on top. */
@@ -107,7 +111,8 @@ public record RoleSandbox(SandboxKind kind, String scope, String network, boolea
             return new HarnessConfig.Cleanup(idleMinutes != null ? idleMinutes : d.idleMinutes(),
                     action != null ? action : d.action(), retentionDays != null ? retentionDays : d.retentionDays(),
                     maxWorkspaceBytes != null ? maxWorkspaceBytes : d.maxWorkspaceBytes(),
-                    maxImageBytes != null ? maxImageBytes : d.maxImageBytes());
+                    maxImageBytes != null ? maxImageBytes : d.maxImageBytes(),
+                    keepImages != null ? keepImages : d.keepImages());
         }
     }
 
@@ -252,6 +257,7 @@ public record RoleSandbox(SandboxKind kind, String scope, String network, boolea
             if (cleanup.retentionDays() != null) c.put("retentionDays", cleanup.retentionDays());
             if (cleanup.maxWorkspaceBytes() != null) c.put("maxWorkspaceBytes", cleanup.maxWorkspaceBytes());
             if (cleanup.maxImageBytes() != null) c.put("maxImageBytes", cleanup.maxImageBytes());
+            if (cleanup.keepImages() != null) c.put("keepImages", cleanup.keepImages());
         }
         if (!images.isEmpty()) {
             var a = n.putArray("images");
@@ -317,10 +323,11 @@ public record RoleSandbox(SandboxKind kind, String scope, String network, boolea
     private static Cleanup parseCleanup(JsonNode n) {
         if (n.isMissingNode() || n.isNull()) return null;
         if (!n.isObject()) throw new IllegalArgumentException("sandbox cleanup must be an object");
-        known(n, "cleanup", "idleMinutes", "action", "retentionDays", "maxWorkspaceBytes", "maxImageBytes");
+        known(n, "cleanup", "idleMinutes", "action", "retentionDays", "maxWorkspaceBytes", "maxImageBytes", "keepImages");
         return new Cleanup(integer(n, "cleanup.idleMinutes", "idleMinutes"), text(n, "cleanup.action", "action"),
                 integer(n, "cleanup.retentionDays", "retentionDays"), number(n, "cleanup.maxWorkspaceBytes", "maxWorkspaceBytes"),
-                number(n, "cleanup.maxImageBytes", "maxImageBytes"));
+                number(n, "cleanup.maxImageBytes", "maxImageBytes"),
+                integer(n, "cleanup.keepImages", "keepImages"));
     }
 
     private static void known(JsonNode n, String what, String... keys) {

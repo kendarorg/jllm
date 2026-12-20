@@ -51,4 +51,16 @@ class ApprovalDecidedTest {
                 () -> false);
         assertTrue(d.approved());
     }
+
+    @Test
+    void aGrantThatCannotBeRecordedIsRejected() {
+        ApprovalService a = new ApprovalService(5);
+        a.onDecided(x -> {
+            throw new org.kendar.llm.harness.audit.AuditWriteException("not written");
+        });
+        var d = a.await("c1", "tool", "bash", "", null, p -> a.resolve("c1", p.id(), true, null, true, false),
+                () -> false);
+        assertFalse(d.approved());
+        assertFalse(d.remember());
+    }
 }

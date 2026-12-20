@@ -30,6 +30,7 @@ import org.kendar.llm.web.commons.admin.AdminApi;
 import org.kendar.llm.web.commons.admin.ToolCatalogView;
 import org.kendar.llm.web.commons.auth.AuthApi;
 import org.kendar.llm.web.commons.auth.CookieAuthentication;
+import org.kendar.llm.web.commons.auth.LocalLoginThrottle;
 import org.kendar.llm.web.commons.auth.LoginThrottle;
 import org.kendar.llm.web.commons.auth.PasswordHasher;
 import org.kendar.llm.web.auth.InMemoryLoginSessionRepository;
@@ -85,6 +86,8 @@ class OAuthWebTest {
     private TokenStore store;
     private MockMvc mvc;
     private UserRepository users;
+    private final org.kendar.llm.cluster.Cluster cluster = org.kendar.llm.cluster.Cluster.memory();
+    private OAuthApi oauthApi;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -126,20 +129,20 @@ class OAuthWebTest {
                 skills);
         LoginSessionRepository sessions = new InMemoryLoginSessionRepository();
         CookieAuthentication auth = new CookieAuthentication(users, sessions);
-        OAuthApi oauthApi = new OAuthApi(harness, props(PUBLIC), id -> true, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled());
+        oauthApi = new OAuthApi(harness, props(PUBLIC), id -> true, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled(), cluster);
         oauthApi.check();
         OAuthController oauth = new OAuthController(oauthApi, auth);
         ToolCatalogView catalog = new ToolCatalogView(harness);
         Gate gate = new Gate(auth, auth, harness.sessions(), RateLimits.NONE, MaintenanceState.none());
         mvc = MockMvcBuilders.standaloneSetup(
-                        new AuthController(new AuthApi(users, auth, sessions, new LoginThrottle(),
+                        new AuthController(new AuthApi(users, auth, sessions, new LocalLoginThrottle(),
                                 new org.kendar.llm.web.commons.auth.OidcProperties(null, null),
                                 java.time.Duration.ofDays(30), java.time.Clock.systemUTC(), org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled(),
                                 harness::runHooks),
                                 org.kendar.llm.web.commons.ClientAddress.direct()),
                         new AdminController(new AdminApi(users, permissions, skills, sessions, harness, catalog,
                                 new org.kendar.llm.web.commons.auth.RoleMappingSettings(
-                                        org.kendar.llm.web.commons.auth.RoleMappingProperties.NONE, null, null), new LoginThrottle(),
+                                        org.kendar.llm.web.commons.auth.RoleMappingProperties.NONE, null, null), new LocalLoginThrottle(),
                                 new org.kendar.llm.web.commons.admin.DockerHostSettings(null),
                                 new org.kendar.llm.web.commons.admin.ImageSettings(null),
                                 new org.kendar.llm.harness.identity.UserLifecycle(),
@@ -302,6 +305,24 @@ class OAuthWebTest {
     }
 
     @Test
+    void aRemovedUsersLoginStopsWithoutATokenAndTheClusterForgetsIt() throws Exception {
+        Cookie rita = signIn("rita");
+        Map<String, String> q = start(rita);
+        cluster.counters().add("oauth:test:rita", 1, java.time.Duration.ofMinutes(1));
+        assertEquals(2, cluster.expiring().keys("oauth:", 100).size(), "the pending login and its running slot");
+
+        oauthApi.forgetUser("rita");
+        long end = System.nanoTime() + 10_000_000_000L;
+        while (!cluster.expiring().keys("oauth:", 100).isEmpty() && System.nanoTime() < end) Thread.sleep(20);
+        assertEquals(List.of(), cluster.expiring().keys("oauth:", 100), "no handshake, slot or outcome left");
+        assertEquals(0, cluster.counters().get("oauth:test:rita"));
+        mvc.perform(get("/oauth/callback").cookie(rita).param("state", q.get("state")).param("code", "c1"))
+                .andExpect(status().isBadRequest());
+        assertTrue(store.get("rita", "api:crm").isEmpty(), "no token for a removed user");
+        oauthApi.forgetUser("rita"); // idempotent
+    }
+
+    @Test
     void startupIsRefusedWithoutEncryptionOrPublicUrl() throws Exception {
         Path spec = root.resolve("crm.yaml");
         HarnessSettings settings = HarnessSettings.builder().restApis(List.of(api("crm", spec, true))).build();
@@ -310,9 +331,9 @@ class OAuthWebTest {
         AgentHarness plain = build(settings, new FileTokenStore(root.resolve("plain")), permissions, skills);
         CookieAuthentication auth = new CookieAuthentication(users, new InMemoryLoginSessionRepository());
         IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> new OAuthApi(plain, props(PUBLIC), id -> true, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled()).check());
+                () -> new OAuthApi(plain, props(PUBLIC), id -> true, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled(), org.kendar.llm.cluster.Cluster.memory()).check());
         assertTrue(e.getMessage().contains("JLLM_TOKEN_KEY"), e.getMessage());
-        e = assertThrows(IllegalStateException.class, () -> new OAuthApi(harness, props(null), id -> true, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled()).check());
+        e = assertThrows(IllegalStateException.class, () -> new OAuthApi(harness, props(null), id -> true, org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled(), org.kendar.llm.cluster.Cluster.memory()).check());
         assertTrue(e.getMessage().contains("public-url"), e.getMessage());
     }
 }

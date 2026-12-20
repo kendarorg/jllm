@@ -59,8 +59,8 @@ class OpenAiCompatModelClientTest {
     }
 
     private OpenAiCompatModelClient client(String key, int retries, boolean completionTokens) {
-        return new OpenAiCompatModelClient(new LlmSettings("test", baseUrl(), key, "m1", 777, retries, 10,
-                key != null, completionTokens, false, 0), mapper, 1);
+        return new OpenAiCompatModelClient(new LlmSettings("test", baseUrl(), key, "m1", 777, retries, 10, 300,
+                key != null, completionTokens, false, 0, false), mapper, 1);
     }
 
     private ArrayNode messages(String json) throws Exception {
@@ -146,10 +146,35 @@ class OpenAiCompatModelClientTest {
         assertEquals("tool_use", tu.get("type").asText());
         assertEquals("c1", tu.get("id").asText());
         assertEquals("x", tu.get("input").get("path").asText());
-        assertEquals(new Usage(60, 7, 40, 0, 3, 0, 0), r.usage());
+        assertEquals(new Usage(60, 7, 40, 0, 3, 0, 0, 0), r.usage());
         assertEquals(100, r.usage().contextTokens());
     }
 
+    @Test
+    void reasoningTextWithoutAReportedCountIsEstimated() throws Exception {
+        for (String field : List.of("reasoning_content", "reasoning")) {
+            okBody = "{\"choices\":[{\"message\":{\"content\":\"x\",\"" + field + "\":\"" + "a".repeat(400)
+                    + "\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":150}}";
+            ModelResponse r = client("k", 0, true).complete(new ModelRequest(null, "p", "", messages("[{\"role\":\"user\",\"content\":\"q\"}]"), List.of(), 0));
+            assertEquals(new Usage(10, 150, 0, 0, 100, 100, 0, 0), r.usage(), field);
+        }
+    }
+    
+    @Test
+    void aReportedReasoningCountWinsOverTheText() throws Exception {
+        okBody = "{\"choices\":[{\"message\":{\"content\":\"x\",\"reasoning_content\":\"" + "a".repeat(400)
+                + "\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":150,"
+                + "\"completion_tokens_details\":{\"reasoning_tokens\":7}}}";
+        ModelResponse r = client("k", 0, true).complete(new ModelRequest(null, "p", "", messages("[{\"role\":\"user\",\"content\":\"q\"}]"), List.of(), 0));
+        assertEquals(new Usage(10, 150, 0, 0, 7, 0, 0, 0), r.usage());
+    }
+    
+    @Test
+    void theEstimateNeverExceedsTheOutput() {
+        assertEquals(20, new Usage(1, 20, 0, 0, 0, 0, 0, 0).withReasoningText(4000).reasoningTokens());
+        assertEquals(Usage.ZERO, Usage.ZERO.withReasoningText(0));
+    }
+    
     @Test
     void tolerantParsing() throws Exception {
         // arguments as object, missing id, missing usage, finish_reason stop with tool calls, text + call
@@ -273,7 +298,7 @@ class OpenAiCompatModelClientTest {
     @Test
     void missingKeyFailsFastWhenRequired() {
         OpenAiCompatModelClient c = new OpenAiCompatModelClient(
-                new LlmSettings("openai", baseUrl(), "", "m", 10, 0, 5, true, true, false, 0), mapper, 1);
+                new LlmSettings("openai", baseUrl(), "", "m", 10, 0, 5, 300, true, true, false, 0, false), mapper, 1);
         assertThrows(ModelException.class, () -> c.simpleComplete(null, "s", "u", 10));
         assertEquals(0, calls.get());
     }
@@ -281,7 +306,7 @@ class OpenAiCompatModelClientTest {
     // ------------------------------------------------------------ provider selection
 
     private static LlmSettings settings(String name) {
-        return new LlmSettings(name, "http://localhost/v1", "k", "m", 10, 0, 5, true, false, false, 0);
+        return new LlmSettings(name, "http://localhost/v1", "k", "m", 10, 0, 5, 300, true, false, false, 0, false);
     }
 
     @Test

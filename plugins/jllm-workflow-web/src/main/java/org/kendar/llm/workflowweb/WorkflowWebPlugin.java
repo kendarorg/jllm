@@ -38,6 +38,9 @@ import org.kendar.llm.harness.workflows.WorkflowApi;
  * GET    /waiting, /waiting/count       what waits for the user
  * GET    events (host)                  SSE: "run" {runId,status}, "waiting" {count}
  * </pre>
+ *
+ * <p>A sweep runs right after the start and then every {@code sweepSeconds} (setting, default 30): it continues runs
+ * left pending or running by a stopped process and ends the waits whose time passed (see {@link #close}).
  */
 public final class WorkflowWebPlugin implements WebPlugin {
     public static final String ID = "jllm-workflow-web";
@@ -149,6 +152,62 @@ public final class WorkflowWebPlugin implements WebPlugin {
         });
         route(ctx, "GET", "/waiting", r -> ok(api.waiting(r.user(), r.roles())));
         route(ctx, "GET", "/waiting/count", r -> ok(obj().put("count", api.waiting(r.user(), r.roles()).size())));
+        startSweep(api, events, ctx.settings());
+    }
+
+    /** Default period of the sweep that ends overdue waits and continues runs a stopped process left. */
+    static final java.time.Duration DEFAULT_SWEEP = java.time.Duration.ofSeconds(30);
+
+    private java.util.concurrent.ScheduledExecutorService sweeper;
+    private boolean startRecovered;
+
+    /**
+     * The sweep: right after the start, then every {@code sweepSeconds} (setting; default 30). It continues the runs
+     * this node left pending or running before it stopped (until that has been done once) and those of nodes that are
+     * gone, and it ends the waiting runs whose {@code waitMs} passed. Stopped by {@link #close}.
+     */
+    private synchronized void startSweep(WorkflowApi api, org.kendar.llm.harness.plugin.PluginEvents events,
+                                         JsonNode settings) {
+        double seconds = settings == null ? DEFAULT_SWEEP.toSeconds()
+                : settings.path("sweepSeconds").asDouble(DEFAULT_SWEEP.toSeconds());
+        if (!(seconds > 0)) throw new IllegalArgumentException("sweepSeconds must be positive");
+        java.time.Duration period = java.time.Duration.ofMillis(Math.max(1, Math.round(seconds * 1000)));
+        sweeper = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(rn -> {
+            Thread t = new Thread(rn, "flow-sweep");
+            t.setDaemon(true);
+            return t;
+        });
+        sweeper.scheduleWithFixedDelay(() -> sweep(api, events, period), 0, period.toMillis(),
+                java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    private void sweep(WorkflowApi api, org.kendar.llm.harness.plugin.PluginEvents events, java.time.Duration period) {
+        try {
+            notify(events, api.recoverRuns(!startRecovered, period));
+            startRecovered = true;
+            notify(events, api.expireWaiting(period));
+        } catch (org.kendar.llm.harness.workflows.RunsDisabledException e) { // runs are off: the next period asks again
+            System.getLogger(ID).log(System.Logger.Level.DEBUG, "flow sweep skipped: " + e.getMessage());
+        } catch (RuntimeException e) { // boundary: scheduler top level: a failing sweep must not stop the next ones
+            System.getLogger(ID).log(System.Logger.Level.ERROR, "flow sweep failed: " + e, e);
+        }
+    }
+
+    /** The owners' streams hear about the runs the sweep walked. */
+    private static void notify(org.kendar.llm.harness.plugin.PluginEvents events, JsonNode walked) {
+        for (JsonNode w : walked) {
+            String user = w.path("user").asText(null);
+            if (user == null) continue;
+            events.push(user, "run", obj().put("runId", w.path("runId").asText()).put("status", w.path("status").asText()));
+            events.push(user, "waiting", obj().put("count", w.path("waiting").asInt()));
+        }
+    }
+
+    @Override
+    public synchronized void close() {
+        // no interrupt: a walk in progress ends its step (an interrupted retry wait would fail the step)
+        if (sweeper != null) sweeper.shutdown();
+        sweeper = null;
     }
 
     /** A run changed: tell the user's open streams, with the new number of questions waiting. */

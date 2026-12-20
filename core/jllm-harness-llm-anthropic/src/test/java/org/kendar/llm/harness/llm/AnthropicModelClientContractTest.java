@@ -19,6 +19,6 @@ class AnthropicModelClientContractTest extends ModelClientContract {
     @Override
     protected ModelClient newClient(String baseUrl, String key, int maxRetries) {
         return new AnthropicModelClient(new AnthropicSettings(key, baseUrl, "claude-test", 2048, maxRetries, "1h", 0,
-                10, false), new ObjectMapper(), 1);
+                10, 300, false), new ObjectMapper(), 1);
     }
 }

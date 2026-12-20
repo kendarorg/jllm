@@ -27,7 +27,7 @@ final class SecretsCrypto {
     /** The passphrase did not open the secrets. */
     static final class WrongPassphraseException extends IOException {
         WrongPassphraseException() {
-            super("The passphrase does not open the secrets of this archive");
+            super("The passphrase does not open this archive (wrong passphrase, or the data was modified)");
         }
     }
 
@@ -65,7 +65,8 @@ final class SecretsCrypto {
         }
     }
 
-    private static SecretKeySpec key(char[] passphrase, byte[] salt) throws GeneralSecurityException {
+    /** The key of a passphrase and salt; shared with {@link ArchiveCrypto}: one KDF for both. */
+    static SecretKeySpec key(char[] passphrase, byte[] salt) throws GeneralSecurityException {
         PBEKeySpec spec = new PBEKeySpec(passphrase, salt, ROUNDS, 256);
         try {
             return new SecretKeySpec(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded(), "AES");

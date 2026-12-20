@@ -44,7 +44,7 @@ class SqlStoresTest extends AbstractSqlStoresTest {
         var chats = s.chats();
         var chat = ChatSessionData.create("big", "agent", "Big", "bob").withMessagesJson(sb.toString());
         long t0 = System.nanoTime();
-        for (int i = 0; i < 100; i++) chats.save(chat);
+        for (int i = 0; i < 100; i++) chat = chats.save(chat);
         long ms = (System.nanoTime() - t0) / 1_000_000;
         System.out.println("SqlStoresTest: 5000-message chat saved 100 times in " + ms + " ms (" + ms / 100.0 + " ms per save)");
         assertEquals(sb.length(), chats.find("big").orElseThrow().messagesJson().length());

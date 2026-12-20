@@ -65,7 +65,7 @@ class ContextManagerCompactionTest {
         ArrayNode m = conversation(10, 10);
         String before = m.toString();
 
-        boolean changed = manager.compactIfNeeded("c", m, new Usage(10, 1, 0, 0, 0, 0, 0), new Events(), () -> false);
+        boolean changed = manager.compactIfNeeded("c", m, new Usage(10, 1, 0, 0, 0, 0, 0, 0), new Events(), () -> false);
 
         assertFalse(changed);
         assertEquals(before, m.toString());

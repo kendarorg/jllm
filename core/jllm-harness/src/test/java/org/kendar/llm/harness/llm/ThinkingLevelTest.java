@@ -68,7 +68,11 @@ class ThinkingLevelTest {
     }
 
     private OpenAiCompatModelClient openAi(String name) {
-        return new OpenAiCompatModelClient(new LlmSettings(name, url() + "/v1", "k", "m", 100, 0, 10, false, false, false, 0),
+        return openAi(name, "m");
+    }
+    
+    private OpenAiCompatModelClient openAi(String name, String model) {
+        return new OpenAiCompatModelClient(new LlmSettings(name, url() + "/v1", "k", model, 100, 0, 10, 300, false, false, false, 0, false),
                 mapper, 1);
     }
 
@@ -107,7 +111,7 @@ class ThinkingLevelTest {
 
     @Test
     void levelOverridesTheConfiguredAnthropicBudget() {
-        AnthropicSettings s = new AnthropicSettings("k", "https://x", "m", 2048, 0, "1h", 4096, 10, false);
+        AnthropicSettings s = new AnthropicSettings("k", "https://x", "m", 2048, 0, "1h", 4096, 10, 300, false);
         AnthropicModelClient c = new AnthropicModelClient(s, mapper);
         assertEquals(4096, c.buildBody(req()).path("thinking").path("budget_tokens").asInt());
         assertEquals(8192, c.buildBody(req().withThinkingLevel(ThinkingLevel.MEDIUM))
@@ -137,7 +141,7 @@ class ThinkingLevelTest {
 
     /** A model before adaptive thinking: it takes a thinking budget. */
     private static AnthropicSettings budgetModel() {
-        return new AnthropicSettings("k", "https://api.anthropic.com", "claude-haiku-4-5", 8192, 5, "1h", 0, 600, true);
+        return new AnthropicSettings("k", "https://api.anthropic.com", "claude-haiku-4-5", 8192, 5, "1h", 0, 600, 300, true);
     }
 
     @Test
@@ -171,6 +175,41 @@ class ThinkingLevelTest {
     }
 
     @Test
+    void qwenAndGemmaTurnThinkingOnThroughTheTemplateOnEveryServer() {
+        for (String server : List.of("openai", "vllm", "llamacpp", "ollama", "qwen")) {
+            for (String model : List.of("Qwen/Qwen3-32B", "qwen3:8b", "google/gemma-4-27b-it", "GEMMA4")) {
+                for (ThinkingLevel level : List.of(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH)) {
+                    JsonNode body = openAi(server, model).buildBody(req().withThinkingLevel(level));
+                    assertTrue(body.path("chat_template_kwargs").path("enable_thinking").asBoolean(false), server + " " + model);
+                    assertFalse(body.has("reasoning_effort"), server + " " + model);
+                }
+            }
+        }
+    }
+    
+    @Test
+    void qwenTurnsThinkingOffThroughTheTemplateExceptOnOllama() {
+        JsonNode vllm = openAi("vllm", "qwen3").buildBody(req().withThinkingLevel(ThinkingLevel.MINIMAL));
+        assertFalse(vllm.path("chat_template_kwargs").path("enable_thinking").asBoolean(true));
+        assertFalse(vllm.has("reasoning_effort"));
+        JsonNode ollama = openAi("ollama", "qwen3").buildBody(req().withThinkingLevel(ThinkingLevel.MINIMAL));
+        assertEquals("none", ollama.path("reasoning_effort").asText());
+        assertFalse(ollama.has("chat_template_kwargs"));
+    }
+    
+    @Test
+    void otherModelsKeepTheReasoningEffortAndNoLevelSendsNothing() {
+        for (String model : List.of("gpt-4.1", "deepseek-r1", "llama3.1")) {
+            JsonNode body = openAi("openai", model).buildBody(req().withThinkingLevel(ThinkingLevel.HIGH));
+            assertEquals("high", body.path("reasoning_effort").asText());
+            assertFalse(body.has("chat_template_kwargs"));
+        }
+        JsonNode unset = openAi("vllm", "qwen3").buildBody(req());
+        assertFalse(unset.has("reasoning_effort"));
+        assertFalse(unset.has("chat_template_kwargs"));
+    }
+    
+    @Test
     void precedenceIsRequestThenAgentThenProvider() {
         List<ThinkingLevel> seen = new ArrayList<>();
         ScriptedModel inner = new ScriptedModel();
@@ -192,7 +231,7 @@ class ThinkingLevelTest {
     @Test
     void helperCallsTurnThinkingOffOverTheDefault() throws Exception {
         new ThinkingModelClient(openAi("llamacpp"), ThinkingLevel.HIGH).simpleComplete(null, "s", "u", 16);
-        assertEquals("minimal", body(0).path("reasoning_effort").asText());
+        assertFalse(body(0).has("reasoning_effort"), "the template rejects enable_thinking=false plus an effort");
         assertFalse(body(0).path("chat_template_kwargs").path("enable_thinking").asBoolean(true));
 
         openAi("openai").simpleComplete(null, "s", "u", 16);
@@ -215,7 +254,7 @@ class ThinkingLevelTest {
             if (seen.size() > 1) return text("ok");
             ArrayNode c = mapper.createArrayNode();
             c.addObject().put("type", "thinking").put("thinking", "long reasoning");
-            return new ModelResponse(c, "max_tokens", new Usage(10, 256, 0, 0, 0, 0, 0));
+            return new ModelResponse(c, "max_tokens", new Usage(10, 256, 0, 0, 0, 0, 0, 0));
         };
         List<Usage> usage = new ArrayList<>();
         String answer = new ThinkingModelClient(inner, ThinkingLevel.LOW).simpleComplete(null, "s", "u", 256, usage::add);
@@ -234,7 +273,7 @@ class ThinkingLevelTest {
         ScriptedModel inner = new ScriptedModel();
         inner.handler = r -> {
             n.incrementAndGet();
-            return new ModelResponse(mapper.createArrayNode(), "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0));
+            return new ModelResponse(mapper.createArrayNode(), "end_turn", new Usage(1, 1, 0, 0, 0, 0, 0, 0));
         };
         assertEquals("", new ThinkingModelClient(inner, ThinkingLevel.LOW).simpleComplete(null, "s", "u", 16));
         assertEquals(1, n.get());
@@ -242,8 +281,8 @@ class ThinkingLevelTest {
 
     @Test
     void providerCatalogAppliesTheProviderDefault() throws Exception {
-        ProviderSettings p = new ProviderSettings("q", "llamacpp", url() + "/v1", null, "m", null, 0, null, null, null,
-                null, null, null, null, ThinkingLevel.LOW, null, null, null, null, null, null, null, null, null, null);
+        ProviderSettings p = new ProviderSettings("q", "llamacpp", url() + "/v1", null, "m", null, 0, null, null, null, null,
+                null, null, null, null, ThinkingLevel.LOW, null, null, null, null, null, null, null, null, null, null, null);
         new ProviderCatalog(List.of(p), mapper, 4096, org.kendar.llm.harness.auth.OAuthCredentialResolver.none()).client("q").complete(req());
         assertEquals("low", body(0).path("reasoning_effort").asText());
     }

@@ -1,0 +1,3 @@
+repo: https://github.com/Qihoo360/harness-bench
+commit: b8d89634c6f445fcc68ceb6744a59bef6cdf4863
+checkout: .downloaded-libs/harness-bench (git-ignored; the runner clones it at this commit, never modifies it)

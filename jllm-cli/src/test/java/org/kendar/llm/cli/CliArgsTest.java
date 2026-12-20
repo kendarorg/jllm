@@ -17,6 +17,17 @@ class CliArgsTest {
     }
 
     @Test
+    void temperatureIsADecimalFromZeroToTwo() {
+        assertNull(CliArgs.temperature(Map.of()));
+        assertEquals(0.3, CliArgs.temperature(CliArgs.parse(new String[]{"--temperature", "0.3"})));
+        assertEquals(0.0, CliArgs.temperature(CliArgs.parse(new String[]{"--temperature=0"})));
+        assertEquals(2.0, CliArgs.temperature(Map.of("temperature", "2")));
+        for (String bad : new String[]{"hot", "", "-0.1", "2.1", "NaN"}) {
+            assertThrows(IllegalArgumentException.class, () -> CliArgs.temperature(Map.of("temperature", bad)), bad);
+        }
+    }
+    
+    @Test
     void bareFlagsGetEmptyValue() {
         Map<String, String> m = CliArgs.parse(new String[]{"--small-model", "--docker-remote", "--sandbox-clean",
                 "--sandbox-clean-all", "-h"});

@@ -4,6 +4,8 @@ import org.kendar.llm.eval.pin.BuildInfo;
 import org.kendar.llm.eval.pin.DirtyTree;
 import org.kendar.llm.eval.pin.Fingerprint;
 import org.kendar.llm.eval.pin.JsInfo;
+import org.kendar.llm.eval.report.EvalReports;
+import org.kendar.llm.eval.report.ReportBuilder;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -130,23 +132,12 @@ public final class EvalRun {
         if (!summarized.compareAndSet(false, true)) return;
         try {
             if (!java.nio.file.Files.isDirectory(outputDir) || !hasResults(outputDir)) return;
-            org.kendar.llm.eval.report.ReportBuilder.build(outputDir, config.updateBaseline());
-            Path history = org.kendar.llm.eval.report.History.record(outputDir, config.outputDir().resolve("history"));
-            java.util.List<Path> latest = new java.util.ArrayList<>();
-            try (var models = java.nio.file.Files.list(outputDir.getParent().getParent())) {
-                for (Path m : (Iterable<Path>) models.filter(java.nio.file.Files::isDirectory).sorted()::iterator) {
-                    try (var runs = java.nio.file.Files.list(m)) {
-                        runs.filter(r -> r.getFileName().toString().startsWith("run-")
-                                        && java.nio.file.Files.exists(r.resolve("summary.json")))
-                                .max(java.util.Comparator.comparing(r -> r.getFileName().toString()))
-                                .ifPresent(latest::add);
-                    }
-                }
-            }
-            Path summary = outputDir.getParent().getParent().resolve("summary");
-            org.kendar.llm.eval.report.ReportMerger.merge(latest, summary);
-            EvalLog.info("report: " + outputDir.resolve("report.md") + " ; summary: " + summary.resolve("merged.md")
-                    + " ; history: " + history);
+            ReportBuilder.build(outputDir, config.updateBaseline(), ReportPricing.fromSystemProperties(),
+                    config.secrets());
+            EvalReports reports = new EvalReports(outputDir.getParent().getParent());
+            reports.rebuildSummary(reports.latestRuns(), config.secrets());
+            EvalLog.info("report: " + outputDir.resolve("report.md") + " ; summary: "
+                    + reports.summaryDir().resolve("merged.md"));
         } catch (Exception e) {
             EvalLog.info("summary not written: " + config.secrets().mask(String.valueOf(e)));
         }

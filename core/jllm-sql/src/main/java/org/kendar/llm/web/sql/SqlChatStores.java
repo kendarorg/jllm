@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.kendar.llm.harness.context.mnemonic.MnemonicState;
 import org.kendar.llm.harness.context.mnemonic.MnemonicStore;
+import org.kendar.llm.harness.session.ChatSaveConflictException;
 import org.kendar.llm.harness.session.ChatSessionData;
 import org.kendar.llm.harness.session.ChatSessionStore;
 import org.kendar.llm.harness.session.ChatVisibility;
@@ -46,7 +47,7 @@ public final class SqlChatStores {
         private static final String COLS = "chat_id, agent_id, title, mode, tool_groups, input_tokens, output_tokens,"
                 + " cache_read_tokens, cache_creation_tokens, created_at, updated_at, message_count,"
                 + " qualifier_input_tokens, qualifier_output_tokens, principal, chat_tools, tainted_tool_uses,"
-                + " cost_usd, unpriced_turns";
+                + " cost_usd, unpriced_turns, reasoning_tokens, estimated_reasoning_tokens, version";
 
         private final Database db;
 
@@ -59,18 +60,45 @@ public final class SqlChatStores {
             String id = s.chatId();
             if (id == null || id.isBlank()) throw new IllegalArgumentException("Invalid chat id '" + id + "'");
             String messages = s.messagesJson() == null ? "" : s.messagesJson();
+            long expected = s.version();
+            Object[] values = {s.agentId(), s.title(), s.mode(), s.toolGroups(), s.inputTokens(), s.outputTokens(),
+                    s.cacheReadTokens(), s.cacheCreationTokens(), nanos(s.createdAt()), nanos(s.updatedAt()),
+                    s.messageCount(), s.qualifierInputTokens(), s.qualifierOutputTokens(), s.principal(),
+                    s.chatTools(), s.taintedToolUses(), s.costUsd(), s.unpricedTurns(), s.reasoningTokens(),
+                    s.estimatedReasoningTokens(), expected + 1};
             db.run(tx -> {
-                tx.upsert("chats", List.of("chat_id"), List.of("agent_id", "title", "mode", "tool_groups",
-                                "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "created_at",
-                                "updated_at", "message_count", "qualifier_input_tokens", "qualifier_output_tokens",
-                                "principal", "chat_tools", "tainted_tool_uses", "cost_usd", "unpriced_turns"),
-                        id, s.agentId(), s.title(), s.mode(), s.toolGroups(), s.inputTokens(), s.outputTokens(),
-                        s.cacheReadTokens(), s.cacheCreationTokens(), nanos(s.createdAt()), nanos(s.updatedAt()),
-                        s.messageCount(), s.qualifierInputTokens(), s.qualifierOutputTokens(), s.principal(),
-                        s.chatTools(), s.taintedToolUses(), s.costUsd(), s.unpricedTurns());
+                if (expected == 0) {
+                    if (tx.exists("SELECT 1 FROM chats WHERE chat_id = ?", id)) throw conflict(id, "it already exists");
+                    Object[] args = new Object[values.length + 1];
+                    args[0] = id;
+                    System.arraycopy(values, 0, args, 1, values.length);
+                    tx.update("INSERT INTO chats (chat_id, " + String.join(", ", WRITTEN) + ") VALUES (?"
+                            + ", ?".repeat(WRITTEN.size()) + ")", args);
+                } else {
+                    Object[] args = new Object[values.length + 2];
+                    System.arraycopy(values, 0, args, 0, values.length);
+                    args[values.length] = id;
+                    args[values.length + 1] = expected;
+                    int n = tx.update("UPDATE chats SET " + String.join(" = ?, ", WRITTEN)
+                            + " = ? WHERE chat_id = ? AND version = ?", args);
+                    if (n == 0) throw conflict(id, "it was saved by another writer after version " + expected
+                            + " was read");
+                }
                 tx.upsert("chat_log", List.of("chat_id"), List.of("messages"), id, messages);
             });
-            return s;
+            return s.withVersion(expected + 1);
+        }
+
+        /** The columns a save writes, in the order of its values (the version last). */
+        private static final List<String> WRITTEN = List.of("agent_id", "title", "mode", "tool_groups",
+                "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "created_at",
+                "updated_at", "message_count", "qualifier_input_tokens", "qualifier_output_tokens", "principal",
+                "chat_tools", "tainted_tool_uses", "cost_usd", "unpriced_turns", "reasoning_tokens",
+                "estimated_reasoning_tokens", "version");
+
+        private static ChatSaveConflictException conflict(String chatId, String why) {
+            log.warn("Save of chat {} refused: {}", chatId, why);
+            return new ChatSaveConflictException(chatId, "Chat " + chatId + " not saved: " + why);
         }
 
         @Override
@@ -120,8 +148,8 @@ public final class SqlChatStores {
         private static ChatSessionData row(java.sql.ResultSet rs) throws java.sql.SQLException {
             return new ChatSessionData(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), "",
                     rs.getString(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9),
-                    instant(rs.getLong(10)), instant(rs.getLong(11)), rs.getInt(12), rs.getLong(13), rs.getLong(14),
-                    rs.getString(15), rs.getString(16), rs.getString(17), rs.getDouble(18), rs.getInt(19));
+                    rs.getLong(20), rs.getLong(21), instant(rs.getLong(10)), instant(rs.getLong(11)), rs.getInt(12), rs.getLong(13), rs.getLong(14),
+                    rs.getString(15), rs.getString(16), rs.getString(17), rs.getDouble(18), rs.getInt(19), rs.getLong(22));
         }
     }
 
@@ -132,6 +160,11 @@ public final class SqlChatStores {
 
         public State(Database db) {
             this.db = db;
+        }
+
+        @Override
+        public List<String> names(String chatId) {
+            return db.tx(tx -> tx.query("SELECT name FROM chat_state WHERE chat_id = ? ORDER BY name", rs -> rs.getString(1), chatId));
         }
 
         @Override

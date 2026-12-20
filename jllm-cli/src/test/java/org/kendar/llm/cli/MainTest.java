@@ -122,6 +122,14 @@ class MainTest {
     }
 
     @Test
+    void temperatureFlagIsSentWithTheModelCalls() throws Throwable {
+        CliSession s = cli().start(args("--prompt", "warm", "--temperature", "0.3"));
+        s.await("echo: warm");
+        s.end();
+        assertEquals(0.3, server.agentRequests().get(0).path("temperature").asDouble(-1), 1e-9);
+    }
+    
+    @Test
     void askTokenReadsTheKeyFromStdinBeforeTheChat() throws Throwable {
         List<String> a = new ArrayList<>(List.of(args("--prompt", "keyed")));
         a.set(a.indexOf("k1"), Main.ASK_TOKEN);
@@ -725,7 +733,9 @@ class MainTest {
         assertEquals(2, r.path("turns").asInt(), r.toString());
         assertTrue(r.path("durationMs").asLong() >= 0);
         JsonNode u = r.path("usage");
-        assertEquals(List.of("input", "output", "cacheRead", "cacheCreation"), fieldNames(u));
+        assertEquals(List.of("input", "output", "cacheRead", "cacheCreation", "thinking", "thinkingSource"), fieldNames(u));
+        assertEquals(0, u.path("thinking").asLong());
+        assertEquals("reported", u.path("thinkingSource").asText());
         assertTrue(u.path("input").asLong() >= 20, r.toString());
         assertTrue(u.path("output").asLong() >= 10, r.toString());
         assertEquals(u.path("input").asLong() + 2.0 * u.path("output").asLong(), r.path("costUsd").asDouble(), 1e-9);

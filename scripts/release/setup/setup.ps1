@@ -2,7 +2,7 @@
 # downloads it (Maven Central, SHA-256 verified) into the unzipped lib-ext\. Works on Windows PowerShell and PowerShell 7.
 # Layout: next to this script jllm-<version>.zip; after setup, jllm-<version>/ holds the jars, run-*.sh/.cmd, plugins/,
 # configs/ (unsafe, webSafe, cliSafe) and lib-ext/ (filled with the chosen GraalJS edition; manifests/ lists the pinned jars).
-# Usage: .\setup.ps1 [-Zip FILE] [-Dir DIR] [-Edition community|commercial] [-AcceptLicense] [-Repo URL]
+# Usage: .\setup.ps1 [-Zip FILE] [-Dir DIR] [-Edition community|commercial] [-AcceptLicense] [-Repo URL] [-NoWizard]
 # Without a terminal, give -Edition (and -AcceptLicense for commercial).
 param(
   [string]$Zip,
@@ -10,8 +10,10 @@ param(
   [ValidateSet('community', 'commercial')][string]$Edition,
   [switch]$AcceptLicense,
   [string]$Repo,
-  [ValidateSet('mysql', 'postgres', 'all', 'none')][string]$Sql = 'all'
+  [ValidateSet('mysql', 'postgres', 'all', 'none')][string]$Sql = 'all',
+  [switch]$NoWizard
 )
+# -NoWizard: do not offer the guided setup (run-setup.cmd) at the end; it is offered only on a terminal.
 # -Sql: the JDBC drivers of the SQL store downloaded into lib-ext\ (default all; SQLite is bundled). MySQL is GPL with the
 # FOSS exception: asked y/N unless -AcceptLicense. At run time only the driver of the jdbc url is used.
 $ErrorActionPreference = 'Stop'
@@ -55,4 +57,15 @@ try {
     & (Join-Path $home_ 'fetch-sql-driver.ps1') @sqlArgs
   }
 } finally { Pop-Location }
-Write-Host "jllm is ready in ${home_}: run-cli.cmd or run-web.cmd (Java 21+ needed)"
+Write-Host "jllm is ready in ${home_}: run-cli.cmd or run-web.cmd (Java 21+ needed); run-setup.cmd for the guided setup"
+# the guided setup (a local browser wizard) only on a terminal and when asked; it runs until Ctrl+C
+if ($interactive -and -not $NoWizard) {
+  if ((Read-Host 'Start the guided setup now? [y/N]') -match '^(y|yes)$') {
+    # java directly rather than run-setup.cmd, so PowerShell 7 on Linux and macOS works too; drivers come from lib-ext
+    Push-Location $home_
+    try {
+      $cp = 'jllm-setup.jar' + [IO.Path]::PathSeparator + (Join-Path 'lib-ext' '*')
+      & java -cp $cp org.kendar.llm.setup.SetupMain
+    } finally { Pop-Location }
+  }
+}

@@ -40,6 +40,8 @@ public final class MaintenanceState {
     public MaintenanceState(SettingsSink sink) {
         this.sink = sink;
         readStored(true);
+        // another node's change, reloaded on a cluster signal or by the poll: read without this object's lock
+        if (sink != null) sink.onChange(sections -> readStored(false));
     }
 
     /** A state kept in memory only, off. */

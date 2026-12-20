@@ -41,7 +41,7 @@ final class Fixtures {
             public ModelResponse complete(ModelRequest request) {
                 ArrayNode content = MAPPER.createArrayNode();
                 content.addObject().put("type", "text").put("text", "ok");
-                return new ModelResponse(content, "end_turn", new Usage(10, 5, 0, 0, 0, 0, 0));
+                return new ModelResponse(content, "end_turn", new Usage(10, 5, 0, 0, 0, 0, 0, 0));
             }
 
             @Override

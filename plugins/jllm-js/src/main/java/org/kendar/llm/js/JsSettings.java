@@ -3,7 +3,9 @@ package org.kendar.llm.js;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * {@code plugins.js.settings}.
@@ -24,11 +26,36 @@ import java.util.Locale;
  * @param maxRunAllocatedBytes allocation budget of one run (memory watchdog of the constrained profile)
  * @param heapKillRatio      share of the JVM's old generation, after a collection, above which the watchdog kills the
  *                           biggest allocating run
+ * @param strategy           which script engine runs a script when no role entry applies: {@code in-process} (the
+ *                           default: the engine of {@code engine}), {@code isolated}, {@code constrained}, or the id an
+ *                           installed plugin contributes, e.g. {@code container}
+ * @param roleStrategies     role name to strategy id; wins over {@code strategy}. When a user's roles select several
+ *                           strategies, a contributed one beats an in-process one, then the lowest id wins. A strategy
+ *                           nobody contributes fails the run closed, it never falls back to in-process
+ * @param inProcessAllowed   administrator switch: false forbids every in-process strategy (in-process, isolated,
+ *                           constrained) even when GraalJS is installed, for a container-only operator; selecting one
+ *                           then fails the run closed. Default true
  */
 public record JsSettings(long statementLimit, int maxTimeoutSeconds, int gracefulSeconds, boolean fileJail,
                          int maxWallSeconds, int maxInnerCalls, int maxConcurrentRuns, EngineChoice engine, Policy policy,
                          long maxHeapMemory, long maxIsolateMemory, int maxStackFrames, int maxAstDepth,
-                         long maxRunAllocatedBytes, double heapKillRatio) {
+                         long maxRunAllocatedBytes, double heapKillRatio, String strategy,
+                         Map<String, String> roleStrategies, boolean inProcessAllowed) {
+
+    /** The strategy that means: the in-process engine the {@code engine} setting names. */
+    public static final String IN_PROCESS = "in-process";
+
+    public JsSettings {
+        strategy = strategy == null ? IN_PROCESS : strategy;
+        roleStrategies = roleStrategies == null ? Map.of() : Map.copyOf(roleStrategies);
+    }
+
+    /** The same settings with another in-process engine. */
+    public JsSettings withEngine(EngineChoice engine) {
+        return new JsSettings(statementLimit, maxTimeoutSeconds, gracefulSeconds, fileJail, maxWallSeconds,
+                maxInnerCalls, maxConcurrentRuns, engine, policy, maxHeapMemory, maxIsolateMemory, maxStackFrames,
+                maxAstDepth, maxRunAllocatedBytes, heapKillRatio, strategy, roleStrategies, inProcessAllowed);
+    }
 
     /** The {@code engine} setting. */
     public enum EngineChoice {
@@ -53,7 +80,7 @@ public record JsSettings(long statementLimit, int maxTimeoutSeconds, int gracefu
 
     public static JsSettings defaults() {
         return new JsSettings(1_000_000L, 120, 10, true, 300, 200, 4, EngineChoice.ISOLATED, Policy.ISOLATED,
-                256 * MIB, 1024 * MIB, 2000, 1000, 1024 * MIB, 0.85);
+                256 * MIB, 1024 * MIB, 2000, 1000, 1024 * MIB, 0.85, IN_PROCESS, Map.of(), true);
     }
 
     /**
@@ -78,7 +105,33 @@ public record JsSettings(long statementLimit, int maxTimeoutSeconds, int gracefu
                 positiveInt(n, "maxStackFrames", d.maxStackFrames()),
                 positiveInt(n, "maxAstDepth", d.maxAstDepth()),
                 size(n, "maxRunAllocatedBytes", d.maxRunAllocatedBytes()),
-                ratio(n, "heapKillRatio", d.heapKillRatio()));
+                ratio(n, "heapKillRatio", d.heapKillRatio()),
+                strategyId(n, "strategy", d.strategy()),
+                roleStrategies(n, "roleStrategies"),
+                bool(n, "inProcessAllowed", d.inProcessAllowed()));
+    }
+
+    private static String strategyId(JsonNode n, String key, String d) {
+        JsonNode v = n.get(key);
+        if (v == null || v.isNull()) return d;
+        return strategyValue(key, v);
+    }
+
+    private static String strategyValue(String key, JsonNode v) {
+        String s = v.isTextual() ? v.asText().strip().toLowerCase(Locale.ROOT) : "";
+        if (!s.matches("[a-z][a-z0-9-]*")) {
+            throw bad(key, "expected a strategy id such as in-process, isolated, constrained or container, got " + v);
+        }
+        return s;
+    }
+
+    private static Map<String, String> roleStrategies(JsonNode n, String key) {
+        JsonNode v = n.get(key);
+        if (v == null || v.isNull()) return Map.of();
+        if (!v.isObject()) throw bad(key, "expected an object of role name to strategy id, got " + v);
+        Map<String, String> m = new LinkedHashMap<>();
+        v.fields().forEachRemaining(e -> m.put(e.getKey(), strategyValue(key + "." + e.getKey(), e.getValue())));
+        return m;
     }
 
     private static IllegalArgumentException bad(String key, String what) {

@@ -37,8 +37,8 @@ class SharedProviderCredentialTest {
     }
 
     private static ProviderSettings provider(OAuthSettings oauth, String globalKey, Boolean fallback) {
-        return new ProviderSettings("work", "openai", null, globalKey, null, null, null, null, null, null, null, null,
-                null, null, null, null, "oauth", oauth, fallback, null, null, null, null, null, null);
+        return new ProviderSettings("work", "openai", null, globalKey, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, "oauth", oauth, fallback, null, null, null, null, null, null, null);
     }
 
     private OAuthSources sources(TokenStore store, ProviderSettings p) {
@@ -63,8 +63,8 @@ class SharedProviderCredentialTest {
 
     @Test
     void aMultiUserHostRefusesACallWithNoCallerInsteadOfUsingTheGlobalKey() throws Exception {
-        ProviderSettings token = new ProviderSettings("work", "openai", null, "gk", null, null, null, null, null, null,
-                null, null, null, null, null, null, "token", null, false, null, null, null, null, null, null);
+        ProviderSettings token = new ProviderSettings("work", "openai", null, "gk", null, null, null, null, null, null, null,
+                null, null, null, null, null, null, "token", null, false, null, null, null, null, null, null, null);
         TokenStore store = store();
         OAuthSources s = sources(store, token);
         ProviderAuth a = new ProviderAuth(token, s.resolver());

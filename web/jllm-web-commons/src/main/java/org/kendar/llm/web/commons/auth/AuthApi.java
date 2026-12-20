@@ -1,6 +1,8 @@
 package org.kendar.llm.web.commons.auth;
 
+import org.kendar.llm.harness.audit.AuditWriteException;
 import org.kendar.llm.harness.hooks.HookContext;
+import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.identity.LoginSessionRepository;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.identity.UserRepository;
@@ -16,7 +18,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Sign-in with login and password; the session cookie names a {@link LoginSessionRepository} session. Sign-in,
@@ -34,7 +36,7 @@ public class AuthApi {
     private final Duration sessionMaxAge;
     private final Clock clock;
     private final org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm;
-    private final Consumer<HookContext> hooks;
+    private final Function<HookContext, HookResult> hooks;
     private volatile org.kendar.llm.web.commons.DisabledUsers disabled = org.kendar.llm.web.commons.DisabledUsers.none();
 
     /** A disabled user is refused at sign-in (403). */
@@ -50,7 +52,7 @@ public class AuthApi {
      */
     public AuthApi(UserRepository users, CookieAuthentication authentication, LoginSessionRepository sessions,
                    LoginThrottle throttle, OidcProperties auth, Duration sessionMaxAge, Clock clock,
-                   org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm, Consumer<HookContext> hooks) {
+                   org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm, Function<HookContext, HookResult> hooks) {
         this.liteLlm = liteLlm;
         this.hooks = hooks;
         this.auth = auth;
@@ -115,7 +117,12 @@ public class AuthApi {
         liteLlm.signedIn(user.get()); // best effort: never fails the sign-in
         Instant notAfter = clock.instant().plus(sessionMaxAge);
         String token = sessions.create(user.get().id(), notAfter);
-        audit(user.get().id(), "auth.signin", user.get().id(), "password, from " + remoteAddress);
+        try {
+            audit(user.get().id(), "auth.signin", user.get().id(), "password, from " + remoteAddress);
+        } catch (AuditWriteException e) { // not recorded: no session
+            sessions.revoke(token);
+            throw e;
+        }
         return Reply.status(200, visible(user.get()))
                 .cookie(sessionCookie(token, Math.min(LoginSessionRepository.TTL.toSeconds(), sessionMaxAge.toSeconds()),
                         secure));
@@ -123,8 +130,9 @@ public class AuthApi {
 
     /** Ends the session of the request (204) and clears the cookie. */
     public Reply<Void> logout(Cookies cookies, boolean secure) {
-        authentication.signedIn(cookies).ifPresent(u -> audit(u.id(), "auth.signout", u.id(), null));
-        CookieAuthentication.token(cookies).ifPresent(sessions::revoke);
+        Optional<User> user = authentication.signedIn(cookies);
+        CookieAuthentication.token(cookies).ifPresent(sessions::revoke); // first: a failed audit never keeps a session
+        user.ifPresent(u -> audit(u.id(), "auth.signout", u.id(), null));
         return Reply.empty(204).cookie(sessionCookie("", 0, secure));
     }
 

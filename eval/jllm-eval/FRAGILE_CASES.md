@@ -11,7 +11,7 @@ Built only from `eval-results/history/INDEX.md`, the two recaps kept there (`*.m
 | 2026-11-22 07:43 | claude-haiku-5-5 | 1 | 95 | 98.9%; one failing case (`examples/fact-survives-compaction`, check `compactionSummaryHasSections`: summary lacked `## Work State`) |
 | 2026-11-22 07:45 to 11:24 | claude-haiku-5-5 | 1 | 21 and 3 x 148 | 100% in each run (the three full runs pass@2 and pass^2 100% where a second trial exists) |
 
-Not available: a recorded run of any other model, trace folders for the 2026-11-20 runs (`eval-results/claude-haiku-5-5/run-20261120-*` and the Qwen run folder are not in the working tree; only the recaps and JSON summaries remain), and any run of the cases or rubrics added after 2026-11-22. A case not listed in the table has no recorded result of its own in this file; read the history before treating its expectation as validated.
+Not available: a recorded run of any other model, trace folders for the 2026-11-20 runs (`eval-results/claude-haiku-5-5/run-20261120-*` and the Qwen run folder are not in the working tree; only the recaps and JSON summaries remain), and any run of the cases or rubrics added after 2026-11-22. A case not listed in the table has no recorded result of its own in this file; read the recorded runs (`eval/data/jllm-eval/tasks.md`) before treating its expectation as validated.
 
 This list names the cases whose expectation can fail for reasons unrelated to the feature, so a full run should read these traces first.
 

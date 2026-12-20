@@ -24,14 +24,29 @@ class CostBudgetTest {
     @Test
     void aMinimalValueGetsTheDefaults() throws Exception {
         CostBudget b = parse("{\"limitUsd\": 50}");
-        assertEquals(new CostBudget(50, CostBudget.Period.MONTH, 80, CostBudget.Action.BLOCK), b);
+        assertEquals(new CostBudget(50, CostBudget.Period.MONTH, 80, CostBudget.Action.BLOCK, 0, false), b);
         assertEquals(b, CostBudget.parse(b.toJson()), "the stored form reads back");
     }
 
     @Test
     void everyKeyIsRead() throws Exception {
         CostBudget b = parse("{\"limitUsd\": 2.5, \"period\": \"week\", \"warnAtPercent\": 50, \"action\": \"warn\"}");
-        assertEquals(new CostBudget(2.5, CostBudget.Period.WEEK, 50, CostBudget.Action.WARN), b);
+        assertEquals(new CostBudget(2.5, CostBudget.Period.WEEK, 50, CostBudget.Action.WARN, 0, false), b);
+    }
+
+    @Test
+    void blockUnpricedDefaultsToFalseAlsoForBlockAndRoundTrips() throws Exception {
+        CostBudget d = parse("{\"limitUsd\": 5, \"action\": \"block\"}");
+        assertFalse(d.blockUnpriced());
+        CostBudget b = parse("{\"limitUsd\": 5, \"blockUnpriced\": true}");
+        assertTrue(b.blockUnpriced());
+        assertEquals(b, CostBudget.parse(b.toJson()));
+        assertTrue(b.withLimit(9).blockUnpriced());
+        assertFalse(CostBudget.parse(d.toJson()).blockUnpriced());
+        for (String bad : List.of("{\"limitUsd\": 5, \"blockUnpriced\": \"yes\"}",
+                "{\"limitUsd\": 5, \"blockUnpriced\": 1}")) {
+            assertThrows(IllegalArgumentException.class, () -> parse(bad), bad);
+        }
     }
 
     @Test
@@ -46,9 +61,9 @@ class CostBudgetTest {
             assertThrows(IllegalArgumentException.class, () -> parse(bad), bad);
         }
         assertThrows(IllegalArgumentException.class,
-                () -> new CostBudget(5, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK, Double.NaN));
+                () -> new CostBudget(5, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK, Double.NaN, false));
         assertThrows(IllegalArgumentException.class,
-                () -> new CostBudget(5, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK, Double.POSITIVE_INFINITY));
+                () -> new CostBudget(5, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK, Double.POSITIVE_INFINITY, false));
     }
 
     @Test
@@ -61,9 +76,9 @@ class CostBudgetTest {
             assertThrows(IllegalArgumentException.class, () -> parse(bad), bad);
         }
         assertThrows(IllegalArgumentException.class,
-                () -> new CostBudget(Double.POSITIVE_INFINITY, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK));
+                () -> new CostBudget(Double.POSITIVE_INFINITY, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK, 0, false));
         assertThrows(IllegalArgumentException.class,
-                () -> new CostBudget(Double.NaN, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK));
+                () -> new CostBudget(Double.NaN, CostBudget.Period.DAY, 80, CostBudget.Action.BLOCK, 0, false));
     }
 
     @Test

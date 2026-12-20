@@ -42,7 +42,8 @@ subclass. Use `IllegalArgumentException`/`IllegalStateException` for programming
 ## Building and testing
 
 See the [README](README.md). Tests that need a model or Docker are separate from the default build; the evaluation
-module only builds with the `eval` Maven profile ([jllm-eval](eval/jllm-eval/README.md)).
+modules only build with the `eval` Maven profile ([jllm-eval](eval/jllm-eval/README.md)); evaluations and benchmarks
+are run from [jllm-eval-runner](wizards/jllm-eval-runner/README.md).
 
 ## Building: JDK
 

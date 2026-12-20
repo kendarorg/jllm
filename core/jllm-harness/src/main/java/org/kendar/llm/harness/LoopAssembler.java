@@ -107,6 +107,10 @@ final class LoopAssembler {
                 s.contentWarnings());
         RunExecutor runs = new RunExecutor(catalog, sessions, () -> ref[0].subAgents(), model, fast);
         if (s.services().lookup(AgentRuns.class).isEmpty()) s.services().publish(AgentRuns.class, runs);
+        if (s.box() instanceof org.kendar.llm.harness.sandbox.ContainerExec containers
+                && s.services().lookup(org.kendar.llm.harness.sandbox.ContainerExec.class).isEmpty()) {
+            s.services().publish(org.kendar.llm.harness.sandbox.ContainerExec.class, containers);
+        }
         // the global limits are read per run (a change applies to the next run), the user's override laid over them
         java.util.function.Supplier<org.kendar.llm.harness.auth.RunLimits> globalLimits = s.globalLimits() != null
                 ? s.globalLimits()
@@ -139,7 +143,9 @@ final class LoopAssembler {
                 s.verificationDigest(), globalLimits));
         ref[0] = loop;
         stopHooks(s, loop);
-        AgentService service = new AgentService(loop, sessions, approvals, mapper, config, maxParallel);
+        // a shared cluster published by the host: the runs are seen, steered and answered from every node
+        AgentService service = new AgentService(loop, sessions, approvals, mapper, config, maxParallel,
+                s.services().lookup(org.kendar.llm.cluster.Cluster.class).orElse(null));
         StorageQuota quota = s.tools().quota();
         // whatever path deletes a chat (REST, /chats, retention): drop what is kept for it in memory
         sessions.onDelete(id -> {
@@ -163,7 +169,8 @@ final class LoopAssembler {
     /**
      * Raises an answered approval dialog as {@code AUDIT} ({@code approval.granted} or {@code approval.denied}): actor
      * the chat's user, target the dialog type, detail the title (tool name, host; never the preview or arguments) and
-     * how it was decided.
+     * how it was decided. Throws {@link org.kendar.llm.harness.audit.AuditWriteException} when a hook denies the event
+     * (it could not be recorded): the approval service then rejects a granted dialog.
      */
     private static void auditApproval(Spec s, ApprovalService.Decided d) {
         var principal = s.identity() == null ? null : s.identity().principalOf(d.approval().chatId());
@@ -176,7 +183,8 @@ final class LoopAssembler {
                 + (d.decision().rememberDir() ? ", for the folder" : "") + ")";
         event.put("detail", detail.length() > 500 ? detail.substring(0, 499) + "…" : detail);
         event.put("chatId", d.approval().chatId());
-        s.hooks().run(org.kendar.llm.harness.hooks.HookContext.audit(event, action + " " + d.approval().type()));
+        var r = s.hooks().run(org.kendar.llm.harness.hooks.HookContext.audit(event, action + " " + d.approval().type()));
+        if (r.denied()) throw new org.kendar.llm.harness.audit.AuditWriteException(r.denyReason());
     }
 
     /** Verify-on-stop from the settings: after the hooks added in code and by plugins. */

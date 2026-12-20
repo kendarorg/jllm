@@ -26,7 +26,6 @@
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <central-publish.skip>true</central-publish.skip>
     </properties>
 
     <dependencies>
@@ -117,6 +116,7 @@
                         <phase>verify</phase>
                         <goals><goal>check</goal></goals>
                         <configuration>
+                            <skip>${skipTests}</skip>
                             <rules>
                                 <rule>
                                     <element>PACKAGE</element>

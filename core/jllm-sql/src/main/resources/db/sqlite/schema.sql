@@ -97,16 +97,33 @@ CREATE TABLE IF NOT EXISTS agents (
     name TEXT NOT NULL PRIMARY KEY,
     doc  TEXT NOT NULL
 );
--- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); tarball is a BigFilesStorage key.
+-- The backup of a removed sandbox container: one row per owner (chat/<id> or user/<id>); snapshot is the id of the
+-- workspace snapshot taken with it (in the snapshot store), image the docker commit of the container.
 CREATE TABLE IF NOT EXISTS sandbox_backups (
     owner_key   TEXT PRIMARY KEY,
     image       TEXT,
-    tarball     TEXT NOT NULL,
+    snapshot    TEXT NOT NULL,
     docker_host TEXT NOT NULL,
     created_at  INTEGER NOT NULL,
     expires_at  INTEGER NOT NULL,
     user_id     TEXT
 );
+-- The workspace snapshot of a conversation step: the snapshot (owner and id in the snapshot store) and the chat step it
+-- matches (the number of messages of the chat), with its size, what it added to the store and how long it took.
+CREATE TABLE IF NOT EXISTS workspace_snapshots (
+    owner_key   TEXT NOT NULL,
+    snapshot_id TEXT NOT NULL,
+    chat_id     TEXT NOT NULL,
+    step        INTEGER NOT NULL,
+    reason      TEXT NOT NULL,
+    backend     TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    added_bytes INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    PRIMARY KEY (owner_key, snapshot_id)
+);
+CREATE INDEX IF NOT EXISTS idx_wsnap_chat ON workspace_snapshots(chat_id);
 CREATE TABLE IF NOT EXISTS chats (
     chat_id                 TEXT PRIMARY KEY,
     agent_id                TEXT,
@@ -126,7 +143,10 @@ CREATE TABLE IF NOT EXISTS chats (
     chat_tools              TEXT,
     tainted_tool_uses       TEXT,
     cost_usd                REAL NOT NULL DEFAULT 0,
-    unpriced_turns          INTEGER NOT NULL DEFAULT 0
+    reasoning_tokens        INTEGER NOT NULL DEFAULT 0,
+    estimated_reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    unpriced_turns          INTEGER NOT NULL DEFAULT 0,
+    version                 INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_chats_updated ON chats(updated_at);
 CREATE INDEX IF NOT EXISTS idx_chats_principal ON chats(principal, updated_at);
@@ -203,5 +223,11 @@ CREATE TABLE IF NOT EXISTS audit_events (
 CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_events(at);
 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_events(actor);
 CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_events(action);
+
+CREATE TABLE IF NOT EXISTS audit_forward (
+    sink       TEXT NOT NULL PRIMARY KEY,
+    last_seq   INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL PRIMARY KEY);

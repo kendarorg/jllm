@@ -2,6 +2,7 @@ package org.kendar.llm.web.commons.legal;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.identity.Principal;
 import org.kendar.llm.harness.identity.UserLifecycle;
 import org.kendar.llm.harness.settings.FileSettingsSink;
@@ -40,8 +41,11 @@ class LegalApiTest {
 
     private LegalApi api(LegalPages pages) {
         return new LegalApi(pages, new FileSettingsSink(dir.resolve("s.json")),
-                ctx -> events.add(ctx.input().path("action").asText() + "|" + ctx.input().path("actor").asText() + "|"
-                        + ctx.input().path("detail").asText()),
+                ctx -> {
+                    events.add(ctx.input().path("action").asText() + "|" + ctx.input().path("actor").asText() + "|"
+                            + ctx.input().path("detail").asText());
+                    return HookResult.allow();
+                },
                 Clock.systemUTC(), "abuse@example.com");
     }
 

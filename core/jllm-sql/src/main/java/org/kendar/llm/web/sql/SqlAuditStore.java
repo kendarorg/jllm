@@ -1,17 +1,23 @@
 package org.kendar.llm.web.sql;
 
 import org.kendar.llm.harness.audit.AuditChain;
+import org.kendar.llm.harness.audit.AuditHead;
 import org.kendar.llm.harness.audit.AuditQuery;
 import org.kendar.llm.harness.audit.AuditRecord;
 import org.kendar.llm.harness.audit.AuditStore;
 import org.kendar.llm.harness.audit.AuditVerification;
+import org.kendar.llm.harness.audit.AuditWriteException;
+import org.kendar.llm.harness.audit.SequencedAuditStore;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -19,9 +25,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * retention. {@code seq} orders the chain: a batch reads the last row and inserts after it in one transaction; two
  * servers inserting the same {@code seq} collide on the primary key and the loser retries on the new tail. Each row
  * keeps the hash of the row before it ({@code prev_hash}) and its own ({@code hash}), computed as in
- * {@link AuditChain}.
+ * {@link AuditChain}. The delivery cursors of {@link SequencedAuditStore} are the rows of {@code audit_forward}
+ * ({@code sink}, {@code last_seq}, {@code updated_at}); retention keeps every row a cursor has not passed.
  */
-public final class SqlAuditStore implements AuditStore {
+public final class SqlAuditStore implements SequencedAuditStore {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SqlAuditStore.class);
     private static final int RETRIES = 5;
@@ -60,13 +67,18 @@ public final class SqlAuditStore implements AuditStore {
                     }
                 });
                 return;
-            } catch (RuntimeException e) { // boundary: an audit write never fails the caller
+            } catch (RuntimeException e) { // boundary: counted, then raised as an audit write failure
                 if (Tx.isDuplicate(e) && attempt < RETRIES) continue; // another server appended meanwhile
                 failures.addAndGet(records.size());
-                log.warn("Audit write failed ({} records): {}", records.size(), e.toString());
-                return;
+                throw new AuditWriteException("Audit write failed (" + records.size() + " records): " + e, e);
             }
         }
+    }
+
+    @Override
+    public Optional<AuditHead> head() {
+        return db.tx(tx -> tx.one("SELECT seq, id, hash, action FROM audit_events ORDER BY seq DESC LIMIT 1",
+                rs -> new AuditHead(rs.getString("id"), rs.getLong("seq"), rs.getString("hash"), rs.getString("action"))));
     }
 
     @Override
@@ -102,7 +114,7 @@ public final class SqlAuditStore implements AuditStore {
     @Override
     public int purgeBefore(Instant cutoff) {
         // `at` is each node's own clock, the chain is ordered by seq: purge a contiguous prefix by seq, never by `at`,
-        // and keep the newest row as the chain anchor
+        // keep the newest row as the chain anchor and every row a delivery cursor has not passed
         return db.tx(tx -> {
             List<Long> min = tx.query("SELECT MIN(seq) AS m FROM audit_events WHERE at >= ?",
                     rs -> rs.getObject("m") == null ? null : rs.getLong("m"), cutoff.toEpochMilli());
@@ -113,12 +125,80 @@ public final class SqlAuditStore implements AuditStore {
                 keepFrom = max.isEmpty() ? null : max.get(0);
             }
             if (keepFrom == null) return 0;
+            List<Cursor> behind = tx.query("SELECT sink, last_seq, updated_at FROM audit_forward WHERE last_seq < ? "
+                    + "ORDER BY last_seq, sink", SqlAuditStore::cursor, keepFrom - 1);
+            if (!behind.isEmpty()) {
+                Cursor lowest = behind.get(0);
+                long held = lowest.seq() + 1;
+                if (tx.exists("SELECT 1 FROM audit_events WHERE seq >= ? AND seq < ?", held, keepFrom)) {
+                    log.warn("Audit retention held back by the delivery cursor of '{}' (seq {}, last moved {}): the "
+                                    + "records from seq {} are kept until they are delivered; delete its row of "
+                                    + "audit_forward if the sink is no longer used", lowest.sink(), lowest.seq(),
+                            lowest.updatedAt(), held);
+                }
+                keepFrom = held;
+            }
             return tx.update("DELETE FROM audit_events WHERE seq < ?", keepFrom);
         });
     }
 
     @Override
+    public List<SequencedRecord> readAfter(long seq, int limit) {
+        if (limit < 1) throw new IllegalArgumentException("limit must be 1 or more");
+        return db.tx(tx -> tx.query("SELECT " + COLUMNS + " FROM audit_events WHERE seq > ? ORDER BY seq LIMIT ?",
+                rs -> {
+                    Row r = row(rs);
+                    return new SequencedRecord(r.seq(), r.record());
+                }, seq, limit));
+    }
+
+    @Override
+    public long lastSeq() {
+        return db.tx(tx -> tx.one("SELECT MAX(seq) AS m FROM audit_events",
+                rs -> rs.getObject("m") == null ? 0L : rs.getLong("m")).orElse(0L));
+    }
+
+    @Override
+    public Optional<Cursor> cursor(String sink) {
+        return db.tx(tx -> tx.one("SELECT sink, last_seq, updated_at FROM audit_forward WHERE sink = ?",
+                SqlAuditStore::cursor, sink));
+    }
+
+    @Override
+    public void initCursor(String sink, long seq) {
+        try {
+            db.run(tx -> {
+                if (tx.exists("SELECT 1 FROM audit_forward WHERE sink = ?", sink)) return;
+                tx.update("INSERT INTO audit_forward (sink, last_seq, updated_at) VALUES (?, ?, ?)", sink, seq,
+                        System.currentTimeMillis());
+            });
+        } catch (RuntimeException e) {
+            if (!Tx.isDuplicate(e)) throw e; // another server created it meanwhile: that one stays
+        }
+    }
+
+    @Override
+    public boolean advanceCursor(String sink, long expected, long to) {
+        return db.tx(tx -> tx.update("UPDATE audit_forward SET last_seq = ?, updated_at = ? WHERE sink = ? "
+                + "AND last_seq = ?", to, System.currentTimeMillis(), sink, expected)) == 1;
+    }
+
+    @Override
+    public List<Cursor> cursors() {
+        return db.tx(tx -> tx.query("SELECT sink, last_seq, updated_at FROM audit_forward ORDER BY sink",
+                SqlAuditStore::cursor));
+    }
+
+    @Override
     public AuditVerification verify() {
+        // the anchors by the seq they name, each with the seq of its own row
+        Map<Long, List<Anchor>> anchors = new HashMap<>();
+        for (Row r : db.tx(tx -> tx.query("SELECT " + COLUMNS + " FROM audit_events WHERE action = ? ORDER BY seq",
+                SqlAuditStore::row, AuditHead.ANCHOR))) {
+            AuditHead h = AuditHead.ofAnchor(r.record());
+            if (h != null) anchors.computeIfAbsent(h.seq(), k -> new ArrayList<>()).add(new Anchor(r.seq(), h));
+        }
+        Anchor confirmed = null;
         long checked = 0;
         long after = Long.MIN_VALUE;
         String prevHash = null;
@@ -129,20 +209,33 @@ public final class SqlAuditStore implements AuditStore {
                     + "LIMIT ?", SqlAuditStore::row, from, PAGE));
             for (Row r : page) {
                 String where = "seq " + r.seq() + " (" + r.record().id() + ")";
+                AuditHead last = confirmed == null ? null : confirmed.head();
                 if (!first && !Objects.equals(prevHash, r.prev())) {
                     return AuditVerification.broken(checked, where, "The row does not carry the hash of the row before "
-                            + "it: a row was removed or inserted");
+                            + "it: a row was removed or inserted", last);
                 }
                 if (!AuditChain.hash(r.record(), r.prev()).equals(r.hash())) {
-                    return AuditVerification.broken(checked, where, "The row does not match its hash: it was changed");
+                    return AuditVerification.broken(checked, where, "The row does not match its hash: it was changed",
+                            last);
+                }
+                for (Anchor a : anchors.getOrDefault(r.seq(), List.of())) {
+                    if (!a.head().id().equals(r.record().id()) || !a.head().hash().equals(r.hash())) {
+                        return AuditVerification.broken(checked, where, "The row does not match the anchor at seq "
+                                + a.seq() + ": the chain was rewritten at or before this row", last);
+                    }
+                    if (confirmed == null || a.seq() > confirmed.seq()) confirmed = a;
                 }
                 first = false;
                 prevHash = r.hash();
                 after = r.seq();
                 checked++;
             }
-            if (page.size() < PAGE) return AuditVerification.valid(checked);
+            if (page.size() < PAGE) return AuditVerification.valid(checked, confirmed == null ? null : confirmed.head());
         }
+    }
+
+    /** An anchor row ({@code seq}) and the head it names. */
+    private record Anchor(long seq, AuditHead head) {
     }
 
     @Override
@@ -153,6 +246,10 @@ public final class SqlAuditStore implements AuditStore {
     /** The database belongs to {@link SqlStores}, which closes it. */
     @Override
     public void close() {
+    }
+
+    private static Cursor cursor(ResultSet rs) throws SQLException {
+        return new Cursor(rs.getString("sink"), rs.getLong("last_seq"), Instant.ofEpochMilli(rs.getLong("updated_at")));
     }
 
     private static Row row(ResultSet rs) throws SQLException {

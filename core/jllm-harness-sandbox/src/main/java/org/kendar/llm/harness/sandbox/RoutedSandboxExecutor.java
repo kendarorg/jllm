@@ -197,6 +197,16 @@ public final class RoutedSandboxExecutor implements SandboxExecutor {
         return of(chatId).backup(chatId);
     }
 
+    @Override
+    public SnapshotOutcome snapshot(String chatId, long step, String reason) {
+        return of(chatId).snapshot(chatId, step, reason);
+    }
+
+    @Override
+    public boolean restoreSnapshot(String chatId, long step) {
+        return of(chatId).restoreSnapshot(chatId, step);
+    }
+
     /** Cleans every runner: a chat whose role changed may have left a container of the former kind. */
     @Override
     public String clean(String chatId) {

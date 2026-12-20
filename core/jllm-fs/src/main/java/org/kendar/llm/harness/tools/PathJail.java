@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.tools;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import org.kendar.llm.harness.tools.PathResolver.JailedPath;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,13 +28,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * A path is resolved once ({@link #resolve}: lexical check and a real-path check of the deepest existing ancestor),
  * then every operation walks it again, one component at a time, from the real root:
  * <ul>
- *     <li><b>Secure strategy</b> (Linux, macOS: any file system where {@link Files#newDirectoryStream} returns a
+ *     <li><b>Secure strategy</b> (Linux: any file system where {@link Files#newDirectoryStream} returns a
  *     {@link SecureDirectoryStream}): each directory is opened relative to its parent with {@code O_NOFOLLOW}
  *     ({@code openat}), the last component is opened, replaced ({@code renameat}) or deleted ({@code unlinkat})
  *     relative to the open parent, again without following a link. A link swapped in at any point makes the open
  *     fail; it can never lead outside the root. NIO has no {@code mkdirat}: a missing directory is created by path and
  *     reopened without following links, so a lost race leaves at worst an empty directory elsewhere.</li>
- *     <li><b>Verify strategy</b> (Windows, or a Unix file system without secure streams): the last component is
+ *     <li><b>Verify strategy</b> (Windows, macOS, or a Unix file system without secure streams): the last component is
  *     opened with {@code NOFOLLOW_LINKS} (on Windows also {@code NOSHARE_DELETE}, so the open file cannot be renamed
  *     or deleted while it is open), then the real path of its directory is checked again and the entry is checked not
  *     to be a link; on a mismatch the file is closed and the call refused. A file the open created is removed again,
@@ -205,7 +206,7 @@ public final class PathJail {
         if (jp.components().isEmpty()) throw new IOException("Cannot rename the root: " + jp.lexical());
         if (newName == null || newName.isEmpty() || newName.equals(".") || newName.equals("..")
                 || newName.indexOf('/') >= 0 || newName.indexOf('\\') >= 0) {
-            throw new IllegalArgumentException("Invalid name: " + newName);
+            throw new ToolInputException("Invalid name: " + newName);
         }
         try (Located l = locate(jp, false, false, true)) {
             if (l.dir().stat(l.name()) == null) throw new NoSuchFileException(jp.lexical().toString());
@@ -395,7 +396,7 @@ public final class PathJail {
                         }
                     }
                     if (last) {
-                        if (a == null && finalFromLink) throw new IllegalArgumentException(shown + " is a dangling link");
+                        if (a == null && finalFromLink) throw new ToolInputException(shown + " is a dangling link");
                         Located l = new Located(dir, name);
                         dir = null; // owned by the result
                         return l;

@@ -48,7 +48,7 @@ public final class LiteLlmKeys {
     private static final Duration SPEND_TTL = Duration.ofSeconds(30);
     private static final Duration SPEND_FAILURE_TTL = Duration.ofSeconds(10);
     private static final int BACKGROUND_QUEUE = 256;
-    private static final LiteLlmKeys OFF = new LiteLlmKeys(null, null, null, null, null, null, null, null);
+    private static final LiteLlmKeys OFF = new LiteLlmKeys(null, null, null, null, null, null, null, null, null);
 
     private final AgentHarness harness;
     private final UserRepository users;
@@ -59,6 +59,9 @@ public final class LiteLlmKeys {
     private final Clock clock;
     private final Executor background;
     private final Map<String, Object> locks = new ConcurrentHashMap<>();
+    private final org.kendar.llm.cluster.Cluster cluster;
+    /** How long the cluster lease of a user's sync is held at most, and waited for. */
+    private static final Duration SYNC_LEASE = Duration.ofSeconds(60);
     private final Map<String, Cached> spend = new ConcurrentHashMap<>();
     private volatile Map<String, Object> lastSync;
     private final Object idle = new Object();
@@ -75,11 +78,13 @@ public final class LiteLlmKeys {
      * @param spendLookup the spend of a user at the proxy (budget display and the reset date of a budget error)
      * @param defaults    the limits of a role without a {@code litellm} setting
      * @param background  where the key creation after a sign-in and the role-driven updates run
+     * @param cluster     one sync of a user at a time over every node (two nodes would make two keys)
      */
     public LiteLlmKeys(AgentHarness harness, UserRepository users, Permissions permissions,
                        LiteLlmKeyProvisioner provisioner,
                        Function<String, Optional<LiteLlmAdminClient.SpendInfo>> spendLookup, LiteLlmLimits defaults,
-                       Clock clock, Executor background) {
+                       Clock clock, Executor background, org.kendar.llm.cluster.Cluster cluster) {
+        this.cluster = cluster;
         this.harness = harness;
         this.users = users;
         this.permissions = permissions;
@@ -97,7 +102,8 @@ public final class LiteLlmKeys {
 
     /** Over a proxy admin client, with the background work on a bounded pool of daemon threads. */
     public static LiteLlmKeys over(AgentHarness harness, UserRepository users, Permissions permissions,
-                                   LiteLlmAdminClient admin, LiteLlmLimits defaults) {
+                                   LiteLlmAdminClient admin, LiteLlmLimits defaults,
+                                   org.kendar.llm.cluster.Cluster cluster) {
         var thread = new ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(BACKGROUND_QUEUE),
                 r -> {
                     Thread t = new Thread(r, "litellm-keys");
@@ -105,7 +111,7 @@ public final class LiteLlmKeys {
                     return t;
                 });
         return new LiteLlmKeys(harness, users, permissions, new org.kendar.llm.harness.llm.AdminLiteLlmKeyProvisioner(admin),
-                admin::userInfo, defaults, Clock.systemUTC(), thread);
+                admin::userInfo, defaults, Clock.systemUTC(), thread, cluster);
     }
 
     public boolean enabled() {
@@ -334,25 +340,53 @@ public final class LiteLlmKeys {
         if (sources.isEmpty()) return Outcome.UPDATED;
         String id = user.id();
         synchronized (locks.computeIfAbsent(id, k -> new Object())) {
-            User current = users.find(id).orElse(null);
-            if (current == null) return Outcome.UPDATED; // deleted meanwhile
-            String existing = null;
-            for (String s : sources) {
-                existing = keyOf(id, s);
-                if (existing != null) break;
-            }
-            LiteLlmLimits limits = limitsOf(current);
-            LiteLlmKeyProvisioner.Provisioned p = provisioner.sync(id, current.role(), existing, limits);
-            for (String s : sources) {
-                if (!p.key().equals(keyOf(id, s))) {
-                    harness.auth().saveLogin(id, s, ProviderTokenLogin.token(p.key()));
+            String lease = "litellm:sync:" + id;
+            awaitLease(lease);
+            try {
+                return syncHeld(id, actor, sources);
+            } finally {
+                try {
+                    cluster.locks().release(lease, cluster.nodeId());
+                } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
+                    log.warn("LiteLLM sync lease of {} not released (it expires in {}): {}", id, SYNC_LEASE, e.getMessage());
                 }
             }
-            spend.remove(id);
-            AdminAudit.emit(harness, actor, p.created() ? "litellm.key.create" : "litellm.key.update", id,
-                    "role=" + current.role() + " limits=" + limits);
-            return p.created() ? Outcome.CREATED : Outcome.UPDATED;
         }
+    }
+
+    /** Waits for the cluster lease of a user's sync. @throws IllegalStateException when it is not had in time */
+    private void awaitLease(String lease) {
+        long end = System.nanoTime() + SYNC_LEASE.toNanos();
+        while (!cluster.locks().acquire(lease, cluster.nodeId(), SYNC_LEASE)) { // unavailable: the sync fails
+            if (System.nanoTime() > end) throw new IllegalStateException("Another node is syncing the LiteLLM key of this user");
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting to sync a LiteLLM key", e);
+            }
+        }
+    }
+
+    private Outcome syncHeld(String id, String actor, List<String> sources) {
+        User current = users.find(id).orElse(null);
+        if (current == null) return Outcome.UPDATED; // deleted meanwhile
+        String existing = null;
+        for (String s : sources) {
+            existing = keyOf(id, s);
+            if (existing != null) break;
+        }
+        LiteLlmLimits limits = limitsOf(current);
+        LiteLlmKeyProvisioner.Provisioned p = provisioner.sync(id, current.role(), existing, limits);
+        for (String s : sources) {
+            if (!p.key().equals(keyOf(id, s))) {
+                harness.auth().saveLogin(id, s, ProviderTokenLogin.token(p.key()));
+            }
+        }
+        spend.remove(id);
+        AdminAudit.emit(harness, actor, p.created() ? "litellm.key.create" : "litellm.key.update", id,
+                "role=" + current.role() + " limits=" + limits);
+        return p.created() ? Outcome.CREATED : Outcome.UPDATED;
     }
 
     private String keyOf(String userId, String source) {

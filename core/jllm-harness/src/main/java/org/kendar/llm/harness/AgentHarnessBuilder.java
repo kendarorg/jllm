@@ -487,6 +487,13 @@ public final class AgentHarnessBuilder {
                 .map(org.kendar.llm.harness.tools.HarnessTool::name).toList());
         AuthAssembler.Auth auth = AuthAssembler.assemble(authSources, credentials, userPolicies, principalDirectory,
                 sessions, budgetGuard);
+        if (plugins.services.lookup(org.kendar.llm.harness.auth.CallerRoles.class).isEmpty()) {
+            var identity = auth.identity();
+            plugins.services.publish(org.kendar.llm.harness.auth.CallerRoles.class, ctx -> {
+                var principal = ctx == null ? null : identity.principalOf(ctx.chatId());
+                return principal == null ? java.util.Set.of() : principal.roles();
+            });
+        }
         ExternalSources sources = new ExternalSources(tools.registry(), settings, auth.http(), mapper,
                 auth.identity(), auth.tokenStore(), auth.oauth()::specHeaders);
         try {
@@ -503,7 +510,7 @@ public final class AgentHarnessBuilder {
                     sources, tools.skills(), box, subAgentRunLog, wired.context(), cfg,
                     tools.permissionRules(), contentWarnings, plugins.services, models.providers(),
                     models.modelSwitch(), models.fastSwitch(), models.maxParallel(), tools.checkpoints(), tools.quota(), facade,
-                    plugins.hooks, wired.runs(), metrics, settings.defaultProvider()));
+                    plugins.hooks, wired.runs(), metrics, settings.defaultProvider(), stateStore));
             plugins.commands.forEach(c -> harness.commands().register(c.name(), c.description(), c.command()));
             return harness;
         } catch (RuntimeException | Error e) { // boundary: close the MCP processes, rethrown unchanged

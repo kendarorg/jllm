@@ -31,8 +31,15 @@ version=$(sed -n 's:.*<graalvm.version>\(.*\)</graalvm.version>.*:\1:p' "$root/p
 [ -n "$version" ] || { echo "graalvm.version not found in $root/pom.xml" >&2; exit 1; }
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-mvn -q -B -f "$here/pom.xml" -P"$edition" "-Dgraalvm.version=$version" "-Dgraal.out=$work" \
-  -Dmdep.useRepositoryLayout=true dependency:copy-dependencies >&2
+# the plugin is named by groupId:artifactId (version from pom.xml, no prefix lookup); a throttled or flaky repository
+# (HTTP 429, resets) is retried with a growing pause
+attempt=1
+until mvn -q -B -f "$here/pom.xml" -P"$edition" "-Dgraalvm.version=$version" "-Dgraal.out=$work" \
+    -Dmdep.useRepositoryLayout=true org.apache.maven.plugins:maven-dependency-plugin:copy-dependencies >&2; do
+  [ "$attempt" -lt 5 ] || { echo "maven failed to resolve the GraalJS set after $attempt attempts" >&2; exit 1; }
+  echo "maven resolution failed (attempt $attempt), retrying in $((attempt * 15))s" >&2
+  sleep $((attempt * 15)); attempt=$((attempt + 1))
+done
 # licences of every resolved pom (jar or pom artifact)
 terms=""
 while IFS= read -r pom; do

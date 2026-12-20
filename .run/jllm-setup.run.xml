@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="jllm-setup" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="org.kendar.llm.setup.SetupMain" />
+    <module name="jllm-setup" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

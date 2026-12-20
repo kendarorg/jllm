@@ -1,5 +1,6 @@
 package org.kendar.llm.harness.agent;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -95,11 +96,11 @@ public class RequestToolGroupTool implements HarnessTool {
         for (JsonNode g : input.path("groups")) {
             if (g.isTextual()) requested.add(g.asText());
         }
-        if (requested.isEmpty()) throw new IllegalArgumentException("'groups' must be a non-empty array of strings");
+        if (requested.isEmpty()) throw new ToolInputException("'groups' must be a non-empty array of strings");
         Set<String> known = allGroups();
         List<String> unknown = requested.stream().filter(g -> !known.contains(g)).toList();
         if (!unknown.isEmpty()) {
-            throw new IllegalArgumentException("Unknown tool group(s) " + unknown + "; available: " + known);
+            throw new ToolInputException("Unknown tool group(s) " + unknown + "; available: " + known);
         }
         sessions.addToolGroups(ctx.chatId(), requested);
         return "Enabled " + requested + ". Their tools are available from your next step.";

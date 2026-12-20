@@ -171,7 +171,7 @@ class RoleSettingsTest {
     void sandboxLimitsAndCleanupAreValidatedNormalizedAndRoundTrip() throws Exception {
         JsonNode in = MAPPER.readTree("{\"kind\":\"docker-isolated\",\"limits\":{\"memory\":\"2G\",\"cpus\":\"1.5\",\"pidsLimit\":64},"
                 + "\"cleanup\":{\"idleMinutes\":30,\"action\":\"backup+remove\",\"retentionDays\":7,"
-                + "\"maxWorkspaceBytes\":1048576,\"maxImageBytes\":2097152}}");
+                + "\"maxWorkspaceBytes\":1048576,\"maxImageBytes\":2097152,\"keepImages\":2}}");
         RoleSandbox sb = RoleSandbox.parse(in);
         assertEquals("2G", sb.limits().memory());
         assertEquals("backup-remove", sb.cleanup().action(), "backup+remove is read as backup-remove");
@@ -179,6 +179,7 @@ class RoleSettingsTest {
         var merged = sb.cleanup().over(org.kendar.llm.harness.HarnessConfig.Cleanup.defaults());
         assertEquals(30, merged.idleMinutes());
         assertEquals(2097152, merged.maxImageBytes());
+        assertEquals(2, merged.keepImages());
         // unset fields keep the configured default
         var partial = RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\",\"cleanup\":{\"idleMinutes\":5}}"));
         assertEquals(org.kendar.llm.harness.HarnessConfig.Cleanup.DEFAULT_MAX_IMAGE_BYTES,
@@ -191,7 +192,7 @@ class RoleSettingsTest {
                     () -> RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\",\"limits\":" + bad + "}")), bad);
         }
         for (String bad : List.of("{\"action\":\"explode\"}", "{\"idleMinutes\":-1}", "{\"retentionDays\":-1}",
-                "{\"maxWorkspaceBytes\":-5}", "{\"maxImageBytes\":-5}", "{\"maxImageBytes\":1.5}", "{\"idleMinutes\":\"soon\"}",
+                "{\"maxWorkspaceBytes\":-5}", "{\"maxImageBytes\":-5}", "{\"maxImageBytes\":1.5}", "{\"idleMinutes\":\"soon\"}", "{\"keepImages\":-1}", "{\"keepImages\":101}",
                 "{\"keep\":1}")) {
             assertThrows(IllegalArgumentException.class,
                     () -> RoleSandbox.parse(MAPPER.readTree("{\"kind\":\"docker-open\",\"cleanup\":" + bad + "}")), bad);

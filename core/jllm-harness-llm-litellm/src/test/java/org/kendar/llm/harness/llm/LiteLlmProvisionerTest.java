@@ -66,6 +66,37 @@ class LiteLlmProvisionerTest {
     }
 
     @Test
+    void aConflictIsRecognisedByLookupNotByErrorText() {
+        prov.create("u1", "dev", LIMITS);
+        fake.conflictText = "doublon"; // no word of the old text in it
+        fake.requests.clear();
+        String second = prov.create("u1", "dev", LIMITS).key();
+        assertEquals(second, fake.keysByAlias.get("u1"));
+        assertTrue(fake.requests.contains("GET /key/list"), fake.requests.toString());
+        assertTrue(fake.requests.contains("POST /key/delete"), fake.requests.toString());
+    }
+
+    @Test
+    void aRefusalMentioningAliasIsNotAConflictWhenTheAliasIsFree() {
+        fake.generateRefusal = "{\"error\":{\"message\":\"key_alias is too long\"}}";
+        fake.requests.clear();
+        var e = assertThrows(LiteLlmAdminClient.AdminException.class, () -> prov.create("u9", "dev", LIMITS));
+        assertEquals(400, e.status());
+        assertTrue(fake.requests.contains("GET /key/list"), "looked up");
+        assertFalse(fake.requests.contains("POST /key/delete"), "nothing deleted: the alias is free");
+        assertEquals(1, fake.requests.stream().filter("POST /key/generate"::equals).count(), "no retry");
+    }
+
+    @Test
+    void aFailingLookupIsAFailure() {
+        prov.create("u1", "dev", LIMITS);
+        fake.listStatus = 500;
+        var e = assertThrows(LiteLlmAdminClient.AdminException.class, () -> prov.create("u1", "dev", LIMITS));
+        assertEquals(500, e.status());
+        assertTrue(e.getMessage().contains("key list"), e.getMessage());
+    }
+
+    @Test
     void updateChangesLimitsAndClearsTheUnsetOnes() {
         String key = prov.create("u1", "dev", LIMITS).key();
         prov.update("u1", key, new LiteLlmLimits(null, null, 5, null, null, null));

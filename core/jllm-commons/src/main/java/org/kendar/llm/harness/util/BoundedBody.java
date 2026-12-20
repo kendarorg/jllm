@@ -49,6 +49,106 @@ public final class BoundedBody {
         };
     }
 
+    /**
+     * The body written to {@code target} (created or truncated), never held in memory; at most {@code max} bytes. Over
+     * the limit the transfer is abandoned and the file is left partial: the caller deletes it.
+     */
+    public static HttpResponse.BodyHandler<java.nio.file.Path> ofFile(long max, java.nio.file.Path target) {
+        return info -> {
+            long declared = info.headers().firstValueAsLong("Content-Length").orElse(-1);
+            if (declared > max) {
+                return new FileSubscriber(0, "Response of " + declared + " bytes exceeds the limit of " + max, target);
+            }
+            return new FileSubscriber(max, null, target);
+        };
+    }
+
+    private static final class FileSubscriber implements HttpResponse.BodySubscriber<java.nio.file.Path> {
+        private final long max;
+        private final String refusal;
+        private final java.nio.file.Path target;
+        private final CompletableFuture<java.nio.file.Path> result = new CompletableFuture<>();
+        private java.nio.channels.FileChannel out;
+        private Flow.Subscription subscription;
+        private long total;
+
+        FileSubscriber(long max, String refusal, java.nio.file.Path target) {
+            this.max = max;
+            this.refusal = refusal;
+            this.target = target;
+        }
+
+        @Override
+        public CompletableFuture<java.nio.file.Path> getBody() {
+            return result;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription s) {
+            subscription = s;
+            if (refusal != null) {
+                s.cancel();
+                result.completeExceptionally(new TooLargeException(refusal));
+                return;
+            }
+            try {
+                out = java.nio.channels.FileChannel.open(target, java.nio.file.StandardOpenOption.CREATE,
+                        java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
+            } catch (IOException e) {
+                s.cancel();
+                result.completeExceptionally(e);
+                return;
+            }
+            s.request(Long.MAX_VALUE);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> items) {
+            if (result.isDone()) return;
+            try {
+                for (ByteBuffer b : items) {
+                    total += b.remaining();
+                    if (total > max) {
+                        subscription.cancel();
+                        close();
+                        result.completeExceptionally(new TooLargeException("Response exceeds the limit of " + max + " bytes"));
+                        return;
+                    }
+                    while (b.hasRemaining()) out.write(b);
+                }
+            } catch (IOException e) {
+                subscription.cancel();
+                close();
+                result.completeExceptionally(e);
+            }
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            close();
+            result.completeExceptionally(t);
+        }
+
+        @Override
+        public void onComplete() {
+            if (result.isDone()) return;
+            try {
+                if (out != null) out.close();
+                result.complete(target);
+            } catch (IOException e) {
+                result.completeExceptionally(e);
+            }
+        }
+
+        private void close() {
+            try {
+                if (out != null) out.close();
+            } catch (IOException ignored) {
+                // the transfer already failed
+            }
+        }
+    }
+
     /** The body as UTF-8 text; at most {@code max} bytes. */
     public static HttpResponse.BodyHandler<String> ofString(long max) {
         return info -> HttpResponse.BodySubscribers.mapping(ofBytes(max).apply(info),

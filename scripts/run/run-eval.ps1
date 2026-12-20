@@ -1,4 +1,4 @@
-# Runs the evaluation module (the GraalJS set comes from .downloaded-libs\graal\, see scripts\setup\setup).
+# Runs the evaluation module (the GraalJS set comes from .downloaded-libs\graal\, see scripts\setup\setup.ps1).
 # Usage: scripts\run\run-eval.ps1 [maven arguments, default: test]
 # Needs a model (see core\jllm-eval\README.md); only run it yourself, never from a build.
 $ErrorActionPreference = 'Stop'

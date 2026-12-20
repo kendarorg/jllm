@@ -19,6 +19,6 @@ public final class AnthropicModelClientProvider implements ModelClientProvider {
         AnthropicSettings d = AnthropicSettings.defaults(settings.apiKey());
         return new AnthropicModelClient(new AnthropicSettings(settings.apiKey(), settings.baseUrl(),
                 settings.model(), settings.maxTokens(), settings.maxRetries(), d.cacheTtl(), d.thinkingBudget(),
-                settings.timeoutSeconds(), d.citations()), mapper);
+                settings.timeoutSeconds(), settings.streamIdleSeconds(), d.citations()), mapper);
     }
 }

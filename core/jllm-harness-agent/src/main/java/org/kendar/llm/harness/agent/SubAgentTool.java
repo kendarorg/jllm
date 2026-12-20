@@ -1,12 +1,16 @@
 package org.kendar.llm.harness.agent;
 
+import org.kendar.llm.harness.error.ToolInputException;
 import org.kendar.llm.harness.auth.CallerScope;
 import org.kendar.llm.harness.auth.RunLimits;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.harness.error.HarnessFailure;
 import org.kendar.llm.harness.permission.PermissionMode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.kendar.llm.harness.tools.HarnessTool;
 import org.kendar.llm.harness.tools.ToolContext;
 import org.kendar.llm.harness.tools.ToolKind;
@@ -27,6 +31,7 @@ import java.util.function.Supplier;
  */
 public class SubAgentTool implements HarnessTool {
 
+    private static final Logger log = LoggerFactory.getLogger(SubAgentTool.class);
     private static final int MAX_PROMPTS = 8;
 
     private final Supplier<SubAgentRunner> loop;
@@ -97,12 +102,12 @@ public class SubAgentTool implements HarnessTool {
         for (JsonNode p : input.path("prompts")) {
             if (p.isTextual() && !p.asText().isBlank()) prompts.add(p.asText());
         }
-        if (prompts.isEmpty()) throw new IllegalArgumentException("'prompts' must be a non-empty array of strings");
+        if (prompts.isEmpty()) throw new ToolInputException("'prompts' must be a non-empty array of strings");
         if (prompts.size() > MAX_PROMPTS) prompts = prompts.subList(0, MAX_PROMPTS);
 
         String typeName = input.path("subagent_type").asText(AgentCatalog.DEFAULT);
         AgentDefinition type = agents.get(typeName);
-        if (type == null) throw new IllegalArgumentException("Unknown agent type '" + typeName + "'");
+        if (type == null) throw new ToolInputException("Unknown agent type '" + typeName + "'");
 
         SubAgentRunner runner = loop.get();
         PermissionMode mode = ctx.mode();
@@ -178,7 +183,8 @@ public class SubAgentTool implements HarnessTool {
                         r.put("warning", inc.getMessage());
                     } else {
                         r.put("status", "failed");
-                        r.put("result", String.valueOf(cause.getMessage()));
+                        if (!(cause instanceof HarnessFailure)) log.warn("Sub-agent {} failed unexpectedly", runIds.get(i), cause);
+                        r.put("result", HarnessFailure.publicMessage(cause));
                     }
                 }
             }

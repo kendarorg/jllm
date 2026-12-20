@@ -49,8 +49,8 @@ class OpenAiResponsesModelClientTest {
 
     private OpenAiResponsesModelClient client() {
         return new OpenAiResponsesModelClient(new LlmSettings(ProviderNames.OPENAI_RESPONSES,
-                "http://127.0.0.1:" + server.getAddress().getPort() + "/v1", "k", "gpt-6.2-sol", 777, 0, 10,
-                true, true, false, 0), mapper, 1);
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/v1", "k", "gpt-6.2-sol", 777, 0, 10, 300,
+                true, true, false, 0, false), mapper, 1);
     }
 
     private HarnessTool tool() {
@@ -136,7 +136,7 @@ class OpenAiResponsesModelClientTest {
         assertEquals("ok", r.content().path(1).path("text").asText());
         assertEquals("call_9", r.content().path(2).path("id").asText());
         assertEquals("b", r.content().path(2).path("input").path("path").asText());
-        assertEquals(new Usage(100, 20, 900, 0, 5, 0, 0), r.usage());
+        assertEquals(new Usage(100, 20, 900, 0, 5, 0, 0, 0), r.usage());
     }
 
     @Test
@@ -174,8 +174,8 @@ class OpenAiResponsesModelClientTest {
     void providerWiring() {
         assertInstanceOf(OpenAiResponsesModelClient.class,
                 ModelClientFactory.create("openaiGpt62", "k", null, null, 1000, mapper));
-        LlmSettings s = new ProviderSettings("gpt", "openaiGpt62", null, "k", null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null).toLlmSettings();
+        LlmSettings s = new ProviderSettings("gpt", "openaiGpt62", null, "k", null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null).toLlmSettings();
         assertEquals(ProviderNames.OPENAI_RESPONSES, s.name());
         assertEquals("https://api.openai.com/v1", s.baseUrl());
         assertEquals("gpt-6.2-sol", s.model());

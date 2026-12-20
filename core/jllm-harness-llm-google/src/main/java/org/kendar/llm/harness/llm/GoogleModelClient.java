@@ -101,7 +101,7 @@ public class GoogleModelClient implements ConfigurableModelClient {
         checkKey(auth);
         String payload = serialize(buildBody(req));
         JsonNode json = StreamingCall.run(http, () -> request(true, payload, auth), auth, cancel, listener,
-                cfg.maxRetries(), backoffBaseMs, s -> s == 429 || s >= 500, s -> "Gemini API error " + s,
+                cfg.maxRetries(), backoffBaseMs, cfg.streamIdleSeconds() * 1000L, s -> s == 429 || s >= 500, s -> "Gemini API error " + s,
                 "Gemini API call failed: ", ResponseHooks.NONE, () -> this::assemble);
         return toResponse(json);
     }
@@ -430,7 +430,11 @@ public class GoogleModelClient implements ConfigurableModelClient {
             default -> "end_turn";
         };
         if (hasCalls && !"max_tokens".equals(stop)) stop = "tool_use";
-        return new ModelResponse(content, stop, usage(json.path("usageMetadata")));
+        long thinkingChars = 0;
+        for (JsonNode b : content) {
+            if ("thinking".equals(b.path("type").asText())) thinkingChars += b.path("thinking").asText("").length();
+        }
+        return new ModelResponse(content, stop, usage(json.path("usageMetadata")).withReasoningText(thinkingChars));
     }
 
     private void flushText(ArrayNode content, StringBuilder text) {
@@ -454,7 +458,7 @@ public class GoogleModelClient implements ConfigurableModelClient {
         long cached = Math.min(prompt, u.path("cachedContentTokenCount").asLong(0));
         long thoughts = u.path("thoughtsTokenCount").asLong(0);
         long out = u.path("candidatesTokenCount").asLong(0) + thoughts;
-        return new Usage(prompt - cached, out, cached, 0, thoughts, 0, 0);
+        return new Usage(prompt - cached, out, cached, 0, thoughts, 0, 0, 0);
     }
 
     private static String errorText(JsonNode error) {

@@ -58,6 +58,12 @@ docker run --rm --entrypoint sh registry.example.org/team/jllm-sandbox:1.0 -c "p
 
 All three must print something. For a TLS image also run `docker run --rm --entrypoint python <image> -c "import ssl"`.
 
+The `run_js` runner in the image is a GraalVM native image by default. The GraalVM builder image needs an x86-64-v3
+CPU (AVX2) on amd64; on an older build host, or to skip the native-image build, add `--build-arg JSRUNNER=jvm`: the
+same runner then runs on a Temurin JRE inside the image (same protocol, launcher and limits; a JVM start per script run
+and a larger image). The real-Docker tests of `jllm-dockerjs` pick it by themselves on such a host
+(`-Djllm.dockerjs.runner=native|jvm` forces one).
+
 ## 4. Where the image has to be: the registry
 
 Docker pulls an image **on the machine that runs the Docker daemon**, not on the machine that runs jllm. For a remote
