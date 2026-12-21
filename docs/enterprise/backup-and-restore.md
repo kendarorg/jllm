@@ -164,7 +164,8 @@ Verify
 
 Pass: all of 6 to 13 as expected, restore time within the agreed recovery time (write it in the pilot file). Anything
 else: file it as a bug with the task JSON (`GET /api/admin/restore/{task}`) and the log. Not covered by this exercise: loss
-of `JLLM_TOKEN_KEY`, a database server failure (use the database's own backup for that), a multi-node restore.
+of `JLLM_TOKEN_KEY`, a database server failure (use the database's own backup for that), a multi-node restore: those
+are in [Disaster recovery](disaster-recovery.md).
 
 ## Automated tests and what they do not cover
 
@@ -180,5 +181,7 @@ and MySQL in Testcontainers, a database each for source and target. They are par
 a Docker daemon answers (CI included); without one they are skipped. `BackupLiteLlmSyncTest`: the key sync after a restore, including a failing proxy. `BackupCliTest`:
 the subcommands, passphrase sources, exit codes. `MaintenanceWebTest`: 503, administrators served, not ready, survives a
 restart, anonymous and non-admin access. `ArchiveTest`, `MaintenanceStateTest`: archive format, zip-slip, checksums,
-secrets encryption, the gate. Not covered by automated tests: a real Docker daemon for the sandbox workspaces (they go
-through a stand-in in tests), a restore under load with running turns, several nodes.
+secrets encryption, the gate. The [disaster recovery drill](disaster-recovery.md) (`test/stack/dr_drill.py`) restores
+an archive onto a new two-node site on PostgreSQL with a real Docker daemon and an S3 snapshot store, and checks the
+sandbox workspace file in a new container and a second dry run with no change. Not covered: a restore under load with
+running turns.
