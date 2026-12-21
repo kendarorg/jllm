@@ -429,8 +429,8 @@ Tests: `SampleUsersTest`, `LoginTest`, `MeControllerTest`, `AdminControllerTest`
 
 ## SQL store
 
-Implemented by [jllm-sql-spring-starter](../libs/frameworks/jllm-sql-spring-starter/README.md): SQLite (default), MySQL and PostgreSQL
-(both experimental), chosen by the JDBC url, plain JDBC. In this module's tests the starter is a test dependency and
+Implemented by [jllm-sql-spring-starter](../libs/frameworks/jllm-sql-spring-starter/README.md): SQLite (default), MySQL and PostgreSQL,
+chosen by the JDBC url, plain JDBC. In this module's tests the starter is a test dependency and
 `src/test/resources/application.properties` sets `jllm.store=file`; `SqlBootTest` and `FileStoresAutoConfigurationTest`
 cover the SQL store and the switch.
 

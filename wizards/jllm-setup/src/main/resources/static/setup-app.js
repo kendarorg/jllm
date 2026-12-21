@@ -140,7 +140,7 @@
                         source.value === 'directory' ? h('div', { class: 'grid' }, [
                             pathField('Folder', directory.value, (v) => { directory.value = v; }, {
                                 placeholder: '/path/to/project/.jllm or /path/to/server/webauth',
-                                hint: directories.map((d) => d.path + (d.hasSettings ? ' (settings found)' : ' (none)')).join(' Â· ')
+                                hint: directories.map((d) => d.path + (d.hasSettings ? ' (settings found)' : ' (none)')).join(' · ')
                             })
                         ]) : null,
                         h('label', { class: 'radio-line' }, [
@@ -228,7 +228,7 @@
                     h('h1', 'jllm setup'),
                     STEPS.map((step) => {
                         const status = S.status[step.key];
-                        const mark = status === 'done' ? 'âœ“' : status === 'warn' ? '!' : '';
+                        const mark = status === 'done' ? '✓' : status === 'warn' ? '!' : '';
                         return h('button', {
                             key: step.key,
                             type: 'button',
@@ -266,7 +266,7 @@
 
             function page() {
                 if (loading.value) {
-                    return h('p', { class: 'pad' }, 'Loadingâ€¦');
+                    return h('p', { class: 'pad' }, 'Loading…');
                 }
                 if (error.value) {
                     return h('div', { class: 'pad' }, [notice('error', error.value)]);

@@ -764,6 +764,21 @@ Two points of the review did not hold against the code: web fetch already blocks
 - **Layout:** `core/`, `plugins/`, `web/`, `frameworks/` and `jacoco/` moved under `libs/`; the front ends, wizards,
   eval, docker, deploy, samples and scripts stay at the root.
 
+## 36. Failure and disaster recovery drills
+- **Multi-node test:** `test/stack/cluster_nodes.py` runs three nodes. PostgreSQL and MinIO sit behind a TCP gate of the
+  script, and one node reaches Redis through its own, so an outage is a cut that keeps the services' data. New checks:
+  PostgreSQL cut and back, the snapshot store cut (a sandbox run still finishes, snapshots resume), and a node cut from
+  Redis with a run in flight (another node takes it over; the cut-off node is ready again once it reaches Redis).
+  `--report FILE` writes the evidence as JSON (commit, jar SHA-256, checks with times, measured times).
+- **Disaster recovery drill:** `test/stack/dr_drill.py` loses a whole two-node site and rebuilds it twice, from a
+  PostgreSQL dump and from the jllm archive, and measures each recovery time; runbook in
+  [Disaster recovery](../enterprise/disaster-recovery.md). `.github/workflows/cluster-drills.yml` runs both on release tags.
+- **Found by the drills:** the dry run compared a sandbox workspace snapshot by its zip size against the snapshot's
+  workspace size, so it always said `replaced`; it now compares the bytes of the files. During a partial partition the
+  cut-off node can save the chat first, and then the taking-over run is the one refused: the docs said the opposite.
+  The stream watcher of the test replayed earlier runs and matched their results; it now reads only its own run, and
+  answers the tool confirmation the injection guard asks for once a chat holds tool output.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share, then several web nodes on one

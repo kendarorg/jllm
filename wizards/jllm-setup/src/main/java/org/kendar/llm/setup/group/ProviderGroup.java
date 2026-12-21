@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
 public final class ProviderGroup {
 
     /** The provider types the wizard offers for a new provider; a loaded draft may hold other types, kept as they are. */
-    public static final List<String> TYPES = List.of("anthropic", "openai", "gemini", "ollama", "litellm");
+    public static final List<String> TYPES = List.of("fake", "anthropic", "openai", "gemini", "ollama", "litellm");
 
     public ObjectNode get(DraftService drafts) {
         Map<String, JsonNode> sections = drafts.sections();

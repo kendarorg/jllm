@@ -6,13 +6,14 @@
     const { field, select, checkbox, button, notice, card, actions } = S.ui;
 
     const TYPES = [
+        ['fake', 'Fake (offline echo, no key, for trying jllm)'],
         ['anthropic', 'Anthropic'],
         ['openai', 'OpenAI'],
         ['gemini', 'Gemini'],
         ['ollama', 'Ollama (local, no key)'],
         ['litellm', 'LiteLLM proxy']
     ];
-    const NO_KEY = ['ollama'];
+    const NO_KEY = ['fake', 'ollama'];
     /** How the server shows a secret that is stored as plain text, not as a ${VARIABLE} reference. */
     const MASK = '***';
     const THINKING = [
@@ -27,7 +28,7 @@
 
     function emptyForm() {
         return {
-            name: '', type: 'anthropic', baseUrl: '', model: '', apiKeyEnv: 'ANTHROPIC_API_KEY',
+            name: '', type: 'fake', baseUrl: '', model: '', apiKeyEnv: '',
             thinking: '', cacheControl: false, base: {}
         };
     }
@@ -239,7 +240,7 @@
                     card(adding ? 'Add a provider' : 'Modify ' + form.name, [
                         h('div', { class: 'grid' }, [
                             field('Name', form.name, (v) => { form.name = v; test.state = 'idle'; },
-                                { placeholder: 'claude', hint: 'Shown in the list and used by agents' }),
+                                { placeholder: 'fake', hint: 'Shown in the list and used by agents' }),
                             select('Type', form.type, TYPES, onType),
                             field('Model', form.model, (v) => { form.model = v; test.state = 'idle'; },
                                 { placeholder: 'optional, the type default' }),

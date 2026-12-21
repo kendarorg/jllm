@@ -41,6 +41,7 @@ Then pick the path that matches your role.
 |---|---|
 | [Deployment](enterprise/deployment.md) | shapes, hardening checklist, state and scaling |
 | [Backup and restore](enterprise/backup-and-restore.md) | what a backup holds, restore with dry run, maintenance mode, the manual restore exercise |
+| [Disaster recovery](enterprise/disaster-recovery.md) | the whole site lost: off-site material, recovery from the database dump or the jllm archive, the drill |
 | [Securing a deployment](enterprise/securing-and-enterprise-setup.md) | hardening and enterprise setup, with a final checklist |
 | [Hardened configuration](enterprise/hardened-config.md) | the strictest settings in one place; shipped defaults favour a quick start |
 | [Authentication and authorization](enterprise/authn-and-authz.md) | how sign-in, role, approval and credentials fit together; SAML through a broker |

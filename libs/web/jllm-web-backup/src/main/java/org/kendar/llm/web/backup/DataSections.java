@@ -27,6 +27,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /** The optional sections: secrets (encrypted), chats, their sub-agent runs and state documents, and files (workspaces, uploads, the newest container workspace snapshots). */
 final class DataSections {
@@ -444,10 +446,24 @@ final class DataSections {
                         throw new IOException("files/sandbox.json: invalid owner or entry");
                     }
                     if (!r.has(entry)) throw new IOException("files/sandbox.json names a missing entry " + entry);
-                    out.put("sandbox/" + e.path("owner").asText(), String.valueOf(r.size(entry)));
+                    out.put("sandbox/" + e.path("owner").asText(), String.valueOf(workspaceBytes(r, entry)));
                 }
             }
             return out;
+        }
+
+        /**
+         * The bytes of the files in a workspace zip of the archive: the measure of {@code Snapshot.size}, which
+         * {@link #current()} gives for the snapshot in the store (the zip's own size is compressed and never equal).
+         */
+        private static long workspaceBytes(Archive.Reader r, String entry) throws IOException {
+            long total = 0;
+            try (ZipInputStream in = new ZipInputStream(r.open(entry))) {
+                for (ZipEntry z; (z = in.getNextEntry()) != null; ) {
+                    if (!z.isDirectory()) total += in.transferTo(java.io.OutputStream.nullOutputStream());
+                }
+            }
+            return total;
         }
 
         @Override

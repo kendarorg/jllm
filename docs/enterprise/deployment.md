@@ -87,8 +87,10 @@ sessions:
   tools (shell commands, file edits, outside calls) for the same turn, on the same workspace. The first node stops its
   run only when it reaches Redis again. The chat history is not overwritten: each chat row carries a version and every
   save is conditional on it, and a run's history save is refused once another writer changed the log the run started
-  from. The refused node logs an error and its run ends with an error event; the history the taking-over node saved
-  is kept. What the stale run did outside the history (tool effects, workspace changes, spend) is not undone. Keep
+  from: the first of the two saves wins. The refused node logs an error and its run ends with an error event. Either
+  node may save first: the taking-over node restarts the turn from its last finished step, so a cut-off node that is
+  near the end of the turn finishes first and its history is the one kept, while the taking-over run ends with the
+  error (the [multi-node test](open-test-recipes.md#multi-node-test) shows this case). What the stale run did outside the history (tool effects, workspace changes, spend) is not undone. Keep
   the network between the nodes and Redis reliable (Redis next to the nodes, a highly available Redis, alerting on
   `/api/health/ready` and on the Redis errors of the admin health detail) so this window stays rare; jllm does not
   fence the stale node's tool calls.
@@ -119,8 +121,8 @@ sessions:
   available too.
 - Each node exports its own metrics ([Observability](observability.md)): runs in progress on it, its containers per
   docker host, snapshot size and lag, failovers it took, its Redis errors and fail-open count.
-- Two-node test: `test/stack/cluster_nodes.py` runs two nodes on one Redis, PostgreSQL, MinIO and Docker host and
-  kills nodes on purpose ([Two-node test](open-test-recipes.md#two-node-test)).
+- Multi-node test: `test/stack/cluster_nodes.py` runs three nodes on one Redis, PostgreSQL, MinIO and Docker host and
+  kills nodes and cuts services on purpose ([Multi-node test](open-test-recipes.md#multi-node-test)).
 
 ## Health probes
 

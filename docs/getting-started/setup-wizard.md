@@ -58,7 +58,7 @@ other local pages cannot drive the wizard. The server is never reachable from th
 | Group | What | Web | CLI |
 |---|---|---|---|
 | 0. Start | start source, store, interface, security level, sandbox cleanup, auth mode | yes | yes |
-| 1. Models | providers (several, one default), each with a connection test | yes | yes |
+| 1. Models | providers (several, one default), each with a connection test; the form starts on `fake`, the offline echo model that needs no key | yes | yes |
 | 2. Plugins | plugins found in the plugin folder you pick, global skills | yes | yes |
 | 3. APIs and MCP | OpenAPI URLs and MCP servers, each with a reachability test | yes | yes |
 | 4. Image catalog | the Docker images roles may use (name, reference, digest, mode) | yes | no |

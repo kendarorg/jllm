@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""TEST ONLY: two jllm-web nodes on one Redis, one PostgreSQL, one MinIO and one Docker host, and nodes killed on purpose.
+"""TEST ONLY: three jllm-web nodes on one Redis, one PostgreSQL, one MinIO and one Docker host; nodes killed, services
+and a node's Redis link cut on purpose.
 
 The shared services come from test/compose/compose.cluster.yaml (project jllm-cluster-test, loopback ports). The
-two nodes are host processes of the built jllm-web jar (node-a, node-b), so the sandboxes run on the Docker host of the
-docker CLI of this script (the local one unless --docker-host). The model is the offline `fake` provider: the checks
-verify the cluster, not a model. Docs: docs/enterprise/open-test-recipes.md (Two-node test).
+nodes are host processes of the built jllm-web jar (node-a, node-b, node-c), so the sandboxes run on the Docker host of
+the docker CLI of this script (the local one unless --docker-host). PostgreSQL and MinIO are reached through a TCP gate
+of this script, and node-c reaches Redis through one of its own, so an outage is a cut of the gate (the services keep
+their data, which lives in tmpfs). The model is the offline `fake` provider: the checks verify the cluster, not a
+model. Docs: docs/enterprise/open-test-recipes.md (Multi-node test).
 
-  py test/stack/cluster_nodes.py [--build] [--keep] [--quick] [--docker-host URL]
+  py test/stack/cluster_nodes.py [--build] [--keep] [--quick] [--docker-host URL] [--report FILE]
 
 --build        package jllm-web and the SQL and cluster starters first (mvn, JDK 21)
 --keep         leave the services, the nodes and the work folder (default: everything removed)
 --quick        skip the sweep-leader change (it waits for a leader lease to expire, up to 3 minutes)
 --docker-host  the Docker host of the services and the sandboxes (default: DOCKER_HOST is dropped: the local daemon)
+--report       write the result (commit, jar SHA-256, every check with its time, measured times) as JSON to FILE
 
 Needs Python 3.9+, docker with compose, a JDK 21 (JLLM_JAVA, else JAVA_HOME, else java on the PATH) and the PostgreSQL
 driver in .downloaded-libs/postgres (dist/template/fetch-sql-driver.sh postgres; .ps1 on Windows). Standard library only. Exit code 1 when a
@@ -41,7 +45,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 COMPOSE = os.path.join(ROOT, "test", "compose", "compose.cluster.yaml")
 PROJECT = "jllm-cluster-test"
 REDIS_PORT, PG_PORT, S3_PORT = 16379, 15432, 19000
-NODES = {"node-a": 18181, "node-b": 18182}
+PG_GATE, S3_GATE, REDIS_C_GATE = 15433, 19001, 16380   # the gates in front of PostgreSQL, MinIO, and node-c's Redis
+NODES = {"node-a": 18181, "node-b": 18182, "node-c": 18183}
 BUCKET = "jllm-snapshots"
 PREFIX = "jllm:"                     # jllm.cluster.redis.prefix
 PROVIDER = "fake-cluster"
@@ -49,12 +54,116 @@ ROLE, USER, PW = "cluster-test", "cluster-user", "Cluster-pw-12345!"
 LATENCY_MS = 250                     # per streamed word of the fake model: a long answer runs long enough to kill its node
 
 results = []
+metrics = {}
+STARTED = time.time()
 
 
 def check(name, ok, detail=""):
-    results.append((name, bool(ok)))
+    results.append({"name": name, "ok": bool(ok), "seconds": round(time.time() - STARTED, 1),
+                    "detail": "" if ok else str(detail)[:400]})
     print(("PASS " if ok else "FAIL ") + name + ((" :: " + str(detail)[:400]) if detail and not ok else ""), flush=True)
     return bool(ok)
+
+
+def failed():
+    return [r["name"] for r in results if not r["ok"]]
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_report(path, script, jar, env):
+    """The evidence of a run: what was tested (commit, jar), where, and every check with its time."""
+    def out(*args):
+        r = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    report = {
+        "script": script,
+        "started": datetime.datetime.fromtimestamp(STARTED, datetime.timezone.utc).isoformat(timespec="seconds"),
+        "finished": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "revision": revision(), "commit": out("git", "rev-parse", "HEAD"),
+        "dirty": bool(out("git", "status", "--porcelain", "--untracked-files=no")),
+        "jar": os.path.basename(jar) if jar else "", "jarSha256": sha256_file(jar) if jar and os.path.exists(jar) else "",
+        "dockerServer": out("docker", "version", "--format", "{{.Server.Version}}"),
+        "passed": len(results) - len(failed()), "failed": len(failed()), "ok": not failed() and bool(results),
+        "metrics": metrics, "checks": results}
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+    print(f"report written to {path}", flush=True)
+
+
+class Gate(threading.Thread):
+    """A TCP forwarder on loopback; cut() drops every connection and refuses new ones until open()."""
+
+    def __init__(self, listen, target):
+        super().__init__(daemon=True)
+        import socket
+        self.socket = socket
+        self.target = target
+        self.server = socket.create_server(("127.0.0.1", listen))
+        self.lock = threading.Lock()
+        self.conns = []
+        self.closed = False
+
+    def run(self):
+        while True:
+            try:
+                client, _ = self.server.accept()
+            except OSError:
+                return
+            with self.lock:
+                if self.closed:
+                    client.close()
+                    continue
+                try:
+                    upstream = self.socket.create_connection(("127.0.0.1", self.target), timeout=5)
+                    upstream.settimeout(None)
+                except OSError:
+                    client.close()
+                    continue
+                self.conns += [client, upstream]
+            for src, dst in ((client, upstream), (upstream, client)):
+                threading.Thread(target=self.pump, args=(src, dst), daemon=True).start()
+
+    def pump(self, src, dst):
+        try:
+            while True:
+                data = src.recv(65536)
+                if not data:
+                    break
+                dst.sendall(data)
+        except OSError:
+            pass
+        for s in (src, dst):
+            try:
+                s.shutdown(self.socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def cut(self):
+        with self.lock:
+            self.closed = True
+            conns, self.conns = self.conns, []
+        for s in conns:
+            try:
+                s.shutdown(self.socket.SHUT_RDWR)
+            except OSError:
+                pass
+            s.close()
+
+    def open(self):
+        with self.lock:
+            self.closed = False
+
+    def stop(self):
+        self.cut()
+        self.server.close()
 
 
 def wait_for(fn, timeout, every=0.5):
@@ -108,8 +217,8 @@ def build():
 def stage(work, version):
     """lib-ext/sql and lib-ext/cluster as in the container image, plus the PostgreSQL driver folder."""
     jar = os.path.join(ROOT, "jllm-web", "target", f"jllm-web-{version}.jar")
-    sql = os.path.join(ROOT, "frameworks", "jllm-sql-spring-starter", "target")
-    clu = os.path.join(ROOT, "frameworks", "jllm-cluster-redis-spring-starter", "target")
+    sql = os.path.join(ROOT, "libs", "frameworks", "jllm-sql-spring-starter", "target")
+    clu = os.path.join(ROOT, "libs", "frameworks", "jllm-cluster-redis-spring-starter", "target")
     need = [jar, os.path.join(sql, f"jllm-sql-spring-starter-{version}.jar"), os.path.join(sql, "lib-sql"),
             os.path.join(clu, f"jllm-cluster-redis-spring-starter-{version}.jar"), os.path.join(clu, "lib-cluster")]
     missing = [p for p in need if not os.path.exists(p)]
@@ -207,8 +316,9 @@ def s3_create_bucket(endpoint, bucket, access, secret, region="us-east-1"):
 class Node:
     """One jllm-web process."""
 
-    def __init__(self, name, port, work, java, staged, services, env):
+    def __init__(self, name, port, work, java, staged, services, env, pg_port=PG_PORT, redis_port=REDIS_PORT):
         self.name, self.port = name, port
+        self.pg_port, self.redis_port = pg_port, redis_port
         self.base = f"http://127.0.0.1:{port}"
         self.dir = os.path.join(work, name)
         self.java, self.staged, self.services, self.env = java, staged, services, env
@@ -225,10 +335,10 @@ class Node:
                 f"--server.port={self.port}", "--server.address=127.0.0.1",
                 f"--jllm.webauth-dir={os.path.join(self.dir, 'webauth')}",
                 f"--jllm.chats-dir={os.path.join(self.dir, 'chats')}",
-                "--jllm.store=sql", f"--jllm.sql.url=jdbc:postgresql://127.0.0.1:{PG_PORT}/jllm",
+                "--jllm.store=sql", f"--jllm.sql.url=jdbc:postgresql://127.0.0.1:{self.pg_port}/jllm",
                 "--jllm.sql.user=jllm", "--jllm.sql.password=${CLUSTER_PG_PASSWORD}",
                 f"--jllm.sql.driver-dir={s['drivers']}",
-                "--jllm.cluster=redis", f"--jllm.cluster.redis.url=redis://127.0.0.1:{REDIS_PORT}/0",
+                "--jllm.cluster=redis", f"--jllm.cluster.redis.url=redis://127.0.0.1:{self.redis_port}/0",
                 f"--jllm.cluster.node-id={self.name}",
                 "--jllm.user-expiry-sweep-minutes=1"]
         self.proc = subprocess.Popen(args, cwd=self.dir, env=self.env, stdout=self.log, stderr=subprocess.STDOUT)
@@ -327,13 +437,18 @@ class Client:
 
 
 class Watch(threading.Thread):
-    """Reads a chat's stream in the background until the run that started with `text` (or a taken-over one) ends."""
+    """Reads a chat's stream in the background until the run that started with `text` (or a taken-over one) ends.
+
+    The stream replays the chat from event `after`, so the run's own events are those from its `run_started` on. A tool
+    confirmation the run asks for (once a chat holds tool output, the injection guard confirms the next shell call even
+    when the role's approval is off) is answered yes, as the user would."""
 
     def __init__(self, client, node, chat, text=None, after=0, started=False):
         super().__init__(daemon=True)
         self.client, self.node, self.chat, self.text, self.after = client, node, chat, text, after
         self.events, self.error, self.done = [], None, threading.Event()
         self.started_run = started
+        self.start_at = 0
         self.connected = threading.Event()
 
     def run(self):
@@ -343,8 +458,13 @@ class Watch(threading.Thread):
                 self.events.append((sid, etype, data))
                 if etype == "run_started" and (self.text is None or (isinstance(data, dict) and data.get("text") == self.text)):
                     self.started_run = True
-                if etype == "run_failover":
+                    self.start_at = len(self.events) - 1
+                if etype == "run_failover" and not self.started_run and self.text is None:
                     self.started_run = True
+                    self.start_at = len(self.events) - 1
+                if etype == "approval_request" and self.started_run and isinstance(data, dict) \
+                        and data.get("type") == "tool" and data.get("id"):
+                    self.client.call(self.node, "POST", f"/api/chat/{self.chat}/approvals/{data['id']}", {"approved": True})
                 if etype == "run_finished" and self.started_run:
                     self.done.set()
                     return
@@ -362,14 +482,15 @@ class Watch(threading.Thread):
         return max(ids) if ids else 0
 
     def text_out(self):
-        return "".join((d.get("text") or d.get("delta") or "") for _, t, d in self.events
+        return "".join((d.get("text") or d.get("delta") or "") for _, t, d in self.events[self.start_at:]
                        if t in ("text", "text_delta") and isinstance(d, dict))
 
     def tool_results(self):
-        return [json.dumps(d) for _, t, d in self.events if t == "tool_result"]
+        """The tool results of this run (not of earlier runs the stream replayed)."""
+        return [json.dumps(d) for _, t, d in self.events[self.start_at:] if t == "tool_result"]
 
     def finished(self):
-        return "run_finished" in self.types()
+        return self.started_run and "run_finished" in [t for _, t, _ in self.events[self.start_at:]]
 
 
 def run_on(client, send_node, watch_node, chat, text, timeout=90):
@@ -389,7 +510,11 @@ def run_on(client, send_node, watch_node, chat, text, timeout=90):
 # ---------------------------------------------------------------- scenarios
 
 
-def setup_cluster(admin, a, b, svc):
+def all_ready(nodes, status=200):
+    return all(n.ready() == status for n in nodes.values())
+
+
+def setup_cluster(admin, a, b, svc, s3_port=S3_PORT):
     s = admin.login(a, "admin", "admin")
     check("admin signs in on node-a", s == 200, s)
     s, me = admin.call(b, "GET", "/api/me")
@@ -406,7 +531,7 @@ def setup_cluster(admin, a, b, svc):
 
     s, r = admin.call(a, "PUT", "/api/admin/sandbox/snapshots", {"settings": {
         "backend": "s3", "perStep": True,
-        "s3": {"endpoint": f"http://127.0.0.1:{S3_PORT}", "region": "us-east-1", "bucket": BUCKET, "prefix": "jllm/",
+        "s3": {"endpoint": f"http://127.0.0.1:{s3_port}", "region": "us-east-1", "bucket": BUCKET, "prefix": "jllm/",
                "accessKey": svc.s3_access, "secretKey": "env:CLUSTER_S3_SECRET", "pathStyle": True}}})
     check("snapshot store on MinIO put in force from node-a", s == 200 and isinstance(r, dict) and r.get("ok"), (s, r))
     moved = wait_for(lambda: (admin.call(b, "GET", "/api/admin/sandbox/snapshots")[1] or {}).get("backend") == "s3", 15)
@@ -487,6 +612,7 @@ def failover(user, nodes, svc):
           (after, ids[:5]))
     s, c = user.call(b, "GET", f"/api/chat/{chat}")
     check("the stored chat ends with the answer", s == 200 and "word59" in json.dumps(c)[-4000:], s)
+    metrics["failoverRunFinishedSeconds"] = took
     print(f"     failover: run finished {took} s after the kill", flush=True)
     a.restart_after_death()
     check("node-a restarts under the same id", a.ready() in (200, 503))
@@ -533,11 +659,95 @@ def leader_change(nodes, svc):
     check("one node leads the user expiry sweep", owner in nodes, owner)
     if owner not in nodes:
         return
-    other = next(n for n in nodes if n != owner)
     nodes[owner].kill()
-    moved = wait_for(lambda: svc.lease_owner(job) == other, 180, 2)
-    check(f"the sweep leadership moves to {other} after {owner} dies", moved, svc.lease_owner(job))
+    moved = wait_for(lambda: svc.lease_owner(job) in nodes and svc.lease_owner(job) != owner, 180, 2)
+    check(f"the sweep leadership moves to another node after {owner} dies", moved, svc.lease_owner(job))
     nodes[owner].restart_after_death()
+
+
+def postgres_outage(user, nodes, gate):
+    a, b, c = nodes["node-a"], nodes["node-b"], nodes["node-c"]
+    chat = user.new_chat(a)
+    w = run_on(user, a, b, chat, "before the database outage", 60)
+    check("a run finishes before the PostgreSQL outage", w.finished(), (w.types(), w.error))
+    gate.cut()
+    down = wait_for(lambda: all_ready(nodes, 503), 30)
+    check("PostgreSQL cut: no node is ready", down, {n.name: n.ready() for n in nodes.values()})
+    t0 = time.time()
+    gate.open()
+    up = wait_for(lambda: all_ready(nodes), 90)
+    metrics["postgresBackReadySeconds"] = round(time.time() - t0, 1)
+    check("PostgreSQL back: every node is ready again", up, {n.name: n.ready() for n in nodes.values()})
+    s, body = user.call(c, "GET", f"/api/chat/{chat}")
+    check("the chat stored before the outage is intact (read from node-c)",
+          s == 200 and "before the database outage" in json.dumps(body), s)
+    w = run_on(user, c, a, chat, "after the database outage", 60)
+    check("a run in the same chat finishes after the outage", w.finished() and "after the database outage" in w.text_out(),
+          (w.types(), w.error))
+
+
+def snapshot_store_outage(admin, user, nodes, gate):
+    a, b = nodes["node-a"], nodes["node-b"]
+    chat = user.new_chat(a)
+    canned = [
+        "ok",
+        {"toolUses": [{"name": "bash", "input": {"command": "echo store-down > during.txt && cat during.txt"}}]},
+        "written while the store is down",
+        {"toolUses": [{"name": "bash", "input": {"command": "echo store-up > after.txt && cat after.txt"}}]},
+        "written after",
+    ]
+    w = run_on(user, a, a, chat, "!cannedlist " + json.dumps(canned), 60)
+    check("canned tool calls loaded (snapshot store outage)", w.finished(), (w.types(), w.error))
+    gate.cut()
+    down = wait_for(lambda: all_ready(nodes, 503), 30)
+    check("snapshot store cut: no node is ready", down, {n.name: n.ready() for n in nodes.values()})
+    w = run_on(user, a, a, chat, "write while the store is down", 180)
+    res = " ".join(w.tool_results())
+    check("a sandbox run finishes while its step snapshot cannot be stored (a failed snapshot is a warning)",
+          w.finished() and "store-down" in res, (w.types(), res, w.error))
+    gate.open()
+    up = wait_for(lambda: all_ready(nodes), 60)
+    check("snapshot store back: every node is ready again", up, {n.name: n.ready() for n in nodes.values()})
+    w = run_on(user, a, a, chat, "write after the store is back", 180)
+    check("a sandbox run after the outage finishes", w.finished() and "store-up" in " ".join(w.tool_results()),
+          (w.types(), w.error))
+    snaps = wait_for(lambda: admin.call(b, "GET", f"/api/admin/sandbox/snapshots/chats/{chat}")[1], 30)
+    check("snapshots are stored again after the outage", isinstance(snaps, list) and len(snaps) > 0, snaps)
+
+
+def redis_partition(user, nodes, gate):
+    """node-c loses Redis but stays alive with a run in flight: another node takes the run over."""
+    a, c = nodes["node-a"], nodes["node-c"]
+    chat = user.new_chat(c)
+    text = "partition " + " ".join(f"word{i}" for i in range(60))
+    w = Watch(user, a, chat, text)
+    w.start()
+    w.connected.wait(10)
+    time.sleep(0.3)
+    s, r = user.send(c, chat, text)
+    check("long run started on node-c", s < 300, (s, r))
+    streaming = wait_for(lambda: "text_delta" in w.types() or "text" in w.types(), 30, 0.2)
+    check("node-a streams node-c's run before the cut", streaming, w.types())
+    t0 = time.time()
+    gate.cut()
+    notready = wait_for(lambda: c.ready() == 503, 20)
+    check("node-c cut from Redis: node-c is not ready", notready, c.ready())
+    check("the other nodes stay ready", nodes["node-a"].ready() == 200 and nodes["node-b"].ready() == 200)
+    w.done.wait(120)
+    fo = next((d for _, t, d in w.events if t == "run_failover"), None)
+    check("another node takes the run of the cut-off node-c over (run_failover from node-c)",
+          isinstance(fo, dict) and fo.get("from") == "node-c", (fo, w.types(), w.error))
+    check("the taken-over run finishes", w.finished(), (w.types(), w.error))
+    metrics["partitionRunFinishedSeconds"] = round(time.time() - t0, 1)
+    gate.open()
+    back = wait_for(lambda: c.ready() == 200, 60)
+    check("node-c reaches Redis again and is ready", back, c.ready())
+    time.sleep(20)   # node-c's own copy of the run ends on its own (60 words at the fake model's pace)
+    s, body = user.call(a, "GET", f"/api/chat/{chat}")
+    check("the stored chat ends with the answer", s == 200 and "word59" in json.dumps(body)[-4000:], s)
+    w2 = run_on(user, c, a, chat, "after the partition", 60)
+    check("node-c runs again in the same chat", w2.finished() and "after the partition" in w2.text_out(),
+          (w2.types(), w2.error))
 
 
 def user_cleanup(admin, a, svc):
@@ -553,6 +763,7 @@ def main():
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--docker-host")
+    ap.add_argument("--report")
     o = ap.parse_args()
     java = java_bin()
     if java_major(java) < 21:
@@ -562,21 +773,26 @@ def main():
     work = tempfile.mkdtemp(prefix="jllm-cluster-")
     print(f"work folder {work}", flush=True)
     svc = Services(work, docker_env(o.docker_host))
-    nodes = {}
+    nodes, gates, staged = {}, {}, None
     try:
         staged = stage(work, revision())
         svc.up()
+        gates = {"pg": Gate(PG_GATE, PG_PORT), "s3": Gate(S3_GATE, S3_PORT), "redis-c": Gate(REDIS_C_GATE, REDIS_PORT)}
+        for g in gates.values():
+            g.start()
         env = dict(svc.env)
         env["JLLM_TOKEN_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
         env["JLLM_SNAPSHOT_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
         for name, port in NODES.items():
-            nodes[name] = Node(name, port, work, java, staged, svc, env)
+            nodes[name] = Node(name, port, work, java, staged, svc, env, pg_port=PG_GATE,
+                               redis_port=REDIS_C_GATE if name == "node-c" else REDIS_PORT)
             nodes[name].start()
             nodes[name].live()        # one after the other: the first creates the schema
         a, b = nodes["node-a"], nodes["node-b"]
-        check("two nodes live on one Redis and one PostgreSQL", True)
+        check(f"{len(nodes)} nodes live on one Redis and one PostgreSQL", True)
         admin, user = Client(), Client()
-        setup_cluster(admin, a, b, svc)
+        setup_cluster(admin, a, b, svc, S3_GATE)
+        check("every node ready", wait_for(lambda: all_ready(nodes), 30), {n.name: n.ready() for n in nodes.values()})
         lockout(admin, a, b)
         check("the user signs in on node-b", user.login(b, USER, PW) == 200)
         kill_switch(admin, user, a, b)
@@ -584,28 +800,34 @@ def main():
         failover(user, nodes, svc)
         sandbox_takeover(admin, user, nodes)
         redis_outage(nodes, svc)
+        postgres_outage(user, nodes, gates["pg"])
+        snapshot_store_outage(admin, user, nodes, gates["s3"])
+        redis_partition(user, nodes, gates["redis-c"])
         if not o.quick:
             leader_change(nodes, svc)
         user_cleanup(admin, a, svc)
     except Exception as e:  # report what was reached, then clean up
         check("scenario ran to the end", False, repr(e))
     finally:
+        if o.report:
+            write_report(o.report, "cluster_nodes.py" + (" --quick" if o.quick else ""), staged and staged["jar"], svc.env)
         if o.keep:
             print(f"kept: services (compose project {PROJECT}), nodes {[n.base for n in nodes.values()]}, {work}")
         else:
             for n in nodes.values():
                 n.stop()
+            for g in gates.values():
+                g.stop()
             svc.down()
             # containers of a scenario that stopped before the user was deleted
             for cid in svc.docker("ps", "-aq", "--filter", f"label=jllm.user={USER}").stdout.split():
-                svc.docker("rm", "-f", cid)
-            if all(ok for _, ok in results):
+                svc.docker("rm", "-f", "-v", cid)
+            if not failed():
                 shutil.rmtree(work, ignore_errors=True)
             else:
                 print(f"node logs kept in {work}")
-    failed = [n for n, ok in results if not ok]
-    print(f"\n{len(results) - len(failed)} passed, {len(failed)} failed")
-    return 1 if failed else 0
+    print(f"\n{len(results) - len(failed())} passed, {len(failed())} failed")
+    return 1 if failed() else 0
 
 
 if __name__ == "__main__":
