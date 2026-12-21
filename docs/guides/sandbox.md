@@ -671,7 +671,7 @@ memory, and deleted once stored.
 ### Workspace snapshot store
 
 Where the workspaces of the web containers are kept when no container holds them, shared by every node
-(`core/jllm-snapshot`, port `WorkspaceSnapshotStore`: `save`, `restore`, `list`, `latest`, `owners`, `delete`,
+(`libs/core/jllm-snapshot`, port `WorkspaceSnapshotStore`: `save`, `restore`, `list`, `latest`, `owners`, `delete`,
 `deleteOwner`, `applyRetention`, `ping`). It stores files only; which conversation step a snapshot belongs to is a row of
 `workspace_snapshots` in SQL (`SqlSnapshotLinks`: chat, step, reason, owner, snapshot id, backend, time, size, bytes
 added, duration; in memory with the file store).
@@ -937,7 +937,7 @@ A real-container integration test, `DockerWslIntegrationTest`, runs only on requ
 distribution: `mvn test -DargLine="-Djllm.it.wsl=Ubuntu"`. It uses remote mode (Windows paths cannot be bind-mounted into
 WSL's docker) and removes the containers it creates.
 
-The Python tests (`python -m unittest core/jllm-harness-sandbox-docker/src/test/python/test_sandbox_agent.py`) cover the token, the
+The Python tests (`python -m unittest libs/core/jllm-harness-sandbox-docker/src/test/python/test_sandbox_agent.py`) cover the token, the
 environment, execution, the jail and the endpoints; they need `python` and `sh`.
 
 ### Web application: file explorer

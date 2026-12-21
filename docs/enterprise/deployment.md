@@ -58,7 +58,7 @@ sessions:
 
 - Chat, sub-agent and state stores are ports (`ChatSessionStore`, `SubAgentRunLog`, `StateStore`).
 - Users, roles, skills and login sessions have repository interfaces in `jllm-harness`. `jllm-sql-spring-starter`
-  ([README](../../frameworks/jllm-sql-spring-starter/README.md)) implements them, and the chat, state, settings, trust and token
+  ([README](../../libs/frameworks/jllm-sql-spring-starter/README.md)) implements them, and the chat, state, settings, trust and token
   stores, in SQL: SQLite (default, bundled), MySQL or PostgreSQL,
   chosen by the scheme of `jllm.sql.url` alone; plain JDBC, no JPA/Hibernate/Spring Data. The release ships it in
   `lib-ext/sql` (SQL by default; `jllm.store=file` keeps the files). The MySQL (GPL) and PostgreSQL drivers are not
@@ -95,7 +95,7 @@ sessions:
 - Flows survive restarts: a waiting run resumes without repeating finished steps, and a run that was walking when its node stopped goes on when that node starts again, or on another node once the node is no longer alive ([Runs, history and resume](../guides/workflow.md#12-runs-history-and-resume)).
 - Cluster coordination: `jllm.cluster=memory` (default) keeps sign-in handshakes, sign-in locks, rate-limit counters,
   sweep leadership and settings change signals in one process. `jllm.cluster=redis` shares them through Redis 6.2 or
-  later ([jllm-cluster-redis-spring-starter](../../frameworks/jllm-cluster-redis-spring-starter/README.md), shipped in
+  later ([jllm-cluster-redis-spring-starter](../../libs/frameworks/jllm-cluster-redis-spring-starter/README.md), shipped in
   `lib-ext/cluster`): an OIDC or OAuth callback may reach any node, a sign-in lock and a rate limit hold over every node,
   the user expiry sweep and the scheduled backup run on one node per period, and a settings change (kill switches,
   maintenance, disabled users, providers) reaches every node at once. It needs `jllm.store=sql`; the start fails
@@ -191,7 +191,7 @@ schema upgrades itself at start (versioned `Schema` steps; a database newer than
 - The SQL schema has a version (table `schema_version`, one row). `schema.sql` creates a new database at the current
   version; an older database is brought up by the migration steps above its version, in order, under the schema lock, so
   several nodes may start together. Each step is idempotent: one interrupted half way runs again at the next start. The
-  steps are listed in `Schema.STEPS` (`core/jllm-sql`); each release's notes say the version range.
+  steps are listed in `Schema.STEPS` (`libs/core/jllm-sql`); each release's notes say the version range.
 - Steps only go forward. A server refuses a database newer than itself (`The database schema is version N, newer than
   this server`): that is how a rollback without a database restore shows up.
 - Tested: `AbstractSqlStoresTest` sets a database back to versions 6, 7 and 9 and checks that the start reaches the

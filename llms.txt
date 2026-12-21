@@ -27,7 +27,7 @@ for development only.
 - [Security model](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/security-model.md): threats, controls, what is not covered
 - [Threat model and acceptance](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/threat-model-and-acceptance.md): Docker sandbox threats, acceptance checklist
 - [Deployment](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/deployment.md): shapes, state and scaling, several nodes with `jllm.cluster=redis`
-- [Several web nodes](https://github.com/kendarorg/jllm/blob/main/frameworks/jllm-cluster-redis-spring-starter/README.md): Redis coordination, outage behaviour per port, run and container failover
+- [Several web nodes](https://github.com/kendarorg/jllm/blob/main/libs/frameworks/jllm-cluster-redis-spring-starter/README.md): Redis coordination, outage behaviour per port, run and container failover
 - [Backup and restore](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/backup-and-restore.md): SQL store and workspace snapshots
 - [Identity and access](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/identity-and-access.md): sign-in, roles, whose credentials a call uses
 - [Per-role limits](https://github.com/kendarorg/jllm/blob/main/docs/enterprise/role-limits.md): model limits and cost budget per role
@@ -52,7 +52,7 @@ for development only.
 - [Settings hierarchy](https://github.com/kendarorg/jllm/blob/main/docs/reference/settings-hierarchy.md): layers, sinks, provider selection
 - [jllm-cli](https://github.com/kendarorg/jllm/blob/main/jllm-cli/README.md): flags, slash commands, local models
 - [jllm-web](https://github.com/kendarorg/jllm/blob/main/jllm-web/README.md): properties, REST and SSE API
-- [jllm-harness](https://github.com/kendarorg/jllm/blob/main/core/jllm-harness/README.md): library API
+- [jllm-harness](https://github.com/kendarorg/jllm/blob/main/libs/core/jllm-harness/README.md): library API
 - [History](https://github.com/kendarorg/jllm/blob/main/docs/reference/history.md): how the project evolved, by stage
 
 ## Optional

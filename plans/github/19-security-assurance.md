@@ -33,7 +33,7 @@ validated instead of left as `needs_validation`.
 
 | Target | Focus |
 |---|---|
-| `core/jllm-harness` | path jail, permissions, taint, hooks, SSRF guard, flows |
+| `libs/core/jllm-harness` | path jail, permissions, taint, hooks, SSRF guard, flows |
 | sandbox agent and `ContainerRegistry` | container escape, mounts, env leakage |
 | `jllm-web` auth | OIDC, sessions, CSRF, login throttling, admin API |
 | MCP and REST/OpenAPI clients | injection, credential handling, untrusted tool output |

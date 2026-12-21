@@ -1,8 +1,8 @@
 # Plan: jllm-dockerjs — run_js inside the chat's Docker container
 
-Status: the container `run_js` strategy is implemented and verified (`docker/sandbox`, `plugins/jllm-dockerjs`).
-Protocol: `plugins/jllm-dockerjs/PROTOCOL.md`.
-Run the Docker ITs with `mvn -Pdocker-it -pl plugins/jllm-dockerjs -am verify`.
+Status: the container `run_js` strategy is implemented and verified (`docker/sandbox`, `libs/plugins/jllm-dockerjs`).
+Protocol: `libs/plugins/jllm-dockerjs/PROTOCOL.md`.
+Run the Docker ITs with `mvn -Pdocker-it -pl libs/plugins/jllm-dockerjs -am verify`.
 
 ## Decisions (2026-12-11)
 1. `stopUser` stays synchronous (probe timeout 10 s, failure cached 30 s).

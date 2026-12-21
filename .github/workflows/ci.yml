@@ -34,7 +34,7 @@ jobs:
             .downloaded-libs/graal
             .downloaded-libs/mysql
             .downloaded-libs/postgres
-          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
           restore-keys: |
             setup-libs-${{ runner.os }}-
       - name: Set up GraalJS libraries
@@ -44,7 +44,7 @@ jobs:
         run: mvn -B -ntp -fae verify
       - name: Sandbox agent tests
         if: runner.os == 'Linux'
-        run: python -m unittest discover -s core/jllm-harness-sandbox-docker/src/test/python
+        run: python -m unittest discover -s libs/core/jllm-harness-sandbox-docker/src/test/python
 
   # The launcher of the container runner (jsrun, jskill) is tested with a stub runner: no Docker, no native-image.
   jsrunner-launcher:
@@ -77,7 +77,7 @@ jobs:
             .downloaded-libs/graal
             .downloaded-libs/mysql
             .downloaded-libs/postgres
-          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
           restore-keys: |
             setup-libs-${{ runner.os }}-
       - name: Set up GraalJS libraries

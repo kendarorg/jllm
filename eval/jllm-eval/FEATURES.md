@@ -49,7 +49,7 @@ Every event has a per-chat `seq` (deltas: 0). Buffer: 2000 events, cleared at ea
 
 - `grep_code` (group Files, READ_ONLY, in `FileSystemAgentTools`; used by `explore`) is not in the `tools.md` table.
 - `docs/guides/js.md` lists `sub_agent` as never in the script library; the tool is named `task`.
-- `core/jllm-harness/README.md` says REST uses static headers only; `mcp.md` documents OAuth for REST.
+- `libs/core/jllm-harness/README.md` says REST uses static headers only; `mcp.md` documents OAuth for REST.
 - `approval_unavailable`, `steer_queued`, `steer_applied`, `login`, `retry` are emitted but missing from the `usage.md` event table.
 - `ToolOutputSanitizer` (`output.sanitize`: `off`, `wrap`, `strict`; `output.taintGating`) is in code and `docs/enterprise/security-model.md`, not in the reference docs read for this step.
 

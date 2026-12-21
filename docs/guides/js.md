@@ -33,7 +33,7 @@ The SQL drivers (MySQL, PostgreSQL; SQLite is bundled) follow the same pattern i
 fetches them (`--sql mysql|postgres|all|none`, default all) into `.downloaded-libs/<db>/<version>/`, and the release
 `setup` / `fetch-sql-driver` put them into `lib-ext/` with their manifests in `lib-ext/manifests/`; each fetch leaves the
 other set alone. MySQL asks to accept its GPL terms. See the
-[SQL starter README](../../frameworks/jllm-sql-spring-starter/README.md#jdbc-drivers).
+[SQL starter README](../../libs/frameworks/jllm-sql-spring-starter/README.md#jdbc-drivers).
 
 Layouts. The release:
 
@@ -149,8 +149,8 @@ unchanged; the CLI, local mode and setups without Docker use it.
   strategies then fail closed with the reason. Selecting an unavailable or blocked strategy never falls back to another.
 - **Container-only operator**: `"strategy": "container", "inProcessAllowed": false`. GraalJS may stay installed; the
   server will not use it.
-- **Docker tests**: `mvn -Pdocker-it -pl plugins/jllm-dockerjs -am verify` runs the real-Docker ITs and builds the image when
-  missing (see `plugins/jllm-dockerjs/README.md`).
+- **Docker tests**: `mvn -Pdocker-it -pl libs/plugins/jllm-dockerjs -am verify` runs the real-Docker ITs and builds the image when
+  missing (see `libs/plugins/jllm-dockerjs/README.md`).
 - **Fail closed**: a role on `container` with the plugin missing, Docker off, or the container or daemon unavailable
   gets a `run_js` error. It never runs in-process.
 - **Runner is untrusted**: a small GraalJS Community runner in the image only proposes tool calls (JSON lines over a
@@ -164,7 +164,7 @@ unchanged; the CLI, local mode and setups without Docker use it.
   the runner's process group, then the container if the daemon is silent. The runner exits by itself when the server
   goes silent; heartbeats keep a run waiting for approval alive.
 - **Image**: pin it by digest, scan it in CI, verify the deployed digest. The runner protocol is versioned
-  (`plugins/jllm-dockerjs/PROTOCOL.md`) and a mismatch fails closed.
+  (`libs/plugins/jllm-dockerjs/PROTOCOL.md`) and a mismatch fails closed.
 - **Dedicated script image** (`dockerjs.image`): empty (the default) runs scripts in the chat's (or user's) normal sandbox
   container, which must then contain `/opt/jllm/jsrunner/jsrun` and `jskill`. Set, scripts run in a dedicated container
   started from that image, so the sandbox image stays free of the runner. In the web UI: Administration, Images, field

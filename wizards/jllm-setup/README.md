@@ -10,7 +10,9 @@ Full guide: [Guided setup](../../docs/getting-started/setup-wizard.md).
 - the store (files, SQLite, MySQL or PostgreSQL), the sign-in mode and the OIDC provider;
 - model providers, plugins, REST APIs and MCP servers, each with a connection test;
 - the Docker image catalog, the roles (tool patterns, sandbox kind, budget and limits) and the users;
-- the start command of jllm-web or jllm-cli, and a zip with the SQL script and start scripts.
+- the start command of jllm-web or jllm-cli, and a zip with the SQL script and start scripts;
+- for the web, a Docker Compose zip (jar, lib-ext, plugins, seeded database, Caddy TLS proxy, optionally 2 to 8 nodes
+  with Redis and a MinIO snapshot store, `.env` with generated secrets), written into the draft folder and shown in the file manager.
 
 A security level (quick start, standard, hardened) sets the defaults, and the review step lists every setting weaker
 than the level before anything is written. Apply validates the result with jllm's own readers and backs up the
@@ -37,6 +39,6 @@ The server listens on `127.0.0.1` only, and every call must carry the random tok
 | `draft` | the draft and its store, start sources, ready-made setups, `setup.json` |
 | `group` | one class per wizard step: start, providers, plugins, integrations, catalog, roles, users |
 | `probe` | connection, reachability and Docker tests |
-| `apply` | review, apply with backup, export zip, run command |
+| `apply` | review, apply with backup, export zip, Docker Compose bundle, run command |
 
 The module is not published to Maven Central: it ships in the release zip and as a separate file of each release.

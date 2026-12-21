@@ -45,7 +45,7 @@ approach and the sign-in-only role limit.
 
 ## Code starting points
 
-`web/jllm-web-commons/.../auth/{AuthApi,OidcApi,OidcClient,OidcProperties,LoginThrottle,CookieAuthentication,PasswordHasher}`,
-`Gate`, `users/{Permissions,UserCredentialResolver}`, `admin/AdminApi`, `me/MeApi`; `core/jllm-harness`:
-`identity/{Role,LoginSessionRepository}`, `agent/ToolSelector`, `auth/OAuthCredentialResolver`; `core/jllm-commons`:
-`permission/ToolApprovalPolicy`, `auth/{UserPolicy,UserPolicyResolver,TokenStore}`; LiteLLM: `core/jllm-harness-llm-litellm`.
+`libs/web/jllm-web-commons/.../auth/{AuthApi,OidcApi,OidcClient,OidcProperties,LoginThrottle,CookieAuthentication,PasswordHasher}`,
+`Gate`, `users/{Permissions,UserCredentialResolver}`, `admin/AdminApi`, `me/MeApi`; `libs/core/jllm-harness`:
+`identity/{Role,LoginSessionRepository}`, `agent/ToolSelector`, `auth/OAuthCredentialResolver`; `libs/core/jllm-commons`:
+`permission/ToolApprovalPolicy`, `auth/{UserPolicy,UserPolicyResolver,TokenStore}`; LiteLLM: `libs/core/jllm-harness-llm-litellm`.

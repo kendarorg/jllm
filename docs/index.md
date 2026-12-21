@@ -58,5 +58,5 @@ Pick the path that matches your role.
 [USAGE](reference/usage.md) · [SETTINGS HIERARCHY](reference/settings-hierarchy.md) · [INTERNALS](reference/internals.md) · [CACHES](reference/caches.md) ·
 [FLOW](reference/flow.md) · [HISTORY](reference/history.md) · [PUBLISHING](reference/publishing.md)
 
-Module READMEs: [jllm-harness](../core/jllm-harness/README.md) · [jllm-cli](../jllm-cli/README.md) ·
-[jllm-web-commons](../web/jllm-web-commons/README.md) · [jllm-web-spring-starter](../frameworks/jllm-web-spring-starter/README.md) · [jllm-web-backup](../web/jllm-web-backup/README.md) · [jllm-sql-spring-starter](../frameworks/jllm-sql-spring-starter/README.md) · [jllm-web](../jllm-web/README.md)
+Module READMEs: [jllm-harness](../libs/core/jllm-harness/README.md) · [jllm-cli](../jllm-cli/README.md) ·
+[jllm-web-commons](../libs/web/jllm-web-commons/README.md) · [jllm-web-spring-starter](../libs/frameworks/jllm-web-spring-starter/README.md) · [jllm-web-backup](../libs/web/jllm-web-backup/README.md) · [jllm-sql-spring-starter](../libs/frameworks/jllm-sql-spring-starter/README.md) · [jllm-web](../jllm-web/README.md)

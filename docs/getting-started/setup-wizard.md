@@ -65,7 +65,7 @@ other local pages cannot drive the wizard. The server is never reachable from th
 | 5. Roles | tool patterns, sandbox kind, cost budget and rate/usage limits per role | loop | one `default` role |
 | 6. Users | name, role, expiry, password (empty is refused) | yes | no |
 | 7. Review and apply | diff against the current configuration, confirm settings weaker than the level, write | yes | yes |
-| 8. Run command | the `java -jar ...` command composed from the choices | yes | yes |
+| 8. Run command | the `java -jar ...` command composed from the choices; web: the Docker Compose bundle | yes | yes |
 
 Start sources: the last wizard draft, a `.jllm` directory (project `./.jllm` or `~/.jllm`), a SQL store (JDBC URL),
 empty, or one of the ready-made setups below. Choosing a different source than the current draft backs the draft up
@@ -137,6 +137,54 @@ Next to the command, the step offers a zip built from the draft as apply writes 
   store (`--jllm.store=sql --jllm.sql.seed=false`). The SQL script creates the jllm tables in a new, empty database
   and fills them with the settings, roles, users and global skills. Set `JLLM_SQL_URL`, `JLLM_SQL_USER` and
   `JLLM_SQL_PASSWORD` before starting. The script holds password hashes: keep it private.
+
+### Docker Compose bundle (web)
+
+The step also writes a zip that builds and starts the configured jllm-web with Docker Compose. It is written into
+`<draft folder>/exports/jllm-docker-<db>-<time>.zip` (owner-only, never sent through the browser: it is large and holds
+secrets), and the file manager opens on it. Unzip it, check `.env`, then `docker compose up -d --build`.
+
+| Path in the zip | What |
+|---|---|
+| `web/` | Dockerfile, the chosen `jllm-web` jar, its `lib-ext` (SQL store jars, GraalJS, fetched drivers; not `cluster/`, not the macOS / Windows GraalJS isolates) and the plugin folder |
+| `db/` | PostgreSQL or MySQL: an image that runs the wizard's SQL script on the first start of an empty volume |
+| `proxy/` | Caddy with the Caddyfile: TLS, the only service that publishes ports (80, 443) |
+| `docker-compose.yml`, `.env`, `README.md` | the stack; `.env` holds a generated `JLLM_TOKEN_KEY` and database passwords, the host name, and an empty line for every `${VAR}` the configuration references |
+
+- Database: the select of the card. SQLite has no database service: the seed file is copied to the `/data` volume at
+  the first start. MySQL downloads Connector/J at build time unless it is in `lib-ext`: set
+  `JLLM_ACCEPT_MYSQL_DRIVER_TERMS=yes` in `.env` to accept its terms.
+- Files are built into the images, not bind-mounted, so a remote Docker host (`DOCKER_HOST`) works. The images hold the
+  password hashes: never push them to a registry.
+- Images: the same hardening as `deploy/compose` (non-root, read-only root, all capabilities dropped). The `/tmp` tmpfs
+  of jllm-web allows exec: SQLite JDBC and GraalJS load native libraries from it.
+- Docker sandbox: the checkbox mounts the host Docker socket (`DOCKER_SOCKET`) and installs the Docker CLI in the image.
+  Whoever controls the socket controls the host: use rootless Docker. `DOCKER_GID` is read from the local socket (0 for
+  Docker Desktop); with a remote `DOCKER_HOST` set it to `stat -c %g /var/run/docker.sock` of that host. Roles whose
+  containers get a network are not reachable from inside the jllm-web container (their port is published on the
+  host's 127.0.0.1): give them network `none` (exec tunnel) or use [remote docker](../guides/sandbox.md#remote-docker).
+- Roles on `shared-local` cannot run commands in a container (no bwrap, no user namespaces): jllm-web starts with
+  `--jllm.web.allow-missing-bwrap=true` and their tools answer with an error.
+- The card lists these notes for the draft at hand after writing; the zip's `README.md` repeats them.
+
+#### Several nodes
+
+`Web nodes` 2 to 8 (PostgreSQL or MySQL only: SQLite cannot be shared) writes a cluster
+([State and scaling](../enterprise/deployment.md#state-and-scaling)):
+
+| Service | What |
+|---|---|
+| `jllm-web-1` ... `jllm-web-N` | the same image (built by the first), each with its own `/data` volume, `--jllm.cluster=redis` and `--jllm.cluster.node-id=<service>`; the image carries `lib-ext/cluster` |
+| `redis` | Redis 7.4 with a generated password, not durable (runs, leases and event streams only), on the internal network |
+| `minio`, `minio-init` | MinIO and a one-shot job that creates the bucket `jllm-snapshots`: the workspace snapshot store of the Docker sandboxes, shared by every node |
+| `proxy` | Caddy spreads requests over the nodes (round robin, no sticky sessions) and skips a node whose `/api/health/live` fails |
+
+- The snapshot store is written into the seeded database (settings section `web.snapshots`: backend `s3`, endpoint
+  `http://minio:9000`, secret `env:JLLM_S3_SECRET`), so every node opens it at the first start; it can be changed later
+  in Administration, Snapshots.
+- `.env` adds `REDIS_PASSWORD`, `S3_SECRET` and `JLLM_SNAPSHOT_KEY` (encrypts the snapshots: losing it loses them).
+- The cluster jars come from `lib-ext/cluster` next to the jar (release), or from
+  `libs/frameworks/jllm-cluster-redis-spring-starter/target` in a source checkout.
 
 ## Not covered
 

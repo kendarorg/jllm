@@ -45,7 +45,7 @@ jobs:
             .downloaded-libs/graal
             .downloaded-libs/mysql
             .downloaded-libs/postgres
-          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
           restore-keys: |
             setup-libs-${{ runner.os }}-
       # License check: report only (no failing policy yet); the third-party list is uploaded as an artifact.
@@ -107,7 +107,7 @@ jobs:
             .downloaded-libs/graal
             .downloaded-libs/mysql
             .downloaded-libs/postgres
-          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
           restore-keys: |
             setup-libs-${{ runner.os }}-
       - name: Set up GraalJS (build prerequisite)

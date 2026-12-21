@@ -79,7 +79,7 @@ Tick each item with evidence (link, date, owner). Unticked means not allowed to 
 | 1 | CI green, including the Docker integration tests | confirm on the release commit |
 | 2 | OWASP dependency check: no finding with CVSS 7 or higher | dependency scan in CI exists ([SECURITY](../../SECURITY.md)); confirm result |
 | 3 | Sandbox image scanned, pinned by digest, has `openssl` and the Python `ssl` module | operator task |
-| 4 | TLS tests pass: remote host served over TLS, plain `tcp://` refused, `allowInsecure` off, own certificate path | run `DaemonClientPinTest`, `RemoteExecSandboxExecutorTest` and the daemon tests in `core/jllm-harness-sandbox-docker/src/test/python`; against a real remote Docker host these are not yet run (H6.2) |
+| 4 | TLS tests pass: remote host served over TLS, plain `tcp://` refused, `allowInsecure` off, own certificate path | run `DaemonClientPinTest`, `RemoteExecSandboxExecutorTest` and the daemon tests in `libs/core/jllm-harness-sandbox-docker/src/test/python`; against a real remote Docker host these are not yet run (H6.2) |
 | 5 | `allowInsecure=false` everywhere; no WARN about plain http in the log | operator check |
 | 6 | `allowedClients` set to CIDRs (not `0.0.0.0/0`), private `bindAddress`, firewall or security group on the port | operator check |
 | 7 | Docker API over TLS (`DOCKER_TLS_VERIFY=1`) or `ssh://`; credentials stored and rotated as secrets | operator check |

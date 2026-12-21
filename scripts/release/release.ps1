@@ -50,7 +50,7 @@ if ($Build) {
   if (-not $env:JAVA_HOME) { throw 'JDK 21+ not found: set JAVA_HOME to a JDK 21' }
   Write-Host "using JDK $env:JAVA_HOME"
   if (Test-Path target\plugins) { Remove-Item -Recurse -Force target\plugins }
-  $mvnArgs = @('-B', '-Djacoco.skip=true', '-pl', '!jacoco', 'clean', 'install')
+  $mvnArgs = @('-B', '-Djacoco.skip=true', '-pl', '!libs/jacoco', 'clean', 'install')
   if (-not $Tests) { $mvnArgs += '-DskipTests' }
   mvn @mvnArgs
   if ($LASTEXITCODE -ne 0) { throw 'maven build failed' }
@@ -77,12 +77,12 @@ foreach ($c in 'webSafe', 'cliSafe') {
 # SQL store: the starter and its jars go to lib-ext\sql (fetch-graaljs empties lib-ext\*.jar, not lib-ext\sql); the JDBC
 # drivers (MySQL GPL, PostgreSQL BSD) are never shipped: fetch-sql-driver downloads them into lib-ext and checks the manifests
 New-Item -ItemType Directory -Force (Join-Path $stage 'lib-ext\sql') | Out-Null
-Copy-Item "frameworks\jllm-sql-spring-starter\target\jllm-sql-spring-starter-$version.jar" (Join-Path $stage 'lib-ext\sql')
-Copy-Item frameworks\jllm-sql-spring-starter\target\lib-sql\*.jar (Join-Path $stage 'lib-ext\sql')
+Copy-Item "libs\frameworks\jllm-sql-spring-starter\target\jllm-sql-spring-starter-$version.jar" (Join-Path $stage 'lib-ext\sql')
+Copy-Item libs\frameworks\jllm-sql-spring-starter\target\lib-sql\*.jar (Join-Path $stage 'lib-ext\sql')
 # cluster coordination (jllm.cluster=redis): the Redis starter, Lettuce and Netty go to lib-ext\cluster
 New-Item -ItemType Directory -Force (Join-Path $stage 'lib-ext\cluster') | Out-Null
-Copy-Item "frameworks\jllm-cluster-redis-spring-starter\target\jllm-cluster-redis-spring-starter-$version.jar" (Join-Path $stage 'lib-ext\cluster')
-Copy-Item frameworks\jllm-cluster-redis-spring-starter\target\lib-cluster\*.jar (Join-Path $stage 'lib-ext\cluster')
+Copy-Item "libs\frameworks\jllm-cluster-redis-spring-starter\target\jllm-cluster-redis-spring-starter-$version.jar" (Join-Path $stage 'lib-ext\cluster')
+Copy-Item libs\frameworks\jllm-cluster-redis-spring-starter\target\lib-cluster\*.jar (Join-Path $stage 'lib-ext\cluster')
 Copy-Item scripts\setup\fetch-sql-driver.sh, scripts\setup\fetch-sql-driver.ps1, scripts\setup\fetch-sql-driver.cmd $stage
 Copy-Item LICENSE, NOTICE $stage
 # neither front end nor the setup may carry GraalJS (it is provided through lib-ext)
@@ -94,7 +94,7 @@ foreach ($j in 'jllm-cli.jar', 'jllm-web.jar', 'jllm-setup.jar') {
 }
 $libExt = Join-Path $stage 'lib-ext'
 New-Item -ItemType Directory -Force (Join-Path $libExt 'manifests') | Out-Null
-Copy-Item core\jllm-sql\src\main\resources\db\drivers\*.manifest (Join-Path $libExt 'manifests')
+Copy-Item libs\core\jllm-sql\src\main\resources\db\drivers\*.manifest (Join-Path $libExt 'manifests')
 $resolve = Join-Path $root 'scripts\release\graaljs\resolve.ps1'
 # manifests only, nothing is shipped: the operator accepts the terms of the oracle edition in setup / fetch-graaljs
 foreach ($ed in 'community', 'oracle') {

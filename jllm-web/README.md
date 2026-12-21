@@ -1,6 +1,6 @@
 # jllm-web
 
-Browser front end for [jllm-harness](../core/jllm-harness/README.md): a Spring Boot application with a REST + SSE API and a
+Browser front end for [jllm-harness](../libs/core/jllm-harness/README.md): a Spring Boot application with a REST + SSE API and a
 Vue 3 chat UI. The Spring layer is a thin adapter; all agent logic lives in the framework-free harness.
 
 ![Chat with tool calls and a confirmation before web_download](../docs/images/chat_web.png)
@@ -103,8 +103,8 @@ directory with a minimal environment: `PATH`, `LANG`, `HOME` = chat dir; confine
 ## Users, roles, skills and sign-in
 
 This module implements the multi-user mechanism of
-[jllm-web-commons](../web/jllm-web-commons/README.md); the common module and the
-[starter](../frameworks/jllm-web-spring-starter/README.md) stay generic and know none of what follows.
+[jllm-web-commons](../libs/web/jllm-web-commons/README.md); the common module and the
+[starter](../libs/frameworks/jllm-web-spring-starter/README.md) stay generic and know none of what follows.
 
 With `jllm.store=file` (or no SQL starter) everything lives under one folder (property `jllm.webauth-dir`, default `webauth`, relative to the start folder).
 The sample is `samples/runConfigs/unsafe/webauth/`, which the IDE run configurations in `.run/` pass explicitly; they start in
@@ -397,8 +397,8 @@ JavaScript objects with a `template` string, so nothing is compiled or transpile
 ## Java classes
 
 The handlers (chat, files, OAuth, sign-in, own settings, admin), the `Gate` and the `jllm.*` properties live in
-[jllm-web-commons](../web/jllm-web-commons/README.md), free of Spring; the controllers, interceptors and auto-configuration
-in [jllm-web-spring-starter](../frameworks/jllm-web-spring-starter/README.md). This module keeps the startup, the static UI and
+[jllm-web-commons](../libs/web/jllm-web-commons/README.md), free of Spring; the controllers, interceptors and auto-configuration
+in [jllm-web-spring-starter](../libs/frameworks/jllm-web-spring-starter/README.md). This module keeps the startup, the static UI and
 the reference stores: the file repositories, the sign-in sessions and the beans that choose them, plugged in through
 `WebAuthentication`, `ChatAccess` and `HarnessIdentity`. It depends on the starter alone.
 
@@ -429,7 +429,7 @@ Tests: `SampleUsersTest`, `LoginTest`, `MeControllerTest`, `AdminControllerTest`
 
 ## SQL store
 
-Implemented by [jllm-sql-spring-starter](../frameworks/jllm-sql-spring-starter/README.md): SQLite (default), MySQL and PostgreSQL
+Implemented by [jllm-sql-spring-starter](../libs/frameworks/jllm-sql-spring-starter/README.md): SQLite (default), MySQL and PostgreSQL
 (both experimental), chosen by the JDBC url, plain JDBC. In this module's tests the starter is a test dependency and
 `src/test/resources/application.properties` sets `jllm.store=file`; `SqlBootTest` and `FileStoresAutoConfigurationTest`
 cover the SQL store and the switch.

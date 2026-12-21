@@ -101,7 +101,7 @@ def java_major(java):
 def build():
     mvn = "mvn.cmd" if os.name == "nt" else "mvn"
     subprocess.run([mvn, "-B", "-ntp", "-q", "-DskipTests", "-pl",
-                    "jllm-web,frameworks/jllm-sql-spring-starter,frameworks/jllm-cluster-redis-spring-starter",
+                    "jllm-web,libs/frameworks/jllm-sql-spring-starter,libs/frameworks/jllm-cluster-redis-spring-starter",
                     "-am", "package"], cwd=ROOT, check=True)
 
 

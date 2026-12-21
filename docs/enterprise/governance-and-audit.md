@@ -39,7 +39,7 @@ another way (no other tool, no shell command) and to report the denial to the us
 
 ## Audit store
 
-The audit plugin (`plugins/jllm-audit`, `AuditPlugin`) writes the audit trail to an `AuditStore`
+The audit plugin (`libs/plugins/jllm-audit`, `AuditPlugin`) writes the audit trail to an `AuditStore`
 (`org.kendar.llm.harness.audit` in `jllm-commons`, so the CLI and the library can use it too). jllm-web installs it
 and chooses the store with `jllm.audit.store`.
 
@@ -155,7 +155,7 @@ copy closes that: periodically (and in an investigation) compare the anchors the
 
 ### SIEM forwarding
 
-The `jllm-audit-siem` module (`plugins/jllm-audit-siem`) is wired into `jllm-web` through the `jllm.audit.siem.*`
+The `jllm-audit-siem` module (`libs/plugins/jllm-audit-siem`) is wired into `jllm-web` through the `jllm.audit.siem.*`
 settings below; with `type` unset (`none`) no sink exists and nothing is forwarded. Forwarding needs the SQL audit store
 (`jllm.audit.store=sql`): a server with another store and a `type` set refuses to start. Outside `jllm-web` you wrap a
 `SequencedAuditStore` (`SqlAuditStore`) yourself.

@@ -8,7 +8,7 @@ on an application that embeds the library.
 
 ## Dependency footprint
 
-The harness core is deliberately small: Jackson, the JDK `HttpClient`, jsoup, json-schema-validator, swagger-parser (with its transitive libraries) and `slf4j-api` (full list: `mvn dependency:tree -pl core/jllm-harness`). No
+The harness core is deliberately small: Jackson, the JDK `HttpClient`, jsoup, json-schema-validator, swagger-parser (with its transitive libraries) and `slf4j-api` (full list: `mvn dependency:tree -pl libs/core/jllm-harness`). No
 Spring, JPA or Micrometer in the library. Plugins bring their own dependencies only when you install them (`jllm-pdf`,
 `jllm-docs`: document readers; `jllm-workflows`; `jllm-otel`: OpenTelemetry API; `jllm-micrometer`: Micrometer; `jllm-trace`: none). `jllm-web` adds Spring Boot.
 
@@ -34,7 +34,7 @@ and accepted the license terms of the chosen edition. After a `graalvm.version` 
 Generate the authoritative list for your build and feed it to your scanner:
 
 ```sh
-mvn -pl core/jllm-harness dependency:tree
+mvn -pl libs/core/jllm-harness dependency:tree
 ```
 
 ## Data handling

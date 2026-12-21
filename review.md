@@ -84,7 +84,7 @@ of one point is noise. "Was" is the score of 2026-12-18 where it changed.
   `AgentService` at 975 (larger since the fixes of 4.7 and 4.8).
 - 5 `TODO`/`FIXME`/`XXX`/`HACK` lines in main sources; 670 test files, none `@Disabled`.
 - Provider, sandbox, MCP, context and store code are separate modules with `-test` support modules
-  (`jllm-harness-llm-test`, `jllm-harness-sandbox-test`, `jllm-mcp-test`); Spring is confined to `frameworks/` starters.
+  (`jllm-harness-llm-test`, `jllm-harness-sandbox-test`, `jllm-mcp-test`); Spring is confined to `libs/frameworks/` starters.
 
 ## 3. Security enforcement in code
 
@@ -166,7 +166,7 @@ audit and carry its file references.
 
 Strengths:
 
-- The core has no application framework: no Spring import in `core/*/src/main`; core dependencies are Jackson, SLF4J,
+- The core has no application framework: no Spring import in `libs/core/*/src/main`; core dependencies are Jackson, SLF4J,
   HikariCP, jsoup, swagger-parser and a JSON schema validator. Layering is enforced by an ArchUnit test
   (`ModuleLayeringTest`).
 - Ports and implementations are separate: five cluster ports with memory and Redis implementations, stores with file
@@ -494,33 +494,33 @@ now, and `AgentService` went from 975 to 1,143.
 
 | Lines | Class | Module |
 |---:|---|---|
-| 1,482 | `ContainerRegistry` | `core/jllm-harness-sandbox-docker` |
-| 1,210 | `RemoteExecSandboxExecutor` | `core/jllm-harness-sandbox-docker` |
-| 1,143 | `AgentService` | `core/jllm-harness-agent` |
-| 865 | `AdminApi` | `web/jllm-web-commons` |
-| 828 | `RunCluster` | `core/jllm-harness-agent` |
+| 1,482 | `ContainerRegistry` | `libs/core/jllm-harness-sandbox-docker` |
+| 1,210 | `RemoteExecSandboxExecutor` | `libs/core/jllm-harness-sandbox-docker` |
+| 1,143 | `AgentService` | `libs/core/jllm-harness-agent` |
+| 865 | `AdminApi` | `libs/web/jllm-web-commons` |
+| 828 | `RunCluster` | `libs/core/jllm-harness-agent` |
 | 825 | `Main` | `jllm-cli` |
-| 790 | `BackupService` | `web/jllm-web-backup` |
+| 790 | `BackupService` | `libs/web/jllm-web-backup` |
 | 788 | `Term` | `jllm-cli` |
 | 772 | `JsRunner` | `docker/sandbox/jsrunner` |
-| 771 | `FlowEngine` | `plugins/jllm-workflows` |
+| 771 | `FlowEngine` | `libs/plugins/jllm-workflows` |
 | 752 | `HarnessCli` | `wizards/jllm-eval-runner` |
-| 723 | `PathJail` | `core/jllm-fs` |
-| 704 | `SlashCommands` | `core/jllm-harness` |
-| 657 | `HarnessConfig` | `core/jllm-commons` |
-| 637 | `FileSystemAgentTools` | `core/jllm-fs` |
-| 633 | `ToolExecutor` | `core/jllm-harness-agent` |
-| 628 | `Checkpoints` | `core/jllm-fs` |
-| 620 | `Workflows` | `plugins/jllm-workflows` |
-| 619 | `OAuthApi` | `web/jllm-web-commons` |
+| 723 | `PathJail` | `libs/core/jllm-fs` |
+| 704 | `SlashCommands` | `libs/core/jllm-harness` |
+| 657 | `HarnessConfig` | `libs/core/jllm-commons` |
+| 637 | `FileSystemAgentTools` | `libs/core/jllm-fs` |
+| 633 | `ToolExecutor` | `libs/core/jllm-harness-agent` |
+| 628 | `Checkpoints` | `libs/core/jllm-fs` |
+| 620 | `Workflows` | `libs/plugins/jllm-workflows` |
+| 619 | `OAuthApi` | `libs/web/jllm-web-commons` |
 | 614 | `Applier` | `wizards/jllm-setup` |
-| 610 | `ProjectTrustFilter` | `core/jllm-harness` |
-| 607 | `OpenAiCompatModelClient` | `core/jllm-harness-llm-openai` |
+| 610 | `ProjectTrustFilter` | `libs/core/jllm-harness` |
+| 607 | `OpenAiCompatModelClient` | `libs/core/jllm-harness-llm-openai` |
 
 Other languages:
 
 | Lines | File | Module |
 |---:|---|---|
-| 1,416 | `sandbox-agent.py` | `core/jllm-harness-sandbox-docker` |
+| 1,416 | `sandbox-agent.py` | `libs/core/jllm-harness-sandbox-docker` |
 | 980 | `runner-app.js` | `wizards/jllm-eval-runner` |
 | 754 | `setup-roles.js` | `wizards/jllm-setup` |

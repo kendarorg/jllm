@@ -107,6 +107,53 @@
                 }
             }
 
+            const docker = reactive({ dialect: 'postgres', socket: false, nodes: '1', busy: false, path: '', opened: false, notes: [] });
+
+            async function dockerBundle() {
+                error.value = '';
+                docker.busy = true;
+                docker.path = '';
+                try {
+                    const data = await S.api('POST', '/api/run/docker',
+                        { dialect: docker.dialect, dockerSocket: docker.socket, nodes: Number(String(docker.nodes).trim() || '1') });
+                    docker.path = data.path || '';
+                    docker.opened = !!data.opened;
+                    docker.notes = data.notes || [];
+                } catch (e) {
+                    error.value = e.message;
+                } finally {
+                    docker.busy = false;
+                }
+            }
+
+            function dockerCard() {
+                if (!hasWeb.value) {
+                    return null;
+                }
+                return S.ui.card('Docker Compose bundle', [
+                    h('p', { class: 'hint' }, 'A zip that builds and starts this jllm-web with Docker Compose: the jllm-web '
+                        + 'jar with its lib-ext and the plugin folder, a Dockerfile, the database filled with this draft, '
+                        + 'a Caddy TLS proxy and a .env with generated secrets. It is written into the draft folder and '
+                        + 'shown in the file manager. Unzip it, check .env, then run: docker compose up -d --build'),
+                    S.ui.select('Database', docker.dialect,
+                        [['postgres', 'PostgreSQL'], ['mysql', 'MySQL 8.4'], ['sqlite', 'SQLite (on the data volume)']],
+                        (v) => { docker.dialect = v; }),
+                    S.ui.field('Web nodes', docker.nodes, (v) => { docker.nodes = v; }, {
+                        type: 'number', placeholder: '1',
+                        hint: '1: one jllm-web. 2 to 8: that many nodes behind the proxy, with Redis (cluster) and '
+                            + 'MinIO (workspace snapshot store of the Docker sandboxes); PostgreSQL or MySQL only.'
+                    }),
+                    S.ui.checkbox('Mount the host Docker socket (roles on a Docker sandbox; use rootless Docker)',
+                        docker.socket, (v) => { docker.socket = v; }),
+                    S.ui.actions([S.ui.button('Write Docker zip', dockerBundle, { disabled: docker.busy })]),
+                    docker.path ? S.ui.notice('ok', 'Written: ' + docker.path
+                        + (docker.opened ? '' : ' (the file manager could not be opened)')) : null,
+                    docker.path && docker.notes.length
+                        ? h('ul', { class: 'hint' }, docker.notes.map((note) => h('li', note)))
+                        : null
+                ]);
+            }
+
             function bundleCard() {
                 if (hasWeb.value) {
                     return S.ui.card('Download for a SQL store', [
@@ -163,6 +210,7 @@
                     copied.value === entry.solution ? S.ui.notice('ok', 'Copied.') : null
                 ])),
                 bundleCard(),
+                dockerCard(),
                 S.ui.notice('error', error.value)
             ]);
         }

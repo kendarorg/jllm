@@ -7,7 +7,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.setup.SetupException;
+import org.kendar.llm.setup.BrowserLauncher;
 import org.kendar.llm.setup.apply.Applier;
+import org.kendar.llm.setup.apply.DockerBundle;
 import org.kendar.llm.setup.apply.Export;
 import org.kendar.llm.setup.apply.Review;
 import org.kendar.llm.setup.apply.RunCommand;
@@ -29,7 +31,10 @@ import org.kendar.llm.setup.probe.Probes;
 import java.util.List;
 
 import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.time.Clock;
 import java.util.LinkedHashMap;
+import java.util.function.Predicate;
 import java.util.Optional;
 
 public final class SetupApi {
@@ -45,6 +50,7 @@ public final class SetupApi {
     private final DraftService drafts;
     private final Probes probes;
     private final FolderBrowser browser;
+    private final Predicate<Path> reveal;
     private final StartGroup start = new StartGroup();
     private final ProviderGroup providers = new ProviderGroup();
     private final PluginGroup plugins = new PluginGroup();
@@ -54,12 +60,14 @@ public final class SetupApi {
     private final UserGroup users = new UserGroup();
 
     public SetupApi(DraftService drafts) {
-        this(drafts, Probes.system());
+        this(drafts, Probes.system(), BrowserLauncher::reveal);
     }
 
-    public SetupApi(DraftService drafts, Probes probes) {
+    /** @param reveal shows a written file in the file manager; false when it could not */
+    public SetupApi(DraftService drafts, Probes probes, Predicate<Path> reveal) {
         this.drafts = drafts;
         this.probes = probes;
+        this.reveal = reveal;
         this.browser = new FolderBrowser(drafts.workdir());
     }
 
@@ -141,6 +149,13 @@ public final class SetupApi {
             case "POST /api/run" -> ok(RunCommand.compose(drafts, parse(body, RunCommand.Options.class)));
             case "POST /api/run/bundle" -> ok(Export.json(Export.bundle(drafts,
                     parse(body, JsonNode.class).path("dialect").asText(null))));
+            case "POST /api/run/docker" -> {
+                JsonNode request = parse(body, JsonNode.class);
+                DockerBundle.Result written = DockerBundle.write(drafts, new DockerBundle.Options(
+                        request.path("dialect").asText(null), request.path("dockerSocket").asBoolean(false), request.path("nodes").asInt(1)),
+                        Clock.systemUTC());
+                yield ok(DockerBundle.json(written, reveal.test(written.zip())));
+            }
             case "POST /api/probe/provider" -> {
                 JsonNode request = parse(body, JsonNode.class);
                 JsonNode testKey = request.get("testKey");

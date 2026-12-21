@@ -10,7 +10,7 @@ same path. The model's answers are not deterministic.
 ![A flow in the jllm-web editor: plan, implement, review, gate, test, with rework loops](../images/flows_web.png)
 
 This page is the practical guide.
-Class names below are real; re-check against `plugins/jllm-workflows` when changing behavior.
+Class names below are real; re-check against `libs/plugins/jllm-workflows` when changing behavior.
 
 ## 1. Modules and installation
 

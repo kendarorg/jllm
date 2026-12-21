@@ -1,6 +1,6 @@
 # Backup, restore and maintenance mode
 
-The `jllm-web-backup` module (`web/jllm-web-backup`, in the web jar) backs up and restores a web installation and
+The `jllm-web-backup` module (`libs/web/jllm-web-backup`, in the web jar) backs up and restores a web installation and
 provides the maintenance mode. Admin only. Web only: the CLI has no admin store (its settings file has `/settings export|import`, below).
 
 ## What is in a backup

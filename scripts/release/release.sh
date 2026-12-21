@@ -45,7 +45,7 @@ if [ "$build" = 1 ]; then
   fi
   echo "using JDK $JAVA_HOME"
   rm -rf target/plugins
-  mvn_args=(-B -Djacoco.skip=true -pl '!jacoco' clean install)
+  mvn_args=(-B -Djacoco.skip=true -pl '!libs/jacoco' clean install)
   [ "$tests" = 1 ] || mvn_args+=(-DskipTests)
   mvn "${mvn_args[@]}"
 fi
@@ -66,11 +66,11 @@ for c in webSafe cliSafe; do
 done
 # SQL store: the starter and its jars go to lib-ext/sql (fetch-graaljs empties lib-ext/*.jar, not lib-ext/sql); the JDBC
 # drivers (MySQL GPL, PostgreSQL BSD) are never shipped: fetch-sql-driver downloads them into lib-ext and checks the manifests
-sqlstarter="frameworks/jllm-sql-spring-starter/target"
+sqlstarter="libs/frameworks/jllm-sql-spring-starter/target"
 mkdir -p "$stage/lib-ext/sql"
 cp "$sqlstarter/jllm-sql-spring-starter-$version.jar" "$sqlstarter"/lib-sql/*.jar "$stage/lib-ext/sql/"
 # cluster coordination (jllm.cluster=redis): the Redis starter, Lettuce and Netty go to lib-ext/cluster
-clusterstarter="frameworks/jllm-cluster-redis-spring-starter/target"
+clusterstarter="libs/frameworks/jllm-cluster-redis-spring-starter/target"
 mkdir -p "$stage/lib-ext/cluster"
 cp "$clusterstarter/jllm-cluster-redis-spring-starter-$version.jar" "$clusterstarter"/lib-cluster/*.jar "$stage/lib-ext/cluster/"
 cp scripts/setup/fetch-sql-driver.sh scripts/setup/fetch-sql-driver.ps1 scripts/setup/fetch-sql-driver.cmd "$stage/"
@@ -89,7 +89,7 @@ for j in "$stage/jllm-cli.jar" "$stage/jllm-web.jar" "$stage/jllm-setup.jar"; do
   fi
 done
 mkdir -p "$stage/lib-ext/manifests"
-cp core/jllm-sql/src/main/resources/db/drivers/*.manifest "$stage/lib-ext/manifests/"
+cp libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest "$stage/lib-ext/manifests/"
 # manifests only, nothing is shipped: the operator accepts the terms of the oracle edition in setup / fetch-graaljs
 for ed in community oracle; do
   tmped=$(mktemp -d)
