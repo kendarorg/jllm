@@ -10,8 +10,8 @@
     "requires": ["mvn"],
     "keys": ["TARGET_API_KEY", "JUDGE_API_KEY", "ANTHROPIC_API_KEY", "NVIDIA_API_KEY"],
     "fields": [
-      {"key": "preset", "label": "Preset", "section": "Preset", "type": "preset", "presetDir": "eval/jllm-eval/presets", "default": "anthropic.env",
-        "help": "NAME=VALUE file of eval/jllm-eval/presets. A value set below wins over the preset; blank fields show the preset's value."},
+      {"key": "preset", "label": "Preset", "section": "Preset", "type": "preset", "presetDir": "eval/presets", "default": "anthropic.env",
+        "help": "NAME=VALUE file of eval/presets. A value set below wins over the preset; blank fields show the preset's value."},
       {"key": "TARGET_PROVIDER", "label": "Provider", "section": "Target", "type": "select", "options": ["", "anthropic", "nvidia", "ollama", "llamacpp"]},
       {"key": "TARGET_MODEL", "label": "Model", "section": "Target", "type": "text"},
       {"key": "TARGET_MODEL_NAME", "label": "Model name in results", "section": "Target", "type": "text", "help": "For a server alias, e.g. qwen-local reported as Qwen3.6-35B."},
