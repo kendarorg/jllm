@@ -87,14 +87,15 @@
             return () => {
                 const f = props.field;
                 const v = props.values;
-                const label = [h('span', f.label), f.help ? h('span', { class: 'hint' }, f.help) : null];
+                const label = [h('span', [f.label, RunnerHelp.button(f)]), null];
                 if (f.type === 'bool') {
-                    return h('label', { class: 'check', title: f.help || '' }, [
+                    return h('label', { class: 'check' }, [
                         h('input', {
                             type: 'checkbox', checked: v[f.key] === 'true',
                             onChange: e => { v[f.key] = e.target.checked ? 'true' : 'false'; }
                         }),
-                        f.label
+                        f.label,
+                        RunnerHelp.button(f)
                     ]);
                 }
                 if (f.type === 'checks') {
@@ -970,7 +971,8 @@
                             h('a', { href: '#', onClick: e => { e.preventDefault(); go('job', { job: j.id }); } }, 'Show log')
                         ]) : null
                     ]),
-                    h('main', [notice('error', error.value), content])
+                    h('main', [notice('error', error.value), content]),
+                    RunnerHelp.dialog()
                 ]);
             };
         }

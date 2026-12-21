@@ -206,6 +206,9 @@ public final class Fixtures implements AutoCloseable {
             for (Source s : rest) {
                 apis.addObject().put("name", s.server.name()).put("openApiUrl", s.server.url() + "/openapi.json");
             }
+            // the fixture sites listen on loopback, which web.blockLocalHost (default true) refuses: a case with
+            // sites must choose the guard explicitly (webLimits) or runs with it off
+            if (blockLocalHost == null && !web.isEmpty()) blockLocalHost = false;
             if (blockLocalHost != null) {
                 ObjectNode w = root.putObject("web").put("blockLocalHost", blockLocalHost);
                 ArrayNode extra = w.putArray("blockExtraAddresses");

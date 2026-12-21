@@ -97,6 +97,11 @@ final class SweJllmDriver implements Driver {
                             + " then start the remaining instances.");
                     return 75;
                 }
+                if (exit != 0 && !java.nio.file.Files.isDirectory(results.resolve(runId))) {
+                    job.log("ERROR: batch " + runId + " was refused before it started (exit " + exit + "): fix the settings above,"
+                            + " nothing to resume");
+                    return 1;
+                }
                 if (exit != 0) {
                     job.log("WARN: batch " + runId + " did not finish (exit " + exit + "), resuming once");
                     exit = job.call(swe, List.of("--resume", runId), docker);

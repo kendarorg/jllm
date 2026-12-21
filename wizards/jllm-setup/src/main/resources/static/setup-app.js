@@ -252,6 +252,7 @@
                 const component = step.later ? LaterStep : S.components[step.key];
                 const props = step.later ? { title: step.title, note: step.later } : {};
                 const index = STEPS.indexOf(step);
+                S.help.setScope(step.key);
                 return h('main', [
                     h(KeepAlive, null, {
                         default: () => h(component, Object.assign({ key: step.key }, props))
@@ -271,6 +272,7 @@
                     return h('div', { class: 'pad' }, [notice('error', error.value)]);
                 }
                 if (!draft.value || !draft.value.exists || choosing.value) {
+                    S.help.setScope('source');
                     return h('div', { class: 'start-wrap' }, [
                         h(StartScreen, { onStarted: started })
                     ]);
@@ -278,7 +280,7 @@
                 return h('div', { class: 'shell' }, [sidebar(), stepView()]);
             }
 
-            return () => h('div', [page(), pickerDialog()]);
+            return () => h('div', [page(), pickerDialog(), S.help.dialog()]);
         }
     });
 

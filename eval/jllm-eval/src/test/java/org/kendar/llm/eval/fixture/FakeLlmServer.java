@@ -25,6 +25,9 @@ public final class FakeLlmServer extends FakeServer {
 
     private static final ObjectMapper M = new ObjectMapper();
 
+    /** Start of the tool-group picker's system prompt (tool-selector-system.md). */
+    private static final String TOOL_SELECTOR_MARKER = "You pick which tool groups an agent needs";
+
     private record Step(String content, String toolName, String toolArguments, String finish) {
     }
 
@@ -76,6 +79,17 @@ public final class FakeLlmServer extends FakeServer {
     protected Reply handle(String method, String path, String query, String body) {
         if (!"POST".equals(method) || !path.endsWith("/chat/completions")) {
             return new Reply(404, "text/plain", "not found", Map.of(), "protocol", path);
+        }
+        if (body.contains(TOOL_SELECTOR_MARKER)) {
+            // the harness's tool-group picker is a side call: an empty shortlist offers every tool and the
+            // script stays aligned with the agent's own requests
+            ObjectNode pick = M.createObjectNode();
+            pick.put("id", "fake-pick").put("object", "chat.completion").put("model", "fake-local");
+            ObjectNode pc = pick.putArray("choices").addObject();
+            pc.put("index", 0).put("finish_reason", "stop");
+            pc.putObject("message").put("role", "assistant").put("content", "[]");
+            pick.putObject("usage").put("prompt_tokens", 100).put("completion_tokens", 2).put("total_tokens", 102);
+            return Reply.json(200, pick.toString(), "call", "toolselect");
         }
         Step s;
         int n;

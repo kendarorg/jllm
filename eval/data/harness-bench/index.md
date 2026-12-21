@@ -8,6 +8,4 @@ One row per run, newest first. Failure rate per task: [tasks.md](tasks.md). Gene
 | 2026-12-15 | 20261215-114619 | jllm | openai/Qwen4-35B-A3B | final | 27/71 | 38.0% | 0.00 | 0.0000 | 15.1M | - | - | 4h 18m | - | ac2dbfe4df3b |  |
 | 2026-12-15 | 20261215-103021 | mini | anthropic/claude-haiku-5-5 | final | 26/71 | 36.6% | 0.00 | 0.0000 | 6.1M | - | - | 1h 14m | - | 812a7c2823ac |  |
 | 2026-12-15 | 20261215-101208 | opencode | anthropic/claude-haiku-5-5 | final | 28/71 | 39.4% | 0.00 | 0.0000 | 9.2M | - | - | 14m 59s | - | 812a7c2823ac |  |
-| 2026-12-15 | 20261215-101004 | opencode | anthropic/claude-haiku-5-5 | final | 1/3 | 33.3% | 0.00 | 0.0000 | 376.9k | - | - | 1m 47s | - | 812a7c2823ac |  |
 | 2026-12-15 | 20261215-094542 | jllm | anthropic/claude-haiku-5-5 | final | 29/71 | 40.8% | 0.00 | 0.0000 | 8.5M | - | - | 15m 04s | - | 812a7c2823ac |  |
-| 2026-12-15 | 20261215-094304 | jllm | anthropic/claude-haiku-5-5 | final | 2/3 | 66.7% | 0.00 | 0.0000 | 357.5k | - | - | 1m 20s | - | 4f979b78b222 |  |

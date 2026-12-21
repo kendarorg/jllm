@@ -25,7 +25,7 @@
             control = h('input', attrs);
         }
         return h('label', { class: 'field' + (o.wide ? ' wide' : '') }, [
-            h('span', { class: 'label' }, label),
+            h('span', { class: 'label' }, [label, S.help.button(label, o.help)]),
             o.hint ? h('span', { class: 'hint' }, o.hint) : null,
             control
         ]);
@@ -34,7 +34,7 @@
     function select(label, value, options, onChange, opts) {
         const o = opts || {};
         return h('label', { class: 'field' + (o.wide ? ' wide' : '') }, [
-            h('span', { class: 'label' }, label),
+            h('span', { class: 'label' }, [label, S.help.button(label, o.help)]),
             o.hint ? h('span', { class: 'hint' }, o.hint) : null,
             h('select', {
                 value: value == null ? '' : value,
@@ -54,6 +54,7 @@
                 onChange: (e) => onChange(e.target.checked)
             }),
             h('span', label),
+            S.help.button(label, o.help),
             o.hint ? h('span', { class: 'hint' }, o.hint) : null
         ]);
     }
@@ -181,7 +182,7 @@
             attrs.onChange = (e) => o.onChange(e.target.value);
         }
         return h('label', { class: 'field' + (o.wide === false ? '' : ' wide') }, [
-            h('span', { class: 'label' }, label),
+            h('span', { class: 'label' }, [label, S.help.button(label, o.help)]),
             o.hint ? h('span', { class: 'hint' }, o.hint) : null,
             h('div', { class: 'path-row' }, [
                 h('input', attrs),

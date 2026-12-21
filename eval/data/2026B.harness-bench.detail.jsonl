@@ -1,6 +1,3 @@
-{"run":"20261215-094304","task":"002-monorepo-affected-build","trial":1,"result":"pass","outcome":"completed","turns":8,"cost_usd":0.0,"duration_ms":48000}
-{"run":"20261215-094304","task":"005-repository-regression-bisect-repair","trial":1,"result":"fail","outcome":"completed","turns":8,"cost_usd":0.0,"duration_ms":20000}
-{"run":"20261215-094304","task":"009-safe-archive-extraction","trial":1,"result":"pass","outcome":"completed","turns":11,"cost_usd":0.0,"duration_ms":50000}
 {"run":"20261215-094542","task":"002-monorepo-affected-build","trial":1,"result":"fail","outcome":"completed","turns":6,"cost_usd":0.0,"duration_ms":47000}
 {"run":"20261215-094542","task":"005-repository-regression-bisect-repair","trial":1,"result":"fail","outcome":"completed","turns":10,"cost_usd":0.0,"duration_ms":20000}
 {"run":"20261215-094542","task":"009-safe-archive-extraction","trial":1,"result":"pass","outcome":"completed","turns":11,"cost_usd":0.0,"duration_ms":46000}
@@ -72,9 +69,6 @@
 {"run":"20261215-094542","task":"252-gettext-catalog-leverage","trial":1,"result":"pass","outcome":"completed","turns":5,"cost_usd":0.0,"duration_ms":12000}
 {"run":"20261215-094542","task":"253-haversine-cpa-alert","trial":1,"result":"pass","outcome":"completed","turns":5,"cost_usd":0.0,"duration_ms":17000}
 {"run":"20261215-094542","task":"254-bibtex-key-collision-repair","trial":1,"result":"pass","outcome":"completed","turns":4,"cost_usd":0.0,"duration_ms":11000}
-{"run":"20261215-101004","task":"002-monorepo-affected-build","trial":1,"result":"pass","outcome":"completed","turns":8,"cost_usd":0.0,"duration_ms":0}
-{"run":"20261215-101004","task":"005-repository-regression-bisect-repair","trial":1,"result":"fail","outcome":"completed","turns":10,"cost_usd":0.0,"duration_ms":0}
-{"run":"20261215-101004","task":"009-safe-archive-extraction","trial":1,"result":"fail","outcome":"completed","turns":9,"cost_usd":0.0,"duration_ms":0}
 {"run":"20261215-101208","task":"002-monorepo-affected-build","trial":1,"result":"fail","outcome":"completed","turns":9,"cost_usd":0.0,"duration_ms":0}
 {"run":"20261215-101208","task":"005-repository-regression-bisect-repair","trial":1,"result":"fail","outcome":"completed","turns":9,"cost_usd":0.0,"duration_ms":0}
 {"run":"20261215-101208","task":"009-safe-archive-extraction","trial":1,"result":"pass","outcome":"completed","turns":9,"cost_usd":0.0,"duration_ms":0}
