@@ -1,6 +1,9 @@
 # JLLM documentation
 
-Pick the path that matches your role.
+**Just downloaded it? Start here: [Quickstart](getting-started/quickstart.md).** From the release zip or from source,
+Linux, macOS or Windows, to a first tool call with no API key.
+
+Then pick the path that matches your role.
 
 ## Evaluating
 
@@ -21,6 +24,7 @@ Pick the path that matches your role.
 |---|---|
 | [Embed in Java](getting-started/embed-in-java.md) | build a harness, run a chat, add tools |
 | [Spring Boot](getting-started/spring-boot.md) | web API auto-configuration and harness beans (recipes) |
+| [Quickstart](getting-started/quickstart.md) | from download to a first tool call, on every OS |
 | [Try the CLI and web app](getting-started/cli-and-web.md) | the two front ends |
 | [Guided setup](getting-started/setup-wizard.md) | jllm-setup, needed for a real setup: a local browser wizard that writes the store, sign-in mode, providers, plugins, image catalog, roles and users, reviews every weakened setting, then composes the start command |
 | [Tools](guides/tools.md), [MCP and REST](guides/mcp.md), [Skills](guides/skills.md) | what the agent can use |

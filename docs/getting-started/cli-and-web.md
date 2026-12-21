@@ -2,6 +2,9 @@
 
 Two ready-made front ends over the same library. They are working examples, not mandatory parts.
 
+First time? The [Quickstart](quickstart.md) has the shortest path, with Windows commands next to Linux and macOS ones.
+This page covers building and running the jars by hand.
+
 ## Build
 
 Java 21 and Maven.

@@ -10,6 +10,9 @@ Requirements: Java 21 or newer (`java -version`).
 | Browser (http://localhost:8080) | `./run-web.sh` | `run-web.cmd` |
 | Guided setup (local browser wizard) | `./run-setup.sh` | `run-setup.cmd` |
 
+First run, no API key: `./run-cli.sh --provider fake` (Windows `run-cli.cmd --provider fake`), then type `!list` and
+`!use read_file`. Step by step: [Quickstart](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/quickstart.md).
+
 The guided setup writes providers, plugins, MCP servers, roles and users and shows the command that starts jllm on
 them, with GraalJS from `lib-ext/`; it listens on `127.0.0.1` only and stops with Ctrl+C. `setup.sh` / `setup.ps1` offer
 to start it at the end. Details: [Guided setup](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/setup-wizard.md).

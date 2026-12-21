@@ -13,7 +13,8 @@ for development only.
 
 ## Getting started
 
-- [README and Quickstart](https://github.com/kendarorg/jllm/blob/main/README.md): web, terminal and embedded use, from the release zip or from source
+- [Quickstart](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/quickstart.md): from download to a first tool call, release zip or source, Linux, macOS or Windows, no API key
+- [README](https://github.com/kendarorg/jllm/blob/main/README.md): web, terminal and embedded use, from the release zip or from source
 - [CLI and web](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/cli-and-web.md): build, run, permission modes
 - [Guided setup](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/setup-wizard.md): jllm-setup, a local browser wizard that writes providers, plugins, roles and users
 - [Embed in Java](https://github.com/kendarorg/jllm/blob/main/docs/getting-started/embed-in-java.md): build a harness, run a chat, add tools
