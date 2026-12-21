@@ -57,9 +57,12 @@ public final class OpenCode implements JobManager.Step {
     static final String PROVIDER_ID = "endpoint";
     public static final String KEY_ENV = "OPENCODE_ENDPOINT_KEY";
 
-    /** @param network open by default: the model endpoint is on the LAN and opencode may fetch its provider package */
+    /**
+     * @param network  open by default: the model endpoint is on the LAN and opencode may fetch its provider package
+     * @param maxTurns the agent's step limit ({@code agent.build.steps}), as the max turns of the other SWE-bench runs
+     */
     public record Spec(String model, String baseUrl, int context, int maxOutput, int timeout, String memory, double cpus,
-                       String network, String version) {
+                       String network, String version, int maxTurns) {
 
         ObjectNode toJson() {
             ObjectNode o = JsonNodeFactory.instance.objectNode();
@@ -72,6 +75,7 @@ public final class OpenCode implements JobManager.Step {
             o.put("cpus", cpus);
             o.put("network", network);
             o.put("version", version);
+            o.put("max_turns", maxTurns);
             return o;
         }
     }
@@ -120,6 +124,7 @@ public final class OpenCode implements JobManager.Step {
         ObjectNode m = p.putObject("models").putObject(spec.model());
         m.put("name", spec.model());
         m.putObject("limit").put("context", spec.context()).put("output", spec.maxOutput());
+        o.putObject("agent").putObject("build").put("steps", spec.maxTurns());
         return o;
     }
 
@@ -327,7 +332,7 @@ public final class OpenCode implements JobManager.Step {
         Spec spec = new Spec(o.get("model"), o.get("base-url"), Integer.parseInt(o.getOrDefault("context", "131072")),
                 Integer.parseInt(o.getOrDefault("max-output", "16384")), Integer.parseInt(o.getOrDefault("timeout", "7200")),
                 o.getOrDefault("memory", "4g"), Double.parseDouble(o.getOrDefault("cpus", "2")), o.getOrDefault("network", "bridge"),
-                o.getOrDefault("version", "latest/download"));
+                o.getOrDefault("version", "latest/download"), Integer.parseInt(o.getOrDefault("max-turns", "50")));
         Path out = Path.of(o.get("out")).toAbsolutePath().normalize();
         Files.createDirectories(out);
         List<Instance> instances = new ArrayList<>();

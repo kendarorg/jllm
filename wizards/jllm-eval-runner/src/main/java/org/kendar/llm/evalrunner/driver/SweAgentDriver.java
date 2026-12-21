@@ -177,7 +177,8 @@ final class SweAgentDriver implements Driver {
                 "--base-url", c.value("baseUrl"), "--workers", String.valueOf(workers),
                 "--timeout", or(c, "timeout", "7200"), "--memory", or(c, "memory", "4g"), "--cpus", or(c, "cpus", "2"),
                 "--network", or(c, "network", "bridge"), "--context", or(c, "context", "131072"),
-                "--max-output", or(c, "maxOutput", "16384"), "--version", or(c, "opencodeVersion", "latest/download")));
+                "--max-output", or(c, "maxOutput", "16384"), "--version", or(c, "opencodeVersion", "latest/download"),
+                "--max-turns", String.valueOf(c.number("maxTurns", 50))));
         return command;
     }
 

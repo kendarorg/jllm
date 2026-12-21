@@ -134,7 +134,7 @@ class SweContainerTest {
         Files.write(cache.resolve("opencode-latest-download-linux-x64.tar.gz"), new byte[]{9});
         Path out = tmp.resolve("results/opencode/20261217-100000/batch-01");
         Files.createDirectories(out);
-        OpenCode.Spec spec = new OpenCode.Spec("qwen", "http://h/v1", 1000, 100, 60, "4g", 2.0, "bridge", "latest/download");
+        OpenCode.Spec spec = new OpenCode.Spec("qwen", "http://h/v1", 1000, 100, 60, "4g", 2.0, "bridge", "latest/download", 50);
         List<String> log = new ArrayList<>();
         ObjectNode preds = OpenCode.runBatch(docker, spec, List.of(inst()), out, "k3y", 1, cache, log::add);
         assertEquals("diff --git a/x.py b/x.py\n+fix\n", preds.get("o__r-1").get("model_patch").asText());

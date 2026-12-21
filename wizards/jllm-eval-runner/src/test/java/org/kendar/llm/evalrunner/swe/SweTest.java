@@ -460,12 +460,13 @@ class SweTest {
 
     @Test
     void openCodeConfigCommandAndEvents() {
-        OpenCode.Spec spec = new OpenCode.Spec("qwen", "http://h/v1", 1000, 100, 60, "4g", 2.0, "bridge", "latest/download");
+        OpenCode.Spec spec = new OpenCode.Spec("qwen", "http://h/v1", 1000, 100, 60, "4g", 2.0, "bridge", "latest/download", 50);
         Map<String, String> env = OpenCode.runEnv(spec, "secret");
         assertEquals("secret", env.get(OpenCode.KEY_ENV));
         assertFalse(env.get("OPENCODE_CONFIG_CONTENT").contains("secret"));
         assertTrue(env.get("OPENCODE_CONFIG_CONTENT").contains("\"apiKey\": \"{env:OPENCODE_ENDPOINT_KEY}\""));
         assertEquals("none", OpenCode.runEnv(spec, "").get(OpenCode.KEY_ENV));
+        assertEquals(50, OpenCode.config(spec).at("/agent/build/steps").asInt());
         assertEquals("cd /testbed && /opencode/opencode run --format json -m endpoint/qwen \"$(cat /opencode/prompt.txt)\" > "
                 + "/jllm/out/opencode-events.jsonl", OpenCode.command(spec));
         ObjectNode t = OpenCode.parseEvents("junk\n{\"part\":{\"type\":\"step-finish\",\"tokens\":{\"input\":10,\"output\":2,"

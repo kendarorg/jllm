@@ -49,7 +49,8 @@ other options as in the original run.
   the runner side and copied in, SHA-256 recorded in `run.json`), against any OpenAI-compatible endpoint (**Model**,
   **Base URL**; key, if needed, in `OPENCODE_ENDPOINT_KEY`), with file/shell tools allowed and web and sub-agents denied.
   The container network defaults to `bridge` (open): the endpoint is on the LAN and opencode fetches its provider
-  package on first use. Scored like mini-SWE-agent.
+  package on first use. **Max turns** (default 50, as jllm and mini-SWE-agent) is opencode's step limit
+  (`agent.build.steps`); timeout 7200 s per task. Scored like mini-SWE-agent.
 
 ## Full run on a remote Docker host
 

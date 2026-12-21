@@ -234,6 +234,7 @@
       {"key": "memory", "label": "Container memory", "section": "Resources", "type": "text", "default": "4g", "advanced": true},
       {"key": "cpus", "label": "Container CPUs", "section": "Resources", "type": "decimal", "default": "2", "advanced": true},
       {"key": "timeout", "label": "Timeout per task (s)", "section": "Resources", "type": "number", "default": "7200", "advanced": true},
+      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "50", "advanced": true},
       {"key": "score", "label": "Score", "section": "Resources", "type": "bool", "default": "true", "advanced": true},
       {"key": "prune", "label": "Prune scenario images", "section": "Resources", "type": "bool", "default": "true", "advanced": true},
       {"key": "resume", "label": "Resume run", "section": "Resume", "type": "run",
