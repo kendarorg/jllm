@@ -2,7 +2,7 @@
 
 Spring Boot starter for the web API. It holds everything that is Spring: the `@RestController` classes, the
 interceptors and the auto-configuration. Each controller only binds the request, calls the framework-free handler of
-[jllm-web-commons](../jllm-web-commons/README.md) and translates the result; there is no business logic here.
+[jllm-web-commons](../../web/jllm-web-commons/README.md) and translates the result; there is no business logic here.
 
 ```
 jllm-harness  <-  jllm-web-commons  <-  jllm-web-spring-starter  <-  jllm-web
@@ -29,7 +29,7 @@ Add `org.kendar.llm:jllm-web-spring-starter`. Its auto-configuration (`JllmWebAu
 The stores (users, roles, chats, tokens, settings) are beans of the application. With
 [jllm-sql-spring-starter](../jllm-sql-spring-starter/README.md) on the class path they live in SQL: SQLite by default,
 MySQL or PostgreSQL by `jllm.sql.url` (`jdbc:mysql:` / `jdbc:postgresql:`); `jllm.store=file` turns it off. The MySQL and
-PostgreSQL drivers are not bundled: fetch them with `scripts/setup/fetch-sql-driver` (`.sh`, `.ps1`, `.cmd`). Tokens are
+PostgreSQL drivers are not bundled: fetch them with `dist/template/fetch-sql-driver` (`.sh`, `.ps1`, `.cmd`). Tokens are
 encrypted with `JLLM_TOKEN_KEY` when set.
 
 ## Translation

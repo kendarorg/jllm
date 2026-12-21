@@ -103,7 +103,7 @@ public final class DriverLoader {
     }
 
     private static String script(Dialect d) {
-        return "scripts/setup/fetch-sql-driver.sh " + d.dir() + " (Windows: scripts\\setup\\fetch-sql-driver.ps1 " + d.dir()
+        return "dist/template/fetch-sql-driver.sh " + d.dir() + " (Windows: dist\\template\\fetch-sql-driver.ps1 " + d.dir()
                 + "; release zip: fetch-sql-driver.sh | .cmd | .ps1 " + d.dir() + ")";
     }
 

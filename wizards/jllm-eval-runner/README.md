@@ -4,8 +4,8 @@ Local web app that runs every evaluation and benchmark of `eval/`, builds the re
 the shell scripts the eval folders used to have: no script options to remember, no environment variables to set by hand.
 
 ```
-.\wizards\run-eval-runner.ps1        # Windows: builds the runner when needed, opens the browser
-wizards/run-eval-runner.sh           # Linux, macOS
+.\dev\run-eval-runner.ps1        # Windows: builds the runner when needed, opens the browser
+dev/run-eval-runner.sh           # Linux, macOS
 ```
 
 Options: `--port N` (default: a free port), `--no-browser`, `--rebuild`, `--repo DIR`. The launchers build the runner

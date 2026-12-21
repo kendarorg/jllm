@@ -25,7 +25,7 @@ see [Securing a deployment](../../docs/enterprise/securing-and-enterprise-setup.
 ## Run
 
 ```sh
-wizards/run-setup.sh            # .\wizards\run-setup.ps1 on Windows: builds when needed, then starts
+dev/run-setup.sh            # .\dev\run-setup.ps1 on Windows: builds when needed, then starts
 ```
 
 The server listens on `127.0.0.1` only, and every call must carry the random token of the printed address.

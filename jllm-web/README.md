@@ -9,7 +9,7 @@ Vue 3 chat UI. The Spring layer is a thin adapter; all agent logic lives in the 
 
 ```sh
 mvn -pl jllm-web -am package
-java -jar jllm-web/target/jllm-web-3.0.0-jllm.jar --provider anthropic --jllm.webauth-dir=samples/runConfigs/unsafe/webauth
+java -jar jllm-web/target/jllm-web-3.0.0-jllm.jar --provider anthropic --jllm.webauth-dir=configs/unsafe/webauth
 ```
 
 Then open <http://localhost:8080>. The UI is plain static files in `src/main/resources/static`: Vue 3 as an ES module
@@ -107,8 +107,8 @@ This module implements the multi-user mechanism of
 [starter](../libs/frameworks/jllm-web-spring-starter/README.md) stay generic and know none of what follows.
 
 With `jllm.store=file` (or no SQL starter) everything lives under one folder (property `jllm.webauth-dir`, default `webauth`, relative to the start folder).
-The sample is `samples/runConfigs/unsafe/webauth/`, which the IDE run configurations in `.run/` pass explicitly; they start in
-`samples/runConfigs/unsafe/tmp/` (ignored by git). Files are read on each
+The sample is `configs/unsafe/webauth/`, which the IDE run configurations in `.run/` pass explicitly; they start in
+`configs/unsafe/tmp/` (ignored by git). Files are read on each
 use, so changes (by hand or from the UI) apply without a restart.
 
 | Path | Content |
@@ -436,7 +436,7 @@ cover the SQL store and the switch.
 
 ## Sample global flows
 
-`jllm.flows-seed-dir` names a folder of flow files (`--jllm.flows-seed-dir=$PROJECT_DIR$/samples/runConfigs/unsafe/flows` in the sample
+`jllm.flows-seed-dir` names a folder of flow files (`--jllm.flows-seed-dir=$PROJECT_DIR$/configs/unsafe/flows` in the sample
 run configurations; it holds `develop-app`: plan, implement, review loop, test loop). At startup `SampleFlows` adds each
 `*.json` to the global flows of the `jllm-workflows` plugin when no flow of that name exists; nothing is overwritten.
 Not set: nothing happens. The flows plugin ships no flows.

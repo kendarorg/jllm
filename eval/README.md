@@ -7,7 +7,7 @@ harness through public agent benchmarks.
 
 | Folder | What it is | Built with |
 |---|---|---|
-| [`../wizards/jllm-eval-runner/`](../wizards/jllm-eval-runner/README.md) | Local web page that runs everything below (forms for the options, one job at a time, logs, resume) and shows the results. Start: `wizards/run-eval-runner.ps1` or `.sh`. | Maven (`eval` profile) |
+| [`../wizards/jllm-eval-runner/`](../wizards/jllm-eval-runner/README.md) | Local web page that runs everything below (forms for the options, one job at a time, logs, resume) and shows the results. Start: `dev/run-eval-runner.ps1` or `.sh`. | Maven (`eval` profile) |
 | [`jllm-eval/`](jllm-eval/README.md) | In-process suite: one suite per harness feature, graded by deterministic checks and an LLM judge. | Maven (`eval` profile) |
 | [`jllm-harness-bench/`](jllm-harness-bench/README.md) | harness-bench runs (software-engineering tasks; jllm, opencode and mini agents; trials, batches, resume): the pin and the benchmark profile. | Java (eval runner) |
 | [`jllm-swe/`](jllm-swe/README.md) | SWE-bench runs (jllm in the instance containers; mini-SWE-agent and opencode reference runs; batches, resume): the benchmark profile and the official harness project. | Java (eval runner); `uv` for the harness |

@@ -52,7 +52,7 @@ Per node by design: the exec tunnel of a container without network (each node op
 seen), `execution.serializeRuns` and `maxParallel`; the `shared-local` sandbox keeps its files on one node.
 
 Metrics: `jllm.cluster.errors` (calls that did not reach Redis) and `jllm.cluster.fail.open` with `jllm-micrometer`.
-Two-node test with nodes killed on purpose: `scripts/test/cluster_nodes.py`.
+Two-node test with nodes killed on purpose: `test/stack/cluster_nodes.py`.
 
 The `jllm.retention.*` sweep runs on one node per day (leader lease).
 

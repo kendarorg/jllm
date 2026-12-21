@@ -78,8 +78,8 @@ the approval gate work before connecting a real model.
 
 ```sh
 git clone https://github.com/kendarorg/jllm && cd jllm
-scripts/setup/setup.sh                      # first build (.ps1 / .cmd on Windows)
-scripts/run/run-cli.sh --provider fake      # terminal agent, safe configuration
+dev/setup.sh                      # first build (.ps1 / .cmd on Windows)
+dev/run-cli.sh --provider fake      # terminal agent, safe configuration
 ```
 
 At the prompt, type `!list` to see the tools and `!use read_file` to make a real tool call that goes through the
@@ -93,14 +93,14 @@ The setup script also fetches GraalJS for the JavaScript sandbox. See [CLI and w
 
 ```sh
 ./run-web.sh          # release zip; run-web.cmd on Windows; http://localhost:8080
-scripts/run/run-web.sh    # from source; .ps1 / .cmd on Windows
+dev/run-web.sh    # from source; .ps1 / .cmd on Windows
 ```
 
 This runs `webSafe`: loopback only, random passwords (the administrator's is logged once), every role in a Docker
 sandbox without network, approval before writes and commands. Docker must be installed. The first argument, optional,
 names another configuration. See [Configurations](docs/guides/configurations.md).
 
-**A real setup is built with the guided setup** (`./run-setup.sh` in the release zip, `wizards/run-setup.sh` from
+**A real setup is built with the guided setup** (`./run-setup.sh` in the release zip, `dev/run-setup.sh` from
 source): a local browser wizard, `jllm-setup`. The shipped configurations are for testing; the wizard writes yours:
 
 - the store (files, SQLite, MySQL or PostgreSQL), the sign-in mode and the OIDC provider;
@@ -108,7 +108,10 @@ source): a local browser wizard, `jllm-setup`. The shipped configurations are fo
 - the Docker image catalog, the roles (tools, sandbox kind, budget and limits) and the users;
 - a security level (quick start, standard, hardened) and a review that lists every setting weaker than that level
   before anything is written;
-- the start command, and a zip with the SQL script and start scripts for the target database.
+- the start command, and a zip with the SQL script and start scripts for the target database;
+- a Docker Compose zip ready to `docker compose up -d --build`: the configured jllm-web with its database
+  (PostgreSQL, MySQL or SQLite), a Caddy TLS proxy and generated secrets, optionally 2 to 8 nodes with Redis and a
+  MinIO snapshot store.
 
 See [Guided setup](docs/getting-started/setup-wizard.md).
 
@@ -123,7 +126,7 @@ See [Guided setup](docs/getting-started/setup-wizard.md).
 
 ```sh
 ./run-cli.sh          # release zip; run-cli.cmd on Windows
-scripts/run/run-cli.sh    # from source; .ps1 / .cmd on Windows
+dev/run-cli.sh    # from source; .ps1 / .cmd on Windows
 ```
 
 This runs `cliSafe`: writes and commands ask first, commands run in Docker with no host fallback, `.env` writes and
@@ -279,7 +282,7 @@ detail: [JVM landscape](docs/comparisons/jvm-landscape.md), [harness comparison]
 ## Quality
 
 400+ test classes with [aggregated coverage](docs/coverage/README.md), CI with Docker sandbox isolation tests and
-supply-chain checks, and an [evaluation history](eval/jllm-eval/eval-results/history/INDEX.md) against real models graded
+supply-chain checks, and an [evaluation history](eval/index.md) against real models graded
 by checks and an LLM judge. Known limits, stated plainly: one OIDC provider, one global API key per model provider,
 no external security audit ([roadmap and limits](docs/enterprise/roadmap-and-limits.md)).
 

@@ -263,17 +263,17 @@ For an incident during the open test; all are admin only, audited, and need no r
 
 ## Two-node test
 
-`scripts/test/cluster_nodes.py` (TEST ONLY, standard-library Python) runs two `jllm-web` nodes as host processes of
-the built jar, `node-a` and `node-b`, on the services of `deploy/compose/test/compose.cluster.yaml`: Redis, PostgreSQL
+`test/stack/cluster_nodes.py` (TEST ONLY, standard-library Python) runs two `jllm-web` nodes as host processes of
+the built jar, `node-a` and `node-b`, on the services of `test/compose/compose.cluster.yaml`: Redis, PostgreSQL
 and MinIO on loopback ports, plus the Docker host of the script's docker CLI for the sandboxes. The model is the offline
 `fake` provider, so it checks the cluster, not a model.
 
 ```
-py scripts/test/cluster_nodes.py [--build] [--keep] [--quick] [--docker-host URL]
+py test/stack/cluster_nodes.py [--build] [--keep] [--quick] [--docker-host URL]
 ```
 
 Needs docker with compose, a JDK 21 (`JLLM_JAVA`, else `JAVA_HOME`, else `java`), the PostgreSQL driver
-(`scripts/setup/fetch-sql-driver postgres`) and the packaged jar and starters (`--build` runs Maven). `DOCKER_HOST` is
+(`dist/template/fetch-sql-driver postgres`) and the packaged jar and starters (`--build` runs Maven). `DOCKER_HOST` is
 dropped unless `--docker-host` is given: the local daemon. It checks, in order:
 
 - the session of one node is valid on the other; a provider, the snapshot store (S3 on MinIO), a role and a user stored

@@ -119,7 +119,7 @@ sessions:
   available too.
 - Each node exports its own metrics ([Observability](observability.md)): runs in progress on it, its containers per
   docker host, snapshot size and lag, failovers it took, its Redis errors and fail-open count.
-- Two-node test: `scripts/test/cluster_nodes.py` runs two nodes on one Redis, PostgreSQL, MinIO and Docker host and
+- Two-node test: `test/stack/cluster_nodes.py` runs two nodes on one Redis, PostgreSQL, MinIO and Docker host and
   kills nodes on purpose ([Two-node test](open-test-recipes.md#two-node-test)).
 
 ## Health probes
@@ -217,7 +217,7 @@ target before step 1.
 
 ## Container image and compose
 
-`docker/web/Dockerfile` builds the `jllm-web` image; `scripts/tools/build-web-image.sh [tag] [--skip-maven]` packages the
+`docker/web/Dockerfile` builds the `jllm-web` image; `docker/build-web-image.sh [tag] [--skip-maven]` packages the
 jar, stages it with the SQL store jars and the PostgreSQL driver manifest, and runs `docker build` (tag `jllm-web:<version>`).
 
 | Property | How |
@@ -231,15 +231,24 @@ jar, stages it with the SQL store jars and the PostgreSQL driver manifest, and r
 | Not in the image | GraalJS (`run_js`: mount a `lib-ext` folder and extend `-Dloader.path`) and the Docker CLI: the Docker sandbox needs a Docker host reachable by the CLI, which this image does not carry, so roles with `docker-isolated` or `docker-open` are not usable in it. Build a derived image with the Docker CLI and `DOCKER_HOST` (TLS, [SANDBOX](../guides/sandbox.md)) for that |
 
 Compose example: `deploy/compose/` (`compose.yaml`, `Caddyfile`, `.env.example`, `postgres-init/`, `litellm-config.yaml`).
+It takes its whole configuration from the environment and starts with the default settings; the administrator
+configures the rest in the admin screens.
+
+For a stack that starts already configured, the [guided setup](../getting-started/setup-wizard.md#docker-compose-bundle-web)
+writes a Docker Compose zip from its draft: the image with the jar, `lib-ext` and plugins, the database filled with the
+settings, roles and users of the wizard, the same proxy and hardening as here, a `.env` with generated secrets and,
+for 2 to 8 nodes, Redis and a MinIO snapshot store. It has no LiteLLM or Keycloak profile.
 
 The compose images (PostgreSQL, Caddy, LiteLLM, Keycloak) are pinned by `tag@sha256:digest` (the multi-arch index digest). To
 update one, change tag and digest together: `docker buildx imagetools inspect <image:tag>` prints `Digest:`, or without Docker
 `curl -sI -H "Accept: application/vnd.oci.image.index.v1+json" https://<registry>/v2/<repo>/manifests/<tag>` and read
-`Docker-Content-Digest` (ghcr.io needs an anonymous token from `https://ghcr.io/token?scope=repository:<repo>:pull`). LiteLLM and
+`Docker-Content-Digest` (ghcr.io needs an anonymous token from `https://ghcr.io/token?scope=repository:<repo>:pull`). The
+Docker bundle of the guided setup (`DockerBundle`) pins the same base, PostgreSQL and Caddy images, and a test of
+`jllm-setup` fails when they differ from `docker/web/Dockerfile` and `compose.yaml`: update both. LiteLLM and
 Keycloak no longer take `LITELLM_TAG` / `KEYCLOAK_TAG`.
 
 ```sh
-scripts/tools/build-web-image.sh
+docker/build-web-image.sh
 cd deploy/compose
 cp .env.example .env          # set JLLM_TOKEN_KEY and POSTGRES_PASSWORD (openssl rand -base64 32), JLLM_HOST, JLLM_PUBLIC_URL
 docker compose up -d          # jllm-web + postgres + caddy

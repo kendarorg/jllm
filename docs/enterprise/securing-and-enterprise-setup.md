@@ -305,6 +305,6 @@ jllm.max-turns=40
 - [ ] `web.blockLocalHost=true` and `blockExtraAddresses` for internal hosts.
 - [ ] Docker sandboxes (daemon) for the roles that need them; remote daemon over the built-in TLS (`allowInsecure=false`, `bindAddress` / `allowedClients` set); JVM runs unprivileged.
 - [ ] `permissions.deny` rules; visibility lists on every MCP/REST source.
-- [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; `jllm.cluster=redis` if several instances, with Redis made as highly available as you need, a shared snapshot store (S3 or restic) and the same `JLLM_SNAPSHOT_KEY` on every instance; `scripts/test/cluster_nodes.py` run on the build.
+- [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; `jllm.cluster=redis` if several instances, with Redis made as highly available as you need, a shared snapshot store (S3 or restic) and the same `JLLM_SNAPSHOT_KEY` on every instance; `test/stack/cluster_nodes.py` run on the build.
 - [ ] Audit store on (`jllm.audit.store`) and its retention chosen; backup and restore of database, workspaces and key tested.
 - [ ] Known gaps above reviewed and accepted.

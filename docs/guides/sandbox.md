@@ -983,7 +983,7 @@ network of its own. It runs in an embedded GraalJS engine and its only view of t
   file tools). The tool calls of a script go through the chat's runner (`RunJsTool.run` calls the catalog with the chat's
   context), never a runner of their own; there is no setting for it.
 - Limits: per-call and total wall time, tool calls per script, concurrent runs, heap, isolate memory, allocation budget.
-- GraalJS is not shipped in the jars; it is fetched by `scripts/setup/setup` / `fetch-graaljs` into `lib-ext/`. Without it the
+- GraalJS is not shipped in the jars; it is fetched by `dev/setup` / `fetch-graaljs` into `lib-ext/`. Without it the
   plugin registers nothing and `run_js` is absent.
 
 It does not remove `bash`: a role that has `bash` still has the host (local runner) or the container. A role with `run_js`

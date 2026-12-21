@@ -18,7 +18,7 @@ skips the question):
 From a source checkout:
 
 ```sh
-wizards/run-setup.sh            # .\wizards\run-setup.ps1 on Windows: builds when needed, then starts
+dev/run-setup.sh            # .\dev\run-setup.ps1 on Windows: builds when needed, then starts
 ```
 
 or by hand:

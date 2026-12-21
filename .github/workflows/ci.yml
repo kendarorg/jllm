@@ -34,12 +34,12 @@ jobs:
             .downloaded-libs/graal
             .downloaded-libs/mysql
             .downloaded-libs/postgres
-          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'dev/setup*', 'dist/template/fetch-sql-driver*', 'dist/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
           restore-keys: |
             setup-libs-${{ runner.os }}-
       - name: Set up GraalJS libraries
         shell: bash
-        run: scripts/setup/setup.sh --accept-license --no-build
+        run: dev/setup.sh --accept-license --no-build
       - name: Build and test
         run: mvn -B -ntp -fae verify
       - name: Sandbox agent tests
@@ -77,11 +77,11 @@ jobs:
             .downloaded-libs/graal
             .downloaded-libs/mysql
             .downloaded-libs/postgres
-          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'dev/setup*', 'dist/template/fetch-sql-driver*', 'dist/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
           restore-keys: |
             setup-libs-${{ runner.os }}-
       - name: Set up GraalJS libraries
-        run: scripts/setup/setup.sh --accept-license --no-build
+        run: dev/setup.sh --accept-license --no-build
       - name: Week number
         id: week
         run: echo "value=$(date -u +%Y-W%V)" >> "$GITHUB_OUTPUT"

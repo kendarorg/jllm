@@ -12,8 +12,8 @@ The **jllm-eval** page of [jllm-eval-runner](../../wizards/jllm-eval-runner/READ
 model (target) and a judge that each pick their own provider, model, endpoint and key. The fast model is the target.
 
 ```
-.\wizards\run-eval-runner.ps1        # Windows
-wizards/run-eval-runner.sh           # Linux, macOS
+.\dev\run-eval-runner.ps1        # Windows
+dev/run-eval-runner.sh           # Linux, macOS
 ```
 
 On the page: a preset (or `none`), then the `TARGET_*`, `JUDGE_*` and run settings below as form fields. A field wins
@@ -22,6 +22,9 @@ runner checks that each endpoint answers and serves the model before starting Ma
 (Jobs page, `eval/results/_runner/<job>.log`).
 
 Without a model: `mvn -Peval -pl eval/jllm-eval -am test -Dgroups=unit`.
+
+Without the runner: `mvn -Peval -pl eval/jllm-eval -am test` plus the properties and environment the page shows in its
+Maven command (the GraalJS set of `dev/setup.sh` must be in `.downloaded-libs`).
 
 ### Providers
 
@@ -167,7 +170,7 @@ not converted: the loader fails with a message, delete them.
   (description, checks, thresholds and the configuration after the case customisation; code in a case harness
   callback cannot be hashed, the commit and diff hash cover it) and the run metadata.
 - the k list, the dirty-tree policy, and the run_js engine found (`isolated` or `constrained`, edition, version, the
-  `jllm.graal.dir` folder (`.downloaded-libs/graal/<version>`, set by `scripts/setup/setup`)).
+  `jllm.graal.dir` folder (`.downloaded-libs/graal/<version>`, set by `dev/setup`)).
 
 `eval.dirtyTree` (`DIRTY_TREE` on the runner page): `refuse` stops before the warm-up call and lists the changed
 files; `warn` (default) runs, logs a banner and marks `run.json`, `summary.json` and the report; `allow` runs without a
