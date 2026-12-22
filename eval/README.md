@@ -25,7 +25,7 @@ otherwise `jllm-cli/target/jllm-cli-*-jllm.jar` (build it with `mvn -pl jllm-cli
   ```
   mvn -Peval -pl eval/jllm-eval -am test -Dgroups=unit      # no model needed
   ```
-  Real model: the **jllm-eval** page of the runner, presets in `jllm-eval/presets/`.
+  Real model: the **jllm-eval** page of the runner, presets in `presets/`.
 - **jllm-harness-bench**, **jllm-swe**: public benchmarks (harness-bench, SWE-bench) with the jllm harness and other
   agents on the same tasks. Run from the runner pages; results in `data/` and `index.md`. The runs write only raw
   data (`run.json` with a `report` object); the eval runner renders `summary.md` and the totals (git-ignored) and records

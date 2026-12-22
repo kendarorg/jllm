@@ -29,8 +29,8 @@ class CommandBuilderTest {
 
     @BeforeEach
     void setUp() throws IOException {
-        Files.createDirectories(root.resolve("eval/jllm-eval/presets"));
-        Files.writeString(root.resolve("eval/jllm-eval/presets/anthropic.env"), "TARGET_MODEL=x\n");
+        Files.createDirectories(root.resolve("eval/presets"));
+        Files.writeString(root.resolve("eval/presets/anthropic.env"), "TARGET_MODEL=x\n");
         Files.createDirectories(root.resolve("eval/results/swe/20261214-203617-b01"));
         Files.createDirectories(root.resolve("eval/results/mini/20261209-120000"));
         workspace = new Workspace(root);

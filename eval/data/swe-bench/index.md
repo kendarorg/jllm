@@ -4,6 +4,7 @@ One row per run, newest first. Failure rate per task: [tasks.md](tasks.md). Gene
 
 | Date | Run | Harness | Model | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Thinking | Wall clock | Avg task | Commit | Note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-21 | 20261221-141753 | jllm | llamacpp/Qwen4-35B-A3B | final | 31/50 | 62.0% | 0.00 | 0.0000 | 34.6M | 662.0k | - | - | 7m 29s | a20afdce8f78 |  |
 | 2026-12-21 | 20261221-092739 | jllm | anthropic/claude-haiku-5-5 | final | 37/50 | 74.0% | 0.00 | 0.0000 | 5.9M | 117.2k | - | - | 33s | 585235087132, e5da4912fca8 |  |
 | 2026-12-09 | 20261209-mini | mini-swe-agent | anthropic/claude-haiku-5-5 | final | 36/50 | 72.0% | - | - | 9.4M | - | - | - | - |  |  |
 | 2026-12-09 | 20261209-jllm | jllm | anthropic/claude-haiku-5-5 | final | 36/50 | 72.0% | 0.24 | 0.0048 | 5.8M | - | - | - | - | 74ce4f9424b9, 6579141b1735, 6bbd2c62752e | [1](notes/1.md) |

@@ -38,6 +38,8 @@ public final class RunnerApi {
     }
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final TypeReference<Map<String, Map<String, String>>> MODELS = new TypeReference<>() {
+    };
     private static final TypeReference<Map<String, String>> STRINGS = new TypeReference<>() {
     };
 
@@ -82,6 +84,21 @@ public final class RunnerApi {
             case "PUT /api/env":
                 settings.setEnvironment(parse(body, STRINGS));
                 return ok(env());
+            case "GET /api/models":
+                return ok(presets());
+            case "PUT /api/models":
+                settings.setModels(parse(body, MODELS));
+                return ok(presets());
+            case "GET /api/active-preset":
+                return ok(MAPPER.createObjectNode().put("name", activePreset()));
+            case "PUT /api/active-preset": {
+                String name = parse(body, STRINGS).get("name");
+                if (name != null && !name.isBlank() && !allPresets().containsKey(name.strip())) {
+                    throw RunnerException.badRequest("No preset named '" + name + "'");
+                }
+                settings.setActivePreset(name);
+                return ok(MAPPER.createObjectNode().put("name", activePreset()));
+            }
             case "GET /api/checks":
                 return ok(MAPPER.valueToTree(checks.all(jobEnv())));
             case "POST /api/build-cli":
@@ -128,6 +145,49 @@ public final class RunnerApi {
             }
         }
         return error(404, "not_found", "No such endpoint");
+    }
+
+    /** The saved presets, over the {@code *.env} files of the bench preset folders (the file name without .env). */
+    private Map<String, Map<String, String>> allPresets() {
+        Map<String, Map<String, String>> out = new java.util.TreeMap<>(filePresets());
+        out.putAll(settings.models());
+        return out;
+    }
+
+    private Map<String, Map<String, String>> filePresets() {
+        Map<String, Map<String, String>> out = new java.util.TreeMap<>();
+        for (Bench bench : catalog.all()) {
+            for (Bench.Field field : bench.fields()) {
+                if (!"preset".equals(field.type())) {
+                    continue;
+                }
+                for (String file : workspace.presets(field)) {
+                    Map<String, String> values = new java.util.LinkedHashMap<>();
+                    for (String line : workspace.preset(field, file).split("\\R")) {
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$").matcher(line);
+                        if (m.matches()) {
+                            values.put(m.group(1), m.group(2).strip().replaceAll("^\"(.*)\"$|^'(.*)'$", "$1$2"));
+                        }
+                    }
+                    out.put(file.substring(0, file.length() - ".env".length()), values);
+                }
+            }
+        }
+        return out;
+    }
+
+    private String activePreset() {
+        String name = settings.activePreset();
+        return allPresets().containsKey(name) ? name : "";
+    }
+
+    /** {presets: name to values, files: the names that are only a file (read-only, copied when saved over)}. */
+    private ObjectNode presets() {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.set("presets", MAPPER.valueToTree(allPresets()));
+        java.util.Set<String> saved = settings.models().keySet();
+        out.set("files", MAPPER.valueToTree(filePresets().keySet().stream().filter(n -> !saved.contains(n)).toList()));
+        return out;
     }
 
     private ObjectNode state() {

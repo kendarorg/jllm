@@ -114,7 +114,7 @@ class DriversTest {
             }
         }
         Files.createDirectories(root.resolve("eval/jllm-swe"));
-        Files.createDirectories(root.resolve("eval/jllm-eval/presets"));
+        Files.createDirectories(root.resolve("eval/presets"));
         Files.createDirectories(root.resolve("eval/jllm-eval/docker"));
         Files.writeString(root.resolve("eval/jllm-eval/docker/strong.env"), "LLAMA_IMAGE=img\nLLAMA_PORT=8080\n"
                 + "MODELS_DIR=/m\nCACHE_DIR=/m/cache\nMODEL_FILE=q.gguf\nMODEL_ALIAS=q\nCTX_TOKENS=1000\n");
@@ -410,7 +410,7 @@ class DriversTest {
         server.start();
         try {
             String base = "http://127.0.0.1:" + server.getAddress().getPort();
-            Files.writeString(root.resolve("eval/jllm-eval/presets/p.env"), "# comment\nTARGET_PROVIDER=anthropic\n"
+            Files.writeString(root.resolve("eval/presets/p.env"), "# comment\nTARGET_PROVIDER=anthropic\n"
                     + "TARGET_MODEL=haiku\nTARGET_BASE=" + base + "/\nJUDGE_MODEL=sonnet\nJUDGE_BASE=" + base + "\nTARGET_THINKING=\n");
 
             RunnerException noKey = assertThrows(RunnerException.class, () -> plan("jllm-eval", Map.of("preset", "p.env")));
@@ -442,7 +442,7 @@ class DriversTest {
 
     @Test
     void jllmEvalRefusesKeysInPresetsAndMissingModels() throws IOException {
-        Files.writeString(root.resolve("eval/jllm-eval/presets/k.env"), "ANTHROPIC_API_KEY=x\n");
+        Files.writeString(root.resolve("eval/presets/k.env"), "ANTHROPIC_API_KEY=x\n");
         assertThrows(RunnerException.class, () -> plan("jllm-eval", Map.of("preset", "k.env")));
         env.put("ANTHROPIC_API_KEY", "k");
         RunnerException e = assertThrows(RunnerException.class, () -> plan("jllm-eval", Map.of("preset", "none")));

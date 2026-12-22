@@ -10,8 +10,8 @@
     "requires": ["mvn"],
     "keys": ["TARGET_API_KEY", "JUDGE_API_KEY", "ANTHROPIC_API_KEY", "NVIDIA_API_KEY"],
     "fields": [
-      {"key": "preset", "label": "Preset", "section": "Preset", "type": "preset", "presetDir": "eval/jllm-eval/presets", "default": "anthropic.env",
-        "help": "NAME=VALUE file of eval/jllm-eval/presets. A value set below wins over the preset; blank fields show the preset's value."},
+      {"key": "preset", "label": "Preset", "section": "Preset", "type": "preset", "presetDir": "eval/presets", "default": "anthropic.env",
+        "help": "NAME=VALUE file of eval/presets. A value set below wins over the preset; blank fields show the preset's value."},
       {"key": "TARGET_PROVIDER", "label": "Provider", "section": "Target", "type": "select", "options": ["", "anthropic", "nvidia", "ollama", "llamacpp"]},
       {"key": "TARGET_MODEL", "label": "Model", "section": "Target", "type": "text"},
       {"key": "TARGET_MODEL_NAME", "label": "Model name in results", "section": "Target", "type": "text", "help": "For a server alias, e.g. qwen-local reported as Qwen3.6-35B."},
@@ -106,6 +106,7 @@
       {"key": "maxTaskCost", "label": "Max task cost (USD)", "section": "Limits", "type": "decimal", "flag": "--max-task-cost", "advanced": true, "help": "Opt-in: the run is then marked capped, never a benchmark result."},
       {"key": "maxRunCost", "label": "Max run cost (USD)", "section": "Limits", "type": "decimal", "flag": "--max-run-cost", "advanced": true},
       {"key": "opencodeVersion", "label": "opencode version", "section": "Limits", "type": "text", "flag": "--opencode-version", "advanced": true},
+      {"key": "domain", "label": "Domain", "section": "Limits", "type": "text", "flag": "--domain", "advanced": true},
       {"key": "resume", "label": "Resume run", "section": "Resume", "type": "run", "flag": "--resume",
         "help": "Runs only the unfinished tasks and trials, with the run's own parameters: every other option is left out."}
     ]
@@ -236,6 +237,9 @@
       {"key": "cpus", "label": "Container CPUs", "section": "Resources", "type": "decimal", "default": "2", "advanced": true},
       {"key": "timeout", "label": "Timeout per task (s)", "section": "Resources", "type": "number", "default": "7200", "advanced": true},
       {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "50", "advanced": true},
+      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "50", "flag": "--max-turns", "advanced": true,
+        "help": "Written to opencode as agent.build.steps."},
+      {"key": "timeout", "label": "Timeout per task (s)", "section": "Resources", "type": "number", "default": "1800", "advanced": true},
       {"key": "score", "label": "Score", "section": "Resources", "type": "bool", "default": "true", "advanced": true},
       {"key": "prune", "label": "Prune scenario images", "section": "Resources", "type": "bool", "default": "true", "advanced": true},
       {"key": "resume", "label": "Resume run", "section": "Resume", "type": "run",

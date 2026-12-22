@@ -33,12 +33,15 @@ public final class RunnerSettings {
     private static final Pattern SECRET = Pattern.compile("(?i).*(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL).*");
     private static final ObjectMapper MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
 
-    record Stored(Map<String, Map<String, String>> values, Map<String, String> env) {
+    record Stored(Map<String, Map<String, String>> values, Map<String, String> env,
+                  Map<String, Map<String, String>> models, String activePreset) {
     }
 
     private final Path file;
     private final Map<String, Map<String, String>> values = new TreeMap<>();
     private final Map<String, String> plain = new TreeMap<>();
+    private final Map<String, Map<String, String>> models = new TreeMap<>();
+    private String activePreset = "";
     private final Map<String, String> secrets = new TreeMap<>();
 
     public RunnerSettings(Path file) {
@@ -48,6 +51,12 @@ public final class RunnerSettings {
                 Stored stored = MAPPER.readValue(file.toFile(), Stored.class);
                 if (stored.values() != null) {
                     stored.values().forEach((bench, v) -> values.put(bench, new LinkedHashMap<>(v)));
+                }
+                if (stored.activePreset() != null) {
+                    activePreset = stored.activePreset();
+                }
+                if (stored.models() != null) {
+                    stored.models().forEach((name, m) -> models.put(name, new LinkedHashMap<>(m)));
                 }
                 if (stored.env() != null) {
                     stored.env().forEach((name, value) -> {
@@ -121,11 +130,62 @@ public final class RunnerSettings {
         write();
     }
 
+    /** The presets: name to the form values of a run configuration (field key to value, e.g. provider, TARGET_MODEL, limit). */
+    public synchronized Map<String, Map<String, String>> models() {
+        Map<String, Map<String, String>> out = new TreeMap<>();
+        models.forEach((name, m) -> out.put(name, new LinkedHashMap<>(m)));
+        return out;
+    }
+
+    /** Replaces every preset; a preset with no values is removed. */
+    public synchronized void setModels(Map<String, Map<String, String>> all) {
+        Map<String, Map<String, String>> next = new TreeMap<>();
+        for (Map.Entry<String, Map<String, String>> entry : all.entrySet()) {
+            String name = entry.getKey().strip();
+            if (name.isEmpty() || name.length() > 100 || name.indexOf('\n') >= 0) {
+                throw RunnerException.badRequest("Invalid preset name '" + entry.getKey() + "'");
+            }
+            Map<String, String> clean = new LinkedHashMap<>();
+            if (entry.getValue() != null) {
+                for (Map.Entry<String, String> field : entry.getValue().entrySet()) {
+                    String value = field.getValue();
+                    if (value == null) {
+                        continue;
+                    }
+                    if (!NAME.matcher(field.getKey()).matches()) {
+                        throw RunnerException.badRequest("Invalid field '" + field.getKey() + "' in " + name);
+                    }
+                    if (value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0 || value.indexOf('\0') >= 0) {
+                        throw RunnerException.badRequest("The " + field.getKey() + " of " + name + " must be one line");
+                    }
+                    clean.put(field.getKey(), value.strip());
+                }
+            }
+            if (!clean.isEmpty()) {
+                next.put(name, clean);
+            }
+        }
+        models.clear();
+        models.putAll(next);
+        write();
+    }
+
+    /** The preset the bench forms start from ("" for none); chosen on the Environment page. */
+    public synchronized String activePreset() {
+        return activePreset;
+    }
+
+    public synchronized void setActivePreset(String name) {
+        String wanted = name == null ? "" : name.strip();
+        activePreset = wanted;
+        write();
+    }
+
     private void write() {
         try {
             Files.createDirectories(file.getParent());
             Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-            MAPPER.writeValue(tmp.toFile(), new Stored(values, plain));
+            MAPPER.writeValue(tmp.toFile(), new Stored(values, plain, models, activePreset));
             Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             throw new UncheckedIOException(e);

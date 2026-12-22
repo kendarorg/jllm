@@ -40,7 +40,7 @@
         130: 'interrupted'
     };
 
-    const store = reactive({ state: null, job: null, page: 'checks', viewJob: null, error: '', combo: {} });
+    const store = reactive({ state: null, job: null, page: 'checks', viewJob: null, error: '', combo: {}, saver: null, activePreset: '' });
 
     function go(page, extra) {
         store.page = page;
@@ -163,6 +163,59 @@
             const busy = ref(false);
             let timer = null;
             const presetField = props.bench.fields.find(f => f.type === 'preset');
+            // the bench's own field for each model preset value (jllm-eval: the target's)
+            const MODEL_KEYS = { provider: ['provider', 'TARGET_PROVIDER'], model: ['model', 'TARGET_MODEL'], baseUrl: ['baseUrl', 'TARGET_BASE'],
+                thinking: ['thinking', 'TARGET_THINKING'], context: ['context', 'TARGET_CTX_TOKENS'] };
+            const fieldKeys = props.bench.fields.map(f => f.key);
+            const modelTargets = {};
+            Object.keys(MODEL_KEYS).forEach(k => {
+                const key = MODEL_KEYS[k].find(c => fieldKeys.includes(c));
+                if (key) modelTargets[k] = key;
+            });
+            const resumeFieldKey = props.bench.runs ? props.bench.runs.resumeField : null;
+                        const modelPresets = ref({});
+            const modelPick = ref('');
+            const fileNames = ref([]);
+            api('GET', '/api/models').then(r => {
+                const m = r.presets;
+                modelPresets.value = m;
+                fileNames.value = r.files;
+                if (store.activePreset && m[store.activePreset]) applyModel(store.activePreset);
+            }).catch(() => {});
+            // fields of the same meaning in other benches (a preset saved on one bench fills another)
+            const ALIASES = Object.keys(MODEL_KEYS).map(k => MODEL_KEYS[k]);
+            function applyModel(name) {
+                modelPick.value = name;
+                const preset = modelPresets.value[name];
+                if (!preset) return;
+                const has = v => v !== undefined && v !== null && String(v).trim() !== '';
+                fieldKeys.forEach(key => {
+                    if (has(preset[key])) { values[key] = String(preset[key]); return; }
+                    const group = ALIASES.find(g => g.includes(key));
+                    const from = group && group.find(a => has(preset[a]));
+                    if (from) values[key] = String(preset[from]);
+                });
+            }
+            const saveName = ref('');
+            const saveMessage = ref('');
+            async function savePreset() {
+                const name = (saveName.value || store.activePreset).trim();
+                saveMessage.value = '';
+                if (!name) { saveMessage.value = 'Give the preset a name.'; return; }
+                const entry = {};
+                fieldKeys.forEach(k => { if (k !== resumeFieldKey && values[k] !== undefined) entry[k] = String(values[k]); });
+                try {
+                    const saved = {};
+                    Object.keys(modelPresets.value).filter(n => !fileNames.value.includes(n)).forEach(n => { saved[n] = modelPresets.value[n]; });
+                    const r = await api('PUT', '/api/models', Object.assign(saved, { [name]: entry }));
+                    modelPresets.value = r.presets;
+                    fileNames.value = r.files;
+                    modelPick.value = name;
+                    saveMessage.value = 'Saved "' + name + '" with ' + Object.keys(entry).length + ' values.';
+                } catch (e) {
+                    saveMessage.value = e.message;
+                }
+            }
 
             async function loadPresetValues() {
                 const name = presetField ? values[presetField.key] : '';
@@ -224,11 +277,20 @@
                 Object.assign(values, { action: 'compare', runs: (on ? rest.concat(run.stamp) : rest).join(' ') });
             }
 
+            const saver = () => {
+                if (!(saveName.value || store.activePreset).trim()) {
+                    const n = window.prompt('Save the current values as a preset named:', store.activePreset || '');
+                    if (!n || !n.trim()) return;
+                    saveName.value = n.trim();
+                }
+                savePreset();
+            };
             onMounted(() => {
+                store.saver = saver;
                 loadRuns(); refresh(); loadPresetValues();
                 if (props.bench.id === 'reports') loadReportRuns();
             });
-            onBeforeUnmount(() => clearTimeout(timer));
+            onBeforeUnmount(() => { clearTimeout(timer); if (store.saver === saver) store.saver = null; });
 
             async function start() {
                 busy.value = true;
@@ -292,6 +354,17 @@
                     resuming && b.runs.resumeOnly
                         ? notice('warn', 'Resume: only the run is passed; the runner keeps the original parameters. Set the same environment (keys, DOCKER_HOST) as the original run.')
                         : null,
+                    card('Presets', [
+                        h('p', { class: 'hint' }, [store.activePreset ? 'Active preset: ' + store.activePreset + '. ' : 'No active preset. ',
+                            'Choose it on the ', h('a', { href: '#', onClick: e => { e.preventDefault(); go('env'); } }, 'Environment'), ' page.']),
+                        h('div', { class: 'row' }, [
+                            h('input', { placeholder: 'preset name, e.g. qwen-126', value: saveName.value || store.activePreset, list: 'presetNames',
+                                onInput: ev => { saveName.value = ev.target.value; }, style: 'flex:1' }),
+                            h('datalist', { id: 'presetNames' }, Object.keys(modelPresets.value).sort().map(n => h('option', { value: n }))),
+                            h('button', { class: 'btn primary', type: 'button', onClick: savePreset }, 'Save current values as preset')
+                        ]),
+                        h('p', { class: 'hint' }, saveMessage.value || 'A preset keeps every value of this form (not keys). Saving under an existing name replaces it.')
+                    ]),
                     sections.map(s => card(s, [
                         bySection[s].basic.length ? h('div', { class: 'grid' }, bySection[s].basic.map(input)) : null,
                         bySection[s].advanced.length ? h('details', [
@@ -762,12 +835,60 @@
             const custom = reactive({ name: '', value: '' });
             const message = ref('');
             const error = ref('');
+            const models = ref({});
+            const fileNames = ref([]);
+            const newModel = reactive({ name: '', provider: 'llamacpp', model: '', baseUrl: '', thinking: '', context: '' });
+            const MODEL_COLS = [['provider', 'Provider'], ['model', 'Model'], ['baseUrl', 'Base URL (no /v1)'], ['thinking', 'Thinking'], ['context', 'Context']];
+
+            async function saveModels(next) {
+                error.value = '';
+                message.value = '';
+                try {
+                    const r = await api('PUT', '/api/models', next);
+                    models.value = r.presets;
+                    fileNames.value = r.files;
+                    message.value = 'Saved.';
+                } catch (e) {
+                    error.value = e.message;
+                }
+            }
+            function savedModels() {
+                const saved = {};
+                Object.keys(models.value).filter(n => !fileNames.value.includes(n)).forEach(n => { saved[n] = models.value[n]; });
+                return saved;
+            }
+            function addModel() {
+                const name = newModel.name.trim();
+                if (!name) { error.value = 'Give the model preset a name.'; return; }
+                const entry = {};
+                MODEL_COLS.forEach(c => { entry[c[0]] = newModel[c[0]]; });
+                saveModels(Object.assign(savedModels(), { [name]: entry }));
+                newModel.name = '';
+            }
+            async function chooseActive(name) {
+                error.value = '';
+                try {
+                    store.activePreset = (await api('PUT', '/api/active-preset', { name: name })).name;
+                    message.value = store.activePreset ? 'Active preset: ' + store.activePreset + '.' : 'No active preset.';
+                } catch (e) {
+                    error.value = e.message;
+                }
+            }
+            function removeModel(name) {
+                const next = savedModels();
+                delete next[name];
+                if (store.activePreset === name) store.activePreset = '';
+                saveModels(next);
+            }
 
             async function load() {
+                api('GET', '/api/models').then(r => { models.value = r.presets; fileNames.value = r.files; }).catch(() => {});
+                api('GET', '/api/active-preset').then(r => { store.activePreset = r.name; }).catch(() => {});
                 env.value = await api('GET', '/api/env');
                 Object.keys(edits).forEach(k => delete edits[k]);
             }
-            onMounted(() => load().catch(e => { error.value = e.message; }));
+            onMounted(() => { store.saver = saveAll; load().catch(e => { error.value = e.message; }); });
+            onBeforeUnmount(() => { if (store.saver === saveAll) store.saver = null; });
 
             async function save(changes) {
                 error.value = '';
@@ -805,6 +926,24 @@
                     h('h2', 'Environment'),
                     h('p', { class: 'hint' }, 'Variables given to every job, on top of the environment the runner was started from. '
                         + 'Plain values are saved in ' + store.state.settingsFile + '; keys stay in the runner\'s memory only and are never shown again.'),
+                    card('Presets (saved)', [
+                        h('p', { class: 'hint' }, 'Saved from the "Presets" card of any bench page: every value of that run configuration. The .env files of eval/presets are listed too (file: copy them by saving under the same name). The active preset is chosen here and fills the fields of every bench page when it opens.'),
+                        h('label', { class: 'field' }, [
+                            h('span', 'Active preset (every bench page starts from it)'),
+                            h('select', { value: store.activePreset, onChange: e => chooseActive(e.target.value) },
+                                [h('option', { value: '' }, 'none')].concat(Object.keys(models.value).sort().map(n => h('option', { value: n }, n))))
+                        ]),
+                        Object.keys(models.value).length ? h('table', { class: 'list' }, [
+                            h('thead', h('tr', [h('th', 'Name')].concat(MODEL_COLS.map(c => h('th', c[1]))).concat([h('th', 'Saved'), h('th')]))),
+                            h('tbody', Object.keys(models.value).sort().map(n => h('tr', [h('td', h('code', n))]
+                                .concat(MODEL_COLS.map(c => h('td', models.value[n][c[0]] || models.value[n][({ provider: 'TARGET_PROVIDER', model: 'TARGET_MODEL', baseUrl: 'TARGET_BASE', thinking: 'TARGET_THINKING', context: 'TARGET_CTX_TOKENS' })[c[0]]] || '')).concat([h('td', Object.keys(models.value[n]).length + ' values')]))
+                                .concat([h('td', fileNames.value.includes(n) ? h('span', { class: 'hint' }, 'file') : h('button', { class: 'btn', type: 'button', onClick: () => removeModel(n) }, 'Delete'))]))))
+                        ]) : h('p', { class: 'hint' }, 'None yet.'),
+                        h('div', { class: 'row' }, [h('input', { placeholder: 'name, e.g. qwen-126', value: newModel.name, onInput: ev => { newModel.name = ev.target.value; } })]
+                            .concat(MODEL_COLS.map(c => h('input', { placeholder: c[1], value: newModel[c[0]], style: c[0] === 'baseUrl' ? 'flex:1' : '',
+                                onInput: ev => { newModel[c[0]] = ev.target.value; } })))
+                            .concat([h('button', { class: 'btn', type: 'button', onClick: addModel }, 'Add / replace')]))
+                    ]),
                     card('Keys (memory only)', [h('table', { class: 'list' }, h('tbody', secretNames.map(n => h('tr', [
                         h('td', { style: 'width:240px' }, h('code', n)),
                         h('td', { style: 'width:200px' }, e.secretsSet.includes(n)
@@ -912,6 +1051,7 @@
                 try {
                     store.state = await api('GET', '/api/state');
                     store.job = store.state.job;
+                    try { store.activePreset = (await api('GET', '/api/active-preset')).name; } catch (e) { /* none */ }
                     if (store.job && store.job.state === 'RUNNING') go('job', { job: store.job.id });
                 } catch (e) {
                     error.value = e.message;
@@ -962,6 +1102,9 @@
                         h('h1', 'jllm eval runner'),
                         nav('checks', 'Checks'),
                         nav('env', 'Environment'),
+                        h('button', { class: 'btn primary', type: 'button', disabled: !store.saver, style: 'margin:6px 0;width:100%',
+                            title: store.page.startsWith('bench:') ? 'Save the values of this form as a preset' : store.page === 'env' ? 'Save the environment' : 'Nothing to save on this page',
+                            onClick: () => store.saver && store.saver() }, store.page.startsWith('bench:') ? 'Save as preset' : 'Save'),
                         groups.map(g => [h('h3', g), byGroup[g].map(b => benchNav(b, byGroup[g]))]),
                         h('h3', 'Output'),
                         nav('history', 'Jobs'),

@@ -39,7 +39,7 @@ Maven command (the GraalJS set of `dev/setup.sh` must be in `.downloaded-libs`).
 model and refuses to start naming the missing one. `*_BASE` is the machine address only (`scheme://host[:port]`); the
 runner adds the API path `/v1`.
 
-### Presets (`presets/*.env`)
+### Presets (`../presets/*.env`, shared by every eval)
 
 A preset is a file of `NAME=VALUE` lines with the settings below (`#` starts a comment). A form field wins over the
 preset. Presets must not contain keys: the runner refuses any `*API_KEY*` line.

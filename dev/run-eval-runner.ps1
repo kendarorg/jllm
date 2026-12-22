@@ -32,6 +32,10 @@ function Find-JavaHome {
     return $best
 }
 
+# Pick up PATH entries added after this shell's parent process started (e.g. a fresh mvn or uv install).
+$env:Path = (@([Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User'), $env:Path) |
+    Where-Object { $_ }) -join ';'
+
 $javaHome = Find-JavaHome
 if (-not $javaHome) { Write-Host 'ERROR: no JDK 21+ found; set JAVA_HOME to one' -ForegroundColor Red; exit 1 }
 $env:JAVA_HOME = $javaHome

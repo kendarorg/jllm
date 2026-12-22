@@ -22,8 +22,8 @@ java -jar wizards/jllm-eval-runner/target/jllm-eval-runner.jar
 | Page | What it does |
 |---|---|
 | Checks | uv, Maven, Docker daemon (the selected one, see below; architecture, suggested workers `min(CPUs / 2, memory GB / 4)`), jllm-cli jar; a button builds the jar. |
-| Environment | Variables given to every job: `DOCKER_HOST`, `PRICE_INPUT`, `PRICE_OUTPUT`, `PRICE_CACHE_READ`, `PRICE_CACHE_WRITE`, `JLLM_CLI_JAR`, and the provider keys. |
-| jllm-eval | The feature suite through Maven: a preset of `eval/jllm-eval/presets/*.env` plus the `TARGET_*`, `JUDGE_*` and run settings as form fields. See [jllm-eval](../../eval/jllm-eval/README.md#running). |
+| Environment | Variables given to every job: `DOCKER_HOST`, `PRICE_INPUT`, `PRICE_OUTPUT`, `PRICE_CACHE_READ`, `PRICE_CACHE_WRITE`, `JLLM_CLI_JAR`, and the provider keys. Also **Presets**: the **Active preset** is chosen here (saved in `settings.json`) and fills the form of every bench page when it opens; presets are saved from any page (sidebar **Save** or the "Presets" card of a bench page: all the values of its form, no keys) and deleted here. |
+| jllm-eval | The feature suite through Maven: a preset of `eval/presets/*.env` plus the `TARGET_*`, `JUDGE_*` and run settings as form fields. See [jllm-eval](../../eval/jllm-eval/README.md#running). |
 | llama.cpp server | `up`, `status` or `down` of the llama.cpp server of `eval/jllm-eval/docker` on a remote Docker host with a GPU. See [Guided server setup](../../eval/jllm-eval/README.md#guided-server-setup). |
 | harness-bench | The `jllm-harness-bench` step (Java, in the job's process) in batches. **What to run**: one checkbox each for jllm, opencode, mini, reference and fake. Options: see [jllm-harness-bench](../../eval/jllm-harness-bench/README.md). |
 | SWE-bench | One page, the **Agent** select picks jllm (the `jllm-swe` step, Java, in the job's process), mini-SWE-agent or opencode: same instances, same scorer, in batches. See [jllm-swe](../../eval/jllm-swe/README.md). |
