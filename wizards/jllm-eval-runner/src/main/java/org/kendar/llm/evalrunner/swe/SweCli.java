@@ -271,7 +271,7 @@ public final class SweCli implements JobManager.Step {
                 case "--base-url" -> o.baseUrl = v;
                 case "--key-env" -> o.keyEnv.add(v);
                 case "--thinking" -> {
-                    if (!Tuning.THINKING.contains(v)) {
+                    if (!Tuning.THINKING_LEVELS.contains(v)) {
                         throw new Exit(2, "error: argument --thinking: invalid choice: '" + v + "'");
                     }
                     o.thinking = v;

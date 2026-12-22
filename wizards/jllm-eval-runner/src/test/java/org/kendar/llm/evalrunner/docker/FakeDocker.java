@@ -75,8 +75,12 @@ public final class FakeDocker {
         return state.resolve("containers").resolve(container).resolve("fs");
     }
 
-    private static Path inside(Path root, String path) {
-        return root.resolve(path.replaceFirst("^/+", "")).normalize();
+    /** The path below {@code root}. @throws IOException when it leaves it ({@code ..}) */
+    private static Path inside(Path root, String path) throws IOException {
+        Path base = root.normalize();
+        Path p = base.resolve(path.replaceFirst("^/+", "")).normalize();
+        if (!p.startsWith(base)) throw new IOException("Path outside " + base + ": " + path);
+        return p;
     }
 
     static int answer(Path state, List<String> a, PrintStream out, PrintStream err) throws IOException {

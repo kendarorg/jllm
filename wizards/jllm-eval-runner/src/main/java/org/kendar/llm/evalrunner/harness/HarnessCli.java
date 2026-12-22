@@ -84,7 +84,7 @@ public final class HarnessCli implements JobManager.Step {
             "thinking", "max_turns", "max_output", "context", "temperature", "max_model_len", "model_version", "reasoning_parser",
             "server_thinking", "timeout", "memory", "cpus", "xmx", "max_task_cost", "max_run_cost");
     static final List<String> AGENTS = AgentRun.AGENTS;
-    static final List<String> THINKING = Tuning.THINKING;
+    static final List<String> THINKING = Tuning.THINKING_LEVELS;
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     private static final DateTimeFormatter ISO_SECONDS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 

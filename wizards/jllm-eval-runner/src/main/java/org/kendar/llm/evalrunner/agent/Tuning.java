@@ -15,5 +15,5 @@ public record Tuning(int maxTurns, String thinking, int maxOutput, int context, 
     public static final int DEFAULT_MAX_OUTPUT = 32768;
     public static final int DEFAULT_CONTEXT = 200000;
     public static final double DEFAULT_TEMPERATURE = 1.0;
-    public static final java.util.List<String> THINKING = java.util.List.of("off", "minimal", "low", "medium", "high");
+    public static final java.util.List<String> THINKING_LEVELS = java.util.List.of("off", "minimal", "low", "medium", "high");
 }

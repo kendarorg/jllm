@@ -48,7 +48,7 @@ public record RunSpec(List<String> instanceIds, String dataset, String split, in
     public static final int DEFAULT_MAX_TURNS = Tuning.DEFAULT_MAX_TURNS;
     public static final int DEFAULT_TIMEOUT = 1800;
     public static final String DEFAULT_SOURCE = "https://github.com/{repo}.git";
-    public static final List<String> THINKING_LEVELS = Tuning.THINKING;
+    public static final List<String> THINKING_LEVELS = Tuning.THINKING_LEVELS;
     public static final List<String> AGENTS = AgentRun.AGENTS;
 
     public RunSpec {

@@ -263,12 +263,13 @@
                     if (!n || !n.trim()) return;
                     saveName.value = n.trim();
                 }
-                savePreset();
+                savePreset().catch(e => { saveMessage.value = e.message; });
             };
             onMounted(() => {
                 store.saver = saver;
-                loadRuns(); refresh();
-                if (props.bench.id === 'reports') loadReportRuns();
+                loadRuns().catch(e => { previewError.value = e.message; });
+                refresh().catch(e => { previewError.value = e.message; });
+                if (props.bench.id === 'reports') loadReportRuns().catch(e => { reportError.value = e.message; });
             });
             onBeforeUnmount(() => { clearTimeout(timer); if (store.saver === saver) store.saver = null; });
 
@@ -323,7 +324,7 @@
                         h('div', { class: 'row' }, [
                             h('input', { placeholder: 'preset name, e.g. qwen-126', value: saveName.value || store.activePreset, list: 'presetNames',
                                 onInput: ev => { saveName.value = ev.target.value; }, style: 'flex:1' }),
-                            h('datalist', { id: 'presetNames' }, Object.keys(modelPresets.value).sort().map(n => h('option', { value: n }))),
+                            h('datalist', { id: 'presetNames' }, Object.keys(modelPresets.value).sort((a, b) => a.localeCompare(b)).map(n => h('option', { value: n }))),
                             h('button', { class: 'btn primary', type: 'button', onClick: savePreset }, 'Save current values as preset')
                         ]),
                         h('p', { class: 'hint' }, saveMessage.value || 'A preset keeps every value of this form (not keys). Saving under an existing name replaces it.')
@@ -835,7 +836,7 @@
                 if (!name) { error.value = 'Give the model preset a name.'; return; }
                 const entry = {};
                 MODEL_COLS.forEach(c => { entry[c[0]] = newModel[c[0]]; });
-                saveModels(Object.assign(savedModels(), { [name]: entry }));
+                saveModels(Object.assign(savedModels(), { [name]: entry })).catch(e => { error.value = e.message; });
                 newModel.name = '';
             }
             async function chooseActive(name) {
@@ -851,7 +852,7 @@
                 const next = savedModels();
                 delete next[name];
                 if (store.activePreset === name) store.activePreset = '';
-                saveModels(next);
+                saveModels(next).catch(e => { error.value = e.message; });
             }
 
             async function load() {
@@ -904,11 +905,11 @@
                         h('label', { class: 'field' }, [
                             h('span', 'Active preset (every bench page starts from it)'),
                             h('select', { value: store.activePreset, onChange: e => chooseActive(e.target.value) },
-                                [h('option', { value: '' }, 'none')].concat(Object.keys(models.value).sort().map(n => h('option', { value: n }, n))))
+                                [h('option', { value: '' }, 'none')].concat(Object.keys(models.value).sort((a, b) => a.localeCompare(b)).map(n => h('option', { value: n }, n))))
                         ]),
                         Object.keys(models.value).length ? h('table', { class: 'list' }, [
                             h('thead', h('tr', [h('th', 'Name')].concat(MODEL_COLS.map(c => h('th', c[1]))).concat([h('th', 'Saved'), h('th')]))),
-                            h('tbody', Object.keys(models.value).sort().map(n => h('tr', [h('td', h('code', n))]
+                            h('tbody', Object.keys(models.value).sort((a, b) => a.localeCompare(b)).map(n => h('tr', [h('td', h('code', n))]
                                 .concat(MODEL_COLS.map(c => h('td', models.value[n][c[0]] || models.value[n][({ provider: 'TARGET_PROVIDER', model: 'TARGET_MODEL', baseUrl: 'TARGET_BASE', thinking: 'TARGET_THINKING', context: 'TARGET_CTX_TOKENS' })[c[0]]] || '')).concat([h('td', Object.keys(models.value[n]).length + ' values')]))
                                 .concat([h('td', fileNames.value.includes(n) ? h('span', { class: 'hint' }, 'file') : h('button', { class: 'btn', type: 'button', onClick: () => removeModel(n) }, 'Delete'))]))))
                         ]) : h('p', { class: 'hint' }, 'None yet.'),
