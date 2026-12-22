@@ -10,5 +10,5 @@ One row per run, newest first. Failure rate per task: [tasks.md](tasks.md). Gene
 | 2026-12-22 | 20261222-105812 | mini-swe-agent | claude-haiku-5-5 | final | 36/50 | 72.0% | - | - | 4.1M | 81.9k | - | - | - |  |  |
 | 2026-12-22 | 20261222-094454 | jllm | anthropic/claude-haiku-5-5 | final | 37/50 | 74.0% | - | - | 6.2M | 124.8k | - | - | 32s | 71d49dc20f4a, 1bb5ca485643 |  |
 | 2026-12-21 | 20261221-092739 | jllm | anthropic/claude-haiku-5-5 | final | 37/50 | 74.0% | - | - | 5.9M | 117.2k | - | - | 33s | 585235087132, e5da4912fca8 |  |
-| 2026-12-09 | 20261209-mini | mini-swe-agent | anthropic/claude-haiku-5-5 | final | 36/50 | 72.0% | - | - | 9.4M | - | - | - | - |  |  |
-| 2026-12-09 | 20261209-jllm | jllm | anthropic/claude-haiku-5-5 | final | 36/50 | 72.0% | 0.24 | 0.0048 | 5.8M | - | - | - | - | 74ce4f9424b9, 6579141b1735, 6bbd2c62752e | [1](notes/1.md) |
+| 2026-12-09 | 20261209-mini | mini-swe-agent | anthropic/claude-haiku-5-5 | final | 36/50 | 72.0% | - | - | 9.4M | 188.0k | - | - | - |  |  |
+| 2026-12-09 | 20261209-jllm | jllm | anthropic/claude-haiku-5-5 | final | 36/50 | 72.0% | 0.24 | 0.0048 | 5.8M | 116.0k | - | - | - | 74ce4f9424b9, 6579141b1735, 6bbd2c62752e | [1](notes/1.md) |

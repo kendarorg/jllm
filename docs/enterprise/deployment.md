@@ -249,6 +249,12 @@ Docker bundle of the guided setup (`DockerBundle`) pins the same base, PostgreSQ
 `jllm-setup` fails when they differ from `docker/web/Dockerfile` and `compose.yaml`: update both. LiteLLM and
 Keycloak no longer take `LITELLM_TAG` / `KEYCLOAK_TAG`.
 
+The compose images (PostgreSQL, Caddy, LiteLLM, Keycloak) are pinned by `tag@sha256:digest` (the multi-arch index digest). To
+update one, change tag and digest together: `docker buildx imagetools inspect <image:tag>` prints `Digest:`, or without Docker
+`curl -sI -H "Accept: application/vnd.oci.image.index.v1+json" https://<registry>/v2/<repo>/manifests/<tag>` and read
+`Docker-Content-Digest` (ghcr.io needs an anonymous token from `https://ghcr.io/token?scope=repository:<repo>:pull`). LiteLLM and
+Keycloak no longer take `LITELLM_TAG` / `KEYCLOAK_TAG`.
+
 ```sh
 docker/build-web-image.sh
 cd deploy/compose
