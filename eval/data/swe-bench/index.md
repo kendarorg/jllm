@@ -4,7 +4,7 @@ One row per run, newest first. Failure rate per task: [tasks.md](tasks.md). Gene
 
 | Date | Run | Harness | Model | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Thinking | Wall clock | Avg task | Commit | Note |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-12-22 | 20261222-160019 | jllm | anthropic/claude-haiku-5-5 | final | 40/50 | 80.0% | - | - | 16.8M | 336.9k | - | - | 1m 35s | 8bef8d854a70, da410de19b71 |  |
+| 2026-12-22 | 20261222-160019 | jllm | anthropic/claude-haiku-5-5 | final | 43/50 | 86.0% | - | - | 17.1M | 341.2k | - | - | 1m 35s | 8bef8d854a70, da410de19b71 |  |
 | 2026-12-22 | 20261222-132442 | opencode | anthropic/claude-haiku-5-5 | final | 42/50 | 84.0% | - | - | 25.4M | 508.9k | - | - | 1m 11s | af34b399e55c, 8bee91ffdf3d, 8bef8d854a70 |  |
 | 2026-12-22 | 20261222-105812 | mini-swe-agent | claude-haiku-5-5 | final | 36/50 | 72.0% | - | - | 4.1M | 81.9k | - | - | - |  |  |
 | 2026-12-22 | 20261222-094454 | jllm | anthropic/claude-haiku-5-5 | final | 37/50 | 74.0% | - | - | 6.2M | 124.8k | - | - | 32s | 71d49dc20f4a, 1bb5ca485643 |  |
