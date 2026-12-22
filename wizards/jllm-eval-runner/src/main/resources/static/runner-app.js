@@ -314,7 +314,7 @@
                 const unsetKeys = Object.keys(keys || {}).filter(k => keys[k] === 'unset');
                 return h('div', [
                     h('h2', b.title),
-                    h('p', { class: 'hint' }, [b.summary, ' ', b.docs ? h('a', { href: '#', onClick: e => { e.preventDefault(); openFile(b.docs); } }, 'README') : null]),
+                    h('p', { class: 'hint' }, [b.summary, ' ', b.docs ? h('a', { href: '#', onClick: e => { e.preventDefault(); openFile(b.docs).catch(e => { results.error = e.message; }); } }, 'README') : null]),
                     resuming && b.runs.resumeOnly
                         ? notice('warn', 'Resume: only the run is passed; the runner keeps the original parameters. Set the same environment (keys, DOCKER_HOST) as the original run.')
                         : null,
@@ -469,7 +469,7 @@
 
             onMounted(async () => {
                 try { await loadInfo(); } catch (e) { error.value = e.message; }
-                poll();
+                await poll();
             });
             onBeforeUnmount(() => { stopped = true; clearTimeout(timer); });
 
@@ -488,7 +488,7 @@
             onBeforeUnmount(() => clearInterval(clock));
 
             return () => {
-                tick.value;
+                void tick.value;   // read: the page renders again on every tick
                 const j = info.value;
                 return h('div', [
                     h('h2', j ? j.title : 'Job'),
@@ -575,11 +575,11 @@
             const runPath = run => '/' + encodeURIComponent(run.id);
 
             function setDetail(run, on) {
-                act('POST', runPath(run) + '/detail', { on: on ? 'true' : 'false' });
+                act('POST', runPath(run) + '/detail', { on: on ? 'true' : 'false' }).catch(e => { error.value = e.message; });
             }
 
             function rebuild(run) {
-                act('POST', runPath(run) + '/rebuild', {}, () => { message.value = run.id + ': rebuilt from its raw output.'; });
+                act('POST', runPath(run) + '/rebuild', {}, () => { message.value = run.id + ': rebuilt from its raw output.'; }).catch(e => { error.value = e.message; });
             }
 
             function rebuildAll() {
@@ -588,7 +588,7 @@
                         + '. Averages only, from the stored task lines (no raw output here): '
                         + (r.averaged.length ? r.averaged.join(', ') : 'none')
                         + '. Skipped (no raw output, no task lines): ' + (r.skipped.length ? r.skipped.join(', ') : 'none') + '.';
-                });
+                }).catch(e => { error.value = e.message; });
             }
 
             async function askDelete(run) {
@@ -605,12 +605,12 @@
                 act('POST', runPath(run) + '/delete', {}, () => {
                     message.value = run.id + ' deleted.';
                     deletePlan.value = null;
-                });
+                }).catch(e => { error.value = e.message; });
             }
 
             function saveNote() {
                 const n = noteEdit.value;
-                act('POST', runPath(n.run) + '/note', { text: n.text }, () => { noteEdit.value = null; });
+                act('POST', runPath(n.run) + '/note', { text: n.text }, () => { noteEdit.value = null; }).catch(e => { error.value = e.message; });
             }
 
             return () => {
@@ -621,7 +621,7 @@
                 // a cost of 0 with tokens used means the run had no price, not a free run
                 const fmtCost = (v, tokens) => v === undefined || v === null || (v === 0 && tokens > 0) ? '-' : v.toFixed(2);
                 const fmtTok = v => v === undefined || v === null ? '-' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : String(v);
-                const link = (text, path) => h('a', { href: '#', onClick: e => { e.preventDefault(); openFile(path); } }, text);
+                const link = (text, path) => h('a', { href: '#', onClick: e => { e.preventDefault(); openFile(path).catch(e => { results.error = e.message; }); } }, text);
                 return h('div', [
                     h('h2', 'Runs'),
                     h('p', { class: 'hint' }, 'The recorded runs: eval/data/<eval>.jsonl and the half-year detail files (tracked). '
@@ -759,15 +759,15 @@
     const ResultsPage = defineComponent({
         setup() {
             onMounted(() => {
-                if (!results.entries.length) openDir(results.dir, true);
-                if (!results.path && store.state.indexes.length) openFile(store.state.indexes[0]);
+                if (!results.entries.length) openDir(results.dir, true).catch(e => { results.error = e.message; });
+                if (!results.path && store.state.indexes.length) openFile(store.state.indexes[0]).catch(e => { results.error = e.message; });
             });
             function clickMd(e) {
                 const a = e.target.closest('a[data-path]');
                 if (a) {
                     e.preventDefault();
                     const p = a.getAttribute('data-path');
-                    if (/\.(md|log|json|jsonl|txt|env)$/i.test(p)) openFile(p); else openDir(p);
+                    (/\.(md|log|json|jsonl|txt|env)$/i.test(p) ? openFile(p) : openDir(p)).catch(e => { results.error = e.message; });
                 }
             }
             return () => {
@@ -884,7 +884,7 @@
                 if (custom.name.trim()) changes[custom.name.trim()] = custom.value;
                 custom.name = '';
                 custom.value = '';
-                save(changes);
+                save(changes).catch(e => { error.value = e.message; });
             }
 
             function isSecret(name) {
@@ -894,8 +894,8 @@
             return () => {
                 const e = env.value;
                 if (!e) return h('div', [h('h2', 'Environment'), notice('error', error.value)]);
-                const plainNames = Array.from(new Set(e.knownPlain.concat(Object.keys(e.plain)))).sort();
-                const secretNames = Array.from(new Set(e.knownSecrets.concat(e.secretsSet))).sort();
+                const plainNames = Array.from(new Set(e.knownPlain.concat(Object.keys(e.plain)))).sort((a, b) => a.localeCompare(b));
+                const secretNames = Array.from(new Set(e.knownSecrets.concat(e.secretsSet))).sort((a, b) => a.localeCompare(b));
                 return h('div', [
                     h('h2', 'Environment'),
                     h('p', { class: 'hint' }, 'Variables given to every job, on top of the environment the runner was started from. '
@@ -1030,7 +1030,7 @@
                 } catch (e) {
                     error.value = e.message;
                 }
-                pollJob();
+                await pollJob();
             });
             onBeforeUnmount(() => clearTimeout(timer));
 

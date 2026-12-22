@@ -277,7 +277,7 @@ public final class Probes {
                     s.group(), s.allowedPaths(), s.enabled(), s.denyPaths(), s.oauth());
             List<ToolEntry> out = new ArrayList<>();
             for (RestApiToolProvider.ApiOperation op : RestApiToolProvider.operations(expanded, Map.of())) {
-                String path = op.path().replaceAll("^/+|/+$", "");
+                String path = op.path().replaceAll("(^/+)|(/+$)", "");
                 out.add(new ToolEntry((path.isEmpty() ? "" : path + "/") + op.method(), op.tool(),
                         op.summary() == null ? "" : firstLine(op.summary())));
             }

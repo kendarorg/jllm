@@ -92,7 +92,7 @@ export default {
       else if (e.key === 'ArrowUp') { e.preventDefault(); items[(at - 1 + items.length) % items.length].focus(); }
     };
     const menuToggle = () => { const it = menu.value.it; closeMenu(); toggleRaw(it); };
-    const menuCopy = () => { const it = menu.value.it; closeMenu(); copy(it.text || '', 'Copied as markdown'); };
+    const menuCopy = () => { const it = menu.value.it; closeMenu(); copy(it.text || '', 'Copied as markdown').catch(() => {}); };
     const onKey = e => { if (e.key === 'Escape' && menu.value) closeMenu(); };
     const onOutside = e => { if (menu.value && !(menuEl.value && menuEl.value.contains(e.target))) closeMenu(); };
     onMounted(() => {
@@ -114,7 +114,7 @@ export default {
       const btn = e.target.closest && e.target.closest('.code-copy');
       if (!btn) return;
       const code = btn.closest('.codeblock') && btn.closest('.codeblock').querySelector('code');
-      if (code) copy(code.textContent, 'Code copied');
+      if (code) copy(code.textContent, 'Code copied').catch(() => {});
     };
     return { raw, isAssistant, asMarkdown, md, toggleRaw, toggleLabel, menu, menuEl, openMenu, menuKey, menuToggle, menuCopy,
       onStreamClick, rated, rate, store, SYMBOL, el, running, failed, brief, pretty, subRuns, subClass, connectSource };

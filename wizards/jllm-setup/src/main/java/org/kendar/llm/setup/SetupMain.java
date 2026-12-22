@@ -17,6 +17,7 @@ public final class SetupMain {
 
     private static final String NO_BROWSER = "--no-browser";
     private static final String DRAFT_DIR = "--draft-dir";
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private SetupMain() {
     }
@@ -70,7 +71,7 @@ public final class SetupMain {
 
     private static String newToken() {
         byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
+        RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }

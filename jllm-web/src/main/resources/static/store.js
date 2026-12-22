@@ -332,7 +332,7 @@ function handleEvent(ev) {
       // to the main agent it is a user message of the chat; a sub-agent's log is not shown here
       if (d.agentId) addMsg('notice', 'Sent to ' + d.agentId + ': ' + d.text); else addMsg('user', d.text);
       break;
-    case 'usage': refreshUsage(); refreshBudget(); break;
+    case 'usage': refreshUsage().catch(() => {}); refreshBudget().catch(() => {}); break;
     case 'compaction': addMsg('notice', 'Context compacted (tier ' + (d.tier ?? d.kind ?? '?') + ')'); break;
     case 'plan_ready': addMsg('notice', d.message); break;
     case 'warning': addMsg('notice', d.message); break;
@@ -344,7 +344,8 @@ function handleEvent(ev) {
     case 'run_finished':
       streamClose();
       if (d.outcome === 'stuck' || d.outcome === 'unverified') toast('Run ended: ' + d.outcome, 'error');
-      store.approvals = []; store.agents = []; store.target = ''; store.running = false; refreshUsage(); refreshBudget(); loadSessions(); markSynced();
+      store.approvals = []; store.agents = []; store.target = ''; store.running = false;
+      for (const p of [refreshUsage(), refreshBudget(), loadSessions(), markSynced()]) p.catch(() => {});
       break;
   }
 }
@@ -414,7 +415,7 @@ let pollTimer = null;
 export async function init() {
   try { store.commands = await api('/api/chat/commands'); } catch (e) { /* optional */ }
   try { store.contentWarnings = await api('/api/content-warnings'); } catch (e) { /* optional */ }
-  refreshBudget();
+  refreshBudget().catch(() => {});
   await loadSessions();   // no chat is opened until the user picks one
   const last = remembered();
   const known = last && store.sessions.find(s => s.chatId === last);

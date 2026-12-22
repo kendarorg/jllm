@@ -44,8 +44,9 @@ public final class WorkspaceArchive {
         String first = rel.split("/", 2)[0];
         int colon = first.indexOf(':');
         if (colon >= 0) first = first.substring(0, colon);
-        first = first.toLowerCase(java.util.Locale.ROOT).replaceAll("[. ]+$", "");
-        return HOST_PROTECTED.contains(first);
+        int end = first.length();
+        while (end > 0 && (first.charAt(end - 1) == '.' || first.charAt(end - 1) == ' ')) end--;
+        return HOST_PROTECTED.contains(first.substring(0, end).toLowerCase(java.util.Locale.ROOT));
     }
 
     /** An archive with no entry. */

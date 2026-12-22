@@ -29,6 +29,7 @@ import java.util.function.LongSupplier;
 public final class Cluster implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(Cluster.class);
+    private static final SecureRandom RANDOM = new SecureRandom();
     /** The name of the in-memory backend. */
     public static final String MEMORY = "memory";
     private static final long LOG_EVERY_MILLIS = 60_000;
@@ -102,7 +103,7 @@ public final class Cluster implements AutoCloseable {
     /** A random id (tests, and the single-use clusters of tools that do not keep leases). */
     public static String randomNodeId() {
         byte[] b = new byte[6];
-        new SecureRandom().nextBytes(b);
+        RANDOM.nextBytes(b);
         return "node-" + HexFormat.of().formatHex(b);
     }
 

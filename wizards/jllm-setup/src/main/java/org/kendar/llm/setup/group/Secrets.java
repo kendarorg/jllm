@@ -19,7 +19,7 @@ public final class Secrets {
     static final String MASK = "***";
     private static final Pattern ENV_REF = Pattern.compile("\\$\\{[A-Za-z_][A-Za-z0-9_]*}");
     private static final Pattern SECRET_NAME = Pattern.compile(
-            "(?i)(secret|password|passwd|api[-_]?key|apikey|token$|^authorization$|^cookie$)");
+            "(?i)(secret|password|passwd|api[-_]?key|token$|^authorization$|^cookie$)");
 
     private Secrets() {
     }

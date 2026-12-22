@@ -156,7 +156,7 @@ public final class MicrometerPlugin implements HarnessPlugin {
         var in = c.input();
         String action = in == null || !in.hasNonNull("action") ? "unknown" : in.get("action").asText();
         registry.counter("jllm.audit.events", "action", action).increment();
-        if ("limit.hit".equals(action)) {
+        if (in != null && "limit.hit".equals(action)) {
             String detail = in.path("detail").asText("");
             int sp = detail.indexOf(' ');
             registry.counter("jllm.limit.hits", "limit", sp > 0 ? detail.substring(0, sp) : "unknown").increment();

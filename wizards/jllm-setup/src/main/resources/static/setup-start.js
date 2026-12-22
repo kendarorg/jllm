@@ -127,12 +127,12 @@
                                             form.level = 'standard';
                                         }
                                     }
-                                    save();
+                                    save().catch(e => { error.value = e.message; });
                                 }),
                             select('Where apply writes', form.store.kind, web ? [
                                 ['directory', 'Files in a folder'],
                                 ['sql', 'SQL database (the connection is asked at apply)']
-                            ] : [['directory', 'Files in a folder']], (v) => { form.store.kind = v; save(); },
+                            ] : [['directory', 'Files in a folder']], (v) => { form.store.kind = v; save().catch(e => { error.value = e.message; }); },
                                 { hint: web ? 'The store the web server will read' : 'The command line reads files only' }),
                             form.store.kind === 'directory'
                                 ? pathField('Folder', form.store.directory, (v) => { form.store.directory = v; }, {
@@ -149,7 +149,7 @@
                     ]),
                     card('Security level', [
                         select('Main level', form.level, web ? LEVELS : LEVELS.filter(([v]) => v !== 'hardened'),
-                            (v) => { form.level = v; save(); },
+                            (v) => { form.level = v; save().catch(e => { error.value = e.message; }); },
                             { wide: true, hint: level ? level[1] : '' }),
                         form.level === 'hardened' && guide.value
                             ? h('p', { class: 'hint' }, 'Guide: ' + guide.value + ' in the jllm documentation. It also lists '
@@ -175,7 +175,7 @@
                             'These are the global Docker settings for every role. Roles cannot set their own here.')
                     ]),
                     web ? card('Authentication', [
-                        select('Auth mode', form.authMode, AUTH, (v) => { form.authMode = v; save(); },
+                        select('Auth mode', form.authMode, AUTH, (v) => { form.authMode = v; save().catch(e => { error.value = e.message; }); },
                             { wide: true, hint: 'Uniform for every user. Written to the startup command, not to the settings' }),
                         usesOidc ? h('div', { class: 'grid' }, [
                             field('Issuer', form.oidc.issuer, (v) => { form.oidc.issuer = v; },

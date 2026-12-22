@@ -78,7 +78,7 @@ public class FeedbackApi {
         Instant now = clock.instant();
         String id = STAMP.format(now) + "-" + UUID.randomUUID().toString().substring(0, 8);
         doc.put("id", id).put("user", user.id()).put("kind", kind).put("at", now.toString());
-        if (kind.equals("answer")) {
+        if ("answer".equals(kind)) {
             if (rating == null) throw new ApiException(400, "rating is required for an answer");
             String chatId = Api.text(body, "chatId");
             var chat = chatId == null ? java.util.Optional.<org.kendar.llm.harness.session.ChatSessionData>empty()

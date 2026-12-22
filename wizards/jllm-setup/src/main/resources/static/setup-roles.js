@@ -418,7 +418,7 @@
 
             function treeRows(source, state, node, depth) {
                 const key = sourceKey(source) + '#' + node.path;
-                const childList = Object.keys(node.children).sort().map((k) => node.children[k]);
+                const childList = Object.keys(node.children).sort((a, b) => a.localeCompare(b)).map((k) => node.children[k]);
                 const open = !!state.expanded[node.path];
                 const label = node.path ? node.label : source.name + ' (all tools)';
                 const rows = [h('li', { key: key, style: { paddingLeft: (depth * 18) + 'px' } }, [
@@ -496,7 +496,7 @@
                         h('thead', [h('tr', [
                             h('th', 'Tool'), h('th', 'Kind'), h('th', 'Argument regex on'), h('th', 'Rule')
                         ])]),
-                        h('tbody', Object.keys(groups).sort().flatMap((group) => {
+                        h('tbody', Object.keys(groups).sort((a, b) => a.localeCompare(b)).flatMap((group) => {
                             const open = !!openGroups[group];
                             const key = 'group:' + group;
                             const members = groups[group];
@@ -538,7 +538,7 @@
                     state.open = false;
                     return;
                 }
-                loadSource(source);
+                loadSource(source).catch(e => { error.value = e.message; });
             }
 
             function sourceTab(kind) {

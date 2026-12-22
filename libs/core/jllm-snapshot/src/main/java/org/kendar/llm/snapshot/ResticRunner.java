@@ -42,7 +42,7 @@ public final class ResticRunner {
         pb.environment().putAll(env);
         Process p = pb.start();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
-        Thread errPump = Thread.ofVirtual().start(() -> pump(p.getErrorStream(), err, STDERR_LIMIT));
+        Thread errPump = Thread.ofPlatform().daemon().start(() -> pump(p.getErrorStream(), err, STDERR_LIMIT));
         Thread inPump = Thread.ofVirtual().start(() -> {
             try (OutputStream o = p.getOutputStream()) {
                 if (stdin != null) stdin.transferTo(o);

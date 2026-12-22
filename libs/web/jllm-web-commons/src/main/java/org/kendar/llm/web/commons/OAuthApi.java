@@ -180,7 +180,7 @@ public class OAuthApi {
         CompletableFuture<Started> first = new CompletableFuture<>();
         CompletableFuture<Boolean> done = new CompletableFuture<>();
         var dropped = new java.util.concurrent.atomic.AtomicBoolean();
-        Thread t = Thread.ofVirtual().name("oauth-" + name).unstarted(() -> {
+        Thread t = Thread.ofPlatform().daemon().name("oauth-" + name).unstarted(() -> {
             String outcome;
             boolean ok = false;
             try {

@@ -49,9 +49,15 @@ public final class BackupScheduler implements AutoCloseable {
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime next = cron.next(now);
         if (next == null) return;
-        long delay = java.time.Duration.between(now, next).toMillis();
+        long delay = elapsed(now, next).toMillis();
         timer.schedule(this::run, Math.max(1, delay), TimeUnit.MILLISECONDS);
         log.info("Next scheduled backup at {} ({})", next, ZoneId.systemDefault());
+    }
+
+    /** The real time between two server times: an hour more or less than the clock shows across a daylight saving change. */
+    private static java.time.Duration elapsed(LocalDateTime from, LocalDateTime to) {
+        ZoneId zone = ZoneId.systemDefault();
+        return java.time.Duration.between(from.atZone(zone), to.atZone(zone));
     }
 
     void run() {
@@ -80,7 +86,7 @@ public final class BackupScheduler implements AutoCloseable {
     private java.time.Duration hold() {
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime next = cron.next(now);
-        java.time.Duration gap = next == null ? java.time.Duration.ofHours(1) : java.time.Duration.between(now, next);
+        java.time.Duration gap = next == null ? java.time.Duration.ofHours(1) : elapsed(now, next);
         java.time.Duration hold = gap.multipliedBy(9).dividedBy(10);
         return hold.compareTo(java.time.Duration.ofSeconds(1)) < 0 ? java.time.Duration.ofSeconds(1) : hold;
     }

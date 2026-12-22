@@ -557,6 +557,7 @@ public final class JsRunner {
             try {
                 Thread.sleep(50);
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 return;
             }
             long now = System.nanoTime();

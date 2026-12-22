@@ -113,7 +113,7 @@
         picker.suffix = opts.suffix || null;
         picker.onPick = onPick;
         picker.error = '';
-        listFolder(current || '');
+        listFolder(current || '').catch(e => { picker.error = e.message; });
     }
 
     function pick(path) {
@@ -137,13 +137,13 @@
                     h('input', {
                         value: picker.typed,
                         onInput: (e) => { picker.typed = e.target.value; },
-                        onKeydown: (e) => { if (e.key === 'Enter') { listFolder(picker.typed); } }
+                        onKeydown: (e) => { if (e.key === 'Enter') { listFolder(picker.typed).catch(e => { picker.error = e.message; }); } }
                     }),
                     button('Go', () => listFolder(picker.typed)),
                     button('Up', () => listFolder(picker.parent), { disabled: !picker.parent }),
                     picker.roots.length > 1 ? h('select', {
                         value: '',
-                        onChange: (e) => { if (e.target.value) { listFolder(e.target.value); } }
+                        onChange: (e) => { if (e.target.value) { listFolder(e.target.value).catch(e => { picker.error = e.message; }); } }
                     }, [h('option', { value: '' }, 'Drive…')].concat(picker.roots.map((r) => h('option', { value: r, key: r }, r)))) : null
                 ]),
                 notice('error', picker.error),

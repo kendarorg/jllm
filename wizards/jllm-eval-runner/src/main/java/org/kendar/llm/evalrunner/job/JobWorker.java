@@ -89,6 +89,7 @@ public final class JobWorker implements JobManager.JobContext {
                     Thread.sleep(STOP_POLL_MS);
                 }
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 return;
             }
             log("");

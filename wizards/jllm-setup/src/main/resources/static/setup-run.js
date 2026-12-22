@@ -198,8 +198,8 @@
                 hasWeb.value ? S.ui.field('Web port', opts.port, (v) => { opts.port = v; }, {
                     type: 'number', placeholder: '8080', onChange: () => load('save'), hint: 'Blank keeps the default.'
                 }) : null,
-                isCli.value ? S.ui.checkbox('Small model (--small-model)', opts.smallModel, (v) => { opts.smallModel = v; load('save'); }) : null,
-                isCli.value ? S.ui.checkbox('Trust project (--trust-project)', opts.trustProject, (v) => { opts.trustProject = v; load('save'); }) : null,
+                isCli.value ? S.ui.checkbox('Small model (--small-model)', opts.smallModel, (v) => { opts.smallModel = v; load('save').catch(e => { error.value = e.message; }); }) : null,
+                isCli.value ? S.ui.checkbox('Trust project (--trust-project)', opts.trustProject, (v) => { opts.trustProject = v; load('save').catch(e => { error.value = e.message; }); }) : null,
                 commands.value.map((entry) => h('section', { class: 'card', key: entry.solution }, [
                     h('h3', entry.solution === 'web' ? 'Web interface' : 'Command-line interface'),
                     h('pre', { class: 'command' }, entry.command),

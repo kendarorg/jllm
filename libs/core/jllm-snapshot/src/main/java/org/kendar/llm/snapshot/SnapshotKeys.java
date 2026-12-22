@@ -25,6 +25,8 @@ import java.util.Map;
  */
 public final class SnapshotKeys {
 
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     private final byte[] current;
     private final Map<String, byte[]> byId = new LinkedHashMap<>();
 
@@ -50,7 +52,7 @@ public final class SnapshotKeys {
     /** A new random key in base64. */
     public static String generate() {
         byte[] k = new byte[32];
-        new SecureRandom().nextBytes(k);
+        RANDOM.nextBytes(k);
         return Base64.getEncoder().encodeToString(k);
     }
 

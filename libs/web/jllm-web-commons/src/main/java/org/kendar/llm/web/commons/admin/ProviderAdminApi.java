@@ -120,7 +120,7 @@ public class ProviderAdminApi {
                 long end = System.nanoTime() + WRITE_WAIT.toNanos();
                 while (!cluster.locks().acquire(WRITE_LEASE, cluster.nodeId(), WRITE_WAIT.multipliedBy(3))) {
                     if (System.nanoTime() > end) throw new ApiException(409, "The providers are being changed on another node; try again");
-                    Thread.sleep(100);
+                    lock.wait(100); // the lease is not held yet: other threads of this node may go on
                 }
             } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
                 throw new ApiException(503, "The providers cannot be changed now: the cluster backend is unavailable");

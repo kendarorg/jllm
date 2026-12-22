@@ -49,7 +49,10 @@ final class PriceCommand {
         ProviderCatalog catalog = harness.providers();
         if (arg.isEmpty()) {
             List<String> out = new ArrayList<>();
-            for (String name : catalog.names()) out.add(name + ": " + show(catalog.find(name).pricing()));
+            for (String name : catalog.names()) {
+                var provider = catalog.find(name); // null: removed meanwhile
+                if (provider != null) out.add(name + ": " + show(provider.pricing()));
+            }
             out.add("USD per 1M tokens: input, output, cache read, cache write, reasoning. /price <provider> <input> <output> "
                     + "[cacheRead] [cacheWrite] [reasoning] sets, /price <provider> clear removes.");
             return String.join("\n", out);
@@ -157,6 +160,6 @@ final class PriceCommand {
     }
 
     private static String num(Double v) {
-        return v == null ? "-" : new BigDecimal(v).setScale(6, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+        return v == null ? "-" : BigDecimal.valueOf(v).setScale(6, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 }

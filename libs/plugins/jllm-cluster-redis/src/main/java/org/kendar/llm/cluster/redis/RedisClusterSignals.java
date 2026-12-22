@@ -78,6 +78,7 @@ final class RedisClusterSignals implements ClusterSignals, AutoCloseable {
                 try {
                     Thread.sleep(1000);
                 } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
                     return;
                 }
             }
@@ -112,7 +113,7 @@ final class RedisClusterSignals implements ClusterSignals, AutoCloseable {
             boolean first = list.isEmpty();
             list.add(listener);
             if (first && pubsub != null && !trySubscribe(topic)) {
-                Thread.ofVirtual().name("jllm-cluster-signals-retry").start(() -> retrySubscribe(topic));
+                Thread.ofPlatform().daemon().name("jllm-cluster-signals-retry").start(() -> retrySubscribe(topic));
             }
         }
         return () -> {
@@ -139,6 +140,7 @@ final class RedisClusterSignals implements ClusterSignals, AutoCloseable {
             try {
                 Thread.sleep(1000);
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 return;
             }
             synchronized (lock) {

@@ -104,8 +104,8 @@ final class ProcessRun {
                         collect();
                         Thread.sleep(TREE_POLL_MILLIS);
                     }
-                } catch (InterruptedException ignored) {
-                    // closed
+                } catch (InterruptedException e) { // closed
+                    Thread.currentThread().interrupt();
                 }
             });
         }
