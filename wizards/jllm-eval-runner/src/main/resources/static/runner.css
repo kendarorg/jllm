@@ -26,6 +26,10 @@ body {
     background: var(--card);
     border-right: 1px solid var(--line);
     padding: 16px 10px;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -48,7 +52,7 @@ body {
 .sidebar button.nav:hover { background: var(--paper); }
 .sidebar button.nav.active { background: #e7edfa; color: var(--accent); font-weight: 600; }
 
-.jobbox { margin-top: auto; padding: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.jobbox { margin-top: auto; position: sticky; bottom: -16px; background: var(--card); padding: 10px; border-top: 1px solid var(--line); font-size: 13px; }
 
 main { padding: 20px 28px; min-width: 0; }
 main h2 { margin: 0 0 4px; font-size: 20px; }
