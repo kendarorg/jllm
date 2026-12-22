@@ -211,7 +211,7 @@ export default {
     }
     onMounted(() => select('users'));
 
-    return {sandboxImages, hostNames, setDockerHost, TABS, tab, select, onKey, users, roles, catalog, nu, createUser, setRole, rename, setEmail, setExpiry,
+    return {enc, sandboxImages, hostNames, setDockerHost, TABS, tab, select, onKey, users, roles, catalog, nu, createUser, setRole, rename, setEmail, setExpiry,
       pwFor, pwValue, setPassword, limFor, limGlobal, limForm, openLimits, saveLimits, spendOf, resetSpend, hasLimits, temp, unlock, removeUser, lastAdmin, current, newRole, selectedRole, pick, createRole, saveRole,
       deleteRole, mappingEnabled, loadMapping};
   },
