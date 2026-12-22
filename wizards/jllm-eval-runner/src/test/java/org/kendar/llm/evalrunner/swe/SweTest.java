@@ -97,7 +97,7 @@ class SweTest {
         assertNull(RunSpec.of(List.of("a"), "gold").containerNetwork());
         assertEquals(open, RunSpec.fromJson(open.toJson()));
         assertEquals(List.of("fake", "net"), RunSpec.of(List.of("a"), "gold").mismatches(
-                new RunSpec(List.of("a"), RunSpec.DEFAULT_DATASET, "test", 1, null, null, null, null, 50, 1800, null, null, "noop",
+                new RunSpec(List.of("a"), RunSpec.DEFAULT_DATASET, "test", 1, null, null, null, null, RunSpec.DEFAULT_MAX_TURNS, 1800, null, null, "noop",
                         "container", RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null, null, List.of())));
     }
 

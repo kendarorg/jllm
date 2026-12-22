@@ -235,8 +235,6 @@
       {"key": "scoreWorkers", "label": "Score workers", "section": "Resources", "type": "number", "default": "1"},
       {"key": "memory", "label": "Container memory", "section": "Resources", "type": "text", "default": "4g", "advanced": true},
       {"key": "cpus", "label": "Container CPUs", "section": "Resources", "type": "decimal", "default": "2", "advanced": true},
-      {"key": "timeout", "label": "Timeout per task (s)", "section": "Resources", "type": "number", "default": "7200", "advanced": true},
-      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "150", "advanced": true},
       {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "150", "flag": "--max-turns", "advanced": true,
         "help": "Written to opencode as agent.build.steps."},
       {"key": "timeout", "label": "Timeout per task (s)", "section": "Resources", "type": "number", "default": "1800", "advanced": true},

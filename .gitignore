@@ -69,6 +69,10 @@ eval/results/**
 eval/**/.venv/
 eval/**/*.egg-info/
 eval/**/.pytest_cache/
+eval/**/*.log
+
+### wizards ###
+wizards/**/*.log
 
 ### jllm runtime state ###
 /.lock
@@ -83,6 +87,8 @@ configs/local/*
 ### Crash dumps ###
 grep.exe.stackdump
 *.stackdump
+hs_err_pid*.log
+replay_pid*.log
 dependency-reduced-pom.xml
 /issue/
 /jllm-web/webauth/backups/uploads/upload-03d7f4e6-99ab-4c7d-9f93-4caf3c316ea4.zip

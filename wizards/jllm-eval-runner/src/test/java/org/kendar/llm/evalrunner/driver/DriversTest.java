@@ -172,6 +172,8 @@ class DriversTest {
 
     @Test
     void sweJllmResumesAFailedBatchOnceAndStopsOnUsageLimit() throws Exception {
+        // the batch started (its results folder exists): only such a batch is resumed
+        Files.createDirectories(root.resolve("eval/results/swe/" + stamp() + "-b01"));
         Recorder failed = run(plan("swe-jllm", Map.of("limit", "1")), c -> c.startsWith("jllm-swe") ? 1 : 0, ids("a"));
         assertTrue(failed.commands.contains("jllm-swe --resume " + stamp() + "-b01"));
         assertTrue(failed.log.contains("exit 1"));
