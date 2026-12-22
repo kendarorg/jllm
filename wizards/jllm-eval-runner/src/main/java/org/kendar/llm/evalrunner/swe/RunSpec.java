@@ -32,7 +32,7 @@ public record RunSpec(List<String> instanceIds, String dataset, String split, in
 
     public static final String DEFAULT_DATASET = "MariusHobbhahn/swe-bench-verified-mini";
     public static final String DEFAULT_SPLIT = "test";
-    public static final int DEFAULT_MAX_TURNS = 50;
+    public static final int DEFAULT_MAX_TURNS = 150;
     public static final int DEFAULT_TIMEOUT = 1800;
     public static final String DEFAULT_SOURCE = "https://github.com/{repo}.git";
     public static final List<String> THINKING_LEVELS = List.of("minimal", "low", "medium", "high");

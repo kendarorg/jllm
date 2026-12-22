@@ -46,7 +46,7 @@ public final class SummaryRenderer {
                     + PyFmt.percent(ts.passPowK(), 1));
         }
         lines.add("- Duration: " + PyFmt.duration(info.durationS()) + " (wall clock)");
-        lines.add("- Cost: " + PyFmt.fixed(t.costUsd(), 4) + " USD (" + PyFmt.fixed(t.costPerTask(), 4) + " per task)");
+        lines.add("- Cost: " + PyFmt.cost(t.costUsd(), t.tokens(), 4) + " USD (" + PyFmt.cost(t.costPerTask(), t.tokens(), 4) + " per task)");
         lines.add("- Tokens: " + t.tokens() + " total, " + t.tokensPerTask() + " per task (input " + t.tokensIn()
                 + ", output " + t.tokensOut() + ", cache read " + t.cacheRead() + ", cache write " + t.cacheWrite() + ")");
         boolean measured = "harness-bench".equals(info.benchmark());
@@ -89,7 +89,7 @@ public final class SummaryRenderer {
             String patch = r.patchBytes() == null ? "" : r.patchBytes() + " B / " + (r.patchFiles() == null ? "None" : r.patchFiles()) + " files";
             String name = many ? r.taskId() + "#" + r.trial() : r.taskId();
             lines.add("| " + PyFmt.cell(name) + " | " + (measured ? RunStats.level(r) + " | " : "") + result + " | " + PyFmt.cell(r.outcome()) + " | " + r.turns() + " | "
-                    + PyFmt.fixed(r.costUsd(), 4) + " | " + PyFmt.fixed(r.durationMs() / 1000.0, 0) + " | " + patch + " | "
+                    + PyFmt.cost(r.costUsd(), r.tokens(), 4) + " | " + PyFmt.fixed(r.durationMs() / 1000.0, 0) + " | " + patch + " | "
                     + r.denied() + " | " + PyFmt.cell(String.join("; ", notes)) + " |"
                     + (measured ? " " + r.tokens() + " | " + r.thinking() + " | " + (r.thinkingSource() == null ? "-" : r.thinkingSource()) + " |" : ""));
         }

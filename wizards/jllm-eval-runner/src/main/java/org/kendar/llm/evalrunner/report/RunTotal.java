@@ -130,7 +130,7 @@ public final class RunTotal {
         }
         List<String> lines = new ArrayList<>(List.of("# " + benchmark + " run " + stamp + ": all batches", "",
                 "- Batches: " + a.batches(), "- Status: " + a.status(), "- Passed: " + a.passed() + "/" + a.total(),
-                "- Cost: " + PyFmt.fixed(a.costUsd(), 4) + " USD", "- Model: " + a.model(), "- Harness: " + a.harness(),
+                "- Cost: " + PyFmt.cost(a.costUsd(), a.tokens(), 4) + " USD", "- Model: " + a.model(), "- Harness: " + a.harness(),
                 "- Levels: " + levels));
         if (a.tokens() != null) {
             lines.add("- Tokens: " + a.tokens() + " total");

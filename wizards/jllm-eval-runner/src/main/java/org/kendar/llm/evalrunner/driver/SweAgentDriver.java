@@ -81,7 +81,7 @@ final class SweAgentDriver implements Driver {
             Map<String, String> stepEnv = new HashMap<>(env);
             stepEnv.putAll(dockerEnv);
             if (mini) {
-                Files.writeString(out.resolve("overrides.yaml"), "agent:\n  step_limit: " + c.number("maxTurns", 50)
+                Files.writeString(out.resolve("overrides.yaml"), "agent:\n  step_limit: " + c.number("maxTurns", 150)
                         + "\n  cost_limit: 0\nenvironment:\n  run_args: [\"--rm\", \"--memory=" + or(c, "memory", "2g")
                         + "\", \"--cpus=" + or(c, "cpus", "2") + "\"]\n", StandardCharsets.UTF_8);
             }
@@ -178,7 +178,7 @@ final class SweAgentDriver implements Driver {
                 "--timeout", or(c, "timeout", "7200"), "--memory", or(c, "memory", "4g"), "--cpus", or(c, "cpus", "2"),
                 "--network", or(c, "network", "bridge"), "--context", or(c, "context", "131072"),
                 "--max-output", or(c, "maxOutput", "16384"), "--version", or(c, "opencodeVersion", "latest/download"),
-                "--max-turns", String.valueOf(c.number("maxTurns", 50))));
+                "--max-turns", String.valueOf(c.number("maxTurns", 150))));
         return command;
     }
 

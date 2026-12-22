@@ -59,7 +59,7 @@ Every event has a per-chat `seq` (deltas: 0). Buffer: 2000 events, cleared at ea
 
 ### 1.1 Agent loop and run lifecycle
 - **Entry**: `AgentHarness.start(chatId, text)`, `AgentService.start`, `AgentLoop.run`; `sessions().create`, `subscribe`, `cancel`, `compact`.
-- **Config**: `maxTurns` (40), `maxTokens` (builder default; CLI 32000), `serializeRuns` (true), `parallelToolUse`, `execution.maxParallel` (1, `LimitedModelClient`), `approvalTimeoutSeconds` (600).
+- **Config**: `maxTurns` (150), `maxTokens` (builder default; CLI 32000), `serializeRuns` (true), `parallelToolUse`, `execution.maxParallel` (1, `LimitedModelClient`), `approvalTimeoutSeconds` (600).
 - **Signals**: `run_started` -> (`run_queued`) -> `text`/`usage`/`tool_call`/`tool_result` per turn -> `run_finished{outcome}`; second `start` on a busy chat throws `AgentService.RunAlreadyActiveException`; at `maxTurns` an `approval_request` of type `continue`, else `warning` "Stopped after N turns"; the log is valid at every save (every `tool_use` has a `tool_result`); one user message per tool-result round; `plan_ready` after a plan-mode answer; first message of a `New chat` sets the title (60 chars).
 - **Failure modes**: (1) model ends the turn with a plan but no tool call ("I will now ..."), answer not grounded in tool results; (2) wrong or empty `tool_result` ignored, model answers from memory; (3) parallel tool calls in one response conflict (two writes to one file) or weak models emit one call per turn and hit `maxTurns`.
 

@@ -107,7 +107,7 @@ class SweContainerTest {
         assertTrue(scripts.get(0).contains("tar -xzf /jllm/jre.tar.gz -C /jllm/jre --strip-components=1"), scripts.get(0));
         String cli = scripts.stream().filter(s -> s.contains("jllm-cli.jar --trust-project")).findFirst().orElseThrow();
         assertTrue(cli.contains("p=\"$(cat /jllm/prompt.txt; printf x)\"; p=\"${p%x}\"; exec /jllm/jre/bin/java -Xmx1g"), cli);
-        assertTrue(cli.contains("--provider fake --settings /jllm/settings.json --pricing.input-per-million 1.0 --max-turns 50"
+        assertTrue(cli.contains("--provider fake --settings /jllm/settings.json --pricing.input-per-million 1.0 --max-turns 150"
                 + " --timeout 1800 --json-result /jllm/out/result.json --prompt \"$p\""), cli);
         assertFalse(cli.contains("cannedlist"), "the prompt is a file, not an argument");
         assertTrue(scripts.stream().anyMatch(s -> s.contains("git -C /testbed gc --prune=now --quiet")));

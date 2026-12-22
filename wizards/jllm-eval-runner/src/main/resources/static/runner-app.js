@@ -645,7 +645,8 @@
                 const running = d && d.running;
                 const current = d ? d.evals.find(e => e.eval === evalName.value) : null;
                 const runs = current ? current.runs : [];
-                const fmtCost = v => v === undefined || v === null ? '-' : v.toFixed(2);
+                // a cost of 0 with tokens used means the run had no price, not a free run
+                const fmtCost = (v, tokens) => v === undefined || v === null || (v === 0 && tokens > 0) ? '-' : v.toFixed(2);
                 const fmtTok = v => v === undefined || v === null ? '-' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'k' : String(v);
                 const link = (text, path) => h('a', { href: '#', onClick: e => { e.preventDefault(); openFile(path); } }, text);
                 return h('div', [
@@ -678,7 +679,7 @@
                                 h('td', r.model),
                                 h('td', h('span', { class: 'badge ' + (r.status === 'final' ? 'ok' : '') }, r.status)),
                                 h('td', r.passed + '/' + r.tasks + (r.tasks ? ' (' + (100 * r.passed / r.tasks).toFixed(1) + '%)' : '')),
-                                h('td', fmtCost(r.costUsd)),
+                                h('td', fmtCost(r.costUsd, r.tokens)),
                                 h('td', fmtTok(r.tokens)),
                                 h('td', h('input', {
                                     type: 'checkbox', checked: r.detail, disabled: busy.value || running,

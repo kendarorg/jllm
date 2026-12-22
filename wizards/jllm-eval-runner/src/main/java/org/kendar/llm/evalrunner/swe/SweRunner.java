@@ -200,12 +200,7 @@ public final class SweRunner {
         if (!result.completed() && result.error() == null) {
             result = result.withOutcome(result.outcome(), JllmResult.exitCodeMeaning(rc));
         }
-        if (result.deniedCount() != 0) {
-            List<String> tools = result.denied().stream().map(JllmResult.Denial::tool).distinct()
-                    .sorted(PyFmt.CODE_POINT_ORDER).toList();
-            result = result.withOutcome("setup_error", result.deniedCount() + " denied call(s) ("
-                    + (tools.isEmpty() ? "?" : String.join(", ", tools)) + "): profile too narrow");
-        }
+        // denied calls keep the outcome (the patch is still scored); the count is recorded in the Denied column
         return result;
     }
 

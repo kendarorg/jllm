@@ -151,7 +151,7 @@
       {"key": "cpus", "label": "Container CPUs", "section": "Resources", "type": "decimal", "flag": "--cpus", "placeholder": "2", "advanced": true},
       {"key": "xmx", "label": "JVM heap", "section": "Resources", "type": "text", "flag": "--xmx", "placeholder": "1g", "advanced": true},
       {"key": "prune", "label": "Prune scenario images", "section": "Resources", "type": "bool", "flagWhenFalse": "--no-prune-images", "default": "true", "advanced": true},
-      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "flag": "--max-turns", "placeholder": "50", "advanced": true},
+      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "flag": "--max-turns", "placeholder": "150", "advanced": true},
       {"key": "timeout", "label": "Timeout per test scenario (s)", "section": "Limits", "type": "number", "flag": "--timeout", "placeholder": "1800", "advanced": true},
       {"key": "maxTaskCost", "label": "Max task cost (USD)", "section": "Limits", "type": "decimal", "flag": "--max-task-cost", "advanced": true, "help": "Opt-in: the run is then marked capped, never a benchmark result."},
       {"key": "maxRunCost", "label": "Max run cost (USD)", "section": "Limits", "type": "decimal", "flag": "--max-run-cost", "advanced": true},
@@ -185,7 +185,7 @@
       {"key": "cpus", "label": "Container CPUs", "section": "Resources", "type": "decimal", "default": "2", "advanced": true},
       {"key": "score", "label": "Score", "section": "Resources", "type": "bool", "default": "true", "advanced": true},
       {"key": "prune", "label": "Prune scenario images", "section": "Resources", "type": "bool", "default": "true", "advanced": true},
-      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "50", "advanced": true},
+      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "150", "advanced": true},
       {"key": "resume", "label": "Resume run", "section": "Resume", "type": "run",
         "help": "Batches with a summary.md are skipped. Keep the other options as in the original run."}
     ]
@@ -236,8 +236,8 @@
       {"key": "memory", "label": "Container memory", "section": "Resources", "type": "text", "default": "4g", "advanced": true},
       {"key": "cpus", "label": "Container CPUs", "section": "Resources", "type": "decimal", "default": "2", "advanced": true},
       {"key": "timeout", "label": "Timeout per task (s)", "section": "Resources", "type": "number", "default": "7200", "advanced": true},
-      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "50", "advanced": true},
-      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "50", "flag": "--max-turns", "advanced": true,
+      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "150", "advanced": true},
+      {"key": "maxTurns", "label": "Max turns", "section": "Limits", "type": "number", "default": "150", "flag": "--max-turns", "advanced": true,
         "help": "Written to opencode as agent.build.steps."},
       {"key": "timeout", "label": "Timeout per task (s)", "section": "Resources", "type": "number", "default": "1800", "advanced": true},
       {"key": "score", "label": "Score", "section": "Resources", "type": "bool", "default": "true", "advanced": true},

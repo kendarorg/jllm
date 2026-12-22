@@ -332,7 +332,7 @@ public final class OpenCode implements JobManager.Step {
         Spec spec = new Spec(o.get("model"), o.get("base-url"), Integer.parseInt(o.getOrDefault("context", "131072")),
                 Integer.parseInt(o.getOrDefault("max-output", "16384")), Integer.parseInt(o.getOrDefault("timeout", "7200")),
                 o.getOrDefault("memory", "4g"), Double.parseDouble(o.getOrDefault("cpus", "2")), o.getOrDefault("network", "bridge"),
-                o.getOrDefault("version", "latest/download"), Integer.parseInt(o.getOrDefault("max-turns", "50")));
+                o.getOrDefault("version", "latest/download"), Integer.parseInt(o.getOrDefault("max-turns", "150")));
         Path out = Path.of(o.get("out")).toAbsolutePath().normalize();
         Files.createDirectories(out);
         List<Instance> instances = new ArrayList<>();

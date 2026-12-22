@@ -106,7 +106,7 @@ public final class StorePages {
             RunTotals t = run.totals();
             lines.add("| " + day(run) + " | " + r.eval() + " | " + runCell(run, base + "runs/") + " | " + PyFmt.cell(run.harness())
                     + " | " + PyFmt.cell(run.model()) + " | " + PyFmt.cell(run.status()) + " | " + t.passed() + "/" + t.tasks()
-                    + " | " + PyFmt.percent(t.passRate(), 1) + " | " + money(t.costUsd(), 2) + " | " + tokens(t.tokens())
+                    + " | " + PyFmt.percent(t.passRate(), 1) + " | " + PyFmt.cost(t.costUsd(), t.tokens(), 2) + " | " + tokens(t.tokens())
                     + " | " + tokens(t.tokensPerTask()) + " | " + PyFmt.cell(String.join(", ", run.commits())) + " | "
                     + noteCell(run, base + "notes/") + " |");
         }
@@ -128,7 +128,7 @@ public final class StorePages {
             lines.add("| " + day(r) + " | " + runCell(r, "runs/") + " | " + PyFmt.cell(r.harness()) + " | "
                     + (levels ? PyFmt.cell(r.levels()) + " | " : "") + PyFmt.cell(r.model())
                     + " | " + PyFmt.cell(r.status()) + " | " + t.passed() + "/" + t.tasks() + " | " + PyFmt.percent(t.passRate(), 1)
-                    + " | " + money(t.costUsd(), 2) + " | " + money(t.costPerTask(), 4) + " | " + tokens(t.tokens()) + " | "
+                    + " | " + PyFmt.cost(t.costUsd(), t.tokens(), 2) + " | " + PyFmt.cost(t.costPerTask(), t.tokens(), 4) + " | " + tokens(t.tokens()) + " | "
                     + tokens(t.tokensPerTask()) + " | " + tokens(t.thinking()) + " | " + PyFmt.duration(t.durationS()) + " | "
                     + avgTask(t.avgTaskS()) + " | " + PyFmt.cell(String.join(", ", r.commits())) + " | " + noteCell(r, "notes/") + " |");
         }
@@ -211,7 +211,7 @@ public final class StorePages {
                 "- Not scored (errors): " + t.errors(),
                 "- Over a cap (scored as failed): " + t.overCap(),
                 "- Duration: " + PyFmt.duration(t.durationS()) + " (wall clock), " + avgTask(t.avgTaskS()) + " per task on average",
-                "- Cost: " + money(t.costUsd(), 4) + " USD (" + money(t.costPerTask(), 4) + " per task)"));
+                "- Cost: " + PyFmt.cost(t.costUsd(), t.tokens(), 4) + " USD (" + PyFmt.cost(t.costPerTask(), t.tokens(), 4) + " per task)"));
         if (HARNESS_BENCH.equals(eval)) {
             lines.add(lines.indexOf("- Model: " + r.model()) + 1, "- Levels: " + r.levels());
         }
@@ -259,7 +259,7 @@ public final class StorePages {
                 row.append(' ').append(x.passedTrials()).append('/').append(x.scoredTrials()).append(" |");
             }
             row.append(' ').append(PyFmt.cell(x.outcome())).append(" | ").append(x.turns() == null ? "-" : x.turns())
-                    .append(" | ").append(money(x.costUsd(), 4)).append(" | ")
+                    .append(" | ").append(PyFmt.cost(x.costUsd(), x.tokens(), 4)).append(" | ")
                     .append(x.durationMs() == null ? "-" : PyFmt.fixed(x.durationMs() / 1000.0, 0)).append(" | ")
                     .append(dash(x.tokens())).append(" |");
             for (String e : extras) {
@@ -334,10 +334,6 @@ public final class StorePages {
 
     private static String day(StoredRun r) {
         return r.date().length() >= 10 ? r.date().substring(0, 10) : r.date();
-    }
-
-    private static String money(Double v, int decimals) {
-        return v == null ? "-" : PyFmt.fixed(v, decimals);
     }
 
     private static String tokens(Long v) {

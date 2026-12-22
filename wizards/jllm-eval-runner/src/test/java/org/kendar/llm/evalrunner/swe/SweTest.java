@@ -128,8 +128,9 @@ class SweTest {
         JllmResult r = JllmResult.read(f);
         assertEquals(2, r.deniedCount());
         JllmResult done = SweRunner.finish(r, 1, Map.of("input", 2.0));
-        assertEquals("setup_error", done.outcome());
-        assertEquals("2 denied call(s) (bash, web_fetch): profile too narrow", done.error());
+        assertEquals("failed", done.outcome());
+        assertEquals("failed/refused", done.error());
+        assertEquals(2, done.deniedCount());
         assertEquals(2.0, done.costUsd(), 1e-9);
         assertEquals("timeout", SweRunner.finish(JllmResult.missing("x"), null, Map.of()).outcome());
         assertEquals("stuck", SweRunner.finish(JllmResult.of("stuck", null), 2, Map.of()).error());
@@ -154,7 +155,7 @@ class SweTest {
     void cliArgumentsAndTheContainerScript() {
         JllmParams p = SweRunner.params(RunSpec.of(List.of("a"), "gold"), "/jllm/settings.json", Map.of("input", 0.1), null);
         assertEquals(List.of("--mode", "auto", "--sandbox", "none", "--workdir", "/testbed", "--provider", "fake", "--settings",
-                "/jllm/settings.json", "--pricing.input-per-million", "0.1", "--max-turns", "50", "--timeout", "1800", "--json-result",
+                "/jllm/settings.json", "--pricing.input-per-million", "0.1", "--max-turns", "150", "--timeout", "1800", "--json-result",
                 "/jllm/out/result.json"), p.cliArgs("/testbed", "/jllm/out/result.json"));
         String script = SweRunner.cliScript(List.of("/jllm/jre/bin/java", "-jar", "/jllm/jllm-cli.jar"), "/jllm/prompt.txt");
         assertEquals("p=\"$(cat /jllm/prompt.txt; printf x)\"; p=\"${p%x}\"; exec /jllm/jre/bin/java -jar /jllm/jllm-cli.jar --prompt \"$p\"",

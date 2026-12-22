@@ -49,7 +49,7 @@ other options as in the original run.
   the runner side and copied in, SHA-256 recorded in `run.json`), against any OpenAI-compatible endpoint (**Model**,
   **Base URL**; key, if needed, in `OPENCODE_ENDPOINT_KEY`), with file/shell tools allowed and web and sub-agents denied.
   The container network defaults to `bridge` (open): the endpoint is on the LAN and opencode fetches its provider
-  package on first use. **Max turns** (default 50, as jllm and mini-SWE-agent) is opencode's step limit
+  package on first use. **Max turns** (default 150, as jllm and mini-SWE-agent) is opencode's step limit
   (`agent.build.steps`); timeout 7200 s per task. Scored like mini-SWE-agent.
 
 ## Full run on a remote Docker host
@@ -64,7 +64,7 @@ made the daemon stop answering (setup timeouts, a stuck container); **2 workers*
 2. SWE-bench, agent jllm: provider `anthropic`, model `claude-haiku-5-5`, network `open`, workers 2, score workers 1, trials 1,
    first N instances 50, batch size 5.
 3. SWE-bench, agent mini-SWE-agent: model `anthropic/claude-haiku-5-5`, workers 2, score workers 1, first N instances 50,
-   batch size 5, max turns 50, memory `2g`, CPUs 2.
+   batch size 5, max turns 150, memory `2g`, CPUs 2.
 4. The runner records each run in `eval/data` when its last batch is final (else: Reports page, action record);
    `eval/index.md` and `eval/data/swe-bench/` list it.
 
@@ -92,8 +92,8 @@ made the daemon stop answering (setup timeouts, a stuck container); **2 workers*
   (`-Djllm.home=/jllm/home`), so `~/.jllm` is not read. No fast provider (auto mode never runs the classifier), web
   fetch/search, MCP, REST and sub-agents (`task`) denied (decision: sub-agents are off for comparability with
   single-agent harnesses), file tools allowed under `/testbed` and `/tmp`, `bash` allowed (a regex on a shell command
-  is a guard rail; the container is the jail), no plugins, no instruction files. Any denied call
-  (`deniedCount` in `--json-result`) makes the instance a `setup_error`. SHA-256 of settings, jar, JRE and system
+  is a guard rail; the container is the jail), no plugins, no instruction files. A denied call
+  (`deniedCount` in `--json-result`) keeps the outcome: the patch is still scored and the count is in the Denied column. SHA-256 of settings, jar, JRE and system
   prompt are in the run info.
 - History: the instance image is cut at its `SWE-bench` setup commit (on top of `base_commit`); the runner removes
   remotes and refs, expires the reflog, runs `git gc --prune=now` and fails the instance (`setup_failed`) unless
@@ -114,7 +114,7 @@ out of the benchmark index and are marked `fake` in the summary.
 
 - No cost caps by default: a per-task cap scores a correct task as failed after the fact and a run cap skips
   instances. `--max-task-cost` / `--max-run-cost` are opt-in; such a run is marked **capped** and is never a benchmark
-  result. `--max-turns` (default 50) and `--timeout` (default 1800 s) are harness configuration and recorded.
+  result. `--max-turns` (default 150) and `--timeout` (default 1800 s) are harness configuration and recorded.
 - `--trials N`: one `predictions.jsonl` per trial, each scored separately; the summary has the mean resolved rate,
   pass@k and pass^k.
 - `--workers N` (default `min(2, proposal)`, proposal `min(CPUs/2, memory GB/4)` read from `docker info`) runs N
