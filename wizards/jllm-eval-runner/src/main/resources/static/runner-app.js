@@ -40,12 +40,11 @@
         130: 'interrupted'
     };
 
-    const store = reactive({ state: null, job: null, page: 'checks', viewJob: null, error: '', combo: {}, saver: null, activePreset: '' });
+    const store = reactive({ state: null, job: null, page: 'checks', viewJob: null, error: '', saver: null, activePreset: '' });
 
     function go(page, extra) {
         store.page = page;
         const bench = store.state && store.state.benches.find(b => 'bench:' + b.id === page);
-        if (bench && bench.combo) store.combo[bench.combo] = bench.id;
         if (extra && extra.job) store.viewJob = extra.job;
     }
 
@@ -80,9 +79,8 @@
     let datalistSeq = 0;
 
     const FieldInput = defineComponent({
-        props: { field: Object, values: Object, presets: Array, runs: Array, presetValues: Object },
-        emits: ['preset'],
-        setup(props, { emit }) {
+        props: { field: Object, values: Object, runs: Array },
+        setup(props) {
             const listId = 'dl' + (datalistSeq++);
             return () => {
                 const f = props.field;
@@ -100,29 +98,18 @@
                 }
                 if (f.type === 'checks') {
                     const on = (v[f.key] || '').split(',').filter(x => x);
-                    return h('div', { class: 'field' }, [label[0]].concat(f.options.map(o => h('label', { class: 'check' }, [
+                    return h('div', { class: 'field wide' }, [label[0], h('div', { class: 'checks' }, f.options.map(o => h('label', { class: 'check' }, [
                         h('input', {
                             type: 'checkbox', checked: on.includes(o),
                             onChange: e => { v[f.key] = f.options.filter(x => x === o ? e.target.checked : on.includes(x)).join(','); }
                         }),
                         o
-                    ])), [label[1]]));
+                    ])))]);
                 }
                 let control;
-                const fromPreset = props.presetValues && props.presetValues[f.key] !== undefined ? props.presetValues[f.key] : null;
                 if (f.type === 'select') {
                     control = h('select', { value: v[f.key], onChange: e => { v[f.key] = e.target.value; } },
-                        f.options.map(o => h('option', { value: o }, o !== '' ? o
-                            : fromPreset !== null ? '(preset: ' + (fromPreset || 'empty') + ')' : '(default)')));
-                } else if (f.type === 'preset') {
-                    const names = ['none'].concat(props.presets || []);
-                    control = h('div', { class: 'row' }, [
-                        h('select', { value: v[f.key] || 'none', onChange: e => { v[f.key] = e.target.value; } },
-                            names.map(o => h('option', { value: o }, o === 'none' ? 'none (environment only)' : o))),
-                        v[f.key] && v[f.key] !== 'none'
-                            ? h('button', { class: 'btn', type: 'button', onClick: () => emit('preset', v[f.key]) }, 'Show')
-                            : null
-                    ]);
+                        f.options.map(o => h('option', { value: o }, o !== '' ? o : '(default)')));
                 } else if (f.type === 'run') {
                     const runs = props.runs || [];
                     control = h('select', { value: v[f.key], onChange: e => { v[f.key] = e.target.value; } },
@@ -132,7 +119,7 @@
                 } else {
                     const attrs = {
                         type: 'text', value: v[f.key],
-                        placeholder: fromPreset !== null ? 'preset: ' + (fromPreset || '(empty)') : (f.placeholder || ''),
+                        placeholder: f.placeholder || '',
                         onInput: e => { v[f.key] = e.target.value; }
                     };
                     if (f.type === 'number' || f.type === 'decimal') attrs.inputmode = 'decimal';
@@ -158,11 +145,8 @@
             const previewError = ref('');
             const startError = ref('');
             const confirming = ref(false);
-            const presetText = ref(null);
-            const presetValues = ref({});
             const busy = ref(false);
             let timer = null;
-            const presetField = props.bench.fields.find(f => f.type === 'preset');
             // the bench's own field for each model preset value (jllm-eval: the target's)
             const MODEL_KEYS = { provider: ['provider', 'TARGET_PROVIDER'], model: ['model', 'TARGET_MODEL'], baseUrl: ['baseUrl', 'TARGET_BASE'],
                 thinking: ['thinking', 'TARGET_THINKING'], context: ['context', 'TARGET_CTX_TOKENS'] };
@@ -217,23 +201,6 @@
                 }
             }
 
-            async function loadPresetValues() {
-                const name = presetField ? values[presetField.key] : '';
-                if (!name || name === 'none') { presetValues.value = {}; return; }
-                try {
-                    const r = await api('GET', '/api/benches/' + props.bench.id + '/preset?field=' + encodeURIComponent(presetField.key)
-                        + '&name=' + encodeURIComponent(name));
-                    const parsed = {};
-                    r.text.split(/\r?\n/).forEach(line => {
-                        const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
-                        if (m && !/^\s*#/.test(line)) parsed[m[1]] = m[2].replace(/^"(.*)"$|^'(.*)'$/, '$1$2');
-                    });
-                    presetValues.value = parsed;
-                } catch (e) {
-                    presetValues.value = {};
-                }
-            }
-            if (presetField) watch(() => values[presetField.key], loadPresetValues);
 
             async function loadRuns() {
                 if (!props.bench.runs) return;
@@ -266,6 +233,19 @@
                 reportRuns.value = null;
                 try { reportRuns.value = await api('GET', '/api/reports/runs'); } catch (e) { reportError.value = e.message; }
             }
+            const runDelete = ref(null);    // { run, files } of GET /api/results/{bench}/{stamp}/delete
+            const resultsPath = run => '/api/results/' + encodeURIComponent(run.bench) + '/' + encodeURIComponent(run.stamp) + '/delete';
+            async function askRunDelete(run) {
+                reportError.value = '';
+                try { runDelete.value = { run: run, files: (await api('GET', resultsPath(run))).files }; } catch (e) { reportError.value = e.message; }
+            }
+            async function confirmRunDelete() {
+                const run = runDelete.value.run;
+                try {
+                    reportRuns.value = await api('POST', resultsPath(run));
+                    runDelete.value = null;
+                } catch (e) { reportError.value = e.message; }
+            }
             function pick(run, action) {
                 Object.assign(values, { action: action, bench: run.bench, stamp: run.stamp });
             }
@@ -287,7 +267,7 @@
             };
             onMounted(() => {
                 store.saver = saver;
-                loadRuns(); refresh(); loadPresetValues();
+                loadRuns(); refresh();
                 if (props.bench.id === 'reports') loadReportRuns();
             });
             onBeforeUnmount(() => { clearTimeout(timer); if (store.saver === saver) store.saver = null; });
@@ -307,16 +287,6 @@
                 }
             }
 
-            async function showPreset(name) {
-                const field = props.bench.fields.find(f => f.type === 'preset');
-                try {
-                    const r = await api('GET', '/api/benches/' + props.bench.id + '/preset?field=' + encodeURIComponent(field.key)
-                        + '&name=' + encodeURIComponent(name));
-                    presetText.value = { name: name, text: r.text };
-                } catch (e) {
-                    previewError.value = e.message;
-                }
-            }
 
             function reset() {
                 const defaults = {};
@@ -336,20 +306,13 @@
                     bySection[s][f.advanced ? 'advanced' : 'basic'].push(f);
                 });
                 const input = f => h(FieldInput, {
-                    key: f.key, field: f, values: values, presets: (b.presets || {})[f.key], runs: runs.value,
-                    presetValues: presetValues.value,
-                    onPreset: showPreset
+                    key: f.key, field: f, values: values, runs: runs.value
                 });
                 const running = store.job && store.job.state === 'RUNNING';
                 const keys = preview.value ? preview.value.keys : {};
                 const unsetKeys = Object.keys(keys || {}).filter(k => keys[k] === 'unset');
                 return h('div', [
-                    h('h2', b.combo || b.title),
-                    b.combo ? card(null, [h('label', { class: 'field' }, [
-                        h('span', 'Agent'),
-                        h('select', { value: b.id, onChange: e => go('bench:' + e.target.value) },
-                            store.state.benches.filter(o => o.combo === b.combo).map(o => h('option', { value: o.id }, o.agent)))
-                    ])]) : null,
+                    h('h2', b.title),
                     h('p', { class: 'hint' }, [b.summary, ' ', b.docs ? h('a', { href: '#', onClick: e => { e.preventDefault(); openFile(b.docs); } }, 'README') : null]),
                     resuming && b.runs.resumeOnly
                         ? notice('warn', 'Resume: only the run is passed; the runner keeps the original parameters. Set the same environment (keys, DOCKER_HOST) as the original run.')
@@ -393,9 +356,25 @@
                                 h('td', h('span', { class: 'badge ' + (r.recorded ? 'ok' : '') }, r.recorded ? 'yes' : 'no')),
                                 h('td', { class: 'row' }, [
                                     r.batched ? h('button', { class: 'btn', type: 'button', onClick: () => pick(r, 'total') }, 'Total') : null,
-                                    r.final && !r.recorded ? h('button', { class: 'btn', type: 'button', onClick: () => pick(r, 'record') }, 'Record') : null
+                                    r.final && !r.recorded ? h('button', { class: 'btn', type: 'button', onClick: () => pick(r, 'record') }, 'Record') : null,
+                                    !r.final && !r.recorded ? h('button', {
+                                        class: 'btn', type: 'button', title: 'Delete the raw output of this unfinished run',
+                                        onClick: () => askRunDelete(r)
+                                    }, 'Delete') : null
                                 ])
                             ])))
+                        ]) : null,
+                        runDelete.value ? h('div', { class: 'dialog-back' }, [
+                            h('div', { class: 'dialog' }, [
+                                h('h3', 'Delete unfinished ' + runDelete.value.run.bench + ' run ' + runDelete.value.run.stamp + '?'),
+                                h('p', 'Its raw output is deleted and cannot be restored (eval/results is not tracked by git):'),
+                                h('ul', runDelete.value.files.map(f => h('li', h('code', f)))),
+                                notice('error', reportError.value),
+                                h('div', { class: 'row' }, [
+                                    h('button', { class: 'btn danger', type: 'button', onClick: confirmRunDelete }, 'Delete'),
+                                    h('button', { class: 'btn', type: 'button', onClick: () => { runDelete.value = null; } }, 'Cancel')
+                                ])
+                            ])
                         ]) : null,
                         h('div', { class: 'row', style: 'margin-top:8px' }, [
                             h('button', { class: 'btn', type: 'button', onClick: loadReportRuns }, 'Reload runs'),
@@ -433,13 +412,6 @@
                                 h('button', { class: 'btn primary', type: 'button', disabled: busy.value, onClick: start }, busy.value ? 'Checking…' : 'Run'),
                                 h('button', { class: 'btn', type: 'button', onClick: () => { confirming.value = false; } }, 'Cancel')
                             ])
-                        ])
-                    ]) : null,
-                    presetText.value ? h('div', { class: 'dialog-back', onClick: e => { if (e.target === e.currentTarget) presetText.value = null; } }, [
-                        h('div', { class: 'dialog' }, [
-                            h('h3', presetText.value.name),
-                            h('pre', { class: 'cmd' }, presetText.value.text),
-                            h('button', { class: 'btn', type: 'button', onClick: () => { presetText.value = null; } }, 'Close')
                         ])
                     ]) : null
                 ]);
@@ -1073,13 +1045,7 @@
                 const nav = (page, label, active) => h('button', {
                     class: 'nav' + (active || store.page === page ? ' active' : ''), type: 'button', onClick: () => go(page)
                 }, label);
-                const benchNav = (b, list) => {
-                    if (!b.combo) return nav('bench:' + b.id, b.title);
-                    const members = list.filter(o => o.combo === b.combo);
-                    if (members[0] !== b) return null;
-                    return nav('bench:' + (store.combo[b.combo] || b.id), b.combo,
-                        members.some(o => 'bench:' + o.id === store.page));
-                };
+                const benchNav = b => nav('bench:' + b.id, b.title);
                 let content;
                 if (store.page.startsWith('bench:')) {
                     const bench = s.benches.find(b => 'bench:' + b.id === store.page);
@@ -1106,7 +1072,7 @@
                         h('button', { class: 'btn primary', type: 'button', disabled: !store.saver, style: 'margin:6px 0;width:100%',
                             title: store.page.startsWith('bench:') ? 'Save the values of this form as a preset' : store.page === 'env' ? 'Save the environment' : 'Nothing to save on this page',
                             onClick: () => store.saver && store.saver() }, store.page.startsWith('bench:') ? 'Save as preset' : 'Save'),
-                        groups.map(g => [h('h3', g), byGroup[g].map(b => benchNav(b, byGroup[g]))]),
+                        groups.map(g => [h('h3', g), byGroup[g].map(benchNav)]),
                         h('h3', 'Output'),
                         nav('history', 'Jobs'),
                         nav('runs', 'Runs'),

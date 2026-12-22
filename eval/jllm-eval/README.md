@@ -16,8 +16,8 @@ model (target) and a judge that each pick their own provider, model, endpoint an
 dev/run-eval-runner.sh           # Linux, macOS
 ```
 
-On the page: a preset (or `none`), then the `TARGET_*`, `JUDGE_*` and run settings below as form fields. A field wins
-over the preset; a blank field shows the preset's value. The page shows the Maven command before it starts. The
+On the page: the `TARGET_*`, `JUDGE_*` and run settings below as form fields, filled from the runner's active preset
+(chosen on the Environment page, shared by every bench). The page shows the Maven command before it starts. The
 runner checks that each endpoint answers and serves the model before starting Maven. The output goes to the job log
 (Jobs page, `eval/results/_runner/<job>.log`).
 
@@ -41,8 +41,8 @@ runner adds the API path `/v1`.
 
 ### Presets (`../presets/*.env`, shared by every eval)
 
-A preset is a file of `NAME=VALUE` lines with the settings below (`#` starts a comment). A form field wins over the
-preset. Presets must not contain keys: the runner refuses any `*API_KEY*` line.
+A preset is a file of `NAME=VALUE` lines with the settings below (`#` starts a comment). Choosing it as the active preset
+fills the forms; a value changed in the form wins. Presets must not contain keys: the runner ignores any `*API_KEY*` line.
 
 | Preset | Target | Judge |
 |---|---|---|
@@ -183,7 +183,8 @@ dirty marker, the version and the short settings hash; the merged report adds a 
    deploy it from the runner's **llama.cpp server** page (action `up`, model `strong`, the docker host): it checks the
    remote docker host and GPU, loads the model, waits for it and prints the settings to use (see
    [Guided server setup](#guided-server-setup)).
-2. Pick or write a preset in `presets/` and start the run from the runner's **jllm-eval** page (see
+2. Pick or write a preset in `presets/`, make it the active preset on the runner's Environment page and start the run
+   from the **jllm-eval** page (see
    [Running](#running)).
 
 `TEST_GROUPS` selects the test groups: `smoke`, `full`, `strategy` or `compaction` (the long sessions that force
@@ -364,7 +365,7 @@ chosen with `LLM_ENV`), follow all the points:
    (`http://192.168.1.96:8080`, no `/v1`), `TARGET_MODEL` to that id and `TARGET_CTX_TOKENS` not larger than `n_ctx`.
 6. The judge is Sonnet 5.5 through the Anthropic API: set `JUDGE_API_KEY` or `ANTHROPIC_API_KEY` on the runner's
    Environment page (or in the shell the runner starts from). The target key is always `none`.
-7. On the runner's jllm-eval page choose the preset and run with the **Test groups** field set, in this order, so a
+7. Make that preset the active one on the runner's Environment page, then on the jllm-eval page run with the **Test groups** field set, in this order, so a
    setup mistake costs little: `unit`, then `smoke`, then `full`, then `strategy`.
 
    The runner checks the endpoint first; if it stops, the log names the role and the address: unreachable

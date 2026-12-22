@@ -69,9 +69,12 @@ public final class Workspace {
         return resolve(LOG_DIR);
     }
 
-    /** The {@code *.env} files of a preset field, by name. */
-    public List<String> presets(Bench.Field field) {
-        Path dir = resolve(field.presetDir());
+    /** The folder of the preset files, shared by every bench. */
+    public static final String PRESET_DIR = "eval/presets";
+
+    /** The {@code *.env} files of {@link #PRESET_DIR}, by name. */
+    public List<String> presets() {
+        Path dir = resolve(PRESET_DIR);
         if (!Files.isDirectory(dir)) {
             return List.of();
         }
@@ -86,11 +89,11 @@ public final class Workspace {
         }
     }
 
-    public String preset(Bench.Field field, String name) {
-        if (!presets(field).contains(name)) {
+    public String preset(String name) {
+        if (!presets().contains(name)) {
             throw RunnerException.notFound("No preset '" + name + "'");
         }
-        return read(resolve(field.presetDir()).resolve(name));
+        return read(resolve(PRESET_DIR).resolve(name));
     }
 
     public record Run(String name, String dir, long modified, boolean summary, String model, Boolean scored,

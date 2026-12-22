@@ -117,10 +117,15 @@ public final class RunnerSettings {
             if (value == null) {
                 continue;
             }
+            boolean secret = isSecret(name);
+            if (secret) {
+                // a pasted key often carries spaces or a line break around it, which the provider rejects as an invalid key
+                value = value.strip();
+            }
             if (value.indexOf('\0') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
                 throw RunnerException.badRequest("The value of " + name + " must be one line");
             }
-            Map<String, String> target = isSecret(name) ? secrets : plain;
+            Map<String, String> target = secret ? secrets : plain;
             if (value.isEmpty()) {
                 target.remove(name);
             } else {

@@ -15,7 +15,7 @@ import java.util.Set;
 /** The benches of {@code benches.json}, checked when loaded. */
 public final class BenchCatalog {
 
-    static final Set<String> TYPES = Set.of("text", "number", "decimal", "select", "checks", "bool", "list", "preset", "run");
+    static final Set<String> TYPES = Set.of("text", "number", "decimal", "select", "checks", "bool", "list", "run");
 
     private final List<Bench> benches;
 
@@ -69,9 +69,6 @@ public final class BenchCatalog {
             }
             if ("select".equals(field.type()) && field.options().isEmpty()) {
                 throw new IllegalArgumentException(where + ": a select needs options");
-            }
-            if ("preset".equals(field.type()) && field.presetDir() == null) {
-                throw new IllegalArgumentException(where + ": a preset needs presetDir");
             }
             if ("run".equals(field.type()) && (bench.runs() == null || !field.key().equals(bench.runs().resumeField()))) {
                 throw new IllegalArgumentException(where + ": a run field must be the resume field of runs");

@@ -41,7 +41,10 @@ class SweContainerTest {
         Files.writeString(state.resolve("images").resolve("swebench_sweb.eval.x86_64.o_1776_r-1_latest"), "");
         // git in the container: a clean history at "base", and a patch
         Files.writeString(state.resolve("rules.json"), """
-                [{"match":"rev-parse HEAD","out":"base\\n"},
+                [{"match":"_proxy/finish","rc":0,
+                  "files":{"/jllm/proxy/out/summary.json":"{\\"forwarded\\":1,\\"calls\\":1,\\"input\\":6}",
+                           "/jllm/proxy/out/calls.jsonl":"{}"}},
+                 {"match":"rev-parse HEAD","out":"base\\n"},
                  {"match":"rev-list","out":"base\\n"},
                  {"match":"diff --cached","out":"diff --git a/x.py b/x.py\\n+fix\\n"},
                  {"match":"jllm-cli.jar --trust-project","out":"cli out","err":"cli err","rc":0,
@@ -80,13 +83,14 @@ class SweContainerTest {
     void jllmRunInTheContainer() throws Exception {
         Path settings = Files.writeString(tmp.resolve("settings.json"), "{}");
         Path gz = Files.write(tmp.resolve("jre.tar.gz"), new byte[]{1, 2, 3});
-        SweRunner.Env env = new SweRunner.Env(jar(), settings, docker, new Jre(gz, "sha", Jre.VERSION), Map.of(), System.getenv(), true);
+        SweRunner.Env env = new SweRunner.Env(jar(), settings, docker, new Jre(gz, "sha", Jre.VERSION), Map.of(), System.getenv(), true,
+                null, null);
         Path trial = tmp.resolve("results/swe/run1/trial-1");
         SweRunner.Attempt a = SweRunner.runInstance(inst(), 1, RunSpec.of(List.of("o__r-1"), "gold"), env, trial, Map.of("input", 1.0));
 
         assertEquals("completed", a.result().outcome(), a.result().error());
         assertEquals(3, a.result().turns());
-        assertEquals(7e-6, a.result().costUsd(), 1e-12); // priced from PRICE_INPUT
+        assertEquals(0.0, a.result().costUsd(), 1e-12); // no proxy (fake): the CLI's own cost, priced by the CLI (--pricing below)
         assertEquals("diff --git a/x.py b/x.py\n+fix\n", a.prediction().patch());
         assertEquals(1, a.patchFiles());
         Path inst = trial.resolve("instances/o__r-1");
@@ -104,14 +108,15 @@ class SweContainerTest {
                 scripts.add(c.get("args").get(c.get("args").size() - 1).asText());
             }
         }
-        assertTrue(scripts.get(0).contains("tar -xzf /jllm/jre.tar.gz -C /jllm/jre --strip-components=1"), scripts.get(0));
+        assertTrue(scripts.stream().anyMatch(s -> s.contains("tar -xzf /jllm/jre.tar.gz -C /jllm/jre --strip-components=1")),
+                scripts.toString());
         String cli = scripts.stream().filter(s -> s.contains("jllm-cli.jar --trust-project")).findFirst().orElseThrow();
         assertTrue(cli.contains("p=\"$(cat /jllm/prompt.txt; printf x)\"; p=\"${p%x}\"; exec /jllm/jre/bin/java -Xmx1g"), cli);
-        assertTrue(cli.contains("--provider fake --settings /jllm/settings.json --pricing.input-per-million 1.0 --max-turns 150"
-                + " --timeout 1800 --json-result /jllm/out/result.json --prompt \"$p\""), cli);
+        assertTrue(cli.contains("--settings /jllm/settings.json --max-turns 150 --timeout 1800 --json-result /jllm/out/result.json"
+                + " --provider fake --pricing.input-per-million 1.0 --prompt \"$p\""), cli);
         assertFalse(cli.contains("cannedlist"), "the prompt is a file, not an argument");
-        assertTrue(scripts.stream().anyMatch(s -> s.contains("git -C /testbed gc --prune=now --quiet")));
-        assertTrue(scripts.stream().anyMatch(s -> s.contains("git -C /testbed diff --cached --binary base -- . ':(exclude,glob).jllm/**'")),
+        assertTrue(scripts.stream().anyMatch(s -> s.contains("git -c safe.directory='*' -C /testbed gc --prune=now --quiet")));
+        assertTrue(scripts.stream().anyMatch(s -> s.contains("git -c safe.directory='*' -C /testbed diff --cached --binary base -- . ':(exclude,glob).jllm/**'")),
                 scripts.toString());
     }
 
@@ -120,7 +125,7 @@ class SweContainerTest {
         Files.writeString(state.resolve("rules.json"), "[{\"match\":\"rev-list --all\",\"out\":\"base\\nfuture\\n\"},"
                 + "{\"match\":\"rev-list HEAD\",\"out\":\"base\\n\"},{\"match\":\"rev-parse HEAD\",\"out\":\"base\\n\"}]");
         SweRunner.Env env = new SweRunner.Env(jar(), Files.writeString(tmp.resolve("s.json"), "{}"), docker,
-                new Jre(Files.write(tmp.resolve("j.tgz"), new byte[1]), "sha", Jre.VERSION), Map.of(), System.getenv(), false);
+                new Jre(Files.write(tmp.resolve("j.tgz"), new byte[1]), "sha", Jre.VERSION), Map.of(), System.getenv(), false, null, null);
         Path trial = tmp.resolve("results/swe/run2/trial-1");
         SweRunner.Attempt a = SweRunner.runInstance(inst(), 1, RunSpec.of(List.of("o__r-1"), "noop"), env, trial, Map.of());
         assertEquals("setup_failed", a.result().outcome());
@@ -129,29 +134,26 @@ class SweContainerTest {
     }
 
     @Test
-    void openCodeBatchWritesPredictionsTokensAndTheRunFile() throws Exception {
-        Path cache = Files.createDirectories(tmp.resolve("cache"));
-        Files.write(cache.resolve("opencode-latest-download-linux-x64.tar.gz"), new byte[]{9});
-        Path out = tmp.resolve("results/opencode/20261217-100000/batch-01");
-        Files.createDirectories(out);
-        OpenCode.Spec spec = new OpenCode.Spec("qwen", "http://h/v1", 1000, 100, 60, "4g", 2.0, "bridge", "latest/download", 50);
-        List<String> log = new ArrayList<>();
-        ObjectNode preds = OpenCode.runBatch(docker, spec, List.of(inst()), out, "k3y", 1, cache, log::add);
-        assertEquals("diff --git a/x.py b/x.py\n+fix\n", preds.get("o__r-1").get("model_patch").asText());
-        assertEquals("completed", preds.get("o__r-1").get("outcome").asText());
-        assertEquals("{\"input\": 5, \"output\": 0, \"reasoning\": 0, \"cache_read\": 0, \"cache_creation\": 0, \"steps\": 1}",
-                Files.readString(out.resolve("o__r-1/tokens.json")));
-        JsonNode run = PyJson.read(out.resolve("run.json"));
-        assertEquals("opencode", run.get("agent").asText());
-        assertEquals(64, run.get("opencode_sha256").asText().length());
-        assertEquals("o__r-1: completed (30 B patch)", log.get(0));
+    void openCodeRunInTheContainer() throws Exception {
+        Path archive = Files.write(tmp.resolve("opencode-latest-download-linux-x64.tar.gz"), new byte[]{9});
+        Path bundle = Files.write(tmp.resolve("mini.tar.gz"), new byte[]{8});
+        SweRunner.Env env = new SweRunner.Env(null, null, docker, null, Map.of("OPENAI_API_KEY", "k3y"), System.getenv(), false,
+                archive, bundle);
+        RunSpec spec = new RunSpec(List.of("o__r-1"), RunSpec.DEFAULT_DATASET, RunSpec.DEFAULT_SPLIT, 1, "llamacpp", "qwen",
+                "http://h/v1", "high", 50, 60, null, null, null, "container", RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null,
+                null, List.of(), "opencode", "latest/download", 1000, 100000, 1.0, 100000, "unknown", "unknown", "unknown");
+        Path trial = tmp.resolve("results/swe/run3/trial-1");
+        SweRunner.Attempt a = SweRunner.runInstance(inst(), 1, spec, env, trial, Map.of());
+
+        assertEquals("completed", a.result().outcome(), a.result().error());
+        assertEquals("diff --git a/x.py b/x.py\n+fix\n", a.prediction().patch());
+        assertEquals(5, a.own().usage().input(), "the agent's own figures, from its events");
+        assertEquals(6, a.result().usage().input(), "the proxy's figures");
+        Path inst = trial.resolve("instances/o__r-1");
+        assertTrue(Files.readString(inst.resolve("opencode-events.jsonl")).contains("step-finish"));
         JsonNode exec = calls().stream().filter(c -> "exec".equals(c.get("args").get(0).asText())
                 && c.get("args").get(c.get("args").size() - 1).asText().contains("opencode run")).findFirst().orElseThrow();
-        assertEquals("k3y", exec.get("env").get(OpenCode.KEY_ENV).asText());
+        assertEquals("k3y", exec.get("env").get("OPENCODE_ENDPOINT_KEY").asText());
         assertFalse(exec.get("args").toString().contains("k3y"));
-        // a second run skips what is in preds.json
-        int before = calls().size();
-        OpenCode.runBatch(docker, spec, List.of(inst()), out, "k3y", 1, cache, log::add);
-        assertEquals(before + 1, calls().size()); // docker info only
     }
 }

@@ -128,6 +128,10 @@ public final class RunnerApi {
         if (parts.length >= 5 && "store".equals(parts[2])) {
             return store(method, parts, body);
         }
+        // /api/results/{bench}/{stamp}/delete: GET what an unfinished run's delete removes, POST deletes it
+        if (parts.length == 6 && "results".equals(parts[2]) && "delete".equals(parts[5])) {
+            return deleteUnfinished(method, parts[3], parts[4]);
+        }
         // /api/benches/{id}/{action}
         if (parts.length == 5 && "benches".equals(parts[2])) {
             Bench bench = catalog.get(parts[3]);
@@ -138,8 +142,6 @@ public final class RunnerApi {
                     return ok(command(bench, values(bench, body)));
                 case "POST start":
                     return ok(MAPPER.valueToTree(start(bench, values(bench, body))));
-                case "GET preset":
-                    return ok(MAPPER.createObjectNode().put("text", preset(bench, params.get("field"), params.get("name"))));
                 default:
                     break;
             }
@@ -147,7 +149,7 @@ public final class RunnerApi {
         return error(404, "not_found", "No such endpoint");
     }
 
-    /** The saved presets, over the {@code *.env} files of the bench preset folders (the file name without .env). */
+    /** The saved presets, over the {@code *.env} files of {@link Workspace#PRESET_DIR} (the file name without .env). */
     private Map<String, Map<String, String>> allPresets() {
         Map<String, Map<String, String>> out = new java.util.TreeMap<>(filePresets());
         out.putAll(settings.models());
@@ -156,22 +158,17 @@ public final class RunnerApi {
 
     private Map<String, Map<String, String>> filePresets() {
         Map<String, Map<String, String>> out = new java.util.TreeMap<>();
-        for (Bench bench : catalog.all()) {
-            for (Bench.Field field : bench.fields()) {
-                if (!"preset".equals(field.type())) {
-                    continue;
-                }
-                for (String file : workspace.presets(field)) {
-                    Map<String, String> values = new java.util.LinkedHashMap<>();
-                    for (String line : workspace.preset(field, file).split("\\R")) {
-                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$").matcher(line);
-                        if (m.matches()) {
-                            values.put(m.group(1), m.group(2).strip().replaceAll("^\"(.*)\"$|^'(.*)'$", "$1$2"));
-                        }
-                    }
-                    out.put(file.substring(0, file.length() - ".env".length()), values);
+        java.util.regex.Pattern line = java.util.regex.Pattern.compile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$");
+        for (String file : workspace.presets()) {
+            Map<String, String> values = new java.util.LinkedHashMap<>();
+            for (String l : workspace.preset(file).split("\\R")) {
+                java.util.regex.Matcher m = line.matcher(l);
+                // a key in a preset file is never sent to the page
+                if (m.matches() && !m.group(1).contains("API_KEY")) {
+                    values.put(m.group(1), m.group(2).strip().replaceAll("^\"(.*)\"$|^'(.*)'$", "$1$2"));
                 }
             }
+            out.put(file.substring(0, file.length() - ".env".length()), values);
         }
         return out;
     }
@@ -201,9 +198,6 @@ public final class RunnerApi {
         for (Bench bench : catalog.all()) {
             ObjectNode node = MAPPER.valueToTree(bench);
             node.set("values", MAPPER.valueToTree(CommandBuilder.effective(bench, settings.values(bench.id()))));
-            ObjectNode presets = node.putObject("presets");
-            bench.fields().stream().filter(f -> "preset".equals(f.type()))
-                    .forEach(f -> presets.set(f.key(), MAPPER.valueToTree(workspace.presets(f))));
             benches.add(node);
         }
         ArrayNode indexes = out.putArray("indexes");
@@ -316,6 +310,28 @@ public final class RunnerApi {
     }
 
     /** The runs of {@code eval/results}: batches, scored, final, recorded. */
+    private Response deleteUnfinished(String method, String bench, String stamp) {
+        Reports reports = new Reports(workspace.resolve("eval/results"));
+        try {
+            if ("GET".equals(method)) {
+                return ok(MAPPER.createObjectNode().put("bench", bench).put("stamp", stamp)
+                        .set("files", MAPPER.valueToTree(reports.unfinishedFiles(bench, stamp))));
+            }
+            if (!"POST".equals(method)) {
+                return error(404, "not_found", "No such endpoint");
+            }
+            if (jobs.running()) {
+                throw RunnerException.conflict("A job is running: the results can be changed when it ends.");
+            }
+            reports.deleteUnfinished(bench, stamp);
+            return ok(reportRuns());
+        } catch (IllegalArgumentException e) {
+            throw RunnerException.notFound(e.getMessage());
+        } catch (IllegalStateException e) {
+            throw RunnerException.conflict(e.getMessage());
+        }
+    }
+
     private ArrayNode reportRuns() {
         ArrayNode out = MAPPER.createArrayNode();
         for (RunEntry run : new Reports(workspace.resolve("eval/results")).findRuns()) {
@@ -426,13 +442,6 @@ public final class RunnerApi {
         }
     }
 
-    private String preset(Bench bench, String fieldKey, String name) {
-        Bench.Field field = bench.field(fieldKey == null ? "" : fieldKey);
-        if (field == null || !"preset".equals(field.type())) {
-            throw RunnerException.badRequest("No preset field '" + fieldKey + "'");
-        }
-        return workspace.preset(field, name);
-    }
 
     private static Map<String, String> params(String query) {
         Map<String, String> out = new HashMap<>();

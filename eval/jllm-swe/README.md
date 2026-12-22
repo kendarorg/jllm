@@ -1,76 +1,70 @@
 # jllm-swe
 
-SWE-bench runner for the unchanged jllm harness. Per instance and trial: a container of the official instance image
-(repo at `base_commit` in `/testbed`, environment installed), the jllm-cli jar, the issue text (`/jllm/prompt.txt`) and
-a Linux JRE copied in under `/jllm`, `jllm-cli --mode auto --sandbox none --workdir /testbed --settings
-/jllm/settings.json --prompt "$(cat /jllm/prompt.txt)"`, then `git diff` as the patch. Output:
-`eval/results/swe/<run>/` with `run.json` (its `report` object holds the raw run data), `trial-N/predictions.jsonl`
-(official format) and `trial-N/instances/<id>/`; the eval runner renders `summary.md`, the totals and the indexes from
-`run.json`.
+SWE-bench runner. Per instance and trial: a container of the official instance image (repo at `base_commit` in
+`/testbed`, environment installed), the history stripped, then the agent (jllm, opencode or mini-SWE-agent) run as on
+harness-bench (`org.kendar.llm.evalrunner.agent.AgentRun`): as user 1000 in `/testbed`, behind the trial's model proxy,
+with the same settings, then `git diff` as the patch. Output: `eval/results/swe/<run>/` with `run.json` (its `report`
+object holds the raw run data), `trial-N/predictions.jsonl` (official format) and `trial-N/instances/<id>/`
+(`cli-output.txt`, the agent's record, `proxy-calls.jsonl`, `proxy-summary.json`, `patch.diff`); the eval runner renders
+`summary.md`, the totals and the indexes from `run.json`.
 
 The runner is Java, part of [jllm-eval-runner](../../wizards/jllm-eval-runner/README.md) (package
-`org.kendar.llm.evalrunner.swe`, the `jllm-swe` and `opencode-swe` steps of the page **SWE-bench**, agents jllm and
-opencode; Docker through the docker CLI, package `org.kendar.llm.evalrunner.docker`). This folder keeps
-what is not Java: `settings.json` (the benchmark profile), `prompts/`, and the Python project of the **official
-harness** (`uv run --project eval/jllm-swe python -m swebench.harness.run_evaluation`, called by the runner to score;
-`winshim/` makes it import on Windows). mini-SWE-agent runs with `uv tool run`. `uv run pytest` checks the shim.
+`org.kendar.llm.evalrunner.swe`, the `jllm-swe` step of the page **SWE-bench**; Docker through the docker CLI, package
+`org.kendar.llm.evalrunner.docker`). This folder keeps what is not Java: `settings.json` (the benchmark profile),
+`prompts/`, and the Python project of the **official harness** (`uv run --project eval/jllm-swe python -m
+swebench.harness.run_evaluation`, called by the runner to score; `winshim/` makes it import on Windows). `uv run
+pytest` checks the shim.
 
-The step options (the page builds them): `--fake [gold|noop|edits]`, `--limit N` or `--id ID...` (required), `--resume
-RUN_ID`, `--provider`, `--model`, `--base-url`, `--thinking`, `--key-env`, `--trials`, `--workers`, `--score-workers`,
-`--net`, `--network`, `--memory`, `--cpus`, `--xmx`, `--max-turns`, `--timeout`, `--max-task-cost`, `--max-run-cost`,
-`--system-prompt-file`, `--no-prune-images`, `--instances FILE` (a JSONL of instances instead of the dataset; not
-scored unless `--score`), `--backend host --source PATH` (fake runs on a local fixture), `--no-score`. Instances come
-from the Hugging Face datasets-server API (rows cached in `eval/results/_cache/dataset-rows/`).
+The step options (the page builds them): `--agent jllm|opencode|mini`, `--agent-version`, `--fake [gold|noop|edits]`,
+`--limit N` or `--id ID...` (required), `--resume RUN_ID`, `--run-id`, `--provider` and `--model` (required without
+`--fake`), `--base-url`, `--thinking off|minimal|low|medium|high`, `--temperature`, `--max-output`, `--context`,
+`--max-model-len`, `--model-version`, `--reasoning-parser`, `--server-thinking`, `--key-env`, `--trials`, `--workers`,
+`--score-workers`, `--net`, `--network`, `--memory`, `--cpus`, `--xmx`, `--max-turns`, `--timeout`, `--max-task-cost`,
+`--max-run-cost`, `--system-prompt-file`, `--no-prune-images`, `--instances FILE` (a JSONL of instances instead of the
+dataset; not scored unless `--score`), `--backend host --source PATH` (fake runs on a local fixture), `--no-score`.
+Instances come from the Hugging Face datasets-server API (rows cached in `eval/results/_cache/dataset-rows/`).
 
-The step asks nothing: `--limit` or `--id` is required (fake runs have one trial). The eval runner page is the UI: size (with an **All instances** box), batches and a cost estimate from earlier final runs of the same model.
+## As harness-bench
 
-### Agent jllm
+Everything an agent run is, is shared with [jllm-harness-bench](../jllm-harness-bench/README.md): the model proxy, the
+settings and their defaults (thinking high, temperature 1.0, 32768 output tokens per call, context 200000), user 1000,
+the network (`closed` by default: an internal Docker network where only the model endpoint is reachable; `open`:
+`bridge` or the named network), the extra key variables, the batches and their resume (the eval runner: **Batch size**,
+default 5, each batch the run `<stamp>-bNN`, the plan in `<stamp>/run.json`, a failed batch resumed once, exit 75
+stops; a resume of `<stamp>` runs only the unfinished batches), the boxes of **What to run** and the run names.
 
-Built for small machines: the instances run in batches (**Batch size**, default the workers, 5 without workers; `0` =
-one single run). Each batch is its own run (`<timestamp>-bNN`, the instance ids passed as `--id`), scored and pruned
-before the next starts, so the Docker disk holds only one batch of instance images. **First N instances** takes the first
-N sorted by id. A batch that fails is resumed once (`--resume <timestamp>-bNN`); exit 75 (usage limit) stops the job.
-At the end the eval runner writes `eval/results/swe/<timestamp>-total.md`. A fake model, instance ids or a
-resume run as one single run; the **Resume run** list resumes a batch with only `--resume` (the run keeps its own
-parameters).
+What differs, and why:
 
-### Agents mini-SWE-agent and opencode
-
-Reference runs on the same instances with the same limits and the same scorer (the official harness, called by the eval runner), in batches
-(default: the workers): per batch the agent, scoring and image pruning, each step retried once; exit 75 stops the job;
-`total.md` at the end (written by the eval runner). Output: `eval/results/mini/<stamp>/batch-NN/` and
-`eval/results/opencode/<stamp>/batch-NN/`. Resuming a run folder skips the batches that have a `summary.md`; keep the
-other options as in the original run.
-
-- **mini-SWE-agent** (bash-only, public): `uv tool run --from mini-swe-agent mini-extra swebench`, model as a litellm
-  name (default `anthropic/claude-haiku-5-5`, key `ANTHROPIC_API_KEY`), container 2 GB / 2 CPUs, 50 steps, no cost
-  cap; mini-SWE-agent keeps its own 60 s per-command timeout (jllm: 1800 s per task).
-- **opencode** (public coding agent): the `opencode-swe` step (Java), in the instance containers like jllm (binary cached on
-  the runner side and copied in, SHA-256 recorded in `run.json`), against any OpenAI-compatible endpoint (**Model**,
-  **Base URL**; key, if needed, in `OPENCODE_ENDPOINT_KEY`), with file/shell tools allowed and web and sub-agents denied.
-  The container network defaults to `bridge` (open): the endpoint is on the LAN and opencode fetches its provider
-  package on first use. **Max turns** (default 150, as jllm and mini-SWE-agent) is opencode's step limit
-  (`agent.build.steps`); timeout 7200 s per task. Scored like mini-SWE-agent.
+- **The workspace** is the instance's `/testbed`, its history stripped before the agent (harness-bench: a seed folder).
+  `/testbed` and the testbed conda environment are given to user 1000; the agent's commands find the testbed Python first.
+- **Python for the proxy and mini:** the instance images have only the conda Python of the code under test. A
+  self-contained Python (python-build-standalone, pinned, SHA-256 checked) with mini-swe-agent installed is built once
+  (`eval/results/_cache/mini-<version>-py<python>.tar.gz`) and extracted into `/mini` of each container; it runs the
+  proxy, and mini. harness-bench uses the same bundle for mini; its image has a Python of its own for the proxy.
+- **reference and fake** are the jllm harness with the fake provider (`--fake gold`: the gold patch, every instance must
+  resolve; `--fake noop`: done at once, none may resolve): the official scorer takes a patch from a run.
+- **Scoring** is the official harness, after the agent runs of a batch, then the instance images are pruned
+  (the images are large, one per instance).
+- **Selection** is the dataset (first N or ids); harness-bench's is its catalog and levels.
+- **System prompt file** (`--system-prompt-file`, jllm only): appended to jllm's system prompt.
 
 ## Full run on a remote Docker host
 
-All 50 instances of the default dataset, jllm first, then the mini-SWE-agent reference, one after the other (the runner
-runs one job at a time, never next to a `jllm-eval` run). Tested on a remote daemon with 6 CPUs and 16 GB: 3 workers
+All 50 instances of the default dataset, jllm and mini-SWE-agent checked in **What to run**: one run each, one after the
+other (the runner runs one job at a time, never next to a `jllm-eval` run). Tested on a remote daemon with 6 CPUs and 16 GB: 3 workers
 made the daemon stop answering (setup timeouts, a stuck container); **2 workers** ran without hangs.
 
 1. Environment page: `DOCKER_HOST` (e.g. `tcp://192.168.1.45:2375`), `ANTHROPIC_API_KEY`, and `PRICE_INPUT` `0.10`,
    `PRICE_OUTPUT` `0.50`, `PRICE_CACHE_READ` `0.01`, `PRICE_CACHE_WRITE` `0.125` (USD per 1M tokens, for the cost
    figures). The Checks page shows the daemon and the suggested workers.
-2. SWE-bench, agent jllm: provider `anthropic`, model `claude-haiku-5-5`, network `open`, workers 2, score workers 1, trials 1,
-   first N instances 50, batch size 5.
-3. SWE-bench, agent mini-SWE-agent: model `anthropic/claude-haiku-5-5`, workers 2, score workers 1, first N instances 50,
-   batch size 5, max turns 150, memory `2g`, CPUs 2.
-4. The runner records each run in `eval/data` when its last batch is final (else: Reports page, action record);
+2. SWE-bench, What to run `jllm` and `mini`: provider `anthropic`, model `claude-haiku-5-5`, network `open`, workers 2,
+   score workers 1, trials 1, first N test scenarios 50, batch size 5.
+3. The runner records each run in `eval/data` when its last batch is final (else: Reports page, action record);
    `eval/index.md` and `eval/data/swe-bench/` list it.
 
-- Sizing: `min(CPUs / 2, memory GB / 4)` workers (each jllm container 4 GB / 2 CPUs, mini 2 GB / 2 CPUs).
-- A batch that still fails after its retry is listed in the job log; resume it from the page. The totals
-  (`<stamp>-total.md`, mini: `total.md`) are written at the end.
+- Sizing: `min(CPUs / 2, memory GB / 4)` workers (each container 4 GB / 2 CPUs).
+- A batch that still fails after its retry is listed in the job log; resume the run (`<stamp>`) from the page: only
+  the unfinished batches run. The total (`<stamp>-total.md`) is written at the end.
 - Scoring lists every container on the daemon. A stuck `jllm-swe-*` container makes it time out; the error line names the
   cause and the traceback goes to `trial-N/harness-error.log`. Remove the container
   (`docker rm -f <name>`), then `--resume <run-id>`.

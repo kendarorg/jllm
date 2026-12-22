@@ -7,8 +7,12 @@ import org.kendar.llm.evalrunner.Tools;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -281,6 +285,46 @@ public final class DockerCli {
             return Tar.firstFile(new ByteArrayInputStream(r.out()));
         } catch (IOException e) {
             throw new ContainerError("cannot read " + path + " of " + container + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * A file of the container written to {@code target} (a large one: streamed through a temporary tar next to it,
+     * never held in memory); false when it does not exist or is not a file.
+     */
+    public boolean copyOut(String container, String path, Path target) {
+        Path tmp = target.resolveSibling(target.getFileName() + ".tar.part");
+        try {
+            Files.createDirectories(target.toAbsolutePath().getParent());
+            List<String> command = new ArrayList<>(docker);
+            command.addAll(List.of("cp", container + ":" + path, "-"));
+            Processes.Result r;
+            try (OutputStream out = Files.newOutputStream(tmp)) {
+                r = Processes.stream(command, env, null, null, out, COPY_TIMEOUT);
+            }
+            if (r.exit() == null) {
+                throw new ContainerError("docker cp did not answer within " + COPY_TIMEOUT.toSeconds() + " s");
+            }
+            if (r.exit() != 0) {
+                if (MISSING.matcher(r.errText()).find()) {
+                    return false;
+                }
+                throw new ContainerError("cannot read " + path + " of " + container + ": " + lastLine(r.errText()));
+            }
+            try (InputStream in = Files.newInputStream(tmp)) {
+                return Tar.firstFileTo(in, target);
+            }
+        } catch (IOException e) {
+            throw new ContainerError("cannot read " + path + " of " + container + ": " + e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ContainerError("interrupted");
+        } finally {
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (IOException ignored) {
+                // a leftover temporary file
+            }
         }
     }
 

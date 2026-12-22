@@ -68,6 +68,11 @@ main h2 { margin: 0 0 4px; font-size: 20px; }
 label.field { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 label.field > span { font-weight: 600; }
 label.check { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; padding-top: 18px; }
+div.field { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+div.field > span { font-weight: 600; }
+div.field.wide { grid-column: 1 / -1; }
+.checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.checks label.check { padding-top: 0; }
 
 input, select, textarea {
     font: inherit;

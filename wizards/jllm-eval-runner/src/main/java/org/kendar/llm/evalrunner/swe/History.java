@@ -63,10 +63,13 @@ public final class History {
         };
     }
 
-    /** git of {@code /testbed} in the container: {@code git -C /testbed ARGS}. */
+    /**
+     * git of {@code /testbed} in the container, as root: {@code git -c safe.directory=* -C /testbed ARGS} (the agent's user
+     * owns the folder during and after its run).
+     */
     public static Git containerGit(Container c, String repoDir) {
         return args -> {
-            Exec r = c.sh("git -C " + repoDir + " " + Container.join(Arrays.asList(args)), Duration.ofSeconds(900));
+            Exec r = c.sh("git -c safe.directory='*' -C " + repoDir + " " + Container.join(Arrays.asList(args)), Duration.ofSeconds(900));
             if (r.rc() == null || r.rc() != 0) {
                 String err = r.err().strip();
                 throw new IllegalStateException("git " + String.join(" ", args) + " failed (" + (r.rc() == null ? "None" : r.rc())

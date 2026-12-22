@@ -50,6 +50,17 @@ public final class Processes {
      */
     public static Result run(List<String> command, Map<String, String> env, Path dir, Input in, Duration timeout)
             throws IOException, InterruptedException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Result r = stream(command, env, dir, in, out, timeout);
+        return new Result(r.exit(), out.toByteArray(), r.err());
+    }
+
+    /**
+     * {@link #run} with the standard output written to {@code out} as it comes (not held in memory); the result's
+     * {@code out} is empty.
+     */
+    public static Result stream(List<String> command, Map<String, String> env, Path dir, Input in, OutputStream out,
+                                Duration timeout) throws IOException, InterruptedException {
         ProcessBuilder builder = new ProcessBuilder(arguments(command, Tools.WINDOWS));
         if (dir != null) {
             builder.directory(dir.toFile());
@@ -61,7 +72,6 @@ public final class Processes {
             }
         });
         Process p = builder.start();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         Thread outPump = pump(p.getInputStream(), out);
         Thread errPump = pump(p.getErrorStream(), err);
@@ -86,7 +96,7 @@ public final class Processes {
             outPump.join(10_000);
             errPump.join(10_000);
             writer.join(1000);
-            return new Result(done ? p.exitValue() : null, out.toByteArray(), err.toByteArray());
+            return new Result(done ? p.exitValue() : null, new byte[0], err.toByteArray());
         } catch (InterruptedException e) {
             p.descendants().forEach(ProcessHandle::destroyForcibly);
             p.destroyForcibly();
@@ -94,7 +104,7 @@ public final class Processes {
         }
     }
 
-    private static Thread pump(InputStream from, ByteArrayOutputStream to) {
+    private static Thread pump(InputStream from, OutputStream to) {
         Thread t = new Thread(() -> {
             try (InputStream in = from) {
                 byte[] buffer = new byte[65536];

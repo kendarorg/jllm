@@ -11,9 +11,7 @@ public final class Drivers {
     private static final Map<String, Driver> ALL = Map.of(
             "jllm-eval", new JllmEvalDriver(),
             "harness-bench", new HarnessBenchDriver(),
-            "swe-jllm", new SweJllmDriver(),
-            "swe-mini", new SweAgentDriver("mini"),
-            "swe-opencode", new SweAgentDriver("opencode"),
+            "swe-bench", new SweBenchDriver(),
             "llama-server", new LlamaServerDriver(),
             "reports", new ReportsDriver());
 

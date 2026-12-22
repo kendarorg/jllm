@@ -25,7 +25,7 @@ class RunnerSettingsTest {
         Path file = dir.resolve("settings.json");
         RunnerSettings settings = new RunnerSettings(file);
         settings.setEnvironment(Map.of("ANTHROPIC_API_KEY", "sk-secret", "MY_PROXY_TOKEN", "tok", "DOCKER_HOST", "tcp://h:2375"));
-        settings.saveValues("swe-jllm", Map.of("limit", "3"));
+        settings.saveValues("swe-bench", Map.of("limit", "3"));
 
         String written = Files.readString(file);
         assertFalse(written.contains("sk-secret"));
@@ -36,7 +36,7 @@ class RunnerSettingsTest {
 
         RunnerSettings reloaded = new RunnerSettings(file);
         assertEquals(Map.of("DOCKER_HOST", "tcp://h:2375"), reloaded.environment());
-        assertEquals(Map.of("limit", "3"), reloaded.values("swe-jllm"));
+        assertEquals(Map.of("limit", "3"), reloaded.values("swe-bench"));
     }
 
     @Test
@@ -48,6 +48,17 @@ class RunnerSettingsTest {
         changes.put("PRICE_INPUT", "");
         settings.setEnvironment(changes);
         assertEquals(Map.of("ANTHROPIC_API_KEY", "k"), settings.environment());
+    }
+
+    @Test
+    void secretsAreTrimmed() {
+        RunnerSettings settings = new RunnerSettings(dir.resolve("settings.json"));
+        settings.setEnvironment(Map.of("ANTHROPIC_API_KEY", "  sk-ant-x \r\n", "DOCKER_HOST", " tcp://h:2375 "));
+        assertEquals("sk-ant-x", settings.environment().get("ANTHROPIC_API_KEY"));
+        assertEquals(" tcp://h:2375 ", settings.environment().get("DOCKER_HOST"));
+        settings.setEnvironment(Map.of("ANTHROPIC_API_KEY", "   "));
+        assertFalse(settings.environment().containsKey("ANTHROPIC_API_KEY"));
+        assertThrows(RunnerException.class, () -> settings.setEnvironment(Map.of("ANTHROPIC_API_KEY", "a\nb")));
     }
 
     @Test

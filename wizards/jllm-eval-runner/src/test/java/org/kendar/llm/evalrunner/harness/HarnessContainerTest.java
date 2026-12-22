@@ -6,6 +6,9 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.kendar.llm.evalrunner.agent.AgentRun;
+import org.kendar.llm.evalrunner.agent.Agents;
+import org.kendar.llm.evalrunner.agent.Tuning;
 import org.kendar.llm.evalrunner.docker.DockerCli;
 import org.kendar.llm.evalrunner.docker.FakeDocker;
 import org.kendar.llm.evalrunner.docker.Jre;
@@ -87,9 +90,10 @@ class HarnessContainerTest {
         Path jar = Files.writeString(tmp.resolve("jllm-cli.jar"), "jar");
         Path settings = Files.writeString(tmp.resolve("settings.json"), "{}");
         Jre jre = new Jre(Files.write(tmp.resolve("jre.tar.gz"), new byte[]{1}), "sha", Jre.VERSION);
-        Trial.Env env = new Trial.Env(docker, jar, settings, jre, Images.AGENT_TAG, "grader:1", Map.of(), null, null, null,
-                new Tuning(50, "high", 32768, 200000, 1.0, 200000), null,
-                "4g", 2.0, "1g", true, false, Map.of("input", 1.0), "run1", "jllm", null, new Semaphore(1));
+        AgentRun.Setup setup = new AgentRun.Setup("jllm", jar, settings, jre, null, Map.of(), null, null, null,
+                new Tuning(50, "high", 32768, 200000, 1.0, 200000), "1g", true, Map.of("input", 1.0), null);
+        Trial.Env env = new Trial.Env(docker, setup, Images.AGENT_TAG, "grader:1", null, "4g", 2.0, false, "run1", null, null,
+                new Semaphore(1));
         Task task = Catalog.load(upstream).get(0);
         Path out = tmp.resolve("results/harness-bench/run1/tasks/T-1/trial-1");
 
@@ -122,7 +126,7 @@ class HarnessContainerTest {
         List<String> run = calls.stream().filter(c -> c.get(0).equals("run") && c.contains("-d") && c.contains(Images.AGENT_TAG))
                 .findFirst().orElseThrow();
         assertTrue(String.join(" ", run).contains("--name jllm-hb-run1-t1-T-1 --user root --memory 4g --memory-swap 4g --cpus 2 "
-                + "--pids-limit 512 --network bridge --label jllm-harness-bench=1"), run.toString());
+                + "--pids-limit 512 --network none --label jllm-harness-bench=1"), run.toString());
         String cli = calls.stream().filter(c -> c.get(0).equals("exec") && String.join(" ", c).contains("jllm-cli.jar"))
                 .map(c -> String.join(" ", c)).findFirst().orElseThrow();
         assertTrue(cli.contains("-u 1000 -w /workspace"), cli);
@@ -149,9 +153,9 @@ class HarnessContainerTest {
         Path solution = Files.createDirectories(task.dir().resolve("tests/reference"));
         Files.writeString(solution.resolve("out.txt"), "solved");
         Files.writeString(solution.resolve("setup_reference.py"), "not part of the solution");
-        Trial.Env env = new Trial.Env(docker, null, null, null, null, "grader:1", Map.of(), null, null, null,
-                new Tuning(150, "high", 32768, 200000, 1.0, 200000), null, "4g", 2.0, "1g", false, true, Map.of(), "run3",
-                "reference", null, new Semaphore(1));
+        AgentRun.Setup setup = new AgentRun.Setup("reference", null, null, null, null, Map.of(), null, null, null,
+                new Tuning(150, "high", 32768, 200000, 1.0, 200000), "1g", false, Map.of(), null);
+        Trial.Env env = new Trial.Env(docker, setup, null, "grader:1", null, "4g", 2.0, true, "run3", null, null, new Semaphore(1));
         Path out = tmp.resolve("t3");
 
         Trial.Result r = Trial.run(env, task, out, 1);
@@ -174,9 +178,10 @@ class HarnessContainerTest {
     void aFailingGraderIsAnInfrastructureError() throws Exception {
         Files.writeString(state.resolve("grader-rc"), "2");
         Files.writeString(state.resolve("grader-err"), "Traceback: boom");
-        Trial.Env env = new Trial.Env(docker, null, null, null, Images.MINI_TAG, "grader:1", Map.of("ANTHROPIC_API_KEY", "k"), "anthropic",
-                "claude-haiku-5-5", null,
-                new Tuning(7, "high", 32768, 200000, 1.0, 200000), 60, "4g", 2.0, "1g", false, false, Map.of(), "run2", "mini", null, new Semaphore(1));
+        AgentRun.Setup setup = new AgentRun.Setup("mini", null, null, null, null, Map.of("ANTHROPIC_API_KEY", "k"), "anthropic",
+                "claude-haiku-5-5", null, new Tuning(7, "high", 32768, 200000, 1.0, 200000), "1g", false, Map.of(), null);
+        Trial.Env env = new Trial.Env(docker, setup, Images.AGENT_TAG, "grader:1", 60, "4g", 2.0, false, "run2", "bridge", null,
+                new Semaphore(1));
         Trial.Result r = Trial.run(env, Catalog.load(upstream).get(1), tmp.resolve("t2"), 1);
         assertEquals("grader: grader exited 2: Traceback: boom", r.error());
         assertEquals(1, r.cli().turns(), "one assistant step in the trajectory");
@@ -204,13 +209,16 @@ class HarnessContainerTest {
         git(upstream, "init", "-q");
         git(upstream, "-c", "user.name=t", "-c", "user.email=t@t", "add", "-A");
         git(upstream, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x");
+        // the mini bundle is in the cache already (no download, no build)
+        Path cache = Files.createDirectories(tmp.resolve("results/_cache"));
+        Files.write(cache.resolve("mini-" + Agents.DEFAULT_MINI_VERSION + "-py" + Agents.PYTHON_VERSION.replace('+', '-') + ".tar.gz"),
+                new byte[]{1});
         HarnessCli cli = new HarnessCli(repo, tmp.resolve("results"), e -> docker, Trial::run);
         List<String> log = new ArrayList<>();
         int exit = cli.main(HarnessCli.parse(List.of("--fake", "--agent", "mini", "--limit", "2", "--run-id", "fk", "--upstream",
                 upstream.toString(), "--workers", "2")), System.getenv(), log::add);
         assertEquals(0, exit, String.join("\n", log));
         assertTrue(log.contains("building image jllm-hb-agent:2 (first time only)"), log.toString());
-        assertTrue(log.contains("building image jllm-hb-mini:2 (first time only)"), log.toString());
         String commit = git(upstream, "rev-parse", "HEAD").strip();
         String graderTag = Images.graderTag(commit);
         assertTrue(log.contains("building image " + graderTag + " (first time only)"), log.toString());

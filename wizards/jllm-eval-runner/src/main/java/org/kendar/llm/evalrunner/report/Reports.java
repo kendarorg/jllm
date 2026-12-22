@@ -147,6 +147,57 @@ public final class Reports {
         return RunFinder.find(results, store);
     }
 
+    private static final java.util.regex.Pattern BENCH_NAME = java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]*");
+    private static final java.util.regex.Pattern STAMP = java.util.regex.Pattern.compile("\\d{8}-\\d{6}");
+
+    /**
+     * What deleting an unfinished run removes, relative to the repository: its batch folders ({@code <stamp>-bNN}), its
+     * run or plan folder ({@code <stamp>}) and its total ({@code <stamp>-*.md}) under {@code eval/results/<bench>}.
+     *
+     * @throws IllegalArgumentException for a bad name or a run with nothing on disk
+     * @throws IllegalStateException    for a final or recorded run: those are kept
+     */
+    public List<String> unfinishedFiles(String bench, String stamp) {
+        Path root = results.getParent().getParent();
+        return unfinishedPaths(bench, stamp).stream().map(p -> root.relativize(p).toString().replace('\\', '/')).toList();
+    }
+
+    /** Deletes what {@link #unfinishedFiles} lists. */
+    public List<String> deleteUnfinished(String bench, String stamp) {
+        List<String> files = unfinishedFiles(bench, stamp);
+        unfinishedPaths(bench, stamp).forEach(StoreService::deleteTree);
+        return files;
+    }
+
+    private List<Path> unfinishedPaths(String bench, String stamp) {
+        if (bench == null || stamp == null || !BENCH_NAME.matcher(bench).matches() || !STAMP.matcher(stamp).matches()) {
+            throw new IllegalArgumentException("Bad run: " + bench + "/" + stamp);
+        }
+        Optional<RunEntry> entry = findRuns().stream().filter(r -> r.bench().equals(bench) && r.stamp().equals(stamp)).findFirst();
+        if (entry.isPresent() && (entry.get().isFinal() || entry.get().recorded())) {
+            throw new IllegalStateException("Run " + bench + "/" + stamp + " is " + (entry.get().recorded() ? "recorded" : "final")
+                    + ": only an unfinished run is deleted here");
+        }
+        Path dir = results.resolve(bench);
+        List<Path> out = new ArrayList<>();
+        if (Files.isDirectory(dir)) {
+            try (Stream<Path> s = Files.list(dir)) {
+                s.filter(p -> {
+                    String n = p.getFileName().toString();
+                    java.util.regex.Matcher m = BenchIndex.BATCH_ID.matcher(n);
+                    return n.equals(stamp) || Files.isDirectory(p) && m.matches() && m.group(1).equals(stamp)
+                            || Files.isRegularFile(p) && n.startsWith(stamp + "-") && n.endsWith(".md");
+                }).sorted(Comparator.comparing(p -> p.getFileName().toString())).forEach(out::add);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        if (out.isEmpty()) {
+            throw new IllegalArgumentException("No run " + bench + "/" + stamp + " in eval/results");
+        }
+        return out;
+    }
+
     /** Renders the stale summaries of {@code bench}, then records the run in the store (replacing it when it is there). */
     public Recorded record(String bench, String stamp, String job) {
         renderSummaries(results.resolve(bench), job);

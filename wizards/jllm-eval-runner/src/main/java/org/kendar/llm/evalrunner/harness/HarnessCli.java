@@ -4,6 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.evalrunner.agent.AgentRun;
+import org.kendar.llm.evalrunner.agent.Agents;
+import org.kendar.llm.evalrunner.agent.ModelProxy;
+import org.kendar.llm.evalrunner.agent.Tuning;
 import org.kendar.llm.evalrunner.docker.ContainerError;
 import org.kendar.llm.evalrunner.docker.DockerCli;
 import org.kendar.llm.evalrunner.docker.Downloads;
@@ -20,7 +24,7 @@ import org.kendar.llm.evalrunner.run.Limits;
 import org.kendar.llm.evalrunner.run.ReportJson;
 import org.kendar.llm.evalrunner.run.RunBudget;
 import org.kendar.llm.evalrunner.run.RunEnv;
-import org.kendar.llm.evalrunner.swe.OpenCode;
+import org.kendar.llm.evalrunner.swe.Profile;
 import org.kendar.llm.evalrunner.swe.SweRunner;
 
 import java.io.IOException;
@@ -66,21 +70,21 @@ public final class HarnessCli implements JobManager.Step {
     static final int EXIT_UNFINISHED = 3;
     static final int EXIT_USAGE_LIMIT = 75;
     static final int EXIT_INTERRUPTED = 130;
-    static final int DEFAULT_MAX_TURNS = 150;
-    static final String DEFAULT_THINKING = "high";
-    static final int DEFAULT_MAX_OUTPUT = 32768;
-    static final int DEFAULT_CONTEXT = 200000;
-    static final double DEFAULT_TEMPERATURE = 1.0;
+    static final int DEFAULT_MAX_TURNS = Tuning.DEFAULT_MAX_TURNS;
+    static final String DEFAULT_THINKING = Tuning.DEFAULT_THINKING;
+    static final int DEFAULT_MAX_OUTPUT = Tuning.DEFAULT_MAX_OUTPUT;
+    static final int DEFAULT_CONTEXT = Tuning.DEFAULT_CONTEXT;
+    static final double DEFAULT_TEMPERATURE = Tuning.DEFAULT_TEMPERATURE;
     static final int DEFAULT_TIMEOUT_CAP = 7200;
     static final int DEFAULT_TRIALS = 1;
     static final int DEFAULT_WORKERS = 2;
     static final int DEFAULT_SCORE_WORKERS = 2;
     /** Options that fix the result of a run: a resume may repeat them but not change them (value kept in the spec). */
-    static final List<String> RESUME_FIXED = List.of("trials", "agent", "opencode_version", "provider", "model", "base_url",
+    static final List<String> RESUME_FIXED = List.of("trials", "agent", "agent_version", "net", "network", "system_prompt_file", "domain", "provider", "model", "base_url",
             "thinking", "max_turns", "max_output", "context", "temperature", "max_model_len", "model_version", "reasoning_parser",
             "server_thinking", "timeout", "memory", "cpus", "xmx", "max_task_cost", "max_run_cost");
-    static final List<String> AGENTS = List.of("jllm", "opencode", "mini");
-    static final List<String> THINKING = List.of("off", "minimal", "low", "medium", "high");
+    static final List<String> AGENTS = AgentRun.AGENTS;
+    static final List<String> THINKING = Tuning.THINKING;
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     private static final DateTimeFormatter ISO_SECONDS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
@@ -117,7 +121,12 @@ public final class HarnessCli implements JobManager.Step {
         String reasoningParser;
         String serverThinking;
         String agent;
-        String opencodeVersion;
+        String agentVersion;
+        String net;
+        String network;
+        List<String> keyEnv = new ArrayList<>();
+        String systemPromptFile;
+        String domain;
         String provider;
         String model;
         String baseUrl;
@@ -137,7 +146,11 @@ public final class HarnessCli implements JobManager.Step {
             return switch (name) {
                 case "trials" -> trials;
                 case "agent" -> agent;
-                case "opencode_version" -> opencodeVersion;
+                case "agent_version" -> agentVersion;
+                case "net" -> net;
+                case "network" -> network;
+                case "domain" -> domain;
+                case "system_prompt_file" -> systemPromptFile == null ? null : Path.of(systemPromptFile).toAbsolutePath().normalize().toString();
                 case "provider" -> provider;
                 case "model" -> model;
                 case "base_url" -> baseUrl;
@@ -257,7 +270,12 @@ public final class HarnessCli implements JobManager.Step {
                 case "--run-id" -> o.runId = v;
                 case "--resume" -> o.resume = v;
                 case "--agent" -> o.agent = choice(name, v, AGENTS);
-                case "--opencode-version" -> o.opencodeVersion = v;
+                case "--agent-version" -> o.agentVersion = v;
+                case "--net" -> o.net = choice(name, v, List.of("closed", "open"));
+                case "--network" -> o.network = v;
+                case "--key-env" -> o.keyEnv.add(v);
+                case "--system-prompt-file" -> o.systemPromptFile = v;
+                case "--domain" -> o.domain = v;
                 case "--provider" -> o.provider = v;
                 case "--model" -> o.model = v;
                 case "--base-url" -> o.baseUrl = v;
@@ -329,6 +347,17 @@ public final class HarnessCli implements JobManager.Step {
         if (a.reference && !spec.path("reference").asBoolean(false)) {
             bad.add("--reference");
         }
+        String prompt = str(spec.get("system_prompt_file"));
+        if (prompt != null) {
+            Path p = Path.of(prompt);
+            try {
+                if (!Files.isRegularFile(p) || !Profile.sha256(p).equals(str(spec.get("system_prompt_sha256")))) {
+                    bad.add("the system prompt file " + p + " changed or is missing since the run started");
+                }
+            } catch (IOException e) {
+                bad.add("the system prompt file " + p + ": " + e.getMessage());
+            }
+        }
         if (!a.levels.isEmpty() && !levelsOf(a).equals(Levels.ofSpec(spec))) {
             bad.add("--level (the run has " + Levels.label(Levels.ofSpec(spec)) + ")");
         }
@@ -377,7 +406,7 @@ public final class HarnessCli implements JobManager.Step {
         int trials = trialsOf(a);
         List<Task> chosen;
         try {
-            chosen = Catalog.select(catalog, levels, a.ids, a.limit);
+            chosen = Catalog.select(catalog, levels, a.domain, a.ids, a.limit);
         } catch (IllegalArgumentException e) {
             throw new Exit(EXIT_BAD, "ERROR: " + e.getMessage());
         }
@@ -389,8 +418,29 @@ public final class HarnessCli implements JobManager.Step {
         ArrayNode ids = s.putArray("task_ids");
         chosen.forEach(t -> ids.add(t.taskId()));
         s.put("trials", trials);
-        s.put("agent", a.agent != null && !a.agent.isEmpty() ? a.agent : "jllm");
-        s.put("opencode_version", a.opencodeVersion != null && !a.opencodeVersion.isEmpty() ? a.opencodeVersion : Agents.DEFAULT_OPENCODE_VERSION);
+        String agent = a.agent != null && !a.agent.isEmpty() ? a.agent : "jllm";
+        s.put("agent", agent);
+        s.put("agent_version", a.agentVersion != null && !a.agentVersion.isEmpty() ? a.agentVersion
+                : "opencode".equals(agent) ? Agents.DEFAULT_OPENCODE_VERSION : "mini".equals(agent) ? Agents.DEFAULT_MINI_VERSION : null);
+        s.put("domain", a.domain != null && !a.domain.isBlank() ? a.domain : null);
+        s.put("net", a.net != null ? a.net : "closed");
+        s.put("network", a.network);
+        a.keyEnv.forEach(s.putArray("key_env")::add);
+        if (a.systemPromptFile != null && !a.systemPromptFile.isEmpty()) {
+            Path file = Path.of(a.systemPromptFile).toAbsolutePath().normalize();
+            if (!Files.isRegularFile(file)) {
+                throw new Exit(EXIT_BAD, "ERROR: no system prompt file " + file);
+            }
+            s.put("system_prompt_file", file.toString());
+            try {
+                s.put("system_prompt_sha256", Profile.sha256(file));
+            } catch (IOException e) {
+                throw new Exit(EXIT_BAD, "ERROR: " + e.getMessage());
+            }
+        } else {
+            s.putNull("system_prompt_file");
+            s.putNull("system_prompt_sha256");
+        }
         boolean noModel = a.fake || a.reference;
         s.put("provider", noModel ? null : a.provider);
         s.put("model", noModel ? null : a.model);
@@ -455,21 +505,9 @@ public final class HarnessCli implements JobManager.Step {
                 level);
     }
 
-    /** The agent's result with what the runner measured itself: its time and, with a proxy, turns, tokens and cost. */
+    /** The agent's result with what the runner measured itself ({@link AgentRun#measured}). */
     static JllmResult measured(Trial.Result r, Map<String, Double> pricing) {
-        JllmResult c = r.cli();
-        JsonNode p = r.proxy();
-        if (p == null) {
-            return new JllmResult(c.outcome(), c.chatId(), c.turns(), r.agentMs(), c.usage(), c.costUsd(), c.denied(), c.deniedCount(),
-                    c.error());
-        }
-        JllmResult.Usage u = new JllmResult.Usage(p.path("input").asLong(0), p.path("output").asLong(0), p.path("cache_read").asLong(0),
-                p.path("cache_write").asLong(0), p.path("thinking").asLong(0));
-        double cost = pricing.isEmpty() ? c.costUsd() : (u.input() * pricing.getOrDefault("input", 0.0)
-                + u.output() * pricing.getOrDefault("output", 0.0) + u.cacheRead() * pricing.getOrDefault("cache-read", 0.0)
-                + u.cacheCreation() * pricing.getOrDefault("cache-write", 0.0)) / 1_000_000.0;
-        return new JllmResult(c.outcome(), c.chatId(), p.path("calls").asLong(0), r.agentMs(), u, cost, c.denied(), c.deniedCount(),
-                c.error());
+        return AgentRun.measured(r.cli(), r.agentMs(), r.proxy(), pricing);
     }
 
     private static Double dbl(JsonNode v) {
@@ -526,7 +564,16 @@ public final class HarnessCli implements JobManager.Step {
                 throw new Exit(EXIT_BAD, "ERROR: " + e.getMessage());
             }
         }
-        List<String> keyNames = fake || reference ? List.of() : SweRunner.keyEnvNames(provider, List.of());
+        List<String> extraKeys = new ArrayList<>();
+        spec.path("key_env").forEach(k -> extraKeys.add(k.asText()));
+        List<String> keyNames = fake || reference ? List.of() : SweRunner.keyEnvNames(provider, extraKeys);
+        String net = spec.path("net").asText("closed");
+        String network = str(spec.get("network"));
+        boolean noModel = fake || reference;
+        if (!noModel && "closed".equals(net) && (network == null || network.isEmpty())) {
+            throw new Exit(EXIT_BAD, "ERROR: a closed-network run with a real model needs --network: an internal docker network "
+                    + "where only the model endpoint is reachable (or --net open)");
+        }
         Map<String, String> keys = new LinkedHashMap<>();
         keyNames.forEach(n -> {
             if (env.containsKey(n)) {
@@ -546,6 +593,11 @@ public final class HarnessCli implements JobManager.Step {
             docker = dockers.apply(env);
             DockerCli.DaemonInfo info = docker.connect();
             proposal = DockerCli.proposeWorkers(info.ncpu(), info.memTotal());
+            if (!noModel && "closed".equals(net)) {
+                docker.checkInternalNetwork(network);
+            } else if (network != null && !network.isEmpty()) {
+                docker.checkNetworkExists(network);
+            }
         } catch (ContainerError e) {
             throw new Exit(EXIT_BAD, "ERROR: " + e.getMessage());
         }
@@ -559,25 +611,34 @@ public final class HarnessCli implements JobManager.Step {
                 + model + ", " + workers + " worker(s), " + scoreWorkers + " score worker(s)");
 
         Trial.Env trialEnv;
-        String opencodeSha = null;
+        String agentSha = null;
         String commit;
         try {
             Path cache = results.resolve("_cache");
             Path jar = "jllm".equals(agent) ? RunEnv.findJar(repo, env) : null;
+            String version = str(spec.get("agent_version"));
+            String agentImage = reference ? null : Images.ensureAgent(docker, log);
             Path opencode = null;
+            Path miniBundle = null;
             if ("opencode".equals(agent)) {
-                opencode = OpenCode.ensureArchive(cache, spec.path("opencode_version").asText(Agents.DEFAULT_OPENCODE_VERSION));
-                opencodeSha = Downloads.sha256(opencode);
+                opencode = Agents.ensureOpencode(cache, version == null ? Agents.DEFAULT_OPENCODE_VERSION : version);
+                agentSha = Downloads.sha256(opencode);
+            } else if ("mini".equals(agent)) {
+                miniBundle = Agents.ensureMiniBundle(cache, version == null ? Agents.DEFAULT_MINI_VERSION : version, docker, agentImage, log);
+                agentSha = Downloads.sha256(miniBundle);
             }
             commit = Upstream.commit(upstream, env);
             Jre jre = "jllm".equals(agent) ? Jre.ensure(cache) : null;
-            String agentImage = reference ? null : "mini".equals(agent) ? Images.ensureMini(docker, log) : Images.ensureAgent(docker, log);
             String graderImage = Images.ensureGrader(docker, upstream, commit, log);
             JsonNode timeout = spec.get("timeout");
-            trialEnv = new Trial.Env(docker, jar, repo.resolve("eval").resolve("jllm-harness-bench").resolve("settings.json"), jre,
-                    agentImage, graderImage, keys, provider, str(spec.get("model")), str(spec.get("base_url")), tuning(spec), timeout == null || timeout.isNull() ? null : timeout.asInt(),
-                    spec.path("memory").asText("4g"), spec.path("cpus").asDouble(2.0), spec.path("xmx").asText("1g"), fake, reference, pricing,
-                    runId.replace(":", "-"), agent, opencode, new Semaphore(scoreWorkers));
+            AgentRun.Setup setup = new AgentRun.Setup(agent, jar, repo.resolve("eval").resolve("jllm-harness-bench").resolve("settings.json"),
+                    jre, opencode, keys, provider, str(spec.get("model")), str(spec.get("base_url")), tuning(spec),
+                    spec.path("xmx").asText("1g"), fake, pricing,
+                    str(spec.get("system_prompt_file")) == null ? null : Path.of(str(spec.get("system_prompt_file"))));
+            trialEnv = new Trial.Env(docker, setup, agentImage, graderImage, timeout == null || timeout.isNull() ? null : timeout.asInt(),
+                    spec.path("memory").asText("4g"), spec.path("cpus").asDouble(2.0), reference, runId.replace(":", "-"),
+                    noModel ? null : "open".equals(net) && (network == null || network.isEmpty()) ? "bridge" : network,
+                    miniBundle, new Semaphore(scoreWorkers));
         } catch (IOException | ContainerError e) {
             throw new Exit(EXIT_FAILED, "ERROR: " + e.getMessage());
         }
@@ -607,11 +668,17 @@ public final class HarnessCli implements JobManager.Step {
         params.put("memory", spec.path("memory").asText());
         params.put("cpus", spec.path("cpus").asDouble());
         params.put("xmx", spec.path("xmx").asText());
-        params.put("isolated", false);
+        params.put("network", noModel ? null : "open".equals(net) ? "open (internet reachable, not isolated)" : "model-endpoint-only");
+        params.put("isolated", noModel || "closed".equals(net));
         params.put("agent", agent);
+        if (str(spec.get("system_prompt_file")) != null) {
+            params.put("system_prompt_file", str(spec.get("system_prompt_file")));
+            params.put("system_prompt_sha256", str(spec.get("system_prompt_sha256")));
+        }
         params.put("web", "off");
-        if (opencodeSha != null) {
-            params.put("opencode_sha256", opencodeSha);
+        if (agentSha != null) {
+            params.put("agent_version", str(spec.get("agent_version")));
+            params.put("agent_sha256", agentSha);
         }
         Double maxTask = dbl(spec.get("max_task_cost"));
         Double maxRun = dbl(spec.get("max_run_cost"));
@@ -712,7 +779,7 @@ public final class HarnessCli implements JobManager.Step {
                         }
                         return null;
                     }
-                    JllmResult measured = measured(r, ctx.env() == null ? Map.of() : ctx.env().pricing());
+                    JllmResult measured = measured(r, ctx.env() == null ? Map.of() : ctx.env().setup().pricing());
                     TaskRow row = rowOf(r, u.trial(), measured, ctx.tasks().get(u.taskId()).level());
                     synchronized (lock) {
                         List<String> over = ctx.shared().budget.record(u.taskId(), measured);

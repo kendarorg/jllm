@@ -59,6 +59,13 @@ process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one 
   `mini-traj.json`), `workspace.tar`, `grade.json`. Each row keeps the proxy's figures (tokens, thinking, `calls`,
   `calls_with_usage`) and, in `harness_usage`, the harness's own (input, output, thinking, cache read, cache write) as
   the harness reports them: whether a harness's output includes its thinking differs between harnesses.
+- **Agents:** `--agent jllm|opencode|mini`, `--agent-version` (opencode: `latest/download` or `download/vX.Y.Z`; mini:
+  `latest` or a mini-swe-agent version). The agent run is shared with [jllm-swe](../jllm-swe/README.md)
+  (`org.kendar.llm.evalrunner.agent.AgentRun`): user 1000, the proxy, the settings. mini comes as a bundle (a
+  self-contained Python with mini-swe-agent, built once into `eval/results/_cache/`, extracted into `/mini`).
+- **Network:** `--net closed` (default: an internal Docker network, `--network`, where only the model endpoint is
+  reachable) or `--net open` (`bridge` or `--network`; the run is not isolated). Fake and reference runs have no network.
+- **Keys:** the provider's key variable, and `--key-env NAME` (repeatable) for more variables handed to the agent.
 - **Workers:** `--workers N` task containers (default 2).
   `--score-workers N` caps the grader containers running at once.
 - **Caps:** `--max-task-cost`, `--max-run-cost`, opt-in. A capped run is marked and is never a benchmark result.
@@ -70,7 +77,7 @@ process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one 
 - **Daemon:** the `DOCKER_HOST` the eval runner selects, through the docker CLI; it must be x86_64 (the benchmark images are).
   Not implemented: a requests-per-minute pacer in front of the model endpoint (use fewer workers for a rate-limited key).
 - **Images:** `jllm-hb-agent:2` (Python with upstream's task toolchain, git, node, ripgrep; the jar and the JRE are copied into each container),
-  `jllm-hb-mini:2` (plus mini-SWE-agent), `jllm-hb-grader:<commit>` (upstream's `docker/grader/Dockerfile` unchanged),
+  `jllm-hb-grader:<commit>` (upstream's `docker/grader/Dockerfile` unchanged),
   built once with `docker build` from a context on stdin.
 - **Grading:** the final workspace and the agent's `/runtime` go to named volumes; upstream's grader runs read-only, without network or
   capabilities. The mutation report (protected paths, undeclared changes) is upstream's `oracle_contract`, run in the

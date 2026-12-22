@@ -51,7 +51,12 @@ public final class Catalog {
      * The tasks of {@code levels}, sorted by id; {@code ids} picks exact ids instead (an unknown one, one left out or one
      * of another level: {@link IllegalArgumentException}); the first {@code limit} of the list when given.
      */
-    public static List<Task> select(List<Task> tasks, List<String> levels, List<String> ids, Integer limit) {
+    /**
+     * The tasks of the levels (and of {@code domain}, when not blank), sorted by id; or the {@code ids}, each of which
+     * must be in the levels and the domain. Then the first {@code limit}.
+     */
+    public static List<Task> select(List<Task> tasks, List<String> levels, String domain, List<String> ids, Integer limit) {
+        boolean anyDomain = domain == null || domain.isBlank();
         Map<String, Task> byId = new LinkedHashMap<>();
         tasks.forEach(t -> byId.put(t.taskId(), t));
         List<Task> out;
@@ -70,15 +75,22 @@ public final class Catalog {
             if (!wrong.isEmpty()) {
                 throw new IllegalArgumentException("not in the requested levels " + Levels.label(levels) + ": " + String.join(", ", wrong));
             }
+            List<String> other = out.stream().filter(t -> !anyDomain && !domain.equals(t.domain()))
+                    .map(t -> t.taskId() + " is in " + t.domain()).toList();
+            if (!other.isEmpty()) {
+                throw new IllegalArgumentException("not in the domain " + domain + ": " + String.join(", ", other));
+            }
         } else {
             out = tasks.stream().filter(t -> t.level() != null && levels.contains(t.level()))
+                    .filter(t -> anyDomain || domain.equals(t.domain()))
                     .sorted(Comparator.comparing(Task::taskId, PyFmt.CODE_POINT_ORDER)).toList();
         }
         return limit != null && limit != 0 ? out.subList(0, Math.min(limit, out.size())) : out;
     }
 
     /** The ids of {@link #select} on the catalog of {@code upstream}. */
-    public static List<String> ids(Path upstream, List<String> levels, List<String> ids, Integer limit) throws IOException {
-        return select(load(upstream), levels, ids, limit).stream().map(Task::taskId).toList();
+    public static List<String> ids(Path upstream, List<String> levels, String domain, List<String> ids, Integer limit)
+            throws IOException {
+        return select(load(upstream), levels, domain, ids, limit).stream().map(Task::taskId).toList();
     }
 }

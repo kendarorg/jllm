@@ -57,12 +57,14 @@ class MiniScoreTest {
                 "swebench.harness.run_evaluation", "--dataset_name", "D/x", "--split", "test", "--predictions_path",
                 b.toAbsolutePath().resolve("predictions.jsonl").toString(), "--max_workers", "2", "--run_id",
                 "20261217-090000-batch-01", "--cache_level", "env", "--instance_ids", "a", "b"), c.command());
-        assertEquals(Map.of("PYTHONUTF8", "1"), c.env());
+        assertEquals("1", c.env().get("PYTHONUTF8"));
+        // every OS: the decode fix; no winshim off Windows
+        assertTrue(c.env().get("PYTHONPATH").startsWith(tmp.resolve("eval/jllm-swe/harnessfix").toString() + File.pathSeparator));
         assertEquals(b.toAbsolutePath(), c.cwd());
         MiniScore.HarnessCall w = new MiniScore(tmp, true).harnessCommand(b.resolve("predictions.jsonl"), MiniScore.runId(b), "uv", "D", "test", 1, List.of());
         assertFalse(w.command().contains("--instance_ids"));
-        assertTrue(w.env().get("PYTHONPATH").startsWith(
-                tmp.resolve("eval/jllm-swe/winshim").toString() + File.pathSeparator));
+        assertTrue(w.env().get("PYTHONPATH").startsWith(tmp.resolve("eval/jllm-swe/harnessfix").toString() + File.pathSeparator
+                + tmp.resolve("eval/jllm-swe/winshim") + File.pathSeparator));
     }
 
     @Test

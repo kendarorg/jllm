@@ -129,11 +129,6 @@ public final class CommandBuilder {
                         }
                     }
                 }
-                case "preset" -> {
-                    if (!value.isEmpty() && !"none".equals(value) && !workspace.presets(field).contains(value)) {
-                        throw RunnerException.badRequest(field.label() + ": no preset '" + value + "'");
-                    }
-                }
                 default -> {
                     if (!value.isEmpty()) {
                         check(field, value);

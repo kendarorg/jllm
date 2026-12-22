@@ -22,12 +22,12 @@ java -jar wizards/jllm-eval-runner/target/jllm-eval-runner.jar
 | Page | What it does |
 |---|---|
 | Checks | uv, Maven, Docker daemon (the selected one, see below; architecture, suggested workers `min(CPUs / 2, memory GB / 4)`), jllm-cli jar; a button builds the jar. |
-| Environment | Variables given to every job: `DOCKER_HOST`, `PRICE_INPUT`, `PRICE_OUTPUT`, `PRICE_CACHE_READ`, `PRICE_CACHE_WRITE`, `JLLM_CLI_JAR`, and the provider keys. Also **Presets**: the **Active preset** is chosen here (saved in `settings.json`) and fills the form of every bench page when it opens; presets are saved from any page (sidebar **Save** or the "Presets" card of a bench page: all the values of its form, no keys) and deleted here. |
-| jllm-eval | The feature suite through Maven: a preset of `eval/presets/*.env` plus the `TARGET_*`, `JUDGE_*` and run settings as form fields. See [jllm-eval](../../eval/jllm-eval/README.md#running). |
+| Environment | Variables given to every job: `DOCKER_HOST`, `PRICE_INPUT`, `PRICE_OUTPUT`, `PRICE_CACHE_READ`, `PRICE_CACHE_WRITE`, `JLLM_CLI_JAR`, and the provider keys. Also **Presets**: the **Active preset** is chosen here (saved in `settings.json`) and fills the form of every bench page when it opens; presets are saved from any page (sidebar **Save** or the "Presets" card of a bench page: all the values of its form, no keys) and deleted here. The `*.env` files of `eval/presets` are presets too (read-only; saving under the same name keeps a copy in `settings.json`); any `*API_KEY*` line in them is ignored. |
+| jllm-eval | The feature suite through Maven: the `TARGET_*`, `JUDGE_*` and run settings as form fields, filled from the active preset. See [jllm-eval](../../eval/jllm-eval/README.md#running). |
 | llama.cpp server | `up`, `status` or `down` of the llama.cpp server of `eval/jllm-eval/docker` on a remote Docker host with a GPU. See [Guided server setup](../../eval/jllm-eval/README.md#guided-server-setup). |
 | harness-bench | The `jllm-harness-bench` step (Java, in the job's process) in batches. **What to run**: one checkbox each for jllm, opencode, mini, reference and fake. Options: see [jllm-harness-bench](../../eval/jllm-harness-bench/README.md). |
 | SWE-bench | One page, the **Agent** select picks jllm (the `jllm-swe` step, Java, in the job's process), mini-SWE-agent or opencode: same instances, same scorer, in batches. See [jllm-swe](../../eval/jllm-swe/README.md). |
-| Reports | Lists every raw run of `eval/results` (batches, scored, final, recorded). Actions: render the summaries of runs with newer data, rewrite `eval/index.md` and the pages under `eval/data`, record a finished run in the store `eval/data` (or replace it from its raw output), rewrite a run's total, compare checked harness-bench runs task by task, rebuild the jllm-eval run reports and summary. |
+| Reports | Lists every raw run of `eval/results` (batches, scored, final, recorded). Actions: render the summaries of runs with newer data, rewrite `eval/index.md` and the pages under `eval/data`, record a finished run in the store `eval/data` (or replace it from its raw output), rewrite a run's total, compare checked harness-bench runs task by task, rebuild the jllm-eval run reports and summary. **Delete** removes the raw output of an unfinished run (not final, not recorded): its batch folders, its run or plan folder and its total, after listing them; refused while a job runs. |
 | Jobs | Every job with its state, exit code and live log; **Stop**. |
 | Runs | The recorded runs of every eval (`eval/data`, see [Results](../../eval/README.md#results)): per run a **Detail** checkbox (publishes `eval/data/<eval>/runs/<id>.md`), a Markdown **Note** (`notes/<n>.md`, linked from the run's row), **Rebuild** from the raw output when it is on this machine, **Delete** after a confirmation that lists everything removed: the run's lines and pages, its raw output and the files of the jobs that produced it (raw paths and jobs another run also lists stay). **Rebuild all** rebuilds every run whose raw output is here; of the others, it computes the averages (duration and tokens per task) again from their task lines in the store. Changes are refused while a job runs. |
 | Results | `eval/index.md`, the pages of `eval/data`, the run folders and their `summary.md`. |
@@ -42,9 +42,9 @@ keep the other options as in the original run).
 
 ### jllm-eval
 
-- Every setting comes from the form, else the preset, else the provider default. A blank field shows the preset's value.
+- Every setting comes from the form (filled from the active preset), else the provider default.
 - Keys: `TARGET_API_KEY` / `JUDGE_API_KEY`, then `ANTHROPIC_API_KEY` / `NVIDIA_API_KEY`; a judge on the target's
-  provider shares the target key; `ollama` and `llamacpp` use `none`. A preset with a key line is refused.
+  provider shares the target key; `ollama` and `llamacpp` use `none`. Keys are never read from a preset.
 - Both endpoints are checked (they answer and serve the model) before Maven starts.
 
 ### llama.cpp server
@@ -122,8 +122,8 @@ are computed by the runner in Java (`report/`).
 ## Adding a bench
 
 Benches are declared in `src/main/resources/benches.json`: title, group, working folder, driver (`jllm-eval`,
-`llama-server`, `harness-bench`, `swe-jllm`, `swe-mini`, `swe-opencode`, `reports`, in `driver/`), required checks,
+`llama-server`, `harness-bench`, `swe-bench`, `reports`, in `driver/`), required checks,
 key variables, run folders and resume rules, and the fields (`text`, `number`, `decimal`, `select`, `bool`, `list`,
-`checks`, `preset`, `run`; with a `flag` the field is a command-line option, otherwise the driver
+`checks`, `run`; with a `flag` the field is a command-line option, otherwise the driver
 reads its value). Drivers are Java classes in `driver/`; jobs run in `job/JobWorker`.
 `BenchCatalogTest` checks every bench loads and its folders exist.

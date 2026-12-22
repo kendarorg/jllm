@@ -56,23 +56,31 @@ class HarnessTest {
     }
 
     @Test
+    void domainNarrowsTheLevels() throws IOException {
+        assertEquals(List.of("g"), ids(Catalog.select(tasks(), List.of("base", "lev1"), "Research", List.of(), null)));
+        assertEquals(List.of("a", "b", "c", "g"), ids(Catalog.select(tasks(), List.of("base", "lev1"), " ", List.of(), null)));
+        assertEquals(List.of("c"), ids(Catalog.select(tasks(), List.of("lev1"), "Finance", List.of("c"), null)));
+        assertThrows(IllegalArgumentException.class, () -> Catalog.select(tasks(), List.of("lev1"), "Finance", List.of("g"), null));
+    }
+
+    @Test
     void selectionJoinsTheLevelsSortedById() throws IOException {
-        assertEquals(List.of("a", "b"), ids(Catalog.select(tasks(), List.of("base"), List.of(), null)));
-        assertEquals(List.of("a"), ids(Catalog.select(tasks(), List.of("base"), List.of(), 1)));
-        assertEquals(List.of("c", "g"), ids(Catalog.select(tasks(), List.of("lev1"), List.of(), null)));
-        assertEquals(List.of("a", "b", "c", "g"), ids(Catalog.select(tasks(), List.of("base", "lev1"), List.of(), null)));
-        assertEquals(List.of("a", "b", "c"), ids(Catalog.select(tasks(), List.of("base", "lev1"), List.of(), 3)));
+        assertEquals(List.of("a", "b"), ids(Catalog.select(tasks(), List.of("base"), null, List.of(), null)));
+        assertEquals(List.of("a"), ids(Catalog.select(tasks(), List.of("base"), null, List.of(), 1)));
+        assertEquals(List.of("c", "g"), ids(Catalog.select(tasks(), List.of("lev1"), null, List.of(), null)));
+        assertEquals(List.of("a", "b", "c", "g"), ids(Catalog.select(tasks(), List.of("base", "lev1"), null, List.of(), null)));
+        assertEquals(List.of("a", "b", "c"), ids(Catalog.select(tasks(), List.of("base", "lev1"), null, List.of(), 3)));
     }
 
     @Test
     void idsErrors() throws IOException {
-        assertEquals(List.of("b"), ids(Catalog.select(tasks(), List.of("base"), List.of("b"), null)));
-        assertEquals(List.of("g", "a"), ids(Catalog.select(tasks(), List.of("base", "lev1"), List.of("g", "a"), null)));
+        assertEquals(List.of("b"), ids(Catalog.select(tasks(), List.of("base"), null, List.of("b"), null)));
+        assertEquals(List.of("g", "a"), ids(Catalog.select(tasks(), List.of("base", "lev1"), null, List.of("g", "a"), null)));
         for (String bad : List.of("c", "zz", "d", "e", "f")) {
-            assertThrows(IllegalArgumentException.class, () -> Catalog.select(tasks(), List.of("base"), List.of(bad), null), bad);
+            assertThrows(IllegalArgumentException.class, () -> Catalog.select(tasks(), List.of("base"), null, List.of(bad), null), bad);
         }
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> Catalog.select(tasks(), List.of("base"), List.of("c"), null));
+                () -> Catalog.select(tasks(), List.of("base"), null, List.of("c"), null));
         assertEquals("not in the requested levels base: c is in lev1", e.getMessage());
     }
 
@@ -101,7 +109,7 @@ class HarnessTest {
         ObjectNode m = Tars.manifest(Tars.dirTar(t.seedDir(), "workspace"), "workspace");
         assertEquals(List.of("src/", "src/a.py"), iterator(m));
         assertEquals(6, m.get("src/a.py").get("size").asInt());
-        assertEquals(List.of("T-1"), Catalog.ids(up, List.of("base"), List.of(), null));
+        assertEquals(List.of("T-1"), Catalog.ids(up, List.of("base"), null, List.of(), null));
         assertEquals("base", t.level());
     }
 
@@ -124,21 +132,6 @@ class HarnessTest {
         ObjectNode m = Tars.manifest(Tars.overlayTar(seed, ref, "workspace"), "workspace");
         assertEquals(List.of("repo/", "repo/a.py", "repo/keep.txt"), iterator(m));
         assertEquals(7, m.get("repo/a.py").get("size").asInt());
-    }
-
-    @Test
-    void aProxyLogThatDoesNotMatchIsReported() throws IOException {
-        JsonNode summary = PyJson.MAPPER.readTree("{\"forwarded\": 2}");
-        String two = "{\"path\": \"a\"}\n{\"path\": \"b\"}\n{\"refused\": true}\n";
-        assertEquals(null, ModelProxy.mismatch(summary, two));
-        assertEquals("proxy: 1 calls recorded, 2 forwarded", ModelProxy.mismatch(summary, "{\"path\": \"a\"}\n"));
-    }
-
-    @Test
-    void theProxyKeepsThePathOfTheEndpoint() {
-        assertEquals("http://127.0.0.1:8787", ModelProxy.harnessUrl(ModelProxy.upstream("anthropic", null)));
-        assertEquals("http://127.0.0.1:8787/v1", ModelProxy.harnessUrl(ModelProxy.upstream("llamacpp", "http://gpu:8080/v1/")));
-        assertThrows(IllegalArgumentException.class, () -> ModelProxy.upstream("gemini", null));
     }
 
     private static List<String> iterator(ObjectNode m) {
@@ -186,7 +179,8 @@ class HarnessTest {
         assertEquals(7, taskIds(HarnessCli.newSpec(opts("--limit", "30", "--level", "lev1", "--level", "base"), catalog())).size());
         ObjectNode spec = HarnessCli.newSpec(opts("--limit", "1"), catalog());
         assertEquals("{\"levels\": [\"base\"], \"task_ids\": [\"A-1\"], \"trials\": 1, \"agent\": \"jllm\", "
-                + "\"opencode_version\": \"latest/download\", \"provider\": \"p\", \"model\": \"m\", \"base_url\": null, \"thinking\": \"high\", "
+                + "\"agent_version\": null, \"domain\": null, \"net\": \"closed\", \"network\": null, \"key_env\": [], \"system_prompt_file\": null, \"system_prompt_sha256\": null, "
+                + "\"provider\": \"p\", \"model\": \"m\", \"base_url\": null, \"thinking\": \"high\", "
                 + "\"max_turns\": 150, \"max_output\": 32768, \"context\": 200000, \"temperature\": 1.0, \"max_model_len\": 200000, "
                 + "\"model_version\": \"unknown\", \"reasoning_parser\": \"unknown\", \"server_thinking\": \"unknown\", \"timeout\": null, \"memory\": \"4g\", \"cpus\": 2.0, \"xmx\": \"1g\", \"max_task_cost\": null, "
                 + "\"max_run_cost\": null, \"fake\": false, \"reference\": false}", PyJson.dumps(spec));
@@ -318,18 +312,5 @@ class HarnessTest {
         assertEquals(2, leaf.unfinished());
         assertEquals(List.of("A-1#1"), ctx.shared().usage);
         assertEquals(75, HarnessCli.exitCode(true, leaf.unfinished(), leaf.rows()));
-    }
-
-    @Test
-    void harnessThinkingIsKeptApartFromItsOtherFigures() {
-        ObjectNode mini = Agents.parseTraj("""
-                {"messages": [{"role": "assistant", "usage": {"prompt_tokens": 100, "completion_tokens": 40,
-                  "completion_tokens_details": {"reasoning_tokens": 25}}}]}""");
-        assertEquals(25, mini.get("reasoning").asLong());
-        JllmResult r = Trial.tokensResult(new Exec(0, "", ""), mini);
-        assertEquals(new JllmResult.Usage(100, 40, 0, 0, 25), r.usage());
-        assertEquals(new JllmResult.Usage(1, 2, 3, 4, 5), JllmResult.fromJson(PyJson.MAPPER.createObjectNode().put("outcome", "completed")
-                .set("usage", PyJson.MAPPER.createObjectNode().put("input", 1).put("output", 2).put("cacheRead", 3)
-                        .put("cacheCreation", 4).put("thinking", 5))).usage());
     }
 }
