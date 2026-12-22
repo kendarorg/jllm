@@ -45,6 +45,11 @@ public record StoredRun(String id, String date, String harness, String model, Li
         status = status == null ? "" : status;
     }
 
+    /** The requested levels of a harness-bench run; {@code base} for runs from before the levels. */
+    public String levels() {
+        return params.path("levels").asText("base");
+    }
+
     public boolean isFinal() {
         return "final".equals(status);
     }

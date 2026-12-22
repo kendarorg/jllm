@@ -36,7 +36,6 @@
         limit: 'Run only the first N tasks of the list, in sorted order. Blank selects by the other options (ids or all).',
         all: 'Run every task of the list. Costs the most; leave off to run a selection.',
         fake: 'Use a scripted fake model instead of a real one. Costs nothing; used to test the setup.',
-        domain: 'The task domain of the benchmark to run.',
         dockerHost: 'The docker daemon the tasks run on. Empty uses the first one that accepts a connection.',
         cacheDir: 'Folder on the docker host that keeps downloaded and built files between runs.',
         bench: 'The benchmark to run.',

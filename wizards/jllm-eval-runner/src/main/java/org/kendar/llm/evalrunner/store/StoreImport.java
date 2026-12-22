@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.evalrunner.report.MiniScore;
 import org.kendar.llm.evalrunner.report.RunInfo;
 import org.kendar.llm.evalrunner.report.RunReport;
+import org.kendar.llm.evalrunner.report.RunStats;
 import org.kendar.llm.evalrunner.report.TaskRow;
 import org.kendar.llm.evalrunner.run.ReportJson;
 
@@ -216,6 +217,7 @@ public final class StoreImport {
             extra.put("patch_files", r.patchFiles());
         }
         if (thinking) {
+            extra.put("level", RunStats.level(r));
             extra.put("thinking", r.thinking());
             if (r.thinkingSource() != null) {
                 extra.put("thinking_source", r.thinkingSource());

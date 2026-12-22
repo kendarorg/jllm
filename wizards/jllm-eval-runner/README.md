@@ -59,7 +59,8 @@ nvidia runtime), the GPU (`nvidia-smi` in the server image, on the docker host) 
 ### harness-bench
 
 The selected task ids come from the catalog of the upstream checkout (`.downloaded-libs/harness-bench`, cloned at the
-pinned commit when missing; domain, ids, first N; **All** = every runnable task of the domain). Batches of **Batch
+pinned commit when missing): the tasks of the checked **Levels** (`base`, `lev1`; `lev2` is refused until its
+containers exist) joined into one list sorted by id; ids, first N; **All** = every task of the levels). Batches of **Batch
 size** tasks with all their trials (default 5; `0`, reference and fake = one run), each its own
 run `<stamp>-bNN` (with several boxes checked the stamp of each is `<stamp>-<box>`); the plan is written to `eval/results/harness-bench/<stamp>/run.json`. A failed batch is resumed once,
 exit 75 stops the job; summaries after each batch, `<stamp>-total.md` and the record at the end.

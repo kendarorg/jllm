@@ -270,7 +270,7 @@ class StoreTest {
     @Test
     void harnessBenchTaskKeepsCallsAndTheHarnessFigures() {
         TaskRow row = new TaskRow("t", true, "completed", 4, 0.1, 1000, List.of(), null, 1, 0, null, null, 10, 20, 30, 40, 5,
-                "reported", 4, 3, new TaskRow.HarnessUsage(11, 15, 5, 29, 41));
+                "reported", 4, 3, new TaskRow.HarnessUsage(11, 15, 5, 29, 41), "lev1");
         StoredTask t = StoreImport.task("r", row, true);
         assertEquals(4, t.extra().get("calls").asLong());
         assertEquals(3, t.extra().get("calls_with_usage").asLong());

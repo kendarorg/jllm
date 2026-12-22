@@ -153,7 +153,7 @@ public final class RunState {
                     r.hasNonNull("patch_bytes") ? r.get("patch_bytes").asLong() : null,
                     r.hasNonNull("patch_files") ? r.get("patch_files").asLong() : null,
                     r.path("tokens_in").asLong(0), r.path("tokens_out").asLong(0), r.path("cache_read").asLong(0),
-                    r.path("cache_write").asLong(0), 0, null, 0, 0, null));
+                    r.path("cache_write").asLong(0), 0, null, 0, 0, null, null));
         }
         return out;
     }

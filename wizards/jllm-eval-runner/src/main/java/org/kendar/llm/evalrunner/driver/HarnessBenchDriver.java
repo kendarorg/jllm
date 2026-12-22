@@ -9,6 +9,7 @@ import org.kendar.llm.evalrunner.bench.Bench;
 import org.kendar.llm.evalrunner.bench.CommandBuilder;
 import org.kendar.llm.evalrunner.harness.Catalog;
 import org.kendar.llm.evalrunner.harness.HarnessCli;
+import org.kendar.llm.evalrunner.harness.Levels;
 import org.kendar.llm.evalrunner.harness.Upstream;
 import org.kendar.llm.evalrunner.job.JobManager;
 import org.kendar.llm.evalrunner.report.Reports;
@@ -29,7 +30,8 @@ import java.util.regex.Pattern;
 /**
  * harness-bench ({@link HarnessCli}, in the job's process: the task and grader containers through the docker CLI,
  * {@code run.json} with the raw results). The selected task ids come from the catalog of the upstream checkout
- * ({@link Catalog}, cloned at the pinned commit when missing); the runner plans the batches of {@code batchSize} tasks
+ * ({@link Catalog}, cloned at the pinned commit when missing): the tasks of the checked levels ({@link Levels}) joined
+ * into one list sorted by id; the runner plans the batches of {@code batchSize} tasks
  * (default 5, with all their trials; 0 or a fake model: one run), each its own run {@code <stamp>-bNN}, writes the plan
  * to {@code <stamp>/run.json}, runs the batches one after the other (a failed batch is resumed once, exit 75 stops),
  * renders the summaries after each and, at the end, the total and the record. A resume of the plan runs only the
@@ -96,7 +98,12 @@ final class HarnessBenchDriver implements Driver {
         if (size < 0) {
             throw RunnerException.badRequest("Batch size: 0 or more");
         }
-        String domain = command.value("domain");
+        List<String> levels;
+        try {
+            levels = Levels.of(command.list("levels"));
+        } catch (IllegalArgumentException e) {
+            throw RunnerException.badRequest("Levels: " + e.getMessage());
+        }
         List<String> ids = command.list("ids");
         String limit = command.value("limit");
         String stamp = Steps.stamp(context.clock());
@@ -105,6 +112,7 @@ final class HarnessBenchDriver implements Driver {
         for (String what : checked) {
             boolean noModel = NO_MODEL.contains(what);
             List<String> args = new ArrayList<>(withoutSelection(command.args()));
+            levels.forEach(l -> args.addAll(List.of("--level", l)));
             if (noModel) {
                 int t = args.indexOf("--trials");
                 if (t >= 0) {
@@ -118,7 +126,7 @@ final class HarnessBenchDriver implements Driver {
                     noModel ? 1 : command.number("trials", 1), List.copyOf(args)));
         }
         List<String> lines = new ArrayList<>();
-        lines.add("# the selected tasks: " + selectionText(domain, ids, limit) + " (catalog of " + Upstream.CHECKOUT + ")");
+        lines.add("# the selected tasks: " + selectionText(levels, ids, limit) + " (catalog of " + Upstream.CHECKOUT + ")");
         String model = command.value("provider") + "/" + command.value("model");
         for (Item item : items) {
             lines.add("# " + item.what() + ": " + (item.single() ? "one run:" : "in batches of " + size
@@ -140,7 +148,7 @@ final class HarnessBenchDriver implements Driver {
             List<String> selected;
             try {
                 Path upstream = Upstream.ensure(repo, job.env(), job::log);
-                selected = Catalog.ids(upstream, domain, ids, limit.isEmpty() ? null : Integer.valueOf(limit));
+                selected = Catalog.ids(upstream, levels, ids, limit.isEmpty() ? null : Integer.valueOf(limit));
             } catch (IOException | IllegalArgumentException e) {
                 job.log("ERROR: " + e.getMessage());
                 return 2;
@@ -158,7 +166,7 @@ final class HarnessBenchDriver implements Driver {
                     Steps.renderSummaries(job, reports, results);
                 } else {
                     List<Batch> batches = planBatches(item.stamp(), selected, size);
-                    writePlan(results.resolve(item.stamp()), spec(command, item, selected, size), batches, item.trials());
+                    writePlan(results.resolve(item.stamp()), spec(command, levels, item, selected, size), batches, item.trials());
                     job.log("=== " + item.what() + ": " + selected.size() + " tasks, " + batches.size() + " batches of " + size);
                     exit = runBatches(job, cli, docker, reports, results, item.stamp(), batches, item.args());
                 }
@@ -173,12 +181,12 @@ final class HarnessBenchDriver implements Driver {
         });
     }
 
-    private static String selectionText(String domain, List<String> ids, String limit) {
-        String d = domain.isEmpty() ? Catalog.DEFAULT_DOMAIN : domain;
+    private static String selectionText(List<String> levels, List<String> ids, String limit) {
+        String l = "level" + (levels.size() > 1 ? "s " : " ") + Levels.label(levels);
         if (!ids.isEmpty()) {
-            return String.join(" ", ids) + " (" + d + ")";
+            return String.join(" ", ids) + " (" + l + ")";
         }
-        return (limit.isEmpty() ? "every runnable task" : "the first " + limit + " runnable tasks") + " of " + d;
+        return (limit.isEmpty() ? "every task" : "the first " + limit + " tasks, sorted by id,") + " of " + l;
     }
 
     /** Resume of a batched run: the batches whose run.json has no finished report run (with --resume when started). */
@@ -289,9 +297,9 @@ final class HarnessBenchDriver implements Driver {
         }
     }
 
-    private static ObjectNode spec(CommandBuilder.Command command, Item item, List<String> tasks, int size) {
+    private static ObjectNode spec(CommandBuilder.Command command, List<String> levels, Item item, List<String> tasks, int size) {
         ObjectNode spec = JSON.createObjectNode();
-        spec.put("domain", command.value("domain"));
+        levels.forEach(spec.putArray("levels")::add);
         tasks.forEach(spec.putArray("task_ids")::add);
         spec.put("trials", item.trials());
         spec.put("batch_size", size);

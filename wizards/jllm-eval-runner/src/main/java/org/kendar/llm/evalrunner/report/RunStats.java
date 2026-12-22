@@ -32,7 +32,20 @@ public final class RunStats {
     private RunStats() {
     }
 
-    /** The markdown lines, starting with an empty line and the section heading. */
+    /** The level of a harness-bench row: rows from before the levels are {@code base}. */
+    public static String level(TaskRow r) {
+        return r.level() == null ? "base" : r.level();
+    }
+
+    /** The levels of the rows, in their order (base, lev1, lev2). */
+    static List<String> levels(List<TaskRow> rows) {
+        return rows.stream().map(RunStats::level).distinct().sorted().toList();
+    }
+
+    /**
+     * The markdown lines, starting with an empty line and the section heading; rows of more than one level also get the
+     * pass rate and the statistics of each level.
+     */
     public static List<String> lines(List<TaskRow> rows) {
         List<TaskRow> ran = rows.stream().filter(r -> !NEVER_RAN.contains(r.outcome())).sorted(SummaryRenderer.TASK_ORDER).toList();
         boolean many = rows.stream().anyMatch(r -> r.trial() > 1);
@@ -40,6 +53,16 @@ public final class RunStats {
         group(out, "All tasks", ran, r -> true, many);
         group(out, "Passed tasks", ran, TaskRow::countedPass, many);
         group(out, "Failed tasks", ran, r -> Boolean.FALSE.equals(r.passed()) || (Boolean.TRUE.equals(r.passed()) && !r.countedPass()), many);
+        List<String> levels = levels(rows);
+        if (levels.size() > 1) {
+            for (String level : levels) {
+                List<TaskRow> of = rows.stream().filter(r -> level.equals(level(r))).toList();
+                Totals t = Totals.of(of);
+                out.addAll(List.of("", "### Level " + level, "", "Passed: " + t.passed() + "/" + t.tasks() + " ("
+                        + PyFmt.percent(t.passRate(), 1) + "); not scored (errors): " + t.errors()));
+                group(out, "Level " + level + ": all tasks", ran.stream().filter(r -> level.equals(level(r))).toList(), r -> true, many);
+            }
+        }
         long reported = count(ran, "reported");
         long counted = count(ran, "counted");
         long estimated = count(ran, "estimated");
@@ -57,7 +80,7 @@ public final class RunStats {
 
     private static void group(List<String> out, String title, List<TaskRow> ran, Predicate<TaskRow> which, boolean many) {
         List<TaskRow> rows = ran.stream().filter(which).toList();
-        out.addAll(List.of("", "### " + title, ""));
+        out.addAll(List.of("", (title.startsWith("Level ") ? "#### " : "### ") + title, ""));
         if (rows.isEmpty()) {
             out.add("none");
             return;

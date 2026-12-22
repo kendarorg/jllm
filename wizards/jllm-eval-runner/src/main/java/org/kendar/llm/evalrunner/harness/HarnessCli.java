@@ -47,7 +47,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * {@code jllm-harness-bench}: one harness-bench run of the tasks given by {@code --id} or the first {@code --limit}:
+ * {@code jllm-harness-bench}: one harness-bench run of the tasks given by {@code --id} or the first {@code --limit} of the
+ * levels of {@code --level} ({@link Levels}, repeatable; {@code base} when absent):
  * each trial in its own agent container, then upstream's grader image on the final workspace. Runs inside the job
  * worker; the docker daemon is the {@code DOCKER_HOST} of the step's environment. The selection, the batches of a large
  * run and the cost estimate are the driver's.
@@ -75,7 +76,7 @@ public final class HarnessCli implements JobManager.Step {
     static final int DEFAULT_WORKERS = 2;
     static final int DEFAULT_SCORE_WORKERS = 2;
     /** Options that fix the result of a run: a resume may repeat them but not change them (value kept in the spec). */
-    static final List<String> RESUME_FIXED = List.of("domain", "trials", "agent", "opencode_version", "provider", "model", "base_url",
+    static final List<String> RESUME_FIXED = List.of("trials", "agent", "opencode_version", "provider", "model", "base_url",
             "thinking", "max_turns", "max_output", "context", "temperature", "max_model_len", "model_version", "reasoning_parser",
             "server_thinking", "timeout", "memory", "cpus", "xmx", "max_task_cost", "max_run_cost");
     static final List<String> AGENTS = List.of("jllm", "opencode", "mini");
@@ -99,7 +100,7 @@ public final class HarnessCli implements JobManager.Step {
 
     /** The parsed options (null: not given). */
     static final class Options {
-        String domain;
+        List<String> levels = new ArrayList<>();
         List<String> ids = new ArrayList<>();
         Integer limit;
         Integer trials;
@@ -134,7 +135,6 @@ public final class HarnessCli implements JobManager.Step {
         /** The value of a {@link #RESUME_FIXED} option. */
         Object fixed(String name) {
             return switch (name) {
-                case "domain" -> domain;
                 case "trials" -> trials;
                 case "agent" -> agent;
                 case "opencode_version" -> opencodeVersion;
@@ -249,7 +249,7 @@ public final class HarnessCli implements JobManager.Step {
     private static void set(Options o, String name, String v) {
         try {
             switch (name) {
-                case "--domain" -> o.domain = v;
+                case "--level" -> o.levels.add(v);
                 case "--id" -> o.ids.add(v);
                 case "--limit" -> o.limit = Integer.valueOf(v);
                 case "--trials" -> o.trials = Integer.valueOf(v);
@@ -329,6 +329,9 @@ public final class HarnessCli implements JobManager.Step {
         if (a.reference && !spec.path("reference").asBoolean(false)) {
             bad.add("--reference");
         }
+        if (!a.levels.isEmpty() && !levelsOf(a).equals(Levels.ofSpec(spec))) {
+            bad.add("--level (the run has " + Levels.label(Levels.ofSpec(spec)) + ")");
+        }
         List<String> ids = new ArrayList<>();
         spec.path("task_ids").forEach(x -> ids.add(x.asText()));
         if (!a.ids.isEmpty() && !a.ids.equals(ids)) {
@@ -353,9 +356,18 @@ public final class HarnessCli implements JobManager.Step {
         return a.trials == null ? DEFAULT_TRIALS : a.trials;
     }
 
-    /** The spec of a new run: the tasks of --id, or the first --limit of the domain (one of them is required). */
+    /** The levels of --level, in their order ({@link Levels#of}). */
+    static List<String> levelsOf(Options a) {
+        try {
+            return Levels.of(a.levels);
+        } catch (IllegalArgumentException e) {
+            throw new Exit(EXIT_BAD, "ERROR: " + e.getMessage());
+        }
+    }
+
+    /** The spec of a new run: the tasks of --id, or the first --limit of the levels (one of them is required). */
     static ObjectNode newSpec(Options a, List<Task> catalog) {
-        String domain = a.domain != null && !a.domain.isEmpty() ? a.domain : Catalog.DEFAULT_DOMAIN;
+        List<String> levels = levelsOf(a);
         if (!a.ids.isEmpty() == (a.limit != null)) {
             throw new Exit(EXIT_BAD, "ERROR: give --id or --limit (the eval runner lists and batches larger selections)");
         }
@@ -365,15 +377,15 @@ public final class HarnessCli implements JobManager.Step {
         int trials = trialsOf(a);
         List<Task> chosen;
         try {
-            chosen = Catalog.select(catalog, domain, a.ids, a.limit);
+            chosen = Catalog.select(catalog, levels, a.ids, a.limit);
         } catch (IllegalArgumentException e) {
             throw new Exit(EXIT_BAD, "ERROR: " + e.getMessage());
         }
         if (chosen.isEmpty()) {
-            throw new Exit(EXIT_BAD, "ERROR: no runnable task in " + PyFmt.stringRepr(domain));
+            throw new Exit(EXIT_BAD, "ERROR: no task in " + Levels.label(levels));
         }
         ObjectNode s = JsonNodeFactory.instance.objectNode();
-        s.put("domain", domain);
+        levels.forEach(s.putArray("levels")::add);
         ArrayNode ids = s.putArray("task_ids");
         chosen.forEach(t -> ids.add(t.taskId()));
         s.put("trials", trials);
@@ -418,7 +430,7 @@ public final class HarnessCli implements JobManager.Step {
      * The row of a trial: duration timed by the runner; tokens, thinking and calls from the model proxy when there is one,
      * with the harness's own token figures kept beside them.
      */
-    static TaskRow rowOf(Trial.Result r, int trial, JllmResult measured) {
+    static TaskRow rowOf(Trial.Result r, int trial, JllmResult measured, String level) {
         JllmResult.Usage u = measured.usage();
         JllmResult.Usage own = r.cli().usage();
         JsonNode p = r.proxy();
@@ -439,7 +451,8 @@ public final class HarnessCli implements JobManager.Step {
         return new TaskRow(r.taskId(), r.passed(), r.error() == null ? measured.outcome() : "infrastructure_error", measured.turns(),
                 measured.costUsd(), measured.durationMs(), List.of(), r.error() != null ? r.error() : measured.error(), trial,
                 measured.deniedCount(), null, null, u.input(), u.output(), u.cacheRead(), u.cacheCreation(), thinking, source,
-                calls, withUsage, new TaskRow.HarnessUsage(own.input(), own.output(), own.thinking(), own.cacheRead(), own.cacheCreation()));
+                calls, withUsage, new TaskRow.HarnessUsage(own.input(), own.output(), own.thinking(), own.cacheRead(), own.cacheCreation()),
+                level);
     }
 
     /** The agent's result with what the runner measured itself: its time and, with a proxy, turns, tokens and cost. */
@@ -572,7 +585,7 @@ public final class HarnessCli implements JobManager.Step {
         JsonNode timeout = spec.get("timeout");
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("upstream", commit);
-        params.put("domain", spec.path("domain").asText());
+        params.put("levels", Levels.label(Levels.ofSpec(spec)));
         Tuning tuning = tuning(spec);
         params.put("max_turns", tuning.maxTurns());
         params.put("thinking", tuning.thinking());
@@ -700,14 +713,14 @@ public final class HarnessCli implements JobManager.Step {
                         return null;
                     }
                     JllmResult measured = measured(r, ctx.env() == null ? Map.of() : ctx.env().pricing());
-                    TaskRow row = rowOf(r, u.trial(), measured);
+                    TaskRow row = rowOf(r, u.trial(), measured, ctx.tasks().get(u.taskId()).level());
                     synchronized (lock) {
                         List<String> over = ctx.shared().budget.record(u.taskId(), measured);
                         if (!over.isEmpty()) {
                             row = new TaskRow(row.taskId(), row.passed(), row.outcome(), row.turns(), row.costUsd(), row.durationMs(),
                                     over, row.error(), row.trial(), row.denied(), row.patchBytes(), row.patchFiles(), row.tokensIn(),
                                     row.tokensOut(), row.cacheRead(), row.cacheWrite(), row.thinking(), row.thinkingSource(), row.calls(),
-                                    row.callsWithUsage(), row.harness());
+                                    row.callsWithUsage(), row.harness(), row.level());
                         }
                         rows.add(row);
                         save.run();

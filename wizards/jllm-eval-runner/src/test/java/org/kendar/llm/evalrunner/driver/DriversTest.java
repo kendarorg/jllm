@@ -273,7 +273,7 @@ class DriversTest {
         Path leaf = root.resolve("eval/results/harness-bench/" + stamp());
         runJson(leaf, "fake", 0, false, true, 0.0);
         Recorder r = run(plan("harness-bench", Map.of("limit", "1", "run", "fake")), c -> 0, c -> "");
-        assertEquals(List.of("jllm-harness-bench --run-id " + stamp() + " --id A-1 --provider anthropic --model claude-haiku-5-5 --fake"),
+        assertEquals(List.of("jllm-harness-bench --run-id " + stamp() + " --id A-1 --provider anthropic --model claude-haiku-5-5 --level base --fake"),
                 r.commands);
         assertEquals("tcp://d:2375", r.envs.get(0).get("DOCKER_HOST"));
         assertTrue(Files.readString(leaf.resolve("summary.md")).contains("Passed: 1/1"));
@@ -297,8 +297,8 @@ class DriversTest {
             }
             return 0;
         };
-        Recorder r = run(plan("harness-bench", Map.of("all", "true", "trials", "2", "domain", "D")), leaf, c -> "");
-        String opts = " --agent jllm --provider anthropic --model claude-haiku-5-5 --trials 2 --domain D";
+        Recorder r = run(plan("harness-bench", Map.of("all", "true", "trials", "2", "levels", "lev1")), leaf, c -> "");
+        String opts = " --agent jllm --provider anthropic --model claude-haiku-5-5 --trials 2 --level lev1";
         assertEquals(List.of("jllm-harness-bench --run-id " + s + "-b01 --id D-1 --id D-2 --id D-3 --id D-4 --id D-5" + opts,
                 "jllm-harness-bench --run-id " + s + "-b02 --id D-6 --id D-7" + opts), r.commands);
         com.fasterxml.jackson.databind.JsonNode plan = new com.fasterxml.jackson.databind.ObjectMapper()
@@ -309,6 +309,7 @@ class DriversTest {
         assertEquals(4, plan.get("batches").get(1).get("units").size());
         assertEquals("[1,\"D-6\"]", plan.get("batches").get(1).get("units").get(0).toString());
         assertEquals("claude-haiku-5-5", plan.get("spec").get("model").asText());
+        assertEquals("[\"lev1\"]", plan.get("spec").get("levels").toString());
         assertTrue(r.log.stream().anyMatch(l -> l.contains("recorded in eval/data")), r.log.toString());
         assertTrue(Files.isRegularFile(root.resolve("eval/data/harness-bench.jsonl")));
         assertTrue(Files.isRegularFile(bench.resolve(s + "-total.md")));

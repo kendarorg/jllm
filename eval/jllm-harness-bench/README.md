@@ -1,8 +1,8 @@
 # jllm-harness-bench
 
 Runner for [Qihoo360/harness-bench](https://github.com/Qihoo360/harness-bench) (pin in `UPSTREAM`) with the unchanged
-jllm harness as one more harness image. Scope: the **Software Engineering** domain (88 of the 274 general tasks, 71 of them
-runnable here). Other agents for the same tasks: `--agent opencode`, `--agent mini`. On the page, **What to run** has
+jllm harness as one more harness image. Scope: the 274 general tasks, by level (`multimodal-tasks/` is not in the
+catalog). Other agents for the same tasks: `--agent opencode`, `--agent mini`. On the page, **What to run** has
 one checkbox per agent plus `reference` and `fake`; each checked box is one run over the same tasks.
 
 **Status:** trials, batches (planned by the eval runner) with a total file, usage-limit stop (exit 75), resume, the model
@@ -17,6 +17,20 @@ options below. The eval runner lists the selected tasks from the upstream catalo
 estimate and runs each batch as the step `jllm-harness-bench --run-id <stamp>-bNN --id ... <options>` in the job's
 process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one run (`--resume`).
 
+- **Levels:** `--level L` (repeatable; `base` when absent). Every catalog task is in one level or left out:
+
+  | Level | Tasks | What |
+  |---|---|---|
+  | `base` | 71 | Software Engineering, no hook, no own Dockerfile |
+  | `lev1` | 95 | every other domain, same kind of task |
+  | `lev2` | 27 | a hook (`hooks_module`), an own `environment/Dockerfile`, or both: not runnable yet |
+  | left out | 79 | a semantic judge |
+  | left out | 2 | images, video or sound in the seed workspace or the required artifacts (051 png, 272 mp4) |
+
+  The tasks of the requested levels run together as one list sorted by id, with one summary. Each task row records its
+  level; the summary has a Levels line, a Level column and, with more than one level, the pass rate and statistics of
+  each level. `--id` accepts only tasks of the requested levels; `--limit` takes the first N of the joined list. A resume
+  keeps the run's levels (runs from before the levels are `base`). Pass rates compare only between runs of the same levels.
 - **Size:** `--limit N` or `--id ID` (repeatable), one of them required. No questions: the eval runner page is the UI
   (size, all tasks, batch size, the cost estimate from earlier final runs of the same model).
 - **Trials:** `--trials N` (fake runs: 1). Summary has mean, pass@k and pass^k.
@@ -24,7 +38,8 @@ process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one 
 - **Reference:** `--reference`, no model and no agent: the task's seed with its `tests/reference` laid over it (without
   `setup_reference.py`) is graded as the final workspace. Every task is expected to pass; a failure points to the runner.
 - **Compare:** Reports page, action `compare`: check two or more harness-bench runs; the result
-  (`eval/results/harness-bench/_compare/`) separates the tasks that fail in every run from those that fail in some.
+  (`eval/results/harness-bench/_compare/`) separates the tasks that fail in every run from those that fail in some. Only
+  tasks present in every run are compared; runs of different levels are marked as not comparable by pass rate.
 - **Settings, the same for every agent:** `--max-turns` (150 model calls), `--max-output` (32768 tokens per call),
   `--context` (200000), `--temperature` (1.0), `--thinking` (high; Qwen and Gemma: the chat template switch),
   `--max-model-len` (default: the context). `--model-version`, `--reasoning-parser`, `--server-thinking on|off` describe

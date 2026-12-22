@@ -11,6 +11,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -118,9 +119,19 @@ public final class RunTotal {
             String name = p.getParent().getFileName().toString();
             links.add("[" + name + "](" + name + "/summary.md)");
         }
+        List<TaskRow> rows = new ArrayList<>();
+        String levels = "base";
+        for (Path p : BenchIndex.batchSummaries(bench, stamp)) {
+            Optional<RunReport> r = RunReport.read(p.getParent());
+            if (r.isPresent()) {
+                rows.addAll(r.get().rows());
+                levels = SummaryRenderer.levels(r.get().info());
+            }
+        }
         List<String> lines = new ArrayList<>(List.of("# " + benchmark + " run " + stamp + ": all batches", "",
                 "- Batches: " + a.batches(), "- Status: " + a.status(), "- Passed: " + a.passed() + "/" + a.total(),
-                "- Cost: " + PyFmt.fixed(a.costUsd(), 4) + " USD", "- Model: " + a.model(), "- Harness: " + a.harness()));
+                "- Cost: " + PyFmt.fixed(a.costUsd(), 4) + " USD", "- Model: " + a.model(), "- Harness: " + a.harness(),
+                "- Levels: " + levels));
         if (a.tokens() != null) {
             lines.add("- Tokens: " + a.tokens() + " total");
         }
@@ -128,10 +139,6 @@ public final class RunTotal {
             lines.add("- Thinking tokens: " + a.thinking() + " (part of output)");
         }
         lines.addAll(List.of("", "Per batch: " + String.join(", ", links)));
-        List<TaskRow> rows = new ArrayList<>();
-        for (Path p : BenchIndex.batchSummaries(bench, stamp)) {
-            RunReport.read(p.getParent()).ifPresent(r -> rows.addAll(r.rows()));
-        }
         if (!rows.isEmpty()) {
             lines.addAll(RunStats.lines(rows));
         }

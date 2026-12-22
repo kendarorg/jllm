@@ -51,6 +51,7 @@ public final class SummaryRenderer {
                 + ", output " + t.tokensOut() + ", cache read " + t.cacheRead() + ", cache write " + t.cacheWrite() + ")");
         boolean measured = "harness-bench".equals(info.benchmark());
         if (measured) {
+            lines.add(lines.indexOf("- Harness: " + info.harness()) + 1, "- Levels: " + levels(info));
             lines.add("- Thinking tokens: " + t.thinking() + " (part of output)");
         }
         lines.add("- Over a cap (scored as failed): " + t.overCap());
@@ -74,9 +75,9 @@ public final class SummaryRenderer {
             lines.addAll(RunStats.lines(rows));
         }
         lines.addAll(List.of("", "## Tasks", "",
-                "| Task | Result | Outcome | Turns | Cost USD | Duration s | Patch | Denied | Note |"
+                "| Task |" + (measured ? " Level |" : "") + " Result | Outcome | Turns | Cost USD | Duration s | Patch | Denied | Note |"
                         + (measured ? " Tokens | Thinking | Thinking source |" : ""),
-                "|---|---|---|---|---|---|---|---|---|" + (measured ? "---|---|---|" : "")));
+                "|---|---|---|---|---|---|---|---|---|" + (measured ? "---|---|---|---|" : "")));
         String[] w = words(info.label());
         boolean many = ts != null;
         for (TaskRow r : rows.stream().sorted(TASK_ORDER).toList()) {
@@ -87,12 +88,17 @@ public final class SummaryRenderer {
             }
             String patch = r.patchBytes() == null ? "" : r.patchBytes() + " B / " + (r.patchFiles() == null ? "None" : r.patchFiles()) + " files";
             String name = many ? r.taskId() + "#" + r.trial() : r.taskId();
-            lines.add("| " + PyFmt.cell(name) + " | " + result + " | " + PyFmt.cell(r.outcome()) + " | " + r.turns() + " | "
+            lines.add("| " + PyFmt.cell(name) + " | " + (measured ? RunStats.level(r) + " | " : "") + result + " | " + PyFmt.cell(r.outcome()) + " | " + r.turns() + " | "
                     + PyFmt.fixed(r.costUsd(), 4) + " | " + PyFmt.fixed(r.durationMs() / 1000.0, 0) + " | " + patch + " | "
                     + r.denied() + " | " + PyFmt.cell(String.join("; ", notes)) + " |"
                     + (measured ? " " + r.tokens() + " | " + r.thinking() + " | " + (r.thinkingSource() == null ? "-" : r.thinkingSource()) + " |" : ""));
         }
         return String.join("\n", lines) + "\n";
+    }
+
+    /** The requested levels of a harness-bench run ({@code params.levels}); {@code base} for runs from before the levels. */
+    public static String levels(RunInfo info) {
+        return info.params().path("levels").asText("base");
     }
 
     /** {@code s[:n]} in code points. */

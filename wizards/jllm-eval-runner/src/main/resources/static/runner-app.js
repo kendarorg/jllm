@@ -307,13 +307,13 @@
                         notice('error', reportError.value),
                         reportRuns.value === null && !reportError.value ? h('p', { class: 'hint' }, 'Reading the results…') : null,
                         reportRuns.value ? h('table', { class: 'list' }, [
-                            h('thead', h('tr', ['Compare', 'Bench', 'Run', 'Batches', 'Scored', 'Final', 'Recorded', ''].map(t => h('th', t)))),
+                            h('thead', h('tr', ['Compare', 'Bench', 'Run', 'Levels', 'Batches', 'Scored', 'Final', 'Recorded', ''].map(t => h('th', t)))),
                             h('tbody', reportRuns.value.map(r => h('tr', [
                                 h('td', r.bench === 'harness-bench' ? h('input', {
                                     type: 'checkbox', checked: compared().includes(r.stamp),
                                     onChange: e => compare(r, e.target.checked)
                                 }) : null),
-                                h('td', r.bench), h('td', r.stamp),
+                                h('td', r.bench), h('td', r.stamp), h('td', r.levels || ''),
                                 h('td', r.batched ? String(r.batches) + (r.planned ? ' / ' + r.planned : '') : 'single'),
                                 h('td', String(r.scored)),
                                 h('td', h('span', { class: 'badge ' + (r.final ? 'ok' : '') }, r.final ? 'final' : r.complete ? 'complete' : 'partial')),
@@ -595,11 +595,13 @@
                             h('button', { class: 'btn', type: 'button', onClick: load }, 'Reload')
                         ]),
                         runs.length ? h('table', { class: 'list' }, [
-                            h('thead', h('tr', ['Date', 'Run', 'Harness', 'Model', 'Status', 'Passed', 'Cost USD', 'Tokens', 'Detail', 'Note', ''].map(t => h('th', t)))),
+                            h('thead', h('tr', ['Date', 'Run', 'Harness'].concat(evalName.value === 'harness-bench' ? ['Levels'] : [],
+                                ['Model', 'Status', 'Passed', 'Cost USD', 'Tokens', 'Detail', 'Note', '']).map(t => h('th', t)))),
                             h('tbody', runs.map(r => h('tr', [
                                 h('td', r.date.slice(0, 10)),
                                 h('td', r.page ? link(r.id, r.page) : r.id),
                                 h('td', r.harness),
+                                evalName.value === 'harness-bench' ? h('td', r.levels) : null,
                                 h('td', r.model),
                                 h('td', h('span', { class: 'badge ' + (r.status === 'final' ? 'ok' : '') }, r.status)),
                                 h('td', r.passed + '/' + r.tasks + (r.tasks ? ' (' + (100 * r.passed / r.tasks).toFixed(1) + '%)' : '')),

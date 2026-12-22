@@ -58,7 +58,7 @@ class HarnessContainerTest {
                 + "\"unexpected_modified\": [], \"unexpected_deleted\": [], \"protected_modified\": [], \"protected_deleted\": [], "
                 + "\"unsafe_entries\": [], \"final_workspace_sha256\": \"abc\", \"final_workspace_entry_count\": 3}");
         docker = FakeDocker.cli(state);
-        upstream = UpstreamFixture.write(tmp.resolve("up"), Catalog.DEFAULT_DOMAIN, List.of("T-1", "T-2"));
+        upstream = UpstreamFixture.write(tmp.resolve("up"), Levels.BASE_DOMAIN, List.of("T-1", "T-2"));
     }
 
     private List<List<String>> calls() throws IOException {

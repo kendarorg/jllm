@@ -156,11 +156,11 @@ class ReportsTest {
         Map<String, RunEntry> got = new Reports(fixture()).findRuns().stream()
                 .collect(Collectors.toMap(e -> e.bench() + " " + e.stamp(), Function.identity()));
         assertEquals(4, got.size());
-        assertEquals(new RunEntry("swe", "jllm", "20261214-203617", true, 2, null, 2, true, true, false), got.get("swe 20261214-203617"));
-        assertEquals(new RunEntry("swe", "jllm", "20261215-100000", true, 2, null, 1, false, false, false), got.get("swe 20261215-100000"));
-        assertEquals(new RunEntry("harness-bench", "harness-bench", "20261216-080000", true, 1, 2, 1, false, false, false),
+        assertEquals(new RunEntry("swe", "jllm", "20261214-203617", true, 2, null, 2, true, true, false, null), got.get("swe 20261214-203617"));
+        assertEquals(new RunEntry("swe", "jllm", "20261215-100000", true, 2, null, 1, false, false, false, null), got.get("swe 20261215-100000"));
+        assertEquals(new RunEntry("harness-bench", "harness-bench", "20261216-080000", true, 1, 2, 1, false, false, false, "base"),
                 got.get("harness-bench 20261216-080000"));
-        assertEquals(new RunEntry("harness-bench", "harness-bench", "20261215-092617", false, 0, null, 1, true, false, false),
+        assertEquals(new RunEntry("harness-bench", "harness-bench", "20261215-092617", false, 0, null, 1, true, false, false, "base"),
                 got.get("harness-bench 20261215-092617"));
     }
 

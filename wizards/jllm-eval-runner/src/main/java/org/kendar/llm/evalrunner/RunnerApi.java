@@ -266,6 +266,9 @@ public final class RunnerApi {
             if (run.planned() != null) {
                 node.put("planned", run.planned());
             }
+            if (run.levels() != null) {
+                node.put("levels", run.levels());
+            }
         }
         return out;
     }
@@ -288,6 +291,9 @@ public final class RunnerApi {
                         .put("model", r.model()).put("status", r.status()).put("label", r.label())
                         .put("passed", r.totals().passed()).put("tasks", r.totals().tasks())
                         .put("detail", r.detail()).put("rawPresent", StoreImport.rawPresent(workspace.root(), r));
+                if ("harness-bench".equals(eval)) {
+                    n.put("levels", r.levels());
+                }
                 if (r.totals().costUsd() != null) {
                     n.put("costUsd", r.totals().costUsd());
                 }
