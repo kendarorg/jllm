@@ -643,13 +643,14 @@
                         ]),
                         runs.length ? h('table', { class: 'list' }, [
                             h('thead', h('tr', ['Date', 'Run', 'Harness'].concat(evalName.value === 'harness-bench' ? ['Levels'] : [],
-                                ['Model', 'Status', 'Passed', 'Cost USD', 'Tokens', 'Detail', 'Note', '']).map(t => h('th', t)))),
+                                ['Model', 'Thinking', 'Status', 'Passed', 'Cost USD', 'Tokens', 'Detail', 'Note', '']).map(t => h('th', t)))),
                             h('tbody', runs.map(r => h('tr', [
                                 h('td', r.date.slice(0, 10)),
                                 h('td', r.page ? link(r.id, r.page) : r.id),
                                 h('td', r.harness),
                                 evalName.value === 'harness-bench' ? h('td', r.levels) : null,
                                 h('td', r.model),
+                                h('td', r.thinking || '-'),
                                 h('td', h('span', { class: 'badge ' + (r.status === 'final' ? 'ok' : '') }, r.status)),
                                 h('td', r.passed + '/' + r.tasks + (r.tasks ? ' (' + (100 * r.passed / r.tasks).toFixed(1) + '%)' : '')),
                                 h('td', fmtCost(r.costUsd, r.tokens)),
@@ -811,7 +812,7 @@
             const error = ref('');
             const models = ref({});
             const fileNames = ref([]);
-            const newModel = reactive({ name: '', provider: 'llamacpp', model: '', baseUrl: '', thinking: '', context: '' });
+            const newModel = reactive({ name: '', provider: 'llamacpp', model: '', baseUrl: '', thinking: 'high', context: '' });
             const MODEL_COLS = [['provider', 'Provider'], ['model', 'Model'], ['baseUrl', 'Base URL (no /v1)'], ['thinking', 'Thinking'], ['context', 'Context']];
 
             async function saveModels(next) {

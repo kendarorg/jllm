@@ -63,7 +63,7 @@ public final class CommandBuilder {
         Map<String, String> out = new LinkedHashMap<>();
         for (Bench.Field field : bench.fields()) {
             String value = values.get(field.key());
-            if (value == null) {
+            if (value == null || ("select".equals(field.type()) && field.required() && value.isBlank() && field.defaultValue() != null)) {
                 value = field.defaultValue() == null ? "" : field.defaultValue();
             }
             out.put(field.key(), value.strip());

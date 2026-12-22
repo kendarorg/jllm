@@ -19,6 +19,15 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 public record RunInfo(String benchmark, String runId, String date, String model, String harness, String commit, JsonNode params,
                       String label, long unfinished, boolean capped, boolean fake, Long durationS) {
 
+    /** The thinking level of the run: its thinking parameter, else the tuning's; "unknown" when the run recorded none. */
+    public String thinkingLevel() {
+        String v = params.path("thinking").asText("");
+        if (v.isEmpty()) {
+            v = params.path("tuning").path("thinking").asText("");
+        }
+        return v.isEmpty() ? "unknown" : v;
+    }
+
     public RunInfo {
         params = params == null ? JsonNodeFactory.instance.objectNode() : params;
         label = label == null ? "Passed" : label;

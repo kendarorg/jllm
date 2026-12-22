@@ -58,7 +58,7 @@ class ReportsTest {
         assertEquals(1, store("swe-bench").tasks(first).size());
         List<String> main = mainRows(tmp.resolve("eval/index.md"));
         assertEquals(2, main.size());
-        assertTrue(main.get(0).startsWith("| 2026-11-22 | swe-bench | 20261122-100000 | jllm | anthropic/claude-sonnet-5-5 | final | 1/1 |"), main.get(0));
+        assertTrue(main.get(0).startsWith("| 2026-11-22 | swe-bench | 20261122-100000 | jllm | anthropic/claude-sonnet-5-5 |  | final | 1/1 |"), main.get(0));
         assertTrue(Files.isRegularFile(tmp.resolve("eval/data/swe-bench/index.md")));
         assertTrue(Files.isRegularFile(tmp.resolve("eval/data/swe-bench/tasks.md")));
     }
@@ -246,6 +246,7 @@ class ReportsTest {
                 - Cost: 0.1000 USD
                 - Model: anthropic/claude-sonnet-5-5
                 - Harness: jllm
+                - Thinking level: unknown
                 """), total);
         assertTrue(total.contains("\nPer batch: [20261216-080000-b01](20261216-080000-b01/summary.md), [20261216-080000-b02](20261216-080000-b02/summary.md)\n"), total);
         assertTrue(total.contains("## Statistics\n\n### All tasks\n"), total);

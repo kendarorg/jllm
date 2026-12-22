@@ -64,7 +64,7 @@ class RunnerServerTest {
         try (RunnerServer server = server()) {
             HttpResponse<String> models = get(server.port(), "/api/models", "tok");
             assertEquals(200, models.statusCode());
-            assertTrue(models.body().contains("\"p\":{\"TARGET_MODEL\":\"m\"}"), models.body());
+            assertTrue(models.body().contains("\"p\":{\"TARGET_MODEL\":\"m\",\"thinking\":\"high\",\"TARGET_THINKING\":\"high\"}"), models.body());
             assertFalse(models.body().contains("secret"), models.body());
         }
     }

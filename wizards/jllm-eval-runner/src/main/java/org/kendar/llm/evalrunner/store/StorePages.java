@@ -96,8 +96,8 @@ public final class StorePages {
             links.forEach(l -> lines.add("- " + l));
             lines.add("");
         }
-        lines.add("| Date | Eval | Run | Harness | Model | Status | Passed | Pass rate | Cost USD | Tokens | Tokens/task | Commit | Note |");
-        lines.add("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        lines.add("| Date | Eval | Run | Harness | Model | Thinking level | Status | Passed | Pass rate | Cost USD | Tokens | Tokens/task | Commit | Note |");
+        lines.add("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         List<Row> sorted = new ArrayList<>(rows);
         sorted.sort(Comparator.<Row, String>comparing(r -> day(r.run())).thenComparing(r -> r.run().id()).reversed());
         for (Row r : sorted) {
@@ -105,7 +105,7 @@ public final class StorePages {
             String base = data + "/" + r.eval() + "/";
             RunTotals t = run.totals();
             lines.add("| " + day(run) + " | " + r.eval() + " | " + runCell(run, base + "runs/") + " | " + PyFmt.cell(run.harness())
-                    + " | " + PyFmt.cell(run.model()) + " | " + PyFmt.cell(run.status()) + " | " + t.passed() + "/" + t.tasks()
+                    + " | " + PyFmt.cell(run.model()) + " | " + PyFmt.cell(run.thinkingLevel()) + " | " + PyFmt.cell(run.status()) + " | " + t.passed() + "/" + t.tasks()
                     + " | " + PyFmt.percent(t.passRate(), 1) + " | " + PyFmt.cost(t.costUsd(), t.tokens(), 2) + " | " + tokens(t.tokens())
                     + " | " + tokens(t.tokensPerTask()) + " | " + PyFmt.cell(String.join(", ", run.commits())) + " | "
                     + noteCell(run, base + "notes/") + " |");
@@ -119,15 +119,15 @@ public final class StorePages {
                 "One row per run, newest first. Failure rate per task: [tasks.md](tasks.md). "
                         + String.format(GENERATED, eval + ".jsonl")
                         + (levels ? " Pass rates compare only between runs of the same levels." : ""), "",
-                "| Date | Run | Harness |" + (levels ? " Levels |" : "") + " Model | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Thinking | Wall clock | Avg task | Commit | Note |",
-                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|" + (levels ? "---|" : "")));
+                "| Date | Run | Harness |" + (levels ? " Levels |" : "") + " Model | Thinking level | Status | Passed | Pass rate | Cost USD | Cost/task | Tokens | Tokens/task | Thinking | Wall clock | Avg task | Commit | Note |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|" + (levels ? "---|" : "")));
         List<StoredRun> sorted = new ArrayList<>(runs);
         sorted.sort(Comparator.comparing(StorePages::day).thenComparing(StoredRun::id).reversed());
         for (StoredRun r : sorted) {
             RunTotals t = r.totals();
             lines.add("| " + day(r) + " | " + runCell(r, "runs/") + " | " + PyFmt.cell(r.harness()) + " | "
                     + (levels ? PyFmt.cell(r.levels()) + " | " : "") + PyFmt.cell(r.model())
-                    + " | " + PyFmt.cell(r.status()) + " | " + t.passed() + "/" + t.tasks() + " | " + PyFmt.percent(t.passRate(), 1)
+                    + " | " + PyFmt.cell(r.thinkingLevel()) + " | " + PyFmt.cell(r.status()) + " | " + t.passed() + "/" + t.tasks() + " | " + PyFmt.percent(t.passRate(), 1)
                     + " | " + PyFmt.cost(t.costUsd(), t.tokens(), 2) + " | " + PyFmt.cost(t.costPerTask(), t.tokens(), 4) + " | " + tokens(t.tokens()) + " | "
                     + tokens(t.tokensPerTask()) + " | " + tokens(t.thinking()) + " | " + PyFmt.duration(t.durationS()) + " | "
                     + avgTask(t.avgTaskS()) + " | " + PyFmt.cell(String.join(", ", r.commits())) + " | " + noteCell(r, "notes/") + " |");
@@ -206,6 +206,7 @@ public final class StorePages {
                 "- Date: " + r.date(),
                 "- Harness: " + r.harness(),
                 "- Model: " + r.model(),
+                "- Thinking level: " + (r.thinkingLevel().isEmpty() ? "unknown" : r.thinkingLevel()),
                 "- Commit: " + (r.commits().isEmpty() ? "-" : String.join(", ", r.commits())),
                 "- " + r.label() + ": " + t.passed() + "/" + t.tasks() + " (" + PyFmt.percent(t.passRate(), 1) + ")",
                 "- Not scored (errors): " + t.errors(),

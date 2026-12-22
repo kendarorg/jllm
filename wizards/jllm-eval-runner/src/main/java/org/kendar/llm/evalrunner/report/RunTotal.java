@@ -121,17 +121,19 @@ public final class RunTotal {
         }
         List<TaskRow> rows = new ArrayList<>();
         String levels = "base";
+        String thinking = "unknown";
         for (Path p : BenchIndex.batchSummaries(bench, stamp)) {
             Optional<RunReport> r = RunReport.read(p.getParent());
             if (r.isPresent()) {
                 rows.addAll(r.get().rows());
                 levels = SummaryRenderer.levels(r.get().info());
+                thinking = r.get().info().thinkingLevel();
             }
         }
         List<String> lines = new ArrayList<>(List.of("# " + benchmark + " run " + stamp + ": all batches", "",
                 "- Batches: " + a.batches(), "- Status: " + a.status(), "- Passed: " + a.passed() + "/" + a.total(),
                 "- Cost: " + PyFmt.cost(a.costUsd(), a.tokens(), 4) + " USD", "- Model: " + a.model(), "- Harness: " + a.harness(),
-                "- Levels: " + levels));
+                "- Thinking level: " + thinking, "- Levels: " + levels));
         if (a.tokens() != null) {
             lines.add("- Tokens: " + a.tokens() + " total");
         }

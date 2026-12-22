@@ -42,7 +42,7 @@ class CommandBuilderTest {
     @Test
     void sweBenchUsesDefaults() {
         CommandBuilder.Command command = build("swe-bench", Map.of("limit", "3", "batchSize", "4"));
-        assertEquals(List.of("--provider", "anthropic", "--model", "claude-haiku-5-5", "--limit", "3",
+        assertEquals(List.of("--provider", "anthropic", "--model", "claude-haiku-5-5", "--thinking", "high", "--limit", "3",
                 "--net", "closed"), command.args());
         assertEquals(4, command.number("batchSize", 0));
         assertFalse(command.resume());
@@ -97,7 +97,7 @@ class CommandBuilderTest {
     @Test
     void listRepeatsTheFlag() {
         CommandBuilder.Command command = build("harness-bench", Map.of("ids", "a-1, b-2  c-3"));
-        assertEquals(List.of("--provider", "anthropic", "--model", "claude-haiku-5-5", "--net", "closed",
+        assertEquals(List.of("--provider", "anthropic", "--model", "claude-haiku-5-5", "--thinking", "high", "--net", "closed",
                 "--id", "a-1", "--id", "b-2", "--id", "c-3"), command.args());
         assertEquals(List.of("a-1", "b-2", "c-3"), command.list("ids"));
     }
@@ -108,6 +108,12 @@ class CommandBuilderTest {
         assertTrue(e.getMessage().startsWith("What to run"), e.getMessage());
         assertThrows(RunnerException.class, () -> build("swe-bench", Map.of("run", "jllm,other", "limit", "1")));
         build("swe-bench", Map.of("run", "jllm,opencode", "limit", "1"));
+    }
+
+    @Test
+    void thinkingIsMandatoryAndDefaultsToHigh() {
+        assertTrue(build("swe-bench", Map.of("limit", "1", "thinking", "")).args().containsAll(List.of("--thinking", "high")));
+        assertTrue(build("harness-bench", Map.of("thinking", "low", "limit", "1")).args().containsAll(List.of("--thinking", "low")));
     }
 
     @Test
