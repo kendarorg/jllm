@@ -45,6 +45,7 @@ import java.util.concurrent.TimeUnit;
  * </pre>
  * With {@code --prompt} the process exits with the code of the run's outcome ({@link RunReport#exitCode(String)}),
  * asks no approval (each is refused) and writes the {@code --json-result} file, also on failure.
+ * {@code --temperature} is the sampling temperature of the run's model calls (0 to 2);
  * {@code --max-tokens} is the output limit of one model response (default 32000);
  * {@code --context-tokens} the window. {@code --small-model} (no value) adds the stricter small-model rules to the
  * system prompt, like settings {@code "smallModel": true}.
@@ -60,7 +61,7 @@ public final class Main {
     /** {@code --api-key} value that makes the CLI ask for the key instead of taking it from the command line. */
     static final String ASK_TOKEN = "ASK_TOKEN";
     /** Default output limit of one response, all providers. */
-    
+
 
     /** The JLine terminal, null when stdin/stdout is not a terminal (plain output and input). */
     private static Term term;
@@ -249,6 +250,7 @@ public final class Main {
         // /price writes the user's settings file; the change reloads the providers of the running session
         var settingsSink = new org.kendar.llm.harness.settings.FileSettingsSink(HarnessSettingsLoader.globalFile());
         price = new PriceCommand(harness, settingsSink);
+        settingsCommand = new SettingsCommand(settingsSink);
         providersCommand = new ProvidersCommand(harness, settings.defaultProvider());
         settingsSink.onChange(sections -> {
             try {
@@ -265,6 +267,7 @@ public final class Main {
         names.put("/expand", "show a tool call in full");
         names.put("/providers", "list the providers, the default, the fallback order and whether each has a key");
         names.put("/price", "prices of the providers, USD per 1M tokens: /price [provider [in out cacheRead cacheWrite reasoning | clear]]");
+        names.put("/settings", "export or import the user settings file: /settings export|import <file>");
         term = a.containsKey("prompt") ? null : terminal.apply(names, cwdSandbox.historyRoot().resolve("cli-history"));
         renderer = new Renderer(Main::say, Main::sayErr, term != null);
         say("project dir: " + harness.sandbox().location() + (settings.dockerSandbox()
@@ -356,6 +359,10 @@ public final class Main {
                 renderer.expand(LineCommands.expandArg(line));
                 continue;
             }
+            if (SettingsCommand.is(line)) {
+                say(settingsCommand.run(line));
+                continue;
+            }
             if (PriceCommand.is(line)) {
                 say(price.run(line));
                 continue;
@@ -396,7 +403,10 @@ public final class Main {
             // the chat's totals before and after: sub-agent tokens are included, a resumed chat's earlier turns are not
             Usage used = new Usage(after.inputTokens() - before.inputTokens(),
                     after.outputTokens() - before.outputTokens(), after.cacheReadTokens() - before.cacheReadTokens(),
-                    after.cacheCreationTokens() - before.cacheCreationTokens(), 0, after.costUsd() - before.costUsd(),
+                    after.cacheCreationTokens() - before.cacheCreationTokens(),
+                    after.reasoningTokens() - before.reasoningTokens(),
+                    after.estimatedReasoningTokens() - before.estimatedReasoningTokens(),
+                    after.costUsd() - before.costUsd(),
                     after.unpricedTurns() - before.unpricedTurns());
             report.write(Path.of(a.get("json-result")), used);
         }
@@ -405,6 +415,7 @@ public final class Main {
 
     /** The {@code /price} command of the running session. */
     private static PriceCommand price;
+    private static SettingsCommand settingsCommand;
 
     /** The {@code /providers} command of the running session. */
     private static ProvidersCommand providersCommand;
@@ -653,6 +664,7 @@ public final class Main {
                 if (typed.strip().equals("/cancel")) requestStop(harness, chatId);
                 else if (typed.strip().startsWith("/expand")) renderer.expand(LineCommands.expandArg(typed));
                 else if (PriceCommand.is(typed)) say(price.run(typed));
+                else if (SettingsCommand.is(typed)) say(settingsCommand.run(typed));
                 else if (ProvidersCommand.is(typed)) say(providersCommand.run(chatId));
                 else if (harness.commands().handles(typed.strip())) menu(harness.commands().execute(chatId, typed.strip()));
                 else if (typed.strip().startsWith("@")) menu(harness.commands().execute(chatId, "/steer " + typed.strip()));
@@ -760,7 +772,14 @@ public final class Main {
         String id = d.path("id").asText();
         pendingApproval = new String[]{chatId, id};
         try {
-            new ApprovalPrompter(harness::resolveApproval, Main::say, Main::ask, in::take,
+            new ApprovalPrompter(harness::resolveApproval, Main::say, Main::ask, () -> {
+                String a = in.take();
+                // on a terminal the typed line is not part of the history: show what answered the question
+                if (term != null && !a.equals(LineCommands.EOF) && !a.equals(LineCommands.INTERRUPTED)) {
+                    say(Renderer.DIM + "> " + Renderer.clean(a) + Renderer.RESET);
+                }
+                return a;
+            },
                     Path.of("").toAbsolutePath()).prompt(chatId, d);
         } finally {
             pendingApproval = null;

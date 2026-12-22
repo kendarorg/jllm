@@ -8,7 +8,7 @@ of them cost as little as possible. jllm does not check any of this at run time:
 
 - It runs the Docker CLI against a host: the process's own `DOCKER_HOST` or docker context (the *main* host), or, for the
   hosts of the admin allowlist (`web.dockerHosts`, Administration, Docker hosts), `-H <host>` in front of each command.
-- The verbs the sandbox code issues (from `core/jllm-harness-sandbox-docker`): `run`, `exec`, `start`, `stop`, `rm`
+- The verbs the sandbox code issues (from `libs/core/jllm-harness-sandbox-docker`): `run`, `exec`, `start`, `stop`, `rm`
   (`-f -v`), `ps`, `port`, `network` (including `rm`), `volume`, `inspect`, `logs`, `commit`, `image`, `rmi`, `info`,
   `version`. It starts containers with flags such as `--cap-drop`, `--runtime`, `--security-opt`, memory, cpus and pids limits.
 - An allowlist entry has `name`, `host`, `trustStore`, `trustStorePassword` (an `env:NAME` reference) and `allowInsecure`.

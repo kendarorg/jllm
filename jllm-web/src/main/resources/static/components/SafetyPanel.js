@@ -41,7 +41,7 @@ export default {
     });
     const usd = v => '$' + (v || 0).toFixed(2);
     const hits = u => u.limitHits.total ? u.limitHits.total + ' (' + Object.entries(u.limitHits.byKey).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '0';
-    onMounted(() => { refresh(); timer = setInterval(() => load().catch(() => {}), 10000); });
+    onMounted(() => { refresh().catch(() => {}); timer = setInterval(() => load().catch(() => {}), 10000); });
     onUnmounted(() => clearInterval(timer));
     return {runs, message, list, busy, refresh, setRuns, disable, enable, usd, hits};
   },

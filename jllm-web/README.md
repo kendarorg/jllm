@@ -1,6 +1,6 @@
 # jllm-web
 
-Browser front end for [jllm-harness](../core/jllm-harness/README.md): a Spring Boot application with a REST + SSE API and a
+Browser front end for [jllm-harness](../libs/core/jllm-harness/README.md): a Spring Boot application with a REST + SSE API and a
 Vue 3 chat UI. The Spring layer is a thin adapter; all agent logic lives in the framework-free harness.
 
 ![Chat with tool calls and a confirmation before web_download](../docs/images/chat_web.png)
@@ -9,7 +9,7 @@ Vue 3 chat UI. The Spring layer is a thin adapter; all agent logic lives in the 
 
 ```sh
 mvn -pl jllm-web -am package
-java -jar jllm-web/target/jllm-web-2.3.0-jllm.jar --provider anthropic --jllm.webauth-dir=samples/runConfigs/unsafe/webauth
+java -jar jllm-web/target/jllm-web-3.0.0-jllm.jar --provider anthropic --jllm.webauth-dir=configs/unsafe/webauth
 ```
 
 Then open <http://localhost:8080>. The UI is plain static files in `src/main/resources/static`: Vue 3 as an ES module
@@ -103,12 +103,12 @@ directory with a minimal environment: `PATH`, `LANG`, `HOME` = chat dir; confine
 ## Users, roles, skills and sign-in
 
 This module implements the multi-user mechanism of
-[jllm-web-commons](../web/jllm-web-commons/README.md); the common module and the
-[starter](../frameworks/jllm-web-spring-starter/README.md) stay generic and know none of what follows.
+[jllm-web-commons](../libs/web/jllm-web-commons/README.md); the common module and the
+[starter](../libs/frameworks/jllm-web-spring-starter/README.md) stay generic and know none of what follows.
 
 With `jllm.store=file` (or no SQL starter) everything lives under one folder (property `jllm.webauth-dir`, default `webauth`, relative to the start folder).
-The sample is `samples/runConfigs/unsafe/webauth/`, which the IDE run configurations in `.run/` pass explicitly; they start in
-`samples/runConfigs/unsafe/tmp/` (ignored by git). Files are read on each
+The sample is `configs/unsafe/webauth/`, which the IDE run configurations in `.run/` pass explicitly; they start in
+`configs/unsafe/tmp/` (ignored by git). Files are read on each
 use, so changes (by hand or from the UI) apply without a restart.
 
 | Path | Content |
@@ -329,7 +329,7 @@ Chat endpoints are under `/api/chat`; the other tables below list their own path
 | `GET/POST /api/admin/users`, `PUT/DELETE /api/admin/users/{id}` | `{id, name, role, password?}` | admin only (403 otherwise); rows have `roleManagedByIdp` |
 | `POST /api/admin/users/{id}/password` | `{password?}` | set, or reset to the default when absent |
 | `GET/POST /api/admin/roles`, `PUT/DELETE /api/admin/roles/{name}` | `{name, tools, readOnly, approval, unattended?, toolPermissions?, settings?: {<feature>: JSON}, sandbox?: {kind: none\|shared-local\|docker-isolated\|docker-open, scope?, network?, localFallback?}}` | `admin` 403; delete 409 while held; absent `settings` keeps them, `sandbox` replaces that key; 400 invalid (`sandbox` and `idp` are checked) |
-| `GET /api/admin/roles/{name}/settings`, `PUT/DELETE /api/admin/roles/{name}/settings/{feature}` | any JSON (PUT) | the settings map; 404 unknown role or feature, 400 invalid key or value. `cost-budget`: `{limitUsd (> 0), period?: day\|week\|month\|total, warnAtPercent?: 1-100, action?: block\|warn, unpricedTurnUsd?: >= 0}` (defaults month, 80, block, 0; `unpricedTurnUsd` = USD charged per turn of a model without pricing; a `block` budget fails closed when the ledger cannot be read); every member has their own allowance; checked before each model turn (one turn can overshoot), own provider keys not charged, estimate only (see [Observability](../docs/enterprise/observability.md#cost-control)); Roles tab, Cost budget section |
+| `GET /api/admin/roles/{name}/settings`, `PUT/DELETE /api/admin/roles/{name}/settings/{feature}` | any JSON (PUT) | the settings map; 404 unknown role or feature, 400 invalid key or value. `cost-budget`: `{limitUsd (> 0), period?: day\|week\|month\|total, warnAtPercent?: 1-100, action?: block\|warn, unpricedTurnUsd?: >= 0, blockUnpriced?: boolean}` (defaults month, 80, block, 0, false; `unpricedTurnUsd` = USD charged per turn of a model without pricing; a `block` budget fails closed when the ledger cannot be read); every member has their own allowance; checked before each model turn (one turn can overshoot), own provider keys not charged, estimate only (see [Observability](../docs/enterprise/observability.md#cost-control)); Roles tab, Cost budget section |
 | `GET/PUT/DELETE /api/admin/auth/role-mapping` | `{enabled?, claim?, onNoMatch?, allowAdmin?, maxAge?}` (PUT; absent keys kept) | the role mapping options in force plus `stored`, `editable`, `defaultRole`, `properties`; DELETE drops the stored ones; 400 invalid |
 | `POST /api/admin/auth/role-mapping/preview` | `{groups: [..] or "a, b"}` | the role those groups give and why (`role`, `matches`, `outcome`); works while the mapping is off |
 | `GET /api/me/usage` | | own spend of the period, limit, remaining, period end (`spendUsd`, `unpricedTurns`, `limitUsd`, `remainingUsd`, `percentUsed`, `blocked`, `periodEnd`); limit fields are null without a role `cost-budget` |
@@ -397,8 +397,8 @@ JavaScript objects with a `template` string, so nothing is compiled or transpile
 ## Java classes
 
 The handlers (chat, files, OAuth, sign-in, own settings, admin), the `Gate` and the `jllm.*` properties live in
-[jllm-web-commons](../web/jllm-web-commons/README.md), free of Spring; the controllers, interceptors and auto-configuration
-in [jllm-web-spring-starter](../frameworks/jllm-web-spring-starter/README.md). This module keeps the startup, the static UI and
+[jllm-web-commons](../libs/web/jllm-web-commons/README.md), free of Spring; the controllers, interceptors and auto-configuration
+in [jllm-web-spring-starter](../libs/frameworks/jllm-web-spring-starter/README.md). This module keeps the startup, the static UI and
 the reference stores: the file repositories, the sign-in sessions and the beans that choose them, plugged in through
 `WebAuthentication`, `ChatAccess` and `HarnessIdentity`. It depends on the starter alone.
 
@@ -410,6 +410,7 @@ the reference stores: the file repositories, the sign-in sessions and the beans 
 | `users.FileUserRepository` | `webauth/users/<id>.json` (a `UserRepository`, interface in jllm-harness `org.kendar.llm.harness.identity`, as is `User`) |
 | `users.FileRoleRepository` | `webauth/permissions/<role>.json` (a `RoleRepository`; `Role` in jllm-harness) |
 | `users.FileSkillRepository` | `webauth/global-skills/` and `webauth/user-skills/<id>/` (a `SkillRepository`) |
+| `users.FileSpendingManager` | `webauth/spend/<id>.json` (a `SpendingManager`: spend ledger and atomic turn admission for the role budgets) |
 | `users.JsonFiles` | atomic writes of the `webauth` files |
 | `SampleFlows` | the sample workflow files |
 
@@ -428,14 +429,14 @@ Tests: `SampleUsersTest`, `LoginTest`, `MeControllerTest`, `AdminControllerTest`
 
 ## SQL store
 
-Implemented by [jllm-sql-spring-starter](../frameworks/jllm-sql-spring-starter/README.md): SQLite (default), MySQL and PostgreSQL
-(both experimental), chosen by the JDBC url, plain JDBC. In this module's tests the starter is a test dependency and
+Implemented by [jllm-sql-spring-starter](../libs/frameworks/jllm-sql-spring-starter/README.md): SQLite (default), MySQL and PostgreSQL,
+chosen by the JDBC url, plain JDBC. In this module's tests the starter is a test dependency and
 `src/test/resources/application.properties` sets `jllm.store=file`; `SqlBootTest` and `FileStoresAutoConfigurationTest`
 cover the SQL store and the switch.
 
 ## Sample global flows
 
-`jllm.flows-seed-dir` names a folder of flow files (`--jllm.flows-seed-dir=$PROJECT_DIR$/samples/runConfigs/unsafe/flows` in the sample
+`jllm.flows-seed-dir` names a folder of flow files (`--jllm.flows-seed-dir=$PROJECT_DIR$/configs/unsafe/flows` in the sample
 run configurations; it holds `develop-app`: plan, implement, review loop, test loop). At startup `SampleFlows` adds each
 `*.json` to the global flows of the `jllm-workflows` plugin when no flow of that name exists; nothing is overwritten.
 Not set: nothing happens. The flows plugin ships no flows.

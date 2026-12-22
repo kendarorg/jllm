@@ -1,6 +1,6 @@
 # Feature matrix
 
-Legend: 🟢 yes, 🔴 no, uncoloured partial or unknown. Verification date: 2026-11-23 (the [OpenHands section](#jllm-vs-openhands-and-openhands-enterprise) at the end: 2026-11-24). Every competitor cell comes from that project's official documentation or repository; the source URL and access date of each cell are in [harnesses-sources](harnesses-sources.md). `unknown` means the docs read did not settle the cell, and a `no` often means "not documented". The jllm column was checked against this repository (docs, `core/jllm-harness/README.md`, settings, tools, code); it was last re-verified on 2026-12-03. Competitor projects change quickly (Pi and OpenCode have released breaking versions recently), so treat the matrix as a snapshot. Known jllm gaps are also listed in [Roadmap and limits](../enterprise/roadmap-and-limits.md).
+Legend: 🟢 yes, 🔴 no, uncoloured partial or unknown. Verification date: 2026-11-23 (the [OpenHands section](#jllm-vs-openhands-and-openhands-enterprise) at the end: 2026-11-24). Every competitor cell comes from that project's official documentation or repository; the source URL and access date of each cell are in [harnesses-sources](harnesses-sources.md). `unknown` means the docs read did not settle the cell, and a `no` often means "not documented". The jllm column was checked against this repository (docs, `libs/core/jllm-harness/README.md`, settings, tools, code); it was last re-verified on 2026-12-03. Competitor projects change quickly (Pi and OpenCode have released breaking versions recently), so treat the matrix as a snapshot. Known jllm gaps are also listed in [Roadmap and limits](../enterprise/roadmap-and-limits.md).
 
 <table>
 <tr><th>Functionality</th><th>mini-swe-agent</th><th>Pi</th><th>OpenCode</th><th>Qwen Code</th><th>Hermes Agent</th><th>Claude Code</th><th>jllm</th></tr>
@@ -106,7 +106,7 @@ Legend: 🟢 yes, 🔴 no, uncoloured partial or unknown. Verification date: 202
 
 # jllm-harness vs mini-swe-agent
 
-Basis: mini-swe-agent v2.4.6 from its README and docs (sources in [harnesses-sources](harnesses-sources.md#mini-swe-agent)); jllm side from `core/jllm-harness/README.md` and the docs.
+Basis: mini-swe-agent v2.4.6 from its README and docs (sources in [harnesses-sources](harnesses-sources.md#mini-swe-agent)); jllm side from `libs/core/jllm-harness/README.md` and the docs.
 
 | Aspect | mini-swe-agent | jllm-harness |
 | --- | --- | --- |
@@ -140,7 +140,7 @@ Basis: mini-swe-agent v2.4.6 from its README and docs (sources in [harnesses-sou
 
 # jllm-harness vs Pi
 
-Basis: Pi v1.6.0 (repository now earendil-works/pi) from its README and docs (sources in [harnesses-sources](harnesses-sources.md#pi)); jllm side from `core/jllm-harness/README.md` and the docs.
+Basis: Pi v1.6.0 (repository now earendil-works/pi) from its README and docs (sources in [harnesses-sources](harnesses-sources.md#pi)); jllm side from `libs/core/jllm-harness/README.md` and the docs.
 
 | Aspect | Pi | jllm-harness |
 | --- | --- | --- |
@@ -190,7 +190,7 @@ Basis: Pi v1.6.0 (repository now earendil-works/pi) from its README and docs (so
 
 # jllm-harness vs OpenCode
 
-Basis: OpenCode v2.4.0 from the V2 docs at opencode.ai and the release notes (sources in [harnesses-sources](harnesses-sources.md#opencode)); V2 is a breaking rewrite of V1. jllm side from `core/jllm-harness/README.md` and the docs.
+Basis: OpenCode v2.4.0 from the V2 docs at opencode.ai and the release notes (sources in [harnesses-sources](harnesses-sources.md#opencode)); V2 is a breaking rewrite of V1. jllm side from `libs/core/jllm-harness/README.md` and the docs.
 
 | Aspect | OpenCode | jllm-harness |
 | --- | --- | --- |
@@ -238,7 +238,7 @@ Basis: OpenCode v2.4.0 from the V2 docs at opencode.ai and the release notes (so
 
 # jllm-harness vs Qwen Code
 
-Basis: Qwen Code v0.28.4 from its official docs (sources in [harnesses-sources](harnesses-sources.md#qwen-code)); source code not inspected. jllm side from `core/jllm-harness/README.md` and the docs.
+Basis: Qwen Code v0.28.4 from its official docs (sources in [harnesses-sources](harnesses-sources.md#qwen-code)); source code not inspected. jllm side from `libs/core/jllm-harness/README.md` and the docs.
 
 | Aspect | Qwen Code | jllm-harness |
 | --- | --- | --- |
@@ -285,7 +285,7 @@ Basis: Qwen Code v0.28.4 from its official docs (sources in [harnesses-sources](
 
 # jllm-harness vs Hermes Agent
 
-Basis: Hermes Agent v0.23.3 (Nous Research) from its official docs (sources in [harnesses-sources](harnesses-sources.md#hermes-agent)); several of its 300+ doc pages were only partly read. jllm side from `core/jllm-harness/README.md` and the docs.
+Basis: Hermes Agent v0.23.3 (Nous Research) from its official docs (sources in [harnesses-sources](harnesses-sources.md#hermes-agent)); several of its 300+ doc pages were only partly read. jllm side from `libs/core/jllm-harness/README.md` and the docs.
 
 | Aspect | Hermes Agent | jllm-harness |
 | --- | --- | --- |
@@ -319,7 +319,7 @@ Basis: Hermes Agent v0.23.3 (Nous Research) from its official docs (sources in [
 
 # jllm-harness vs Claude Code
 
-Basis: Claude Code 2.1.330 from the official docs at code.claude.com (sources in [harnesses-sources](harnesses-sources.md#claude-code)); the CLI source is not public, so no source inspection. jllm side from `core/jllm-harness/README.md` and the docs.
+Basis: Claude Code 2.1.330 from the official docs at code.claude.com (sources in [harnesses-sources](harnesses-sources.md#claude-code)); the CLI source is not public, so no source inspection. jllm side from `libs/core/jllm-harness/README.md` and the docs.
 
 | Aspect | Claude Code | jllm-harness |
 | --- | --- | --- |

@@ -1,0 +1,157 @@
+{
+ "spec": {
+  "instance_ids": [
+   "sphinx-doc__sphinx-8721"
+  ],
+  "dataset": "MariusHobbhahn/swe-bench-verified-mini",
+  "split": "test",
+  "trials": 1,
+  "provider": null,
+  "model": null,
+  "base_url": null,
+  "thinking": null,
+  "max_turns": 50,
+  "timeout": 1800,
+  "max_task_cost": null,
+  "max_run_cost": null,
+  "fake": "gold",
+  "backend": "container",
+  "source": "https://github.com/{repo}.git",
+  "network": null,
+  "net": "closed",
+  "memory": "4g",
+  "cpus": 2.0,
+  "xmx": "1g",
+  "system_prompt_file": null,
+  "system_prompt_sha256": null,
+  "key_env": []
+ },
+ "info": {
+  "date": "2026-12-17T16:23:31",
+  "commit": "unknown",
+  "params": {
+   "dataset": "MariusHobbhahn/swe-bench-verified-mini",
+   "split": "test",
+   "instances": [
+    "sphinx-doc__sphinx-8721"
+   ],
+   "trials": 1,
+   "limits": {
+    "max_turns": 50,
+    "timeout_sec": 1800,
+    "max_task_cost_usd": null,
+    "max_run_cost_usd": null
+   },
+   "provider": "fake",
+   "model": null,
+   "thinking": "provider default",
+   "fake": "gold",
+   "backend": "container",
+   "network": "none",
+   "isolated": true,
+   "workers": 2,
+   "container": {
+    "memory": "4g",
+    "cpus": 2.0,
+    "xmx": "1g"
+   },
+   "subagents": "denied (task tool)",
+   "sha256": {
+    "settings": "df923ea8c4fa7e7fd1f3ff2331cf4d7c19bbafbce20819c559e35eedd3605dfa",
+    "jar": "fb4cf7d687996c451b1128432c2168cbac44dde3a4ccb8ed3de48dbc76196738",
+    "system_prompt": "97ef15fbeffb2cc7e01cb91aa8d0d5f47c07dd132e4e3cd72697cc29990c74ad",
+    "jre": "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0",
+    "jre_version": "21.0.13.1+2"
+   }
+  }
+ },
+ "scored": true,
+ "rows": [
+  {
+   "task_id": "sphinx-doc__sphinx-8721",
+   "trial": 1,
+   "outcome": "completed",
+   "turns": 3,
+   "cost_usd": 0.0,
+   "duration_ms": 880,
+   "over_cap": [],
+   "error": null,
+   "denied": 0,
+   "passed": true,
+   "patch_bytes": 607,
+   "patch_files": 1,
+   "tokens_in": 4914,
+   "tokens_out": 175,
+   "cache_read": 0,
+   "cache_write": 0,
+   "resolution": "resolved"
+  }
+ ],
+ "report": {
+  "benchmark": "swe",
+  "run_id": "pybase",
+  "date": "2026-12-17T16:23:31",
+  "model": "fake/gold",
+  "commit": "unknown",
+  "params": {
+   "dataset": "MariusHobbhahn/swe-bench-verified-mini",
+   "split": "test",
+   "instances": [
+    "sphinx-doc__sphinx-8721"
+   ],
+   "trials": 1,
+   "limits": {
+    "max_turns": 50,
+    "timeout_sec": 1800,
+    "max_task_cost_usd": null,
+    "max_run_cost_usd": null
+   },
+   "provider": "fake",
+   "model": null,
+   "thinking": "provider default",
+   "fake": "gold",
+   "backend": "container",
+   "network": "none",
+   "isolated": true,
+   "workers": 2,
+   "container": {
+    "memory": "4g",
+    "cpus": 2.0,
+    "xmx": "1g"
+   },
+   "subagents": "denied (task tool)",
+   "sha256": {
+    "settings": "df923ea8c4fa7e7fd1f3ff2331cf4d7c19bbafbce20819c559e35eedd3605dfa",
+    "jar": "fb4cf7d687996c451b1128432c2168cbac44dde3a4ccb8ed3de48dbc76196738",
+    "system_prompt": "97ef15fbeffb2cc7e01cb91aa8d0d5f47c07dd132e4e3cd72697cc29990c74ad",
+    "jre": "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0",
+    "jre_version": "21.0.13.1+2"
+   }
+  },
+  "label": "Resolved",
+  "unfinished": 0,
+  "capped": false,
+  "fake": true,
+  "duration_s": null,
+  "rows": [
+   {
+    "task_id": "sphinx-doc__sphinx-8721",
+    "passed": true,
+    "outcome": "completed",
+    "turns": 3,
+    "cost_usd": 0.0,
+    "duration_ms": 880,
+    "over_cap": [],
+    "error": null,
+    "trial": 1,
+    "denied": 0,
+    "patch_bytes": 607,
+    "patch_files": 1,
+    "tokens_in": 4914,
+    "tokens_out": 175,
+    "cache_read": 0,
+    "cache_write": 0
+   }
+  ]
+ }
+}

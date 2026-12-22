@@ -1,6 +1,6 @@
 # Harness comparison: sources
 
-Companion to [harnesses-compare](harnesses-compare.md). Every competitor cell of the matrix comes from the official documentation or repository of that project, read on 2026-11-23. A `no` often means "not documented"; `unknown` means the docs read did not settle it. The jllm column comes from this repository (`docs/`, `core/jllm-harness/README.md`, settings and code), not from external sources.
+Companion to [harnesses-compare](harnesses-compare.md). Every competitor cell of the matrix comes from the official documentation or repository of that project, read on 2026-11-23. A `no` often means "not documented"; `unknown` means the docs read did not settle it. The jllm column comes from this repository (`docs/`, `libs/core/jllm-harness/README.md`, settings and code), not from external sources.
 
 ## mini-swe-agent
 

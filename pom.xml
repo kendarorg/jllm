@@ -45,20 +45,22 @@
     </distributionManagement>
 
     <modules>
-        <module>core</module>
-        <module>plugins</module>
+        <module>libs/core</module>
+        <module>libs/plugins</module>
         <module>jllm-cli</module>
-        <module>web</module>
-        <module>frameworks</module>
+        <module>wizards/jllm-setup</module>
+        <module>libs/web</module>
+        <module>libs/frameworks</module>
         <module>jllm-web</module>
-        <module>jacoco</module>
     </modules>
 
     <properties>
-        <revision>2.3.0-jllm</revision>
+        <revision>3.0.0-jllm</revision>
         <central-publish.skip>false</central-publish.skip>
+        <!-- -DskipTests also skips the coverage gates (jacoco-check): without a test run they would read stale data -->
+        <skipTests>false</skipTests>
         <graalvm.version>25.5.5.0.3</graalvm.version>
-        <!-- JDBC drivers (MySQL: GPLv2 + FOSS exception; PostgreSQL: BSD): pinned here, never bundled; fetched by scripts/setup/setup (fetch-sql-driver) into .downloaded-libs/ and verified against core/jllm-sql/.../db/drivers/<db>.manifest. SQLite is bundled. -->
+        <!-- JDBC drivers (MySQL: GPLv2 + FOSS exception; PostgreSQL: BSD): pinned here, never bundled; fetched by dev/setup (fetch-sql-driver) into .downloaded-libs/ and verified against libs/core/jllm-sql/.../db/drivers/<db>.manifest. SQLite is bundled. -->
         <mysql.version>9.2.0</mysql.version>
         <postgresql.version>42.7.12</postgresql.version>
         <maven.compiler.source>21</maven.compiler.source>
@@ -66,7 +68,13 @@
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <spring-boot.version>3.5.16</spring-boot.version>
+        <netty.version>4.1.142.Final</netty.version>
         <spring-ai.version>1.0.0</spring-ai.version>
+        <!-- OpenAPI description of the jllm-web API; the 2.8 line is the one built for Spring Boot 3.5 -->
+        <springdoc.version>2.8.17</springdoc.version>
+        <!-- swagger-core (javax, from swagger-parser in jllm-restapi) and swagger-core-jakarta (from springdoc) share the
+             io.swagger.v3.core packages: both pinned to the version springdoc is built against, or the older classes win -->
+        <swagger-core.version>2.2.47</swagger-core.version>
         <!-- 1.21.4+: tries Docker API 1.44 before 1.32; Docker 29 refuses 1.32 (the Spring Boot 3.5.0 BOM gives 1.21.0) -->
         <testcontainers.version>1.21.4</testcontainers.version>
         <!-- CVE fixes ahead of the Spring Boot BOM (overrides of its version properties) -->
@@ -81,7 +89,7 @@
     </properties>
 
     <repositories>
-        <!-- GraalJS set downloaded by scripts/setup/setup (git-ignored); the gate artifact org.kendar.llm.graal:jllm-graal-set lives here -->
+        <!-- GraalJS set downloaded by dev/setup (git-ignored); the gate artifact org.kendar.llm.graal:jllm-graal-set lives here -->
         <repository>
             <id>graal-local</id>
             <url>file://${maven.multiModuleProjectDirectory}/.downloaded-libs/graal/${graalvm.version}/repo</url>
@@ -119,6 +127,12 @@
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-compress</artifactId>
                 <version>1.28.0</version>
+            </dependency>
+            <dependency>
+                <!-- commons-compress 1.28.0 calls commons-io methods newer than the 2.15.1 other libraries bring in -->
+                <groupId>commons-io</groupId>
+                <artifactId>commons-io</artifactId>
+                <version>2.20.0</version>
             </dependency>
             <dependency>
                 <groupId>org.apache.commons</groupId>
@@ -175,6 +189,14 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <!-- before spring-boot-dependencies (first BOM wins): Spring Boot manages netty 4.1.135 (via lettuce), which has open CVEs fixed in later 4.1.x -->
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-bom</artifactId>
+                <version>${netty.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-dependencies</artifactId>
@@ -188,6 +210,41 @@
                 <version>${spring-ai.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-core</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-models</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-annotations</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-core-jakarta</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-models-jakarta</artifactId>
+                <version>${swagger-core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.swagger.core.v3</groupId>
+                <artifactId>swagger-annotations-jakarta</artifactId>
+                <version>${swagger-core.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -203,6 +260,16 @@
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.3.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-source-plugin</artifactId>
                     <version>3.3.1</version>
                 </plugin>
             </plugins>
@@ -236,7 +303,7 @@
                                     <files>
                                         <file>${maven.multiModuleProjectDirectory}/.downloaded-libs/graal/${graalvm.version}/repo/org/kendar/llm/graal/jllm-graal-set/${graalvm.version}/jllm-graal-set-${graalvm.version}.pom</file>
                                     </files>
-                                    <message>GraalJS ${graalvm.version} is not set up: run scripts/setup/setup.sh (Windows: scripts\setup\setup.ps1). Run it again after a graalvm.version change.</message>
+                                    <message>GraalJS ${graalvm.version} is not set up: run dev/setup.sh (Windows: dev\setup.ps1). Run it again after a graalvm.version change.</message>
                                 </requireFilesExist>
                             </rules>
                         </configuration>
@@ -267,15 +334,60 @@
                     </execution>
                 </executions>
             </plugin>
+            <!-- resolve ${revision} in every installed/deployed pom, so a module can be built alone (without -am) against ~/.m2 -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>flatten-maven-plugin</artifactId>
+                <version>1.2.5</version>
+                <configuration>
+                    <updatePomFile>true</updatePomFile>
+                    <flattenMode>resolveCiFriendliesOnly</flattenMode>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>flatten</id>
+                        <phase>process-resources</phase>
+                        <goals><goal>flatten</goal></goals>
+                    </execution>
+                    <execution>
+                        <id>flatten.clean</id>
+                        <phase>clean</phase>
+                        <goals><goal>clean</goal></goals>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 
     <profiles>
-        <!-- jllm-eval: real-model evaluation, never part of the default build. Use: mvn -Peval -pl eval/jllm-eval -am test -->
+        <!-- coverage aggregation: part of the default build, NOT of -Pdeploy (activeByDefault is switched off by any explicitly activated profile). Never published. -->
+        <profile>
+            <id>coverage</id>
+            <activation><activeByDefault>true</activeByDefault></activation>
+            <modules>
+                <module>libs/jacoco</module>
+            </modules>
+        </profile>
+        <!-- jllm-eval: real-model evaluation, never part of the default build. Use: mvn -Peval -pl eval/jllm-eval -am test
+             jllm-eval-report: the reports of the jllm-eval runs, rebuilt from eval-results (used by jllm-eval and jllm-eval-runner)
+             jllm-eval-runner: local web page that runs the evals and benchmarks. Use: dev/run-eval-runner.ps1 (or .sh) -->
         <profile>
             <id>eval</id>
             <modules>
+                <module>eval/jllm-eval-report</module>
                 <module>eval/jllm-eval</module>
+                <module>wizards/jllm-eval-runner</module>
+            </modules>
+        </profile>
+        <!-- Standalone helper projects (no parent, never part of a jllm artifact), never part of the default build.
+             Use: mvn -Ptools -pl docker/sandbox/jsrunner package (or test/fake-openai)
+             jsrunner: the runner of the sandbox image (the image build compiles it itself)
+             fake-openai: TEST ONLY deterministic OpenAI-compatible upstream of test/compose and test/stack -->
+        <profile>
+            <id>tools</id>
+            <modules>
+                <module>docker/sandbox/jsrunner</module>
+                <module>test/fake-openai</module>
             </modules>
         </profile>
         <!-- Dependency scan, never part of the default build. Use: mvn -Powasp verify (see CONTRIBUTING.md).
@@ -332,7 +444,7 @@
                                     <executable>${java.home}/bin/java</executable>
                                     <workingDirectory>${maven.multiModuleProjectDirectory}</workingDirectory>
                                     <arguments>
-                                        <argument>scripts/tools/OwaspReport.java</argument>
+                                        <argument>dev/OwaspReport.java</argument>
                                         <argument>${project.build.directory}/dependency-check-report.json</argument>
                                         <argument>docs/owasp_dc.md</argument>
                                     </arguments>
@@ -377,23 +489,10 @@
                     <plugin>
                         <groupId>org.codehaus.mojo</groupId>
                         <artifactId>flatten-maven-plugin</artifactId>
-                        <version>1.2.5</version>
+                        <!-- executions come from the main build; publishing needs the full ossrh pom (license, developers, scm) -->
                         <configuration>
-                            <updatePomFile>true</updatePomFile>
                             <flattenMode>ossrh</flattenMode>
                         </configuration>
-                        <executions>
-                            <execution>
-                                <id>flatten</id>
-                                <phase>process-resources</phase>
-                                <goals><goal>flatten</goal></goals>
-                            </execution>
-                            <execution>
-                                <id>flatten.clean</id>
-                                <phase>clean</phase>
-                                <goals><goal>clean</goal></goals>
-                            </execution>
-                        </executions>
                     </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
@@ -415,7 +514,11 @@
                         <configuration>
                             <publishingServerId>central</publishingServerId>
                             <skipPublishing>${central-publish.skip}</skipPublishing>
-                            <!-- skipPublishing does not keep a module out of the bundle: only the ten artifacts left out of this list are public; never web, cli, jacoco, plugins... -->
+                            <!-- The plugin uploads from the LAST module of the reactor and honours skipPublishing only there, so no module may set it to true (jllm-web is last).
+                                 Which modules reach Central is decided ONLY by this list.
+                                 ALLOW (published, deliberately absent below): jllm-harness, jllm-test-support, jllm-sql, jllm-web-commons, jllm-web-backup,
+                                   jllm-web-spring-starter, jllm-harness-spring-starter, jllm-sql-spring-starter, jllm-otel-spring-starter, jllm-micrometer-spring-starter.
+                                 DENY (listed below, incl. jllm-cli, jllm-setup, jllm-web, jllm-jacoco, all plugins): everything else. A new module is published unless added here. -->
                             <excludeArtifacts>
                                 <excludeArtifact>jllm</excludeArtifact>
                                 <excludeArtifact>jllm-audit</excludeArtifact>
@@ -423,6 +526,8 @@
                                 <excludeArtifact>jllm-cli</excludeArtifact>
                                 <excludeArtifact>jllm-commons</excludeArtifact>
                                 <excludeArtifact>jllm-core</excludeArtifact>
+                                <excludeArtifact>jllm-dockerjs</excludeArtifact>
+                                <excludeArtifact>jllm-test-docker</excludeArtifact>
                                 <excludeArtifact>jllm-docs</excludeArtifact>
                                 <excludeArtifact>jllm-frameworks-group</excludeArtifact>
                                 <excludeArtifact>jllm-fs</excludeArtifact>
@@ -460,6 +565,7 @@
                                 <excludeArtifact>jllm-pdf</excludeArtifact>
                                 <excludeArtifact>jllm-plugins</excludeArtifact>
                                 <excludeArtifact>jllm-restapi</excludeArtifact>
+                                <excludeArtifact>jllm-setup</excludeArtifact>
                                 <excludeArtifact>jllm-trace</excludeArtifact>
                                 <excludeArtifact>jllm-web</excludeArtifact>
                                 <excludeArtifact>jllm-web-group</excludeArtifact>

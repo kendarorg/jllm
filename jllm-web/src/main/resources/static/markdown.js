@@ -15,8 +15,8 @@ const SAFE_URL = /^(?:https?:|mailto:)/i;
 function inline(s) {
   if (s.length > MAX_INLINE) return esc(s);
   const stash = [];
-  const hold = html => { stash.push(html); return '\u0001' + (stash.length - 1) + '\u0002'; };
-  let t = esc(s.replace(/[\u0001\u0002]/g, ''));
+  const hold = html => { stash.push(html); return '\uFDD0' + (stash.length - 1) + '\uFDD1'; };
+  let t = esc(s.replace(/[\uFDD0\uFDD1]/g, ''));
   t = t.replace(/`([^`\n]+)`/g, (m, c) => hold('<code>' + c + '</code>'));
   // images never load: a link to the url (when safe) with the alt text, else plain text
   t = t.replace(/!\[([^\[\]\n]{0,300})\]\(([^)\s]{1,2000})\)/g, (m, alt, url) => SAFE_URL.test(url)
@@ -28,8 +28,16 @@ function inline(s) {
   t = t.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   t = t.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
   t = t.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
-  return t.replace(/\u0001(\d+)\u0002/g, (m, i) => stash[+i]);
+  return t.replace(/\uFDD0(\d+)\uFDD1/g, (m, i) => stash[+i]);
 }
+
+// the closing #s of a heading and the spaces around them, in linear time (a regex backtracks on long runs of spaces)
+const withoutClosingHashes = s => {
+  const t = s.trimEnd();
+  let end = t.length;
+  while (end > 0 && t[end - 1] === '#') end--;
+  return (end > 0 && end < t.length && /\s/.test(t[end - 1]) ? t.slice(0, end) : t).trim();
+};
 
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*))?$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/;
@@ -39,10 +47,10 @@ const QUOTE = /^ {0,3}>/;
 const TASK = /^\[([ xX])\]\s+/;
 
 const splitRow = line => {
-  let t = line.trim().replace(/\\\|/g, '\u0003');
+  let t = line.trim().replace(/\\\|/g, '\uFDD2');
   if (t.startsWith('|')) t = t.slice(1);
   if (t.endsWith('|')) t = t.slice(0, -1);
-  return t.split('|').map(c => c.trim().replace(/\u0003/g, '|'));
+  return t.split('|').map(c => c.trim().replace(/\uFDD2/g, '|'));
 };
 const isSep = line => {
   if (line.indexOf('-') < 0 || line.length > 2000) return false;
@@ -84,7 +92,7 @@ function blocks(lines, opts, depth) {
     if ((m = HEADING.exec(line))) {
       flushPara();
       const h = Math.min(6, m[1].length + opts.headingOffset);
-      const text = (m[2] || '').replace(/\s+#+\s*$/, '').trim();
+      const text = withoutClosingHashes(m[2] || '');
       out.push('<h' + h + '>' + inline(text) + '</h' + h + '>');
       i++; continue;
     }

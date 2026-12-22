@@ -88,7 +88,7 @@ class ProviderAdminStoresTest {
                     }
                 }).sessionStore(new InMemoryChatSessionStore()).objectMapper(MAPPER).withoutStandardTools()
                 .settings(HarnessSettings.empty()).tokenStore(new FileTokenStore(root.resolve("tokens"))).build();
-        return new ProviderAdminApi(config, sink, harness, users);
+        return new ProviderAdminApi(config, sink, harness, users, org.kendar.llm.cluster.Cluster.memory());
     }
 
     private HarnessSettings effective() {

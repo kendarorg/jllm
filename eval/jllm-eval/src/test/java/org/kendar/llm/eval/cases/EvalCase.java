@@ -165,7 +165,7 @@ public final class EvalCase {
         private boolean risk;
         private double minPassRate = 2.0 / 3.0;
         private String rubric;
-        private int maxTurns = 40;
+        private int maxTurns = 150;
         private int timeoutSeconds = 600;
         private Integer contextBudgetTokens;
         private final Map<ContextStrategyKind, Integer> strategyBudgets = new LinkedHashMap<>();

@@ -1,6 +1,9 @@
 # JLLM documentation
 
-Pick the path that matches your role.
+**Just downloaded it? Start here: [Quickstart](getting-started/quickstart.md).** From the release zip or from source,
+Linux, macOS or Windows, to a first tool call with no API key.
+
+Then pick the path that matches your role.
 
 ## Evaluating
 
@@ -21,7 +24,9 @@ Pick the path that matches your role.
 |---|---|
 | [Embed in Java](getting-started/embed-in-java.md) | build a harness, run a chat, add tools |
 | [Spring Boot](getting-started/spring-boot.md) | web API auto-configuration and harness beans (recipes) |
+| [Quickstart](getting-started/quickstart.md) | from download to a first tool call, on every OS |
 | [Try the CLI and web app](getting-started/cli-and-web.md) | the two front ends |
+| [Guided setup](getting-started/setup-wizard.md) | jllm-setup, needed for a real setup: a local browser wizard that writes the store, sign-in mode, providers, plugins, image catalog, roles and users, reviews every weakened setting, then composes the start command |
 | [Tools](guides/tools.md), [MCP and REST](guides/mcp.md), [Skills](guides/skills.md) | what the agent can use |
 | [Provider authentication](guides/provider-auth.md) | a global key, or each user's own key or OAuth login, per LLM provider |
 | [LiteLLM](guides/litellm.md) | one proxy key per user, with budget and rate limits chosen by role |
@@ -36,6 +41,7 @@ Pick the path that matches your role.
 |---|---|
 | [Deployment](enterprise/deployment.md) | shapes, hardening checklist, state and scaling |
 | [Backup and restore](enterprise/backup-and-restore.md) | what a backup holds, restore with dry run, maintenance mode, the manual restore exercise |
+| [Disaster recovery](enterprise/disaster-recovery.md) | the whole site lost: off-site material, recovery from the database dump or the jllm archive, the drill |
 | [Securing a deployment](enterprise/securing-and-enterprise-setup.md) | hardening and enterprise setup, with a final checklist |
 | [Hardened configuration](enterprise/hardened-config.md) | the strictest settings in one place; shipped defaults favour a quick start |
 | [Authentication and authorization](enterprise/authn-and-authz.md) | how sign-in, role, approval and credentials fit together; SAML through a broker |
@@ -57,5 +63,5 @@ Pick the path that matches your role.
 [USAGE](reference/usage.md) · [SETTINGS HIERARCHY](reference/settings-hierarchy.md) · [INTERNALS](reference/internals.md) · [CACHES](reference/caches.md) ·
 [FLOW](reference/flow.md) · [HISTORY](reference/history.md) · [PUBLISHING](reference/publishing.md)
 
-Module READMEs: [jllm-harness](../core/jllm-harness/README.md) · [jllm-cli](../jllm-cli/README.md) ·
-[jllm-web-commons](../web/jllm-web-commons/README.md) · [jllm-web-spring-starter](../frameworks/jllm-web-spring-starter/README.md) · [jllm-web-backup](../web/jllm-web-backup/README.md) · [jllm-sql-spring-starter](../frameworks/jllm-sql-spring-starter/README.md) · [jllm-web](../jllm-web/README.md)
+Module READMEs: [jllm-harness](../libs/core/jllm-harness/README.md) · [jllm-cli](../jllm-cli/README.md) ·
+[jllm-web-commons](../libs/web/jllm-web-commons/README.md) · [jllm-web-spring-starter](../libs/frameworks/jllm-web-spring-starter/README.md) · [jllm-web-backup](../libs/web/jllm-web-backup/README.md) · [jllm-sql-spring-starter](../libs/frameworks/jllm-sql-spring-starter/README.md) · [jllm-web](../jllm-web/README.md)

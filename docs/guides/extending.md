@@ -44,12 +44,15 @@ repository; JDK 21).
 |---|---|---|
 | `jllm-commons` | `HarnessTool`, `ToolContext`, `ToolKind`, `HarnessPlugin`, hooks, shared records | writing a plugin (scope `provided`: the host supplies it) |
 | `jllm-harness` | `AgentHarness`, `AgentLoop`, model clients, sessions, settings, context, sandbox | embedding the harness (brings `jllm-commons`, `jllm-fs`, `jllm-webbrowse` and the `jllm-harness-*`, `jllm-mcp*`, `jllm-restapi` modules, all shaded into its jar) |
-| `jllm-harness-llm-anthropic`, `-llm-openai`, `-llm-openai-responses`, `-llm-google`, `-llm-fake`, `-llm-litellm` | the model clients (`ModelClientProvider`); `-llm-fake` is the offline [fake provider](fake-provider.md), `-llm-litellm` the [LiteLLM](litellm.md) client and key provisioning; `-llm-google` is the native Gemini client and also holds the `Google` tools, [README](../../core/jllm-harness-llm-google/README.md) | brought by `jllm-harness` |
+| `jllm-harness-llm-anthropic`, `-llm-openai`, `-llm-openai-responses`, `-llm-google`, `-llm-fake`, `-llm-litellm` | the model clients (`ModelClientProvider`); `-llm-fake` is the offline [fake provider](fake-provider.md), `-llm-litellm` the [LiteLLM](litellm.md) client and key provisioning; `-llm-google` is the native Gemini client and also holds the `Google` tools, [README](../../libs/core/jllm-harness-llm-google/README.md) | brought by `jllm-harness` |
 | `jllm-fs` | file tools (read, write, edit, grep, remote files) | only with the tools and no harness |
 | `jllm-webbrowse` | web search and fetch tools | only with the tools and no harness |
 | `jllm-mcp`, `jllm-mcp-http`, `jllm-mcp-stdio`, `jllm-restapi` | MCP and REST API tool providers | only with the tools and no harness |
 | `jllm-test-support` | `HarnessTestSupport`: `ScriptedModel`, `text`, `json`, `tool`, `config` ([12](#12-testing)) | tests (scope `test`) |
 | `jllm-web-commons` | the web API handlers (chat, files, sign-in, users) and the `Gate`, no Spring; its storage interfaces are in jllm-harness ([13](#13-web-storage)) | mounting the API on another web framework |
+| `jllm-cluster` | the cluster ports (`ExpiringStore`, `SharedCounters`, `LeaseLock`, `ClusterEvents`, `ClusterSignals`), the `Cluster` facade, the in-memory implementation and the contract tests (test jar) | coordinating several web nodes, or writing another backend |
+| `jllm-snapshot` | the workspace snapshot store port (`WorkspaceSnapshotStore`: save, restore, list, delete, retention), encryption with the operator's key (`SnapshotKeys`), the local folder, S3-compatible and restic implementations, the step links port (`SnapshotLinks`) and the contract tests (test jar) | where container workspaces are kept, or writing another backend ([sandbox guide](sandbox.md#workspace-snapshot-store)) |
+| `jllm-cluster-redis`, `jllm-cluster-redis-spring-starter` | the Redis implementation (Lettuce) and its starter, selected by `jllm.cluster=redis` ([README](../../libs/frameworks/jllm-cluster-redis-spring-starter/README.md)) | running several web nodes |
 | `jllm-web-spring-starter` | Spring Boot controllers, interceptors and auto-configuration over `jllm-web-commons` | building a web front end with its own sign-in and storage |
 | `jllm-web` | the web application (file stores, cookie sign-in, admin) | running it, or as a starting point for your own |
 
@@ -76,9 +79,9 @@ A plugin jar (loaded from the plugin directory by the CLI and the web app):
 </dependency>
 ```
 
-Package third-party libraries into the plugin (`jar-with-dependencies`, as `plugins/jllm-pdf` does); never the `jllm-*`
+Package third-party libraries into the plugin (`jar-with-dependencies`, as `libs/plugins/jllm-pdf` does); never the `jllm-*`
 jars. A library too large, too delicate or under terms you do not want to redistribute can be left to the host instead, as
-`plugins/jllm-js` does with GraalJS: declare it `provided` (in the plugin and in every host that runs it: `jllm-cli`,
+`libs/plugins/jllm-js` does with GraalJS: declare it `provided` (in the plugin and in every host that runs it: `jllm-cli`,
 `jllm-web`, `jllm-eval`), ship it outside the jars (the release puts GraalJS in `lib-ext/`, see the
 [js guide](js.md#enabling)), probe it at install time, log one WARN and register nothing when it is missing; the plugin
 class itself must not reference its types. An application embedding the harness depends on `jllm-harness` (compile scope); a web
@@ -222,7 +225,7 @@ builder.beforeToolCall(ctx -> ctx.tool().equals("bash") && ctx.input().path("com
 ### Tracing
 
 `durationMs` and `usage` on `POST_LLM` / `POST_TOOL` are all a tracing adapter needs; the harness has no tracing
-dependency. Three plugins built on these hooks ship in `plugins/`; all are optional and listed and enabled under
+dependency. Three plugins built on these hooks ship in `libs/plugins/`; all are optional and listed and enabled under
 `plugins` in the settings like any plugin (`"trace": {"enabled": true}`):
 
 | Plugin (id) | What it does |
@@ -235,8 +238,8 @@ A tool call carries no agent name, so a tool span or trace line is attributed to
 exact for one running agent, approximate while several sub-agents of one chat run in parallel.
 
 In a Spring Boot application add the starter instead of the plugin jar (the application's `OpenTelemetry` / `MeterRegistry`
-bean is used): [jllm-otel-spring-starter](../../frameworks/jllm-otel-spring-starter/README.md),
-[jllm-micrometer-spring-starter](../../frameworks/jllm-micrometer-spring-starter/README.md). A starter is a `HarnessPlugin` bean,
+bean is used): [jllm-otel-spring-starter](../../libs/frameworks/jllm-otel-spring-starter/README.md),
+[jllm-micrometer-spring-starter](../../libs/frameworks/jllm-micrometer-spring-starter/README.md). A starter is a `HarnessPlugin` bean,
 which `jllm-web-spring-starter` installs; use the starter or the plugin jar for an id, not both.
 
 Writing your own adapter is the same few lines (the plugins above are the worked examples):
@@ -499,6 +502,23 @@ public interface ChatSessionStore {
 cheap or write behind. The `FileHistory*` stores are decorators: they wrap another store and mirror to
 `<root>/<chatId>/<agentId>/messages.jsonl`, so a database store can be wrapped the same way.
 
+### Spend ledger
+
+`org.kendar.llm.harness.identity.SpendingManager` (jllm-harness) keeps the estimated cost per user and period key (day,
+week, month, `total`, UTC) and admits turns against a limit: `begin(userId, limitPeriodKey, limitUsd, provisionalUsd)`
+atomically admits while the spend, provisional amounts included, is below the limit (one turn more is allowed) and
+reserves the provisional amount in every key; `settle` replaces it with the real cost, `release` removes it, `add` records
+a cost outside a turn; `get`, `list`, `reset`, `deleteUser` read and clear. `RoleBudgetGuard` (web-commons) is the
+`BudgetGuard` on top of it. Shipped: `FileSpendingManager` (`webauth/spend/<id>.json`, one process, one lock) and
+`SqlSpendingManager` (table `user_spend`; one transaction with a conditional `UPDATE ... WHERE cost_usd < ?`, so several
+nodes agree). The period keys come from the clock of the node that records the cost: with several nodes, a turn that
+ends within the clock skew of two nodes around midnight UTC (or a week or month boundary) may be counted in the period
+on either side of it. The tolerated skew is that of NTP-synchronised hosts (well under a second); the limit of the
+period still holds, only the boundary is that fuzzy. The sandbox leases do not depend on it: they use the database
+time. A reservation left by a crash stays counted until the spend is reset or the period ends, also when another node
+takes the run over: the interrupted turn is never settled, the taking node reserves its own turns. Another store
+supplies its own `SpendingManager` bean; `begin` must stay atomic across the callers it serves.
+
 ### Token stores
 
 OAuth tokens (REST APIs, MCP servers, provider logins) go through `org.kendar.llm.harness.auth.TokenStore`. Shipped:
@@ -619,11 +639,11 @@ public interface SandboxExecutor extends Layout, Exec, SandboxFiles, Lifecycle {
 Do not call the constructors for the container runner: `new SandboxFactory().runner(new ProcessDockerCommandRunner())
 .create(settings, config, layout, Kind.CLI | Kind.WEB)` is the single place that turns settings into a runner (CLI and web
 both use it). It also takes `userOf` (chat id to user id, `user` scope), `policy` (a `SandboxPolicy`: per user and per
-chat profile, scope, limits, network, clean-up policy and `DockerHostSpec`, the docker host with its own truststore), `backupStore` (`BackupRecordStore`), `bigFiles` (`BigFilesStorage`, tarballs; default `LocalBigFilesStorage` on `<layout>/.backups`) and `onWarning`. The container runner also offers `migrateScope(userId, chatIds, from, to)` (a scope change: stop the commands, back up, rewrite the workspace into the new layout, drop the old containers; failures keep the backup) and `backupInfo` / `openBackup(ownerKey)` for a download; the web wraps them in `SandboxBackend` and decides who may call them. The per-command docker runner
+chat profile, scope, limits, network, clean-up policy and `DockerHostSpec`, the docker host with its own truststore), `backupStore` (`BackupRecordStore`), `snapshots` (`Snapshots`: the `WorkspaceSnapshotStore` of `libs/core/jllm-snapshot`, its policy and the step links; default a `LocalSnapshotStore` on `<layout>/.snapshots`) and `onWarning`. The container runner also offers `migrateScope(userId, chatIds, from, to)` (a scope change: stop the commands, back up, rewrite the workspace into the new layout, drop the old containers; failures keep the backup) and `backupInfo` / `openBackup(ownerKey)` (the newest snapshot, as a temporary zip) for a download; the web wraps them in `SandboxBackend` and decides who may call them. The per-command docker runner
 and `docker.mode` are removed.
 
 Docker settings come from `HarnessConfig.Docker` (`binary`, `image` default `python:3.12-slim@sha256:...` (`DEFAULT_IMAGE`; on the web a role's allowed image goes in `SandboxPolicy.image`), `profile`, `scope`,
-`memory`, `cpus`, `pidsLimit`, `user`, `network`, clean-up policy: `idleMinutes`, `action`, `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`), set in the settings file under `sandbox.docker`. With
+`memory`, `cpus`, `pidsLimit`, `user`, `network`, clean-up policy: `idleMinutes`, `action`, `retentionDays`, `maxWorkspaceBytes`, `maxImageBytes`, `keepImages`), set in the settings file under `sandbox.docker`. With
 the local runner the file tools run in the JVM against `workDir` and only `bash` goes through the executor; `files(chatId,
 agentId)` returns a `FileBackend` for the container runner: then all file tools go through it and no host paths are used.
 To plug in another remote sandbox, implement `FileBackend` (read, write, stat, glob, grep and the browse calls) and return
@@ -675,7 +695,7 @@ with the same path earlier on the class path.
 | `tool(name, group, kind, body)`, `config(baseDir)` | quick tool and test config |
 
 `Rig` (a wired `AgentLoop` over a `ScriptedModel`), `Events`, `CountingMetrics`, `toolUse` and `resp` are not part of this
-module: they live in the harness's own test sources (`core/jllm-harness/src/test/.../HarnessTestSupport.java`).
+module: they live in the harness's own test sources (`libs/core/jllm-harness/src/test/.../HarnessTestSupport.java`).
 
 ```java
 ScriptedModel model = new ScriptedModel().enqueue(text("one row"));
@@ -686,7 +706,7 @@ ScriptedModel model = new ScriptedModel().enqueue(text("one row"));
 
 A web application built on `jllm-web-spring-starter` keeps its users, roles, skills, sign-in sessions, settings and tokens
 behind interfaces. `jllm-web` ships file and in-memory implementations (`FileStoresAutoConfiguration`, used when no other bean of the
-type exists); `jllm-sql-spring-starter` ships SQL ones ([README](../../frameworks/jllm-sql-spring-starter/README.md): SQLite,
+type exists); `jllm-sql-spring-starter` ships SQL ones ([README](../../libs/frameworks/jllm-sql-spring-starter/README.md): SQLite,
 MySQL, PostgreSQL by JDBC url, plain JDBC). `jllm.store` is `file` or `sql` (anything else stops the start). The
 controllers and the harness depend only on the interfaces.
 
@@ -818,13 +838,13 @@ optional beans read by `JllmWebAutoConfiguration`; without them `HarnessFactory`
 (`<base>/<chatId>/.jllm/history`). Chat retention (`chatRetentionLimit`) picks the chats to delete from `ChatSessionService.list()` (all chats).
 The web chat list asks the store only for what the user may see (`ChatAccess.visibility(user)` -> `ChatVisibility`: everything, owned, one owner, nothing); `canSee` stays the final check.
 
-The SQL implementation is a worked example: [jllm-sql-spring-starter](../../frameworks/jllm-sql-spring-starter/README.md) (tables, error
+The SQL implementation is a worked example: [jllm-sql-spring-starter](../../libs/frameworks/jllm-sql-spring-starter/README.md) (tables, error
 mapping, token table with optional encryption, per-dialect schema script).
 
 ## 14. Exceptions
 
 Extend `org.kendar.llm.harness.error.HarnessException`, never `RuntimeException`. If the exception must keep a JDK
 parent (`IOException`, `IllegalArgumentException`, `IllegalStateException`, checked `Exception`) because callers catch
-it by that type, keep the parent and add `implements HarnessFailure`. A test in `jllm-harness`, `jllm-web-commons`,
-`jllm-web` and `jllm-workflow-web` fails on a direct `RuntimeException` subclass or an unmarked direct `Exception`
-subclass. Use `IllegalArgumentException`/`IllegalStateException` for programming errors.
+it by that type, keep the parent and add `implements HarnessFailure`. A test in every module that ships jllm classes (`jllm-harness`, `jllm-web-commons`,
+`jllm-web`, the plugins, the Spring starters, `jllm-cli`, ...) fails on a direct `RuntimeException` subclass or an unmarked direct `Exception`
+subclass. Boundaries (run loop, tool dispatch, workflow steps, REST) show a failure's message only when it is a `HarnessFailure` (`HarnessFailure.publicMessage`); any other throwable is logged and shown as its type. A tool that refuses a call on purpose throws `ToolInputException` (bad argument or target state; an `IllegalArgumentException`) or `ToolRefusedException` (blocked address, failed download; an `IllegalStateException`), both in `org.kendar.llm.harness.error`, so the model sees the message and can correct the call. A health check that finds its dependency down throws `HealthApi.CheckFailed`; its message is shown to administrators in the detail. Use `IllegalArgumentException`/`IllegalStateException` for programming errors.

@@ -13,7 +13,7 @@ Qwen, Grok, Ollama, llama.cpp, vLLM, plus a LiteLLM proxy with per-user keys and
 [![Maven Central](https://img.shields.io/maven-central/v/org.kendar.llm/jllm-harness)](https://central.sonatype.com/namespace/org.kendar.llm)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-[Benchmark](#benchmark-72-on-swe-bench-verified-mini-for-024) | [Quickstart](#quickstart) | [Features](#features-by-capability) | [Comparison](#how-it-compares) | [Status](#status-implemented-experimental-planned) | [Docs](docs/index.md) | [Securing a deployment](docs/enterprise/securing-and-enterprise-setup.md) | [Flows](docs/guides/workflow.md) | [Embed in Java](docs/getting-started/embed-in-java.md) | [Why JLLM](docs/why-jllm.md)
+**[Quickstart](#quickstart)** | [Benchmark](#benchmark-72-on-swe-bench-verified-mini-for-024) | [Features](#features-by-capability) | [Comparison](#how-it-compares) | [Status](#status-implemented-experimental-planned) | [Docs](docs/index.md) | [Guided setup](docs/getting-started/setup-wizard.md) | [Securing a deployment](docs/enterprise/securing-and-enterprise-setup.md) | [Flows](docs/guides/workflow.md) | [Embed in Java](docs/getting-started/embed-in-java.md) | [Why JLLM](docs/why-jllm.md)
 
 <a href="docs/images/flows_web.png"><img src="docs/images/flows_web.png" alt="JLLM web platform: flow editor with plan, implement, review, gate, test and rework steps" width="720"></a>
 
@@ -23,6 +23,34 @@ JLLM is an agent runtime and platform. An *agent runtime* is the loop (model cal
 control over what the agent may touch. A *platform* is what an organization needs around it: shared server, sign-in,
 roles, approvals, isolation, cost limits and audit. It ships as a Java 21 library (`jllm-harness`), a multi-user server
 (`jllm-web`), a workflow engine (`jllm-workflows`) and a terminal agent (`jllm-cli`), all on one governed core.
+
+## Quickstart
+
+You need Java 21 and Docker, plus Maven if you build from source. No API key is needed: the offline `fake` provider
+echoes your input and makes real tool calls, so you see the approval gate before paying for a model.
+
+**From the release zip:** download `jllm-<version>.zip` and `setup.sh` / `setup.ps1` from
+[Releases](https://github.com/kendarorg/jllm/releases) into one folder.
+
+| Linux / macOS | Windows (PowerShell) |
+|---|---|
+| `./setup.sh` | `.\setup.ps1` |
+| `cd jllm-<version>` | `cd jllm-<version>` |
+| `./run-cli.sh --provider fake` | `.\run-cli.cmd --provider fake` |
+
+**From source:**
+
+| Linux / macOS | Windows (PowerShell) |
+|---|---|
+| `git clone https://github.com/kendarorg/jllm && cd jllm` | `git clone https://github.com/kendarorg/jllm; cd jllm` |
+| `dev/setup.sh` | `.\dev\setup.ps1` |
+| `dev/run-cli.sh --provider fake` | `.\dev\run-cli.ps1 --provider fake` |
+
+At the prompt, type `!list`, then `!use read_file`. For a real model, set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, ...) and start without `--provider fake`. For the web app, use `run-web` instead of `run-cli` and open
+http://localhost:8080.
+
+**Full walkthrough, with the web app, real models and troubleshooting: [Quickstart](docs/getting-started/quickstart.md).**
 
 ## Benchmark: 72% on SWE-bench Verified mini, for $0.24
 
@@ -69,48 +97,50 @@ Status of each feature is in [Status](#status-implemented-experimental-planned).
 > toolkit either: use LangChain4j or Spring AI for retrieval and expose it as a tool
 > ([JVM landscape](docs/comparisons/jvm-landscape.md)).
 
-## Quickstart
+## Running it
 
-Java 21 and Docker. The first run needs no API key: the offline `fake` provider echoes and calls tools, so you can see
-the approval gate work before connecting a real model.
+Step by step, from the release zip or from source, on Linux, macOS or Windows:
+[Quickstart](docs/getting-started/quickstart.md). The setup script also fetches GraalJS for the JavaScript sandbox
+([JS](docs/guides/js.md#enabling)).
 
-### 1. Run an agent in one minute
-
-```sh
-git clone https://github.com/kendarorg/jllm && cd jllm
-scripts/setup/setup.sh                      # first build (.ps1 / .cmd on Windows)
-scripts/run/run-cli.sh --provider fake      # terminal agent, safe configuration
-```
-
-At the prompt, type `!list` to see the tools and `!use read_file` to make a real tool call that goes through the
-allow / ask / deny gate. Then use a real model: set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GROK_API_KEY` or
-`QWEN_API_KEY` (local models need none) and start without `--provider fake`. Release zips with `run-cli.sh` and
-`run-web.sh` are on [Releases](https://github.com/kendarorg/jllm/releases).
-
-The setup script also fetches GraalJS for the JavaScript sandbox. See [CLI and web](docs/getting-started/cli-and-web.md) and [JS](docs/guides/js.md#enabling).
-
-### 2. The web platform
+### The web platform
 
 ```sh
 ./run-web.sh          # release zip; run-web.cmd on Windows; http://localhost:8080
-scripts/run/run-web.sh    # from source; .ps1 / .cmd on Windows
+dev/run-web.sh    # from source; .ps1 / .cmd on Windows
 ```
 
 This runs `webSafe`: loopback only, random passwords (the administrator's is logged once), every role in a Docker
 sandbox without network, approval before writes and commands. Docker must be installed. The first argument, optional,
 names another configuration. See [Configurations](docs/guides/configurations.md).
 
-> `webSafe` is for testing on one trusted machine. Before serving other users or a network (OIDC, MySQL or PostgreSQL,
-> encrypted token store, TLS proxy), follow
+**A real setup is built with the guided setup** (`./run-setup.sh` in the release zip, `dev/run-setup.sh` from
+source): a local browser wizard, `jllm-setup`. The shipped configurations are for testing; the wizard writes yours:
+
+- the store (files, SQLite, MySQL or PostgreSQL), the sign-in mode and the OIDC provider;
+- model providers, plugins, REST APIs and MCP servers, each with a connection test;
+- the Docker image catalog, the roles (tools, sandbox kind, budget and limits) and the users;
+- a security level (quick start, standard, hardened) and a review that lists every setting weaker than that level
+  before anything is written;
+- the start command, and a zip with the SQL script and start scripts for the target database;
+- a Docker Compose zip ready to `docker compose up -d --build`: the configured jllm-web with its database
+  (PostgreSQL, MySQL or SQLite), a Caddy TLS proxy and generated secrets, optionally 2 to 8 nodes with Redis and a
+  MinIO snapshot store.
+
+See [Guided setup](docs/getting-started/setup-wizard.md).
+
+> `webSafe` is for testing on one trusted machine. Before serving other users or a network, build the configuration
+> with the guided setup, then set what belongs to the server process (TLS proxy, bind address, encrypted token store,
+> several nodes) with
 > [Securing a jllm-web deployment](docs/enterprise/securing-and-enterprise-setup.md), with
 > [Hardened configuration](docs/enterprise/hardened-config.md), [Deployment](docs/enterprise/deployment.md) and the
 > [threat model](docs/enterprise/threat-model-and-acceptance.md).
 
-### 3. The terminal agent
+### The terminal agent
 
 ```sh
 ./run-cli.sh          # release zip; run-cli.cmd on Windows
-scripts/run/run-cli.sh    # from source; .ps1 / .cmd on Windows
+dev/run-cli.sh    # from source; .ps1 / .cmd on Windows
 ```
 
 This runs `cliSafe`: writes and commands ask first, commands run in Docker with no host fallback, `.env` writes and
@@ -120,7 +150,7 @@ This runs `cliSafe`: writes and commands ask first, commands run in Docker with 
 > the [sandbox](docs/guides/sandbox.md) and the [cliSafe settings](docs/guides/configurations.md#clisafe); never pass
 > `--trust-project` for a folder you have not read.
 
-### 4. Embed the agent in your Java application
+### Embed the agent in your Java application
 
 ```xml
 <dependency>
@@ -247,8 +277,8 @@ detail: [JVM landscape](docs/comparisons/jvm-landscape.md), [harness comparison]
 | Docker sandbox per chat or user, path jail | Implemented | rootless Docker is a deployment requirement |
 | Flows with persistence and resume | Implemented | the `who` label of a question is not enforced |
 | Audit, OpenTelemetry, Micrometer, alerting | Implemented | |
-| Backup, restore, user data export and removal | Implemented | tested on file and SQLite; PostgreSQL and MySQL restore only by manual exercise |
-| SQL stores (SQLite, MySQL, PostgreSQL), multi-node | Implemented | a run in flight lives on its node: use sticky routing |
+| Backup, restore, user data export and removal | Implemented | automated restore tests on file, SQLite, PostgreSQL and MySQL; the manual restore exercise on a pilot store is still to be recorded |
+| SQL stores (SQLite, MySQL, PostgreSQL), multi-node | Implemented | with `jllm.cluster=redis` any node serves any chat, and a run whose node dies goes on on another node |
 | LiteLLM per-user keys and limits | Implemented | [guide](docs/guides/litellm.md) |
 | `run_js` JavaScript sandbox | Implemented | limits are guesses pending eval data; GraalJS is fetched, not shipped |
 | `shared-local` sandbox | Implemented | confined only on Linux with `bwrap` |
@@ -266,13 +296,14 @@ detail: [JVM landscape](docs/comparisons/jvm-landscape.md), [harness comparison]
 ## Quality
 
 400+ test classes with [aggregated coverage](docs/coverage/README.md), CI with Docker sandbox isolation tests and
-supply-chain checks, and an [evaluation history](eval/jllm-eval/eval-results/history/INDEX.md) against real models graded
+supply-chain checks, and an [evaluation history](eval/index.md) against real models graded
 by checks and an LLM judge. Known limits, stated plainly: one OIDC provider, one global API key per model provider,
 no external security audit ([roadmap and limits](docs/enterprise/roadmap-and-limits.md)).
 
 ## More documentation
 
 - [Docs index](docs/index.md)
+- [Guided setup](docs/getting-started/setup-wizard.md): the wizard that builds a real configuration
 - [Why JLLM](docs/why-jllm.md) and [comparisons](docs/comparisons/jvm-landscape.md)
 - [Security model](docs/enterprise/security-model.md)
 - [Contributing](CONTRIBUTING.md), [Security policy](SECURITY.md), [License: Apache 2.0](LICENSE)

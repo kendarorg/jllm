@@ -75,4 +75,20 @@ final class FakeSandboxBackend implements SandboxBackend {
         migrations.add(userId + ":" + from + "->" + to + ":" + chatIds);
         return result.apply(userId);
     }
+
+    /** The hosts recovered, in order. */
+    final List<String> recovered = new ArrayList<>();
+    /** What {@link #hostEmpty} answers. */
+    volatile boolean empty = true;
+
+    @Override
+    public List<RemoteExecSandboxExecutor.Recovered> recoverHost(String host) {
+        recovered.add(host);
+        return List.of(new RemoteExecSandboxExecutor.Recovered("user/u1", "jllm-web-user-u1", "s1"));
+    }
+
+    @Override
+    public boolean hostEmpty(String host) {
+        return empty;
+    }
 }

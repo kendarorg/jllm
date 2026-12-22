@@ -49,7 +49,10 @@ final class PriceCommand {
         ProviderCatalog catalog = harness.providers();
         if (arg.isEmpty()) {
             List<String> out = new ArrayList<>();
-            for (String name : catalog.names()) out.add(name + ": " + show(catalog.find(name).pricing()));
+            for (String name : catalog.names()) {
+                var provider = catalog.find(name); // null: removed meanwhile
+                if (provider != null) out.add(name + ": " + show(provider.pricing()));
+            }
             out.add("USD per 1M tokens: input, output, cache read, cache write, reasoning. /price <provider> <input> <output> "
                     + "[cacheRead] [cacheWrite] [reasoning] sets, /price <provider> clear removes.");
             return String.join("\n", out);
@@ -125,9 +128,9 @@ final class PriceCommand {
 
     private static ProviderSettings withPricing(ProviderSettings p, ModelPricing pricing) {
         return new ProviderSettings(p.name(), p.type(), p.baseUrl(), p.apiKey(), p.model(), p.maxTokens(),
-                p.maxRetries(), p.timeoutSeconds(), p.requireApiKey(), p.useMaxCompletionTokens(), p.contextTokens(),
+                p.maxRetries(), p.timeoutSeconds(), p.streamIdleSeconds(), p.requireApiKey(), p.useMaxCompletionTokens(), p.contextTokens(),
                 p.smallModel(), p.temperature(), p.order(), p.thinking(), p.stream(), p.userAuth(), p.oauth(),
-                p.allowGlobalFallback(), p.headers(), p.fast(), p.grounding(), pricing, p.latencyMs(), p.provisioned());
+                p.allowGlobalFallback(), p.headers(), p.fast(), p.grounding(), pricing, p.latencyMs(), p.provisioned(), p.cacheControl());
     }
 
     /**
@@ -157,6 +160,6 @@ final class PriceCommand {
     }
 
     private static String num(Double v) {
-        return v == null ? "-" : new BigDecimal(v).setScale(6, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+        return v == null ? "-" : BigDecimal.valueOf(v).setScale(6, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 }
