@@ -396,8 +396,14 @@ public final class HarnessFactory {
             AgentHarness h = harness.get();
             java.util.List<String> chats = h == null ? java.util.List.of() : h.sessions().list(u).stream()
                     .map(org.kendar.llm.harness.session.ChatSessionData::chatId).toList();
-            docker.dropUser(u, chats, identity.allDockerHosts());
-            tellNodes(cluster, u);
+            // dropUser throws when a container or volume genuinely failed to be removed, so this step (and so the
+            // ACCOUNT phase that deletes the user row) fails too; the other nodes are told regardless, since this
+            // node has already forgotten its own in-memory state whatever Docker did
+            try {
+                docker.dropUser(u, chats, identity.allDockerHosts());
+            } finally {
+                tellNodes(cluster, u);
+            }
         });
         // a disabled user (and, first, a deleted one): their containers are stopped at once, data stays
         lifecycle.register("sandbox-stop", org.kendar.llm.harness.identity.UserLifecycle.Phase.REVOKE, u -> {

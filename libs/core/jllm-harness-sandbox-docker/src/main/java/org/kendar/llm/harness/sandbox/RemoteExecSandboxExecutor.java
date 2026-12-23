@@ -1070,7 +1070,7 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
                 registry.removeVolume(p);
                 backups.expire(p.ownerKey(), registry::endpointOfRecord);
                 migrated.add(p.ownerKey());
-            } catch (RuntimeException e) { // boundary: the new layout is written; the old container stays for a retry
+            } catch (IOException | RuntimeException e) { // boundary: the new layout is written; the old container stays for a retry
                 failed.add(p.ownerKey() + ": cannot drop the old container: " + e.getMessage());
             }
         }
@@ -1165,6 +1165,8 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
     /**
      * A user was dropped (temporary user expired, user deleted): removes all of their data: containers, volume,
      * backups, snapshots and image records. Returns what was removed.
+     *
+     * @throws RuntimeException a container or volume genuinely failed to be removed; the data may not be fully gone
      */
     public List<String> dropUser(String userId) {
         return registry.dropUser(userId);
@@ -1188,6 +1190,8 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
     /**
      * As {@link #dropUser(String)}, also on every docker host of the allowlist given, and with the snapshots, step
      * links and lease rows of the user's chats {@code chatIds} whatever their scope or sandbox now.
+     *
+     * @throws RuntimeException a container or volume genuinely failed to be removed; the data may not be fully gone
      */
     public List<String> dropUser(String userId, java.util.Collection<String> chatIds,
                                  java.util.Collection<DockerHostSpec> hosts) {

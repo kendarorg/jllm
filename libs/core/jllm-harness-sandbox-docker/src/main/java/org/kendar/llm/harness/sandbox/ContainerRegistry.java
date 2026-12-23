@@ -697,7 +697,12 @@ final class ContainerRegistry {
             if ((remote || kind == Kind.WEB) && freshVolume) upload(c, p);
             return c;
         } catch (IOException | RuntimeException e) { // boundary: remove the container, rethrown unchanged
-            ep.removeContainer(p.name());
+            try {
+                ep.removeContainer(p.name());
+                if (freshVolume && p.volume() != null) ep.removeVolume(p.volume());
+            } catch (IOException cleanup) { // boundary: the original failure is what the caller needs to see
+                log.debug("Cleaning up the failed container {} skipped: {}", p.name(), cleanup.getMessage());
+            }
             throw e;
         }
     }
@@ -714,12 +719,8 @@ final class ContainerRegistry {
                 + " but it did not answer within 10 s");
     }
 
-    private static boolean volumeExists(DockerEndpoint ep, String volume) {
-        try {
-            return ep.run("volume", "inspect", volume).exitCode() == 0;
-        } catch (IOException e) {
-            return false;
-        }
+    private static boolean volumeExists(DockerEndpoint ep, String volume) throws IOException {
+        return ep.run("volume", "inspect", volume).exitCode() == 0;
     }
 
     /** Sends the starting workspace to a container that was just created. */
@@ -814,8 +815,12 @@ final class ContainerRegistry {
 
     // ── removal ───────────────────────────────────────────────────────────────
 
-    /** Removes a container (and its anonymous volume) and forgets it; the named volume of a user stays. */
-    void remove(Placement p) {
+    /**
+     * Removes a container (and its anonymous volume) and forgets it; the named volume of a user stays.
+     *
+     * @throws IOException the container's removal genuinely failed (not merely that it was already gone)
+     */
+    void remove(Placement p) throws IOException {
         forget(p.slotKey());
         endpoint(p.dockerHost()).removeContainer(p.name());
         emit("remove", p.name(), p.userId(), "container removed");
@@ -846,8 +851,12 @@ final class ContainerRegistry {
         }
     }
 
-    /** Removes a volume on the docker host of the placement. */
-    void removeVolume(Placement p) {
+    /**
+     * Removes a volume on the docker host of the placement.
+     *
+     * @throws IOException the volume's removal genuinely failed (not merely that it was already gone)
+     */
+    void removeVolume(Placement p) throws IOException {
         if (p.volume() != null) endpoint(p.dockerHost()).removeVolume(p.volume());
     }
 
@@ -1132,39 +1141,49 @@ final class ContainerRegistry {
         return l;
     }
 
+    /**
+     * Stops, backs up+removes or removes an idle container, under the same per-slot lock {@link #acquire} uses, so a
+     * concurrent {@code acquire} of the same slot cannot interleave with it. Re-checks right before removal (and, for
+     * {@code backup-remove}, again after the backup, since that can take a while) that the container is still idle and
+     * still the one tracked for the slot; aborts (returns null) otherwise, leaving it for the next sweep pass.
+     */
     private String reap(Container c, HarnessConfig.Cleanup cl) {
         Placement p = c.placement;
         String action = cl.action() == null ? "stop" : cl.action().toLowerCase(Locale.ROOT);
-        try {
-            switch (action) {
-                case "backup-remove" -> {
-                    if (kind == Kind.WEB || p.docker().remote()) {
-                        Backup b = backup(c);
-                        if (!b.ok()) {
-                            c.lastUsed = nodeClock.millis(); // retry after another idle period
-                            warn.accept(b.message() + " The idle container " + c.name + " was kept.");
-                            return null;
+        synchronized (locks.computeIfAbsent(p.slotKey(), k -> new Object())) {
+            if (containers.get(p.slotKey()) != c || c.busy()) return null; // reused or replaced since the sweep checked
+            try {
+                switch (action) {
+                    case "backup-remove" -> {
+                        if (kind == Kind.WEB || p.docker().remote()) {
+                            Backup b = backup(c);
+                            if (!b.ok()) {
+                                c.lastUsed = nodeClock.millis(); // retry after another idle period
+                                warn.accept(b.message() + " The idle container " + c.name + " was kept.");
+                                return null;
+                            }
+                            log.info(b.message());
                         }
-                        log.info(b.message());
+                        if (containers.get(p.slotKey()) != c || c.busy()) return null; // became busy during the backup
+                        remove(p);
+                        if (p.volume() != null) endpoint(p.dockerHost()).removeVolume(p.volume());
+                        return "backed up and removed " + c.name;
                     }
-                    remove(p);
-                    if (p.volume() != null) endpoint(p.dockerHost()).removeVolume(p.volume());
-                    return "backed up and removed " + c.name;
+                    case "remove" -> {
+                        remove(p);
+                        return "removed " + c.name;
+                    }
+                    default -> {
+                        forget(p.slotKey());
+                        c.endpoint.run("stop", "-t", "5", c.name);
+                        emit("stop", c.name, p.userId(), "idle container stopped");
+                        return "stopped " + c.name;
+                    }
                 }
-                case "remove" -> {
-                    remove(p);
-                    return "removed " + c.name;
-                }
-                default -> {
-                    forget(p.slotKey());
-                    c.endpoint.run("stop", "-t", "5", c.name);
-                    emit("stop", c.name, p.userId(), "idle container stopped");
-                    return "stopped " + c.name;
-                }
+            } catch (IOException | RuntimeException e) { // boundary: the sweep is best effort
+                warn.accept("Cannot " + action + " the idle container " + c.name + ": " + e.getMessage());
+                return null;
             }
-        } catch (IOException | RuntimeException e) { // boundary: the sweep is best effort
-            warn.accept("Cannot " + action + " the idle container " + c.name + ": " + e.getMessage());
-            return null;
         }
     }
 
@@ -1292,6 +1311,9 @@ final class ContainerRegistry {
     /**
      * A user was dropped: removes their containers, volumes, backups, snapshots and image records, whatever the scope.
      * Returns what was removed.
+     *
+     * @throws RuntimeException a container or volume genuinely failed to be removed; see {@link #dropUser(String,
+     *                          Collection, Collection)}
      */
     List<String> dropUser(String userId) {
         return dropUser(userId, List.of(), List.of());
@@ -1301,9 +1323,15 @@ final class ContainerRegistry {
      * As {@link #dropUser(String)}, also on every host of the allowlist given (the main host and the ones already used
      * are always covered), and with the snapshots, step links, quota flags and lease rows of the user's chats
      * {@code chatIds} (a {@code chat}-scope workspace is kept under its chat, not its user).
+     *
+     * @throws RuntimeException a container or volume genuinely failed to be removed (as opposed to a host that could
+     *                          not be reached, which is reported in the returned list instead): the user's data may
+     *                          not be fully gone, so the caller (the user-drop lifecycle step) must not treat this as
+     *                          success. Everything that could be removed still was: nothing is abandoned mid-way.
      */
     List<String> dropUser(String userId, Collection<String> chatIds, Collection<DockerHostSpec> hosts) {
         List<String> removed = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
         String safe = Placement.safe(userId);
         Map<String, DockerEndpoint> targets = targets(hosts, true);
         for (DockerEndpoint ep : targets.values()) {
@@ -1312,8 +1340,14 @@ final class ContainerRegistry {
                 String out = ep.docker("ps", "-a", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}}");
                 for (String name : out.split("\\R")) {
                     if (name.isBlank()) continue;
-                    ep.removeContainer(name.strip());
-                    removed.add(name.strip());
+                    try {
+                        ep.removeContainer(name.strip());
+                        removed.add(name.strip());
+                    } catch (IOException e) { // a real removal failure, not merely a host that is unreachable
+                        String msg = name.strip() + " on " + ep.key() + " not removed: " + e.getMessage();
+                        removed.add(msg);
+                        failures.add(msg);
+                    }
                 }
             } catch (IOException | RuntimeException e) { // boundary: dropping goes on with the other hosts and the files
                 log.debug("Docker part of dropping {} on {} skipped: {}", userId, ep.key(), e.getMessage());
@@ -1328,7 +1362,15 @@ final class ContainerRegistry {
             }
             return mine;
         });
-        for (DockerEndpoint ep : targets.values()) ep.removeVolume("jllm-" + safe);
+        for (DockerEndpoint ep : targets.values()) {
+            try {
+                ep.removeVolume("jllm-" + safe);
+            } catch (IOException e) { // a real removal failure: reported and causes the drop to fail, not swallowed
+                String msg = "volume jllm-" + safe + " on " + ep.key() + " not removed: " + e.getMessage();
+                removed.add(msg);
+                failures.add(msg);
+            }
+        }
         for (String key : new ArrayList<>(backups.store().keys())) {
             Optional<BackupRecord> r = backups.store().get(key);
             boolean mine = key.equals("user/" + userId) || (r.isPresent() && userId.equals(r.get().userId()));
@@ -1360,6 +1402,9 @@ final class ContainerRegistry {
             }
         }
         emit("drop", userId, userId, removed.isEmpty() ? "nothing left to remove" : String.join("; ", removed));
+        if (!failures.isEmpty()) {
+            throw new RuntimeException("Dropping " + userId + " left data behind: " + String.join("; ", failures));
+        }
         return removed;
     }
 
