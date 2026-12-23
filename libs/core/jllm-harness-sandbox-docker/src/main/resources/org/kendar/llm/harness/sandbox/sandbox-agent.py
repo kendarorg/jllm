@@ -1125,9 +1125,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/move" and method == "POST":
             return self._send(200, move_path(root, q.get("from"), q.get("to")))
         if path == "/backup" and method == "GET":
-            return self._send(200, do_backup(), "application/zip")
+            tmp, size = do_backup()
+            try:
+                return self._send_stream(200, tmp, size, "application/zip")
+            finally:
+                tmp.close()
         if path == "/setup" and method == "POST":
-            return self._send(200, do_setup(self._body(MAX_UPLOAD), q.get("replace")))
+            tmp = self._body_to_spool(MAX_UPLOAD)
+            try:
+                return self._send(200, do_setup(tmp, q.get("replace")))
+            finally:
+                tmp.close()
         if path == "/stat" and method == "GET":
             return self._send(200, stat_info(root, q.get("path")))
         if path == "/glob" and method == "GET":

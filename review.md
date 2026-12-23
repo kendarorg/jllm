@@ -23,7 +23,7 @@ Recommend (a) first — smaller change, no sandbox-agent.py changes needed.
 
 ---
 
-### 2. Backups can exceed what can be restored — HIGH — **PARTIALLY FIXED**
+### 2. Backups can exceed what can be restored — HIGH — **FIXED**
 **Locations:**
 - `HarnessConfig.java`: `DEFAULT_MAX_WORKSPACE_BYTES = 1024L*1024*1024` (1 GiB backup quota); default container memory `"512m"`.
 - `sandbox-agent.py` L70: `MAX_UPLOAD = 256 * 1024 * 1024` — uploads over 256 MiB rejected with 413 before restore logic runs.
@@ -41,7 +41,12 @@ Recommend (a) first — smaller change, no sandbox-agent.py changes needed.
 
 `maxWorkspaceBytes`/`maxImageBytes` were configurable (per role via the web Administration UI, or by hand-editing `settings.json`) but **not** through `jllm-setup`'s "Global Docker cleanup" step — only `idleMinutes`/`retentionDays`/`keepImages` were. Added `maxWorkspaceMb`/`maxImageMb` fields there too (`StartGroup.get()`/`put()`, `setup-start.js`): shown and typed in MB for usability, stored as the same `sandbox.docker.cleanup.maxWorkspaceBytes`/`maxImageBytes` bytes fields everything else reads, `0` meaning no limit (consistent with the existing fields). `docs/guides/sandbox.md`'s cleanup table updated to match.
 
-**Still open:** the buffering half of this finding is untouched — `do_backup()`'s `tmp.read()` and `_body()`'s `rfile.read(n)` still materialize the whole archive/upload as one `bytes` object inside the container (risking OOM under the 512 MB default memory cap even though the two size limits no longer disagree). That's a streaming rewrite of both paths in `sandbox-agent.py` and still deserves its own review pass per the sequencing note below.
+**Applied (streaming):** both directions of `sandbox-agent.py` no longer buffer the whole archive/upload as one `bytes` object:
+- `do_backup()` now returns the built `SpooledTemporaryFile` and its size instead of `tmp.read()`-ing it into memory; a new handler method `_send_stream()` writes the (already-known) `Content-Length` and copies the file to the socket in 1 MiB chunks via `shutil.copyfileobj`, instead of `_send()`'s single `wfile.write(body)` of a fully materialized `bytes` object.
+- A new `_body_to_spool()` (next to `_body()`, sharing its `Content-Length` validation via the extracted `_content_length()`) streams the incoming `POST /setup` body into a `SpooledTemporaryFile` (in-memory under 64 MiB, spilled to disk above it) in 1 MiB chunks, instead of `self.rfile.read(n)` into one `bytes` object. `do_setup()` now takes that seekable stream directly (`zipfile.ZipFile(stream)`) instead of wrapping pre-read `bytes` in `io.BytesIO`; per-entry extraction was already streamed (`shutil.copyfileobj`, unchanged).
+- Both route handlers (`GET /backup`, `POST /setup`) `close()` their temporary file in a `finally` once the response is sent.
+- `PUT /file` (`_body(MAX_UPLOAD)` → `write_file()`) was left as-is: out of this finding's scope (it was about backup/restore specifically) and a different shape of change, since `write_file`'s symlink-safety path needs the data as a value, not a stream.
+- Added `test_backup_and_setup_round_trip_an_upload_over_one_read_chunk` (a payload bigger than the 1 MiB chunk size) to `test_sandbox_agent.py`; full Python suite (64 tests) and the Java module's test suite both pass.
 
 ---
 
@@ -112,7 +117,7 @@ Any `IOException` (including a transient Docker failure) is treated identically 
 1. ~~**#1 and #4** — small, single-method changes. Do first.~~ **Fixed.**
 2. ~~**#3** — reuse the existing per-slot lock; contained change to `reap()`.~~ **Fixed.**
 3. ~~**#6** — stop swallowing errors in `dropUser()`/`DockerEndpoint`; lets existing `UserLifecycle` fail-stop logic work as designed.~~ **Fixed.**
-4. **#2** — limit alignment done (`JLLM_MAX_UPLOAD` now derived from `cleanup.maxWorkspaceBytes`); streaming rewrite on both backup and restore paths in `sandbox-agent.py` still open, touches more code, deserves its own review pass. **Partially fixed.**
+4. ~~**#2** — limit alignment (`JLLM_MAX_UPLOAD` from `cleanup.maxWorkspaceBytes`, also now configurable in the setup wizard) and a streaming rewrite of both backup and restore paths in `sandbox-agent.py`.~~ **Fixed.**
 5. **#5** — largest change (installation ID across labels, sweep filter, and name derivation) plus a migration/backfill step for existing containers/volumes. Until shipped, document "one installation per Docker host" as a hard operational constraint. **Open.**
 
-**Status:** #1, #3, #4 and #6 are fixed (compiled and covered by each touched module's test suite, including the existing sandbox/drop/lease-race tests). #2's quota-vs-upload-limit mismatch is fixed; its unbounded in-memory buffering on both the backup and restore paths, and #5's missing installation identifier (which lets two JLLM installations collide on a shared Docker host), remain open and are why `backup-remove` should stay disabled until they land.
+**Status:** #1, #2, #3, #4 and #6 are fixed (compiled and covered by each touched module's test suite, including the existing sandbox/drop/lease-race tests and the sandbox daemon's own 64-test Python suite). Only #5 remains open — the missing installation identifier that lets two JLLM installations collide on a shared Docker host — and is why `backup-remove` should stay disabled until it lands.

@@ -396,6 +396,18 @@ class BackupTest(Base):
         if os.name == "posix":
             self.assertTrue(os.access(os.path.join(self.ws, "bk", "run.sh"), os.X_OK))
 
+    def test_backup_and_setup_round_trip_an_upload_over_one_read_chunk(self):
+        """do_backup()/do_setup() stream through a SpooledTemporaryFile a chunk at a time instead of buffering the
+        whole archive/upload as one `bytes` object; a payload bigger than that chunk size exercises the loop."""
+        content = os.urandom(3 * 1024 * 1024)  # bigger than the 1 MiB chunk _body_to_spool() reads at a time
+        self.call("PUT", "/file?path=big/file.bin", content)
+        code, data = self.call("GET", "/backup", raw=True)
+        self.assertEqual(200, code)
+        self.assertEqual(200, self.call("DELETE", "/file?path=big")[0])
+        code, res = self.call("POST", "/setup", data)
+        self.assertEqual(200, code, res)
+        self.assertEqual(content, self.call("GET", "/file?path=big/file.bin", raw=True)[1])
+
     def test_setup_refuses_traversal(self):
         import io
         import zipfile
