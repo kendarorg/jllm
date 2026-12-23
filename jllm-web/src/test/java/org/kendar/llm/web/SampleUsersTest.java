@@ -31,8 +31,8 @@ class SampleUsersTest {
 
     /** The shipped permission files, copied into a temp folder so the test reads what the sample ships. */
     private static Permissions shipped(Path dir) throws Exception {
-        Path src = Path.of("..", "samples", "runConfigs", "unsafe", "webauth", "permissions");
-        if (!Files.isDirectory(src)) src = Path.of("samples", "runConfigs", "unsafe", "webauth", "permissions");
+        Path src = Path.of("..", "configs", "unsafe", "webauth", "permissions");
+        if (!Files.isDirectory(src)) src = Path.of("configs", "unsafe", "webauth", "permissions");
         for (String role : List.of("guest", "reader", "poweru", "admin")) {
             Files.copy(src.resolve(role + ".json"), dir.resolve(role + ".json"));
         }
@@ -78,11 +78,11 @@ class SampleUsersTest {
     }
 
     @Test
-    void adminHasEveryToolWithoutApprovalPrompts(@TempDir Path dir) throws Exception {
+    void adminHasEveryToolUnderTheHarnessApprovalPolicy(@TempDir Path dir) throws Exception {
         UserPolicy admin = shipped(dir).forRole("admin").orElseThrow();
         assertTrue(admin.allows(tool("write_file", ToolKind.FILE_EDIT)));
         assertTrue(admin.allows(tool("anything", ToolKind.OTHER)));
-        assertFalse(admin.approval().requiresApproval(tool("write_file", ToolKind.FILE_EDIT)));
+        assertNull(admin.approval(), "no role override: the harness approval policy applies");
     }
 
     @Test

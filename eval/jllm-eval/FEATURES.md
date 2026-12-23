@@ -49,7 +49,7 @@ Every event has a per-chat `seq` (deltas: 0). Buffer: 2000 events, cleared at ea
 
 - `grep_code` (group Files, READ_ONLY, in `FileSystemAgentTools`; used by `explore`) is not in the `tools.md` table.
 - `docs/guides/js.md` lists `sub_agent` as never in the script library; the tool is named `task`.
-- `core/jllm-harness/README.md` says REST uses static headers only; `mcp.md` documents OAuth for REST.
+- `libs/core/jllm-harness/README.md` says REST uses static headers only; `mcp.md` documents OAuth for REST.
 - `approval_unavailable`, `steer_queued`, `steer_applied`, `login`, `retry` are emitted but missing from the `usage.md` event table.
 - `ToolOutputSanitizer` (`output.sanitize`: `off`, `wrap`, `strict`; `output.taintGating`) is in code and `docs/enterprise/security-model.md`, not in the reference docs read for this step.
 
@@ -59,7 +59,7 @@ Every event has a per-chat `seq` (deltas: 0). Buffer: 2000 events, cleared at ea
 
 ### 1.1 Agent loop and run lifecycle
 - **Entry**: `AgentHarness.start(chatId, text)`, `AgentService.start`, `AgentLoop.run`; `sessions().create`, `subscribe`, `cancel`, `compact`.
-- **Config**: `maxTurns` (40), `maxTokens` (builder default; CLI 32000), `serializeRuns` (true), `parallelToolUse`, `execution.maxParallel` (1, `LimitedModelClient`), `approvalTimeoutSeconds` (600).
+- **Config**: `maxTurns` (150), `maxTokens` (builder default; CLI 32000), `serializeRuns` (true), `parallelToolUse`, `execution.maxParallel` (1, `LimitedModelClient`), `approvalTimeoutSeconds` (600).
 - **Signals**: `run_started` -> (`run_queued`) -> `text`/`usage`/`tool_call`/`tool_result` per turn -> `run_finished{outcome}`; second `start` on a busy chat throws `AgentService.RunAlreadyActiveException`; at `maxTurns` an `approval_request` of type `continue`, else `warning` "Stopped after N turns"; the log is valid at every save (every `tool_use` has a `tool_result`); one user message per tool-result round; `plan_ready` after a plan-mode answer; first message of a `New chat` sets the title (60 chars).
 - **Failure modes**: (1) model ends the turn with a plan but no tool call ("I will now ..."), answer not grounded in tool results; (2) wrong or empty `tool_result` ignored, model answers from memory; (3) parallel tool calls in one response conflict (two writes to one file) or weak models emit one call per turn and hit `maxTurns`.
 
@@ -227,7 +227,7 @@ Every event has a per-chat `seq` (deltas: 0). Buffer: 2000 events, cleared at ea
 
 ### 2.3 js (`jllm-js`, id `js`)
 - **Entry**: tool `run_js` (`code`, `timeoutSeconds?`, group `Js`, kind OTHER); `JsPlugin`, `JsInstaller`, `GraalProbe`, `JsProfiles` (`ConstrainedProfile`, `IsolatedProfile`), `RunJsTool`, `JsSandbox`, `ToolLibrary`, `RunClock`, `MemoryWatchdog`; turn budget `RunBudget` in the harness.
-- **Config**: GraalJS (`polyglot`, `js`, `regex`, an isolate artifact; `provided` in js plugin, cli, web and eval, `lib-ext/` in the release; in a checkout `scripts/setup/setup` downloads it into `.downloaded-libs/graal/<version>/repo` and every module takes it as one `provided` `org.kendar.llm.graal:jllm-graal-set` dependency) on the host classpath (else the plugin logs one WARN and `run_js` is absent), `plugins.js.settings`: `engine` (auto), `policy` (isolated), `statementLimit` (1000000), `maxTimeoutSeconds` (120), `maxWallSeconds` (300), `gracefulSeconds` (10), `maxInnerCalls` (200), `maxConcurrentRuns` (4), `maxHeapMemory`, `maxIsolateMemory`, `maxStackFrames`, `maxAstDepth`, `maxRunAllocatedBytes`, `heapKillRatio`, `fileJail` (true); `loop.innerCallsPerTurn` (10).
+- **Config**: GraalJS (`polyglot`, `js`, `regex`, an isolate artifact; `provided` in js plugin, cli, web and eval, `lib-ext/` in the release; in a checkout `dev/setup` downloads it into `.downloaded-libs/graal/<version>/repo` and every module takes it as one `provided` `org.kendar.llm.graal:jllm-graal-set` dependency) on the host classpath (else the plugin logs one WARN and `run_js` is absent), `plugins.js.settings`: `engine` (auto), `policy` (isolated), `statementLimit` (1000000), `maxTimeoutSeconds` (120), `maxWallSeconds` (300), `gracefulSeconds` (10), `maxInnerCalls` (200), `maxConcurrentRuns` (4), `maxHeapMemory`, `maxIsolateMemory`, `maxStackFrames`, `maxAstDepth`, `maxRunAllocatedBytes`, `heapKillRatio`, `fileJail` (true); `loop.innerCallsPerTurn` (10).
 - **Signals**: result JSON `{ok, value, console (50 KB cap), error "<message> at line N", fileRoot}`; `tool_call`/`tool_result` events with `parent = run_js:<toolUseId>` for each inner `tools.<name>({...})` call; approval preview is the full code; inner read-only built-in file tools need no prompt, inner writes only while the chat is not tainted (after an untrusted read the write asks, non-interactive runs deny), others use standard gating; inner calls spend the turn budget (error text tells the script to return what it has); total time ceiling `maxWallSeconds`; `deny` rules and `PRE_TOOL` hooks still apply; hooks see `HookContext.parent()`; timeout -> `ok:false` with `Timeout`; statement limit stops loops; fresh `Context` per run, state only in files; file jail root = scratch of the agent (CLI) or chat work dir (web); tool library excludes `run_js`, `bash`, `task`, `request_tool_group`; no `require`, `fetch`, `Java`, `process`; `await` is a `SyntaxError`; cancel makes the next inner call throw "cancelled by the user".
 - **Failure modes**: (1) writes Node.js or browser code (`require`, `fetch`, `await`) that fails; (2) heavy computation hits timeout or statement limit (interpreter-only speed); (3) expects state to persist between calls or calls a tool with wrong arguments, ignoring the thrown `Error`.
 
@@ -345,10 +345,7 @@ Cases for the hardening work (address guard, taint, symlinks, approvals, web inj
 
 **How to run** (see README, `TESTS` = comma separated test classes, `TEST_GROUPS` = `smoke`, `full`):
 
-```
-TESTS=SsrfCasesTest TEST_GROUPS=smoke,full ./scripts/run-smoke.sh <preset>.env
-$env:TESTS = "SsrfCasesTest"; $env:TEST_GROUPS = "smoke,full"; .\scripts\run-smoke.ps1 <preset>.env
-```
+On the jllm-eval page of jllm-eval-runner: a preset, **Test classes** `SsrfCasesTest`, **Test groups** `smoke,full`.
 
 | Area | Class | Smoke / full cases |
 |---|---|---|

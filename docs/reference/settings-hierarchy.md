@@ -104,7 +104,7 @@ flowchart TB
 | Global document | `<jllm.config-dir>/settings.json` (`RemoteFileConfigProvider`) | `SqlConfigProvider` / `SqlSettingsSource`, origin `sql:global` |
 | Sink (`STORED`) | `FileSettingsSink`, `<jllm.webauth-dir>/stored-settings.json`, atomic temp file + move, lock per file; one node | `SqlSettingsSink`, table `settings_section(name, doc)`, one row per section, one statement per write |
 | Section size cap | 1 MiB | 1 MiB |
-| Snapshot | in memory; the written section is swapped atomically, then `onChange` listeners run | same; another node sees a write only after `reload()` |
+| Snapshot | in memory; the written section is swapped atomically, then `onChange` listeners run | same; another node sees a write at its `reload()`: at once with `jllm.cluster=redis` (settings signal), else at its next poll |
 
 ### Who writes which layer
 
@@ -201,8 +201,12 @@ flowchart LR
 
 ## Caveats
 
-- Two nodes on the SQL store can race on providers: `providers` is one whole-list section written from a snapshot
-  read earlier, so the last writer wins.
-- Sink `onChange` is not wired to other nodes: a change made on one node is seen elsewhere only after `reload()`,
-  and the provider admin reloads the running providers of the node that handled the request only.
+- Several nodes: with `jllm.cluster=redis` a write on one node is signalled (`ClusterSettings`), every other node calls
+  `reload()` and its `onChange` listeners run there: the kill switches, the disabled users, the maintenance mode, the
+  snapshot store and the running providers follow on every node. Provider writes take the cluster lease
+  `settings:providers` and start from a fresh `reload()`, so two nodes never overwrite each other's change. While
+  Redis is down a write is stored but reaches the other nodes only by their poll (`jllm.maintenance.poll-seconds`).
+- With `jllm.cluster=memory` nothing is signalled: several nodes on one SQL store see a change only at their poll, the
+  provider admin reloads the running providers of the node that handled the request only, and `providers` is one
+  whole-list section, so the last writer wins.
 - The CLI sink and the global layer are the same file: a `providers` section written by `/price` is the global value.

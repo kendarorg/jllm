@@ -18,17 +18,23 @@
 
     <properties>
         <!-- test groups to run: smoke, full, strategy, compaction, unit (no model needed).
-             Default unit only: model groups run only when asked with -Dgroups (the smoke scripts do this) -->
+             Default unit only: model groups run only when asked with -Dgroups (the jllm-eval page of jllm-eval-runner does this) -->
         <groups>unit</groups>
         <!-- test classes run concurrently when run.parallelism > 1; cases of one class stay sequential -->
         <run.parallelism>1</run.parallelism>
         <run.parallel.enabled>false</run.parallel.enabled>
         <run.parallel.classes>same_thread</run.parallel.classes>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <central-publish.skip>true</central-publish.skip>
     </properties>
 
     <dependencies>
+        <!-- run reports, history and cross-model summary, written at the end of a run -->
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-eval-report</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-harness</artifactId>
@@ -70,7 +76,7 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
-        <!-- GraalJS for run_js: provided, never bundled; downloaded by scripts/setup/setup into .downloaded-libs/graal/, the release ships it in lib-ext/ -->
+        <!-- GraalJS for run_js: provided, never bundled; downloaded by dev/setup into .downloaded-libs/graal/, the release ships it in lib-ext/ -->
         <dependency>
             <groupId>org.kendar.llm.graal</groupId>
             <artifactId>jllm-graal-set</artifactId>

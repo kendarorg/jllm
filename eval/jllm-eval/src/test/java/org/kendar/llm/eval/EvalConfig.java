@@ -87,7 +87,7 @@ public final class EvalConfig {
     public String judgeKind() { return judgeKind; }
     public String fastKind() { return fastKind; }
     /**
-     * Name of the target model in results, reports, baselines and history ({@code eval.target.modelName}); the
+     * Name of the target model in results, reports and baselines ({@code eval.target.modelName}); the
      * model id sent to the server when unset. Lets a server alias ({@code qwen-local}) be reported as the real model.
      */
     public String targetModelName() { return targetModelName; }

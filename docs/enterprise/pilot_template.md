@@ -85,6 +85,7 @@ Audit, monitoring, backup
 - [ ] Audit store on (file or SQL), retention agreed ([Governance and audit](governance-and-audit.md)).
 - [ ] Metrics and alerts wired ([Observability](observability.md)).
 - [ ] Backup scheduled (`jllm.backup.schedule`, `keep`, `dir` on its own volume, copied off the host); the manual restore exercise of [Backup and restore](backup-and-restore.md) done on a clean machine and timed (date, who, backup time, restore time, result: ____). Closes acceptance criterion 11.
+- [ ] Disaster recovery: off-site material of [Disaster recovery](disaster-recovery.md) in place (archives, database dump, keys and passphrase kept apart); `test/stack/dr_drill.py --report` passed on the release build (report attached); the manual part done (date, who, path, recovery time, RPO and RTO targets: ____). Closes acceptance criterion 12.
 
 Release
 - [ ] Release commit: CI green, OWASP scan without findings of CVSS 7 or higher.
@@ -103,7 +104,7 @@ Limits the organization accepts in writing for this pilot. Start from [Roadmap a
 
 | Limit | Accepted by | Date |
 |---|---|---|
-| Single web node, no multi-instance failure test | | |
+| One web node, or several with `jllm.cluster=redis`: multi-node test (`test/stack/cluster_nodes.py --report`) run on the build, report attached, Redis high availability decided | | |
 | No external penetration test (threat model and internal review instead) | | |
 | Prompt injection is not solved; approvals and sandbox limit the damage | | |
 | Role from the IdP evaluated at sign-in only; no SCIM | | |

@@ -1,52 +1,70 @@
 # jllm-swe
 
-SWE-bench runner for the unchanged jllm harness. Per instance and trial: a container of the official instance image
-(repo at `base_commit` in `/testbed`, environment installed), the jllm-cli jar and a Linux JRE copied in under `/jllm`,
-`jllm-cli --mode auto --sandbox none --workdir /testbed --settings /jllm/settings.json --prompt <issue text>`, then
-`git diff` as the patch. Output: `eval/results/swe/<run>/` with `run.json`, `summary.md`, `trial-N/predictions.jsonl`
-(official format) and `trial-N/instances/<id>/`. Limits, summary and the history index come from
-[`../common`](../common).
+SWE-bench runner. Per instance and trial: a container of the official instance image (repo at `base_commit` in
+`/testbed`, environment installed), the history stripped, then the agent (jllm, opencode or mini-SWE-agent) run as on
+harness-bench (`org.kendar.llm.evalrunner.agent.AgentRun`): as user 1000 in `/testbed`, behind the trial's model proxy,
+with the same settings, then `git diff` as the patch. Output: `eval/results/swe/<run>/` with `run.json` (its `report`
+object holds the raw run data), `trial-N/predictions.jsonl` (official format) and `trial-N/instances/<id>/`
+(`cli-output.txt`, the agent's record, `proxy-calls.jsonl`, `proxy-summary.json`, `patch.diff`); the eval runner renders
+`summary.md`, the totals and the indexes from `run.json`.
 
-```
-scripts/run-jllm.sh --fake                      # gold replay, 3 instances, scored: checks the plumbing (no model)
-scripts/run-jllm.sh --fake noop --limit 5       # empty patches: 0 resolved
-scripts/run-jllm.sh --provider anthropic --model <id> --network jllm-eval --limit 3     # real run
-scripts/run-jllm.sh --resume <run-id>           # finish an interrupted or quota-stopped run
-uv run pytest                              # offline; e2e tests need the jar and Java 21+; the docker test needs a daemon
-```
+The runner is Java, part of [jllm-eval-runner](../../wizards/jllm-eval-runner/README.md) (package
+`org.kendar.llm.evalrunner.swe`, the `jllm-swe` step of the page **SWE-bench**; Docker through the docker CLI, package
+`org.kendar.llm.evalrunner.docker`). This folder keeps what is not Java: `settings.json` (the benchmark profile),
+`prompts/`, and the Python project of the **official harness** (`uv run --project eval/jllm-swe python -m
+swebench.harness.run_evaluation`, called by the runner to score; `winshim/` makes it import on Windows). `uv run
+pytest` checks the shim.
 
-Built for small machines: `run-jllm` runs the instances in batches of 5 (`--batch-size N`, `--batch-size 0` = one single run).
-Each batch is its own run (`<timestamp>-bNN`), scored and pruned before the next starts, so the Docker disk holds only one
-batch of instance images; the total is printed at the end. `--limit N` takes the first N instances sorted by id. `--fake`,
-`--id`, `--instances` and `--resume` run as one single run: resume a batch with `--resume <timestamp>-bNN`.
-`scripts/run-mini.sh|.ps1` does the same for the mini-SWE-agent reference run (same instances, same limits, same scorer;
-see the header of the script).
+The step options (the page builds them): `--agent jllm|opencode|mini`, `--agent-version`, `--fake [gold|noop|edits]`,
+`--limit N` or `--id ID...` (required), `--resume RUN_ID`, `--run-id`, `--provider` and `--model` (required without
+`--fake`), `--base-url`, `--thinking off|minimal|low|medium|high`, `--temperature`, `--max-output`, `--context`,
+`--max-model-len`, `--model-version`, `--reasoning-parser`, `--server-thinking`, `--key-env`, `--trials`, `--workers`,
+`--score-workers`, `--net`, `--network`, `--memory`, `--cpus`, `--xmx`, `--max-turns`, `--timeout`, `--max-task-cost`,
+`--max-run-cost`, `--system-prompt-file`, `--no-prune-images`, `--instances FILE` (a JSONL of instances instead of the
+dataset; not scored unless `--score`), `--backend host --source PATH` (fake runs on a local fixture), `--no-score`.
+Instances come from the Hugging Face datasets-server API (rows cached in `eval/results/_cache/dataset-rows/`).
 
-`run-jllm.ps1` takes the same options. On a terminal without `--limit` / `--id` it asks how many instances (default 3,
-without `--yes` at most 20), how many trials (default 1; fake runs always 1) and the worker counts, prints the plan with
-a cost **estimate** and asks `Continue? [y/N]` (default No). Without a terminal, in CI or with `--yes` there are no
-questions and `--limit` or `--id` is required: a run never takes the whole dataset by default.
+## As harness-bench
 
-## Full run on a remote Docker host (PowerShell)
+Everything an agent run is, is shared with [jllm-harness-bench](../jllm-harness-bench/README.md): the model proxy, the
+settings and their defaults (thinking high, temperature 1.0, 32768 output tokens per call, context 200000), user 1000,
+the network (`closed` by default: an internal Docker network where only the model endpoint is reachable; `open`:
+`bridge` or the named network), the extra key variables, the batches and their resume (the eval runner: **Batch size**,
+default 5, each batch the run `<stamp>-bNN`, the plan in `<stamp>/run.json`, a failed batch resumed once, exit 75
+stops; a resume of `<stamp>` runs only the unfinished batches), the boxes of **What to run** and the run names.
 
-All 50 instances of the default dataset, jllm first, then the mini-SWE-agent reference, one after the other (never in
-parallel, and never next to a `jllm-eval` run). Tested on a remote daemon with 6 CPUs and 16 GB: 3 workers made the daemon
-stop answering (setup timeouts, a stuck container); **2 workers** ran without hangs.
+What differs, and why:
 
-```powershell
-$env:DOCKER_HOST = "tcp://192.168.1.45:2375"      # the remote daemon
-$env:ANTHROPIC_API_KEY = "<key>"
-$env:PRICE_INPUT = "0.10"; $env:PRICE_OUTPUT = "0.50"; $env:PRICE_CACHE_READ = "0.01"; $env:PRICE_CACHE_WRITE = "0.125"  # USD per 1M tokens, for the cost figures
+- **The workspace** is the instance's `/testbed`, its history stripped before the agent (harness-bench: a seed folder).
+  `/testbed` and the testbed conda environment are given to user 1000; the agent's commands find the testbed Python first.
+- **Python for the proxy and mini:** the instance images have only the conda Python of the code under test. A
+  self-contained Python (python-build-standalone, pinned, SHA-256 checked) with mini-swe-agent installed is built once
+  (`eval/results/_cache/mini-<version>-py<python>.tar.gz`) and extracted into `/mini` of each container; it runs the
+  proxy, and mini. harness-bench uses the same bundle for mini; its image has a Python of its own for the proxy.
+- **reference and fake** are the jllm harness with the fake provider (`--fake gold`: the gold patch, every instance must
+  resolve; `--fake noop`: done at once, none may resolve): the official scorer takes a patch from a run.
+- **Scoring** is the official harness, after the agent runs of a batch, then the instance images are pruned
+  (the images are large, one per instance).
+- **Selection** is the dataset (first N or ids); harness-bench's is its catalog and levels.
+- **System prompt file** (`--system-prompt-file`, jllm only): appended to jllm's system prompt.
 
-.\scripts\run-jllm.ps1 --provider anthropic --model claude-haiku-5-5 --net open --workers 2 --score-workers 1 --trials 1 --limit 50 --batch-size 5 --yes
-.\scripts\run-mini.ps1 --model anthropic/claude-haiku-5-5 --workers 2 --score-workers 1 --limit 50 --batch-size 5 --max-turns 50 --memory 2g --cpus 2
+## Full run on a remote Docker host
 
-Remove-Item Env:ANTHROPIC_API_KEY, Env:DOCKER_HOST, Env:PRICE_INPUT, Env:PRICE_OUTPUT, Env:PRICE_CACHE_READ, Env:PRICE_CACHE_WRITE
-```
+All 50 instances of the default dataset, jllm and mini-SWE-agent checked in **What to run**: one run each, one after the
+other (the runner runs one job at a time, never next to a `jllm-eval` run). Tested on a remote daemon with 6 CPUs and 16 GB: 3 workers
+made the daemon stop answering (setup timeouts, a stuck container); **2 workers** ran without hangs.
 
-- Sizing: `min(CPUs / 2, memory GB / 4)` workers (each jllm container 4 GB / 2 CPUs, mini 2 GB / 2 CPUs).
-- A batch that fails is retried once (jllm: `--resume`; mini: agent and scoring step). A batch that still fails is listed
-  with the command to resume it; the totals (`<stamp>-total.md`, mini: `total.md`) are written at the end.
+1. Environment page: `DOCKER_HOST` (e.g. `tcp://192.168.1.45:2375`), `ANTHROPIC_API_KEY`, and `PRICE_INPUT` `0.10`,
+   `PRICE_OUTPUT` `0.50`, `PRICE_CACHE_READ` `0.01`, `PRICE_CACHE_WRITE` `0.125` (USD per 1M tokens, for the cost
+   figures). The Checks page shows the daemon and the suggested workers.
+2. SWE-bench, What to run `jllm` and `mini`: provider `anthropic`, model `claude-haiku-5-5`, network `open`, workers 2,
+   score workers 1, trials 1, first N test scenarios 50, batch size 5.
+3. The runner records each run in `eval/data` when its last batch is final (else: Reports page, action record);
+   `eval/index.md` and `eval/data/swe-bench/` list it.
+
+- Sizing: `min(CPUs / 2, memory GB / 4)` workers (each container 4 GB / 2 CPUs).
+- A batch that still fails after its retry is listed in the job log; resume the run (`<stamp>`) from the page: only
+  the unfinished batches run. The total (`<stamp>-total.md`) is written at the end.
 - Scoring lists every container on the daemon. A stuck `jllm-swe-*` container makes it time out; the error line names the
   cause and the traceback goes to `trial-N/harness-error.log`. Remove the container
   (`docker rm -f <name>`), then `--resume <run-id>`.
@@ -57,8 +75,8 @@ Remove-Item Env:ANTHROPIC_API_KEY, Env:DOCKER_HOST, Env:PRICE_INPUT, Env:PRICE_O
   network created with `--internal` where only the model endpoint is reachable (for instance a LiteLLM proxy attached
   to it and to the outside; use `--base-url http://litellm:4000`). The runner refuses a network that is not internal.
   Fake runs use `network_mode=none`. The summary records `network: model-endpoint-only` or `none`.
-- No bind mounts (the daemon may be remote, `DOCKER_HOST=tcp://...`): files go in with `put_archive`, out with
-  `get_archive`. Exec output and exit status are read through files, so a daemon behind `wslrelay` (empty output, exit
+- No bind mounts (the daemon may be remote, `DOCKER_HOST=tcp://...`): files go in with `docker cp - NAME:/` (a tar), out with
+  `docker cp NAME:PATH -`. Exec output and exit status are read through files, so a daemon behind `wslrelay` (empty output, exit
   0) cannot hide a failure. The container has 4 GB (JVM `-Xmx1g`), 2 CPUs; `--memory`, `--cpus`, `--xmx` change them
   and are recorded. Removing the container is the hard-timeout kill.
 - The provider key is read from the environment of the runner (`ANTHROPIC_API_KEY`, ...; `--key-env NAME` adds one,
@@ -68,8 +86,8 @@ Remove-Item Env:ANTHROPIC_API_KEY, Env:DOCKER_HOST, Env:PRICE_INPUT, Env:PRICE_O
   (`-Djllm.home=/jllm/home`), so `~/.jllm` is not read. No fast provider (auto mode never runs the classifier), web
   fetch/search, MCP, REST and sub-agents (`task`) denied (decision: sub-agents are off for comparability with
   single-agent harnesses), file tools allowed under `/testbed` and `/tmp`, `bash` allowed (a regex on a shell command
-  is a guard rail; the container is the jail), no plugins, no instruction files. Any denied call
-  (`deniedCount` in `--json-result`) makes the instance a `setup_error`. SHA-256 of settings, jar, JRE and system
+  is a guard rail; the container is the jail), no plugins, no instruction files. A denied call
+  (`deniedCount` in `--json-result`) keeps the outcome: the patch is still scored and the count is in the Denied column. SHA-256 of settings, jar, JRE and system
   prompt are in the run info.
 - History: the instance image is cut at its `SWE-bench` setup commit (on top of `base_commit`); the runner removes
   remotes and refs, expires the reflog, runs `git gc --prune=now` and fails the instance (`setup_failed`) unless
@@ -90,10 +108,10 @@ out of the benchmark index and are marked `fake` in the summary.
 
 - No cost caps by default: a per-task cap scores a correct task as failed after the fact and a run cap skips
   instances. `--max-task-cost` / `--max-run-cost` are opt-in; such a run is marked **capped** and is never a benchmark
-  result. `--max-turns` (default 50) and `--timeout` (default 1800 s) are harness configuration and recorded.
+  result. `--max-turns` (default 150) and `--timeout` (default 1800 s) are harness configuration and recorded.
 - `--trials N`: one `predictions.jsonl` per trial, each scored separately; the summary has the mean resolved rate,
   pass@k and pass^k.
-- `--workers N` (default 2; asked on a terminal, proposal `min(CPUs/2, memory GB/4)` read from `docker info`) runs N
+- `--workers N` (default `min(2, proposal)`, proposal `min(CPUs/2, memory GB/4)` read from `docker info`) runs N
   containers in parallel. Never next to a `jllm-eval` run. `--score-workers` sizes the official harness (default
   `min(2, proposal)`); scoring uses `--cache_level env` and warns when the Docker root has under 150 GB free.
 - `--resume RUN_ID` runs only the instances and trials without a final result and keeps the original parameters (a
@@ -102,14 +120,15 @@ out of the benchmark index and are marked `fake` in the summary.
   remaining instances unfinished, prints the resume command and exits with code 75.
 - Partial run (`setup_failed`, e.g. a Docker host read timeout; the run ends **incomplete**, exit code 3, with the
   resume command in the summary): check the Docker host answers (`docker ps`), remove the orphan containers of the
-  failed instances (`docker rm -f jllm-swe-<run-id>-t<trial>-<instance>`), then run
-  `.\.venv\Scripts\jllm-swe.exe --resume <run-id>` from `eval/jllm-swe`. Only the unfinished instances rerun; finished
-  ones are kept, and scoring runs once all are final. Do not pass the original options again (a change is refused),
-  but set the same environment variables as the original run (API key, `DOCKER_HOST`, proxy / base URL settings): they
-  are not stored in `run.json`.
-- Exit codes: 0 ok, 1 failed, 2 bad options, 3 unfinished instances, 75 usage limit, 130 interrupted.
-- Scoring (`jllm_swe.score`) runs the official harness per trial and writes `resolved` / `unresolved` / `error` per
-  instance into `run.json` and the summary ("Resolved: x/n"). Before it the column is "Patch" (a non-empty patch is not
+  failed instances (`docker rm -f jllm-swe-<run-id>-t<trial>-<instance>`), then resume the run from the runner page.
+  Only the unfinished instances rerun; finished ones are kept, and scoring runs once all are final. Do not pass the original options again (a change is refused),
+  but set the same environment variables as the original run (API key, `DOCKER_HOST`, proxy / base URL settings; the
+  runner's Environment page): they are not stored in `run.json`.
+- Exit codes: 0 ok, 1 failed, 2 bad options, 3 unfinished instances, 75 usage limit, 130 interrupted. Stopping the
+  job kills the worker process: on Linux and macOS the containers of the running instances are removed on the way out,
+  on Windows they may stay (`docker ps`, `docker rm -f`).
+- Scoring runs the official harness per trial and writes `resolved` / `unresolved` / `error` per
+  instance into `run.json`; its `report` label becomes "Resolved" (the summary shows "Resolved: x/n"). Before it the column is "Patch" (a non-empty patch is not
   a pass). The default dataset is SWE-bench Verified Mini, 50 tasks (`MariusHobbhahn/swe-bench-verified-mini`; `--dataset` selects another, e.g. `princeton-nlp/SWE-bench_Verified` or `princeton-nlp/SWE-bench_Lite`).
 
 ## Disk
@@ -124,7 +143,7 @@ is skipped. A resume or a rerun pulls the removed images again. The base and env
 `--net closed` (default) runs the agent in an `--internal` docker network where only the model endpoint is reachable
 (`--network NAME` required, checked). `--net open` gives the container the internet (`--network NAME` optional,
 default `bridge`): the agent can download anything, so the run is **not isolated**; `run.json` records
-`"isolated": false`. On a terminal without `--net` the runner asks (default closed). A resume keeps the original value.
+`"isolated": false`. Default closed. A resume keeps the original value.
 
 ## Account
 
@@ -132,5 +151,5 @@ A Claude Teams subscription is not API credit. A run needs an API key (or a Lite
 Check which one you have before the first real run; usage of a limited account can be blocked for days when exhausted,
 which is why nothing large starts by default.
 
-Docker: the daemon from `DOCKER_HOST`, else the local one (see `jllm_eval_common.dockerhost`). x86_64 only: no ARM image
-builds.
+Docker: the docker CLI with the `DOCKER_HOST` the eval runner selects (secrets reach an exec as `-e NAME`, the value in the environment of the docker process only). x86_64 only: no ARM
+image builds.

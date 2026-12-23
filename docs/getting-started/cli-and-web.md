@@ -2,6 +2,9 @@
 
 Two ready-made front ends over the same library. They are working examples, not mandatory parts.
 
+First time? The [Quickstart](quickstart.md) has the shortest path, with Windows commands next to Linux and macOS ones.
+This page covers building and running the jars by hand.
+
 ## Build
 
 Java 21 and Maven.
@@ -25,17 +28,17 @@ Flags, startup directories, slash commands and local models: [jllm-cli](../../jl
 ## JavaScript (`run_js`)
 
 The jars do not contain GraalJS: with `java -jar` the `run_js` tool is off (the harness starts, one WARN says why).
-From a source checkout run `scripts/setup/setup` once (it downloads the GraalJS set into `.downloaded-libs/graal/` and the MySQL/PostgreSQL JDBC drivers into `.downloaded-libs/<db>/`, `--sql none` skips them, and builds), then run the same jars on it:
+From a source checkout run `dev/setup` once (it downloads the GraalJS set into `.downloaded-libs/graal/` and the MySQL/PostgreSQL JDBC drivers into `.downloaded-libs/<db>/`, `--sql none` skips them, and builds), then run the same jars on it:
 
 ```sh
-scripts/run/run-cli.sh --provider anthropic                        # Windows: scripts\run\run-cli.cmd
-scripts/run/run-web.sh --jllm.provider=anthropic                   # Windows: scripts\run\run-web.cmd
+dev/run-cli.sh --provider anthropic                        # Windows: dev\run-cli.cmd
+dev/run-web.sh --jllm.provider=anthropic                   # Windows: dev\run-web.cmd
 ```
 
-The first argument, optional, is a configuration of `samples/runConfigs/`: `cliSafe` / `webSafe` by default, `unsafe` for
+The first argument, optional, is a configuration of `configs/`: `cliSafe` / `webSafe` by default, `unsafe` for
 development only (see [Configurations](../guides/configurations.md)).
 
-`scripts/setup/setup --edition community` selects the community edition; the default is the commercial one, whose terms setup asks you to accept (see the
+`dev/setup --edition community` selects the community edition; the default is the commercial one, whose terms setup asks you to accept (see the
 [JS guide](../guides/js.md#licensing)). The release zip has an empty `lib-ext/`: run the released `setup.sh` / `setup.ps1` next to it to unzip it and download the edition you choose.
 
 ## Browser
@@ -48,6 +51,11 @@ Open http://localhost:8080. The web application has password and OpenID Connect 
 editor and a runs screen. It is meant for localhost or a trusted network; for anything else read the
 [security model](../enterprise/security-model.md) and [Deployment](../enterprise/deployment.md). Properties, REST and
 SSE API: [jllm-web](../../jllm-web/README.md).
+
+## Guided setup
+
+`jllm-setup` writes the configuration of either front end (providers, plugins, MCP, roles, users) from a local browser
+wizard and composes the start command: [Guided setup](setup-wizard.md).
 
 ## Permission modes
 

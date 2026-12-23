@@ -4,6 +4,9 @@
   "skills": [],
   "agents": [],
   "plugins": {},
+  "output": {
+    "taintGating": false
+  },
   "providers": [],
   "instructionFiles": [],
   "permissions": {

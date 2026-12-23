@@ -9,6 +9,7 @@ import org.kendar.llm.harness.audit.AuditStore;
 import org.kendar.llm.harness.session.ChatSessionData;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
@@ -20,6 +21,7 @@ import org.springframework.util.ClassUtils;
 
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -31,7 +33,8 @@ import java.util.Set;
  * kind of {@code jllm.store}. The SQL store is a bean of the SQL starter; the file store ({@code jllm.audit.dir},
  * default {@code <jllm.webauth-dir>/audit}) is made here. Settings of the plugin: {@code jllm.audit.retentionDays}
  * (365, 0 = forever), {@code jllm.audit.toolArgs} (false), {@code jllm.audit.onFull} ({@code block} or
- * {@code drop}), {@code jllm.audit.queue} (10000), {@code jllm.audit.node} (default the host name). {@code jllm.audit.siem.*} forwards the trail to a SIEM (see
+ * {@code drop}), {@code jllm.audit.onWriteFailure} ({@code log} or {@code fail}), {@code jllm.audit.anchorInterval}
+ * (15m, 0 = off), {@code jllm.audit.queue} (10000), {@code jllm.audit.node} (default the host name). {@code jllm.audit.siem.*} forwards the trail to a SIEM (see
  * {@link SiemSinks}); the type is {@code none} by default.
  */
 @AutoConfiguration(afterName = {"org.kendar.llm.web.sql.spring.JllmSqlAutoConfiguration",
@@ -96,7 +99,8 @@ public class AuditAutoConfiguration {
 
     /**
      * The store the plugin writes to: the audit store, wrapped in a SIEM forwarder when {@code jllm.audit.siem.type}
-     * is not {@code none} (the default). Closed after the plugin and before the store, so the queue is shipped.
+     * is not {@code none} (the default). Forwarding ships from the SQL audit table: with another store the start fails.
+     * Closed after the plugin and before the store, so what is pending is shipped while the SIEM accepts it.
      */
     @Bean(destroyMethod = "close")
     @Conditional(AnyKind.class)
@@ -136,12 +140,35 @@ public class AuditAutoConfiguration {
             throw new IllegalStateException("jllm.audit.onFull: '" + onFull.toLowerCase(Locale.ROOT)
                     + "' is not valid, use 'block' or 'drop'");
         }
+        String onWriteFailure = env.getProperty("jllm.audit.onWriteFailure", "log").strip().toUpperCase(Locale.ROOT);
+        AuditPlugin.OnWriteFailure failure;
+        try {
+            failure = AuditPlugin.OnWriteFailure.valueOf(onWriteFailure);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("jllm.audit.onWriteFailure: '" + onWriteFailure.toLowerCase(Locale.ROOT)
+                    + "' is not valid, use 'log' or 'fail'");
+        }
         int retention = env.getProperty("jllm.audit.retentionDays", Integer.class, 365);
         if (retention < 0) throw new IllegalStateException("jllm.audit.retentionDays must be 0 (forever) or more");
         return new AuditPlugin(siem.store(), new AuditPlugin.Options(env.getProperty("jllm.audit.queue", Integer.class, 10_000),
-                mode, env.getProperty("jllm.audit.toolArgs", Boolean.class, false), retention, node(env),
+                mode, failure, env.getProperty("jllm.audit.toolArgs", Boolean.class, false), retention,
+                anchorInterval(env), node(env),
                 chatId -> harness.getObject().sessions().find(chatId).map(ChatSessionData::principal).orElse(null),
                 Clock.systemUTC()));
+    }
+
+    /** {@code jllm.audit.anchorInterval}: {@code 15m} by default, {@code 0} = off; {@code 30s}, {@code 1h}, ISO-8601. */
+    static Duration anchorInterval(Environment env) {
+        String v = trimmed(env.getProperty("jllm.audit.anchorInterval"));
+        if (v == null) return Duration.ofMinutes(15);
+        Duration d;
+        try {
+            d = DurationStyle.detectAndParse(v);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("jllm.audit.anchorInterval: '" + v + "' is not a duration (15m, 1h, 0)");
+        }
+        if (d.isNegative()) throw new IllegalStateException("jllm.audit.anchorInterval must be 0 (off) or more");
+        return d;
     }
 
     private static String node(Environment env) {

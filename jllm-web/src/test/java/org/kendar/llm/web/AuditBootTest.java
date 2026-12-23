@@ -117,6 +117,23 @@ class AuditBootTest {
     }
 
     @Test
+    void siemForwardingNeedsTheSqlStoreAndReportsItsLag() throws Exception {
+        String[] siem = {"--jllm.audit.siem.type=http", "--jllm.audit.siem.url=http://127.0.0.1:9/audit"};
+        assertThrows(Exception.class, () -> RealHttpApp.start(home, "w8", "--jllm.audit.store=file",
+                "--jllm.audit.dir=" + RealHttpApp.slashes(home.resolve("audit-siem")), siem[0], siem[1]).close());
+        try (ConfigurableApplicationContext c = RealHttpApp.start(home, "w9", siem[0], siem[1])) {
+            Client cl = new Client(c);
+            assertEquals(200, cl.login("admin", "admin"));
+            HttpResponse<String> r = cl.send("GET", "/api/admin/audit/forwarding", null);
+            assertEquals(200, r.statusCode(), r.body());
+            JsonNode sinks = JSON.readTree(r.body()).path("sinks");
+            assertEquals(1, sinks.size(), r.body());
+            assertEquals("http", sinks.get(0).path("sink").asText());
+            assertTrue(sinks.get(0).path("pending").asLong() >= 0);
+        }
+    }
+
+    @Test
     void invalidSettingsStopTheStart() {
         assertThrows(Exception.class, () -> RealHttpApp.start(home, "w5", "--jllm.audit.store=elastic").close());
         assertThrows(Exception.class, () -> RealHttpApp.start(home, "w6", "--jllm.store=file",

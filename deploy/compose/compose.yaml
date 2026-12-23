@@ -2,7 +2,7 @@
 # user) and keycloak (OIDC broker). Configuration only through the environment: copy .env.example to .env.
 #   docker compose up -d                                 web + postgres + caddy
 #   docker compose --profile litellm --profile keycloak up -d
-# Build the image first: scripts/tools/build-web-image.sh (tag jllm-web:<version>, or set JLLM_IMAGE).
+# Build the image first: docker/build-web-image.sh (tag jllm-web:<version>, or set JLLM_IMAGE).
 # The profile secrets are not required by compose (it expands every service); an empty one fails at start: set them.
 # Only the proxy publishes ports. Every container drops all capabilities and has a read-only root file system.
 name: jllm
@@ -15,7 +15,7 @@ x-hardening: &hardening
 services:
   jllm-web:
     <<: *hardening
-    image: ${JLLM_IMAGE:-jllm-web:2.3.0-jllm}
+    image: ${JLLM_IMAGE:-jllm-web:3.0.0-jllm}
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }
@@ -99,7 +99,7 @@ services:
     <<: *hardening
     read_only: false              # prisma writes its client and migrations under /app and /root at start
     profiles: [litellm]
-    image: ghcr.io/berriai/litellm:${LITELLM_TAG:-main-v1.80.0-stable}
+    image: ghcr.io/berriai/litellm:main-v1.80.0-stable@sha256:0924d5820ce51b3be5f08b1b74a8869dd87f7bbc271ec06c00a42d8d76123175
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }
@@ -117,7 +117,7 @@ services:
     <<: *hardening
     read_only: false              # `start` rebuilds the Quarkus runner jar at boot; a pre-built (optimized) image can be read-only
     profiles: [keycloak]
-    image: quay.io/keycloak/keycloak:${KEYCLOAK_TAG:-26.4.0}
+    image: quay.io/keycloak/keycloak:26.4.0@sha256:5f3fb534cde6bf006d79f5912473e5d2c828c707cdfc52e16972803aca9d43dd
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }

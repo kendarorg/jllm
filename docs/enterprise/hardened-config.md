@@ -5,6 +5,11 @@ with no setup. Every value below is an ordinary setting: change it. This page pu
 each security-relevant setting in one place, for a shared or exposed `jllm-web`. The reasoning and the full property list
 are in [Securing a deployment](securing-and-enterprise-setup.md) and [Security model](security-model.md).
 
+The [guided setup](../getting-started/setup-wizard.md) applies this page for you: its **Hardened** security level fills
+what the draft leaves empty with the settings below, and its review asks to confirm each weaker choice. Use this page
+to check the result, and for the `application.properties` values and the items
+[outside the application](#outside-the-application), which the wizard does not set.
+
 Hardened is not "secure by magic". It removes the permissive defaults; the [limits](#what-this-does-not-give-you) at the
 end remain.
 
@@ -22,7 +27,7 @@ end remain.
 | role `approval` | ask | never `off`; `whitelist` (with explicit `tools`) for roles that run without a human |
 | `jllm.admin.provider-env-allow` | `*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*` | `JLLM_PROVIDER_*` |
 | `web.blockLocalHost` | `true`, but only for `web_fetch` / `web_download` | `true` plus an egress proxy for everything else |
-| tool input validator failure | the call goes on unvalidated (WARN in the log) | watch the log, see [limits](#what-this-does-not-give-you) |
+| tool input validator failure | the call is refused (WARN in the log) | watch the log |
 | `jllm.auth.oidc.auto-provision` default role | admin decision | least privilege (`guest`) |
 
 ## `application.properties`
@@ -149,10 +154,10 @@ These are not settings of JLLM; hardened needs them around it.
 
 ## What this does not give you
 
-- Not a public multi-tenant service: no per-user quotas, no health or metrics endpoints, one
-  OIDC identity provider, sticky routing per chat, workspace files outside SQL. See [Known gaps](securing-and-enterprise-setup.md#known-gaps).
-- A failing tool-argument validator does not block the call: the call runs unvalidated and a WARN is logged
-  (`Input validator failed for tool ...`). Alert on that line. The permission gate, approvals and sandbox still apply.
+- Not a public multi-tenant service by itself: one OIDC identity provider, no external security audit, metrics only
+  through the Micrometer or OpenTelemetry modules (no metrics endpoint of its own). Several instances need the SQL
+  store, `jllm.cluster=redis` and a snapshot store every instance reaches; making Redis highly available is yours. See
+  [Known gaps](securing-and-enterprise-setup.md#known-gaps).
 - CLI: MCP stdio servers are child processes of the JVM user, outside the Docker sandbox. Treat them as trusted host
   software.
 - A local daemon speaks plain http on loopback (a remote one is served over TLS, see the sandbox guide); protection against code already inside the container is the

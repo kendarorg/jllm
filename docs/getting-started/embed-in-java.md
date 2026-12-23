@@ -6,7 +6,7 @@ The shortest path from nothing to an agent that calls your code. For a Spring Bo
 ## 1. Dependency
 
 Java 21, Maven coordinates `org.kendar.llm:jllm-harness`. Build from source with
-`mvn -pl core/jllm-harness -am package` or take the released artifact ([PUBLISHING](../reference/publishing.md)).
+`mvn -pl libs/core/jllm-harness -am package` or take the released artifact ([PUBLISHING](../reference/publishing.md)).
 
 ## 2. Build a harness
 
@@ -93,7 +93,7 @@ settings for what must never run.
 
 Defaults are in memory. Replace what you need: `ChatSessionStore`, `SubAgentRunLog`, `StateStore`, `TokenStore`,
 `HarnessMetrics`, `SandboxExecutor` (build it with `SandboxFactory`: a `Layout` plus the local or the container runner). See [EXTENDING](../guides/extending.md) and the
-[harness README](../../core/jllm-harness/README.md#embedding).
+[harness README](../../libs/core/jllm-harness/README.md#embedding).
 
 ## Next
 

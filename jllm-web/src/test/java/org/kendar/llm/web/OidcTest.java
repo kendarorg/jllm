@@ -75,8 +75,9 @@ class OidcTest {
     /** The {@code AUDIT} events (sign-in, sign-out) raised to the hooks. */
     private final List<HookContext> audits = new ArrayList<>();
 
-    private void raised(HookContext e) {
+    private org.kendar.llm.harness.hooks.HookResult raised(HookContext e) {
         (e.event() == org.kendar.llm.harness.hooks.HookEvent.AUDIT ? audits : events).add(e);
+        return org.kendar.llm.harness.hooks.HookResult.allow();
     }
     private org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm = org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled();
 
@@ -141,7 +142,7 @@ class OidcTest {
         OidcClient client = new OidcClient(p, "http://127.0.0.1:8080", env, WebauthFixture.MAPPER,
                 java.net.http.HttpClient.newHttpClient(), clock);
         OidcApi c = new OidcApi(p, client, f.users, f.sessions, f.throttle, f.roleMapping, f.permissions, this::raised,
-                java.time.Duration.ofDays(30), clock, liteLlm).disabledUsers(disabled);
+                java.time.Duration.ofDays(30), clock, liteLlm, org.kendar.llm.cluster.Cluster.memory("test", clock)).disabledUsers(disabled);
         lastApi = c;
         CookieAuthentication auth = new CookieAuthentication(f.users, f.sessions);
         return MockMvcBuilders.standaloneSetup(new OidcController(c, org.kendar.llm.web.commons.ClientAddress.direct()),
@@ -894,13 +895,13 @@ class OidcTest {
 
     private LiteLlmWebTest.FakeProvisioner liteLlmOn() {
         f.harness.reloadProviders(List.of(new org.kendar.llm.harness.llm.ProviderSettings("litellm", "litellm",
-                "http://127.0.0.1:9/v1", null, "m", null, 0, 1, null, null, null, null, null, null, null, null, "token",
-                null, null, null, null, null, null, null, true)), null);
+                "http://127.0.0.1:9/v1", null, "m", null, 0, 1, null, null, null, null, null, null, null, null, null, "token",
+                null, null, null, null, null, null, null, true, null)), null);
         for (String u : List.of("rita", "ann", "bob")) f.harness.auth().tokenStore().remove(u, "provider:litellm");
         var prov = new LiteLlmWebTest.FakeProvisioner();
         liteLlm = new org.kendar.llm.web.commons.admin.LiteLlmKeys(f.harness, f.users, f.permissions, prov,
                 u -> java.util.Optional.empty(), org.kendar.llm.harness.llm.LiteLlmLimits.NONE,
-                java.time.Clock.systemUTC(), Runnable::run);
+                java.time.Clock.systemUTC(), Runnable::run, org.kendar.llm.cluster.Cluster.memory());
         return prov;
     }
 

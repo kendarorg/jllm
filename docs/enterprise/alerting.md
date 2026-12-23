@@ -16,7 +16,7 @@ Three kinds of source exist:
 
 | Condition | Signal | Name and where | Status |
 |---|---|---|---|
-| Tool-argument validator failures | log, WARN | `Input validator failed for tool '<name>', the call goes on unvalidated: ...` (`ToolExecutor`). The call runs unvalidated, so treat any occurrence as a defect in a tool schema or an attack attempt | log only, no metric or event |
+| Tool-argument validator failures | log, WARN | `Input validator failed for tool '<name>', the call is refused: ...` (`ToolExecutor`). The call is refused and the model gets an invalid-arguments result; treat any occurrence as a defect in a tool schema or validator, or an attack attempt | log only, no metric or event |
 | Sandbox create errors | log, WARN | `Sandbox container creation failed for <placement key> (user <id>): <reason>` (`ContainerRegistry`; the reason is cut at 300 characters). The tool call itself still returns its error to the model | log |
 | | audit event | `sandbox.create.failed` (actor `system`, target the placement key, detail the reason): `GET /api/admin/audit?action=sandbox.create.failed` | event |
 | | metrics | `jllm.sandbox.events{action=create.failed}` (Micrometer sandbox adapter) and `jllm.audit.events{action=sandbox.create.failed}` (Micrometer plugin); also `jllm.tool.errors{tool=...}` for the failing tool call | needs the metrics plugins |
@@ -29,9 +29,15 @@ Three kinds of source exist:
 | | metric | `jllm.audit.events{action=budget.blocked}` (Micrometer plugin) | needs the plugin |
 | Limit hits (role `limits`) | audit event | `limit.hit` (actor `anonymous` for the sign-in endpoints, else the user; target the user; detail the key and the limit), raised once per user, key and window, not per request. `GET /api/admin/audit?action=limit.hit` | event |
 | | metric | `jllm.limit.hits{limit=<key>}` counter (Micrometer plugin, from the same audit event, so once per user, key and window) | needs the plugin. The HTTP 429 itself is visible in the proxy access log. Per user: `limitHits` in `GET /api/admin/active-users` counts every refusal |
-| Audit write failures | log, WARN | `Audit write to <dir> failed (<n> records): ...` (file store), `Audit write failed (<n> records): ...` (SQL store), `Audit writer failed: ...`, `Audit queue full (<n> records): <m> records dropped so far` (only with `jllm.audit.onFull=drop`) | log |
-| | counter | `failures` in the answer of `GET /api/admin/audit/verify` (records lost since the process started) | poll it; per process |
-| | metric | `jllm.audit.failures` counter (Micrometer plugin; the audit plugin publishes its store, the counter reads its `failures()` at each scrape; absent when the audit store is off) | needs the plugin. Dropped records (`jllm.audit.onFull=drop`) are only the log line |
+| Audit write failures | log, WARN | `Audit write to <dir> failed (<n> records): ...` (file store), `Audit write failed (<n> records): ...` (SQL store), `Audit writer failed: ...`, `Audit queue full (<n> records): <m> records dropped so far` (only with `jllm.audit.onFull=drop`); with `jllm.audit.onWriteFailure=fail`: `Audit record <action> <target> not written, the event is denied: ...` (the operation was refused, see [Write failures](governance-and-audit.md#write-failures)) and `Approval <id> not recorded, rejected: ...` | log |
+| | counter | `failures` in the answer of `GET /api/admin/audit/verify` (records not written since the process started) | poll it; per process |
+| | metric | `jllm.audit.failures` counter (Micrometer plugin; the audit plugin publishes its store, the counter reads its `failures()` at each scrape; absent when the audit store is off) | needs the plugin. Alert on any increase: with `log` each one is a lost record, with `fail` a refused operation. Dropped records (`jllm.audit.onFull=drop`) are only the log line |
+| Audit chain broken or rewritten | probe | `GET /api/admin/audit/verify`: `ok` false, `brokenAt` and `message` name the record (a link that does not hold, or a record that does not match an `audit.anchor`) | poll it (it reads the whole trail: hourly or daily, not every minute) |
+| Audit anchors missing | log, WARN | `Audit anchor failed: ...` | log |
+| | SIEM | no `audit.anchor` record arrived for longer than two `jllm.audit.anchorInterval` while other records did; or `lastAnchor` in the verify answer differs from the newest anchor the SIEM holds ([Chain anchors](governance-and-audit.md#chain-anchors)) | a SIEM rule; no metric |
+| SIEM forwarding lag (`jllm.audit.siem.type` set) | poll | `GET /api/admin/audit/forwarding`: per sink `pending` (records not yet delivered: newest `seq` minus the cursor) and `ageMs` (how long the cursor has not moved while records are pending; 0 when nothing is pending). Suggested: warn at `pending > 1000` or `ageMs > 300000` (5 min), page at `ageMs > 1800000` (30 min). Nothing is lost while it lags: the rows stay in `audit_events` and retention keeps them | poll it; shared by every server on the database |
+| | metric | `jllm.audit.forward.pending` and `jllm.audit.forward.age` (seconds) gauges (Micrometer plugin): the most behind sink, read from the database at each scrape; 0 without forwarding | needs the plugin |
+| | log, WARN | `SIEM forward failed (<n> records from seq <s> kept for the next attempt): ...` (at most once a minute; every failed send is retried), `SIEM forwarding cannot read the audit store: ...`, and `Audit retention held back by the delivery cursor of '<sink>' ...` (a cursor nobody ships anymore keeps rows from being purged) | log |
 | Readiness down | probe | `GET /api/health/ready` answers 503 `{"status":"not-ready"}`; per check detail only for admins in `GET /api/admin/health`. Maintenance mode also makes it not ready | probe; no metric |
 
 Related signals worth the same alert path: audit `auth.signin.failed` (spikes), `auth.provision.refused` (the user cap of
@@ -55,23 +61,42 @@ Probe and log alerts need no jllm change. The examples are generic: adapt them t
 Input validator failed for tool
 Audit write .*failed
 Audit queue full
+not written, the event is denied
+Audit anchor failed
 Model call failed: .*API error (429|5\d\d)
 Model call failed: .*budget used up
 Sandbox container creation failed
 blocked by the cost budget
+SIEM forward failed
+Audit retention held back by the delivery cursor
+```
+
+```yaml
+# Prometheus, with the Micrometer plugin: SIEM delivery stalled or far behind
+- alert: JllmSiemForwardingStalled
+  expr: max(jllm_audit_forward_age_seconds) > 1800
+  for: 5m
+- alert: JllmSiemForwardingBehind
+  expr: max(jllm_audit_forward_pending) > 1000
+  for: 15m
 ```
 
 ```sh
 # Cron: limit hits and audit failures every 5 minutes (an admin session cookie; there is no API token)
 curl -fsS -b jllm.cookie "$JLLM/api/admin/audit?action=limit.hit&from=$(date -u -d '-5 min' +%FT%TZ)"
 curl -fsS -b jllm.cookie "$JLLM/api/admin/audit/verify"   # alert on .ok == false or .failures > 0
+# compare .lastAnchor.id/.hash with the newest audit.anchor in the SIEM (target, detail.hash): alert when they differ
+curl -fsS -b jllm.cookie "$JLLM/api/admin/audit/forwarding"   # alert on any .sinks[].ageMs > 1800000
 ```
 
 With the Micrometer plugin (and an exporter such as Prometheus on your registry) the counters are `jllm.llm.errors`,
 `jllm.tool.errors`, `jllm.agent.errors`, `jllm.llm.cost`, `jllm.limit.hits` (tag `limit`), `jllm.audit.events` (tag
 `action`: every audit event, for example `budget.blocked` and `sandbox.create.failed`), `jllm.audit.failures`,
-`jllm.sandbox.events` (tag `action`, including `create.failed`), `jllm.sandbox.containers` (gauge); an alert on the rate of
-`jllm.llm.errors` covers provider trouble in general.
+`jllm.audit.forward.pending` and `jllm.audit.forward.age` (gauges, SIEM delivery lag),
+`jllm.sandbox.events` (tag `action`, including `create.failed`), `jllm.sandbox.containers` (gauge, tag `host`); an alert on the rate of
+`jllm.llm.errors` covers provider trouble in general. Several nodes: alert on a rising `jllm.cluster.errors`, any
+`jllm.cluster.fail.open` and any `jllm.runs.failovers`, and on `jllm.snapshot.lag` far above the usual step time
+([Observability](observability.md)).
 
 ## Gaps to close before the open test
 

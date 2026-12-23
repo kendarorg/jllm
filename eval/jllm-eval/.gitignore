@@ -1,8 +1,7 @@
 eval-models/
-# eval results: ignored, except the history and each model's baselines. A run folder (run.json, settings.json,
+# eval results: ignored, except each model's baselines (the tracked record of the runs is eval/data). A run folder (run.json, settings.json,
 # result files, traces, report) is never committed; a dirty tree does not count the results folder as changed.
 eval-results/*
 !eval-results/*/
 eval-results/*/*
 !eval-results/*/baselines/
-!eval-results/history/**

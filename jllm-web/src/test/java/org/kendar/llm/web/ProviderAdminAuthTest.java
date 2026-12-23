@@ -27,7 +27,7 @@ class ProviderAdminAuthTest {
     void onlyAdminsReachTheNewEndpoints() throws Exception {
         WebauthFixture f = new WebauthFixture(dir);
         var config = new RemoteFileConfigProvider(dir.resolve("config"), new ObjectMapper(), f.skills);
-        MockMvc mvc = f.mvcWith(List.of(new ProviderAdminController(new ProviderAdminApi(config, f.settingsSink, f.harness, f.users))));
+        MockMvc mvc = f.mvcWith(List.of(new ProviderAdminController(new ProviderAdminApi(config, f.settingsSink, f.harness, f.users, org.kendar.llm.cluster.Cluster.memory()))));
         Cookie rita = f.signIn("rita");
         Cookie admin = f.signIn("admin");
 
