@@ -1364,6 +1364,12 @@ final class ContainerRegistry {
         });
         for (DockerEndpoint ep : targets.values()) {
             try {
+                ep.reachable();
+            } catch (IOException | RuntimeException e) { // boundary: an unreachable host, already reported above
+                log.debug("Volume drop of {} on {} skipped: {}", userId, ep.key(), e.getMessage());
+                continue;
+            }
+            try {
                 ep.removeVolume("jllm-" + safe);
             } catch (IOException e) { // a real removal failure: reported and causes the drop to fail, not swallowed
                 String msg = "volume jllm-" + safe + " on " + ep.key() + " not removed: " + e.getMessage();

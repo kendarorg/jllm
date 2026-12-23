@@ -737,9 +737,13 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
             if (p.userScope()) {
                 removeChatDirInContainer(chatId, p);
             } else {
-                registry.remove(p);
-                backups.expire(p.ownerKey(), registry::endpointOfRecord);
-                registry.remove(p.dedicated(p.docker().image())); // the script container of the chat, if any
+                try {
+                    registry.remove(p);
+                    backups.expire(p.ownerKey(), registry::endpointOfRecord);
+                    registry.remove(p.dedicated(p.docker().image())); // the script container of the chat, if any
+                } catch (IOException | RuntimeException e) { // boundary: the host directory is deleted anyway
+                    warn.accept("Cannot remove the sandbox container of chat " + chatId + ": " + e.getMessage());
+                }
             }
             backups.snapshots().links().deleteChat(chatId);
         }
@@ -782,7 +786,11 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
         } catch (IOException | RuntimeException e) { // boundary: reported to the caller as text
             return "Cannot clean the sandbox: " + e.getMessage();
         }
-        registry.remove(p);
+        try {
+            registry.remove(p);
+        } catch (IOException e) {
+            return "Cannot remove the sandbox container: " + e.getMessage() + "\n" + keptMessage(p.name());
+        }
         return (saved == null ? "" : saved + "\n") + "Removed sandbox container " + p.name()
                 + (remote() ? "." : " (project files untouched).");
     }
@@ -810,7 +818,11 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
             if (keep) {
                 registry.forget(p.slotKey());
             } else if (kind == Kind.WEB || !p.userScope()) {
-                registry.remove(p);
+                try {
+                    registry.remove(p);
+                } catch (IOException e) { // boundary: closing goes on with the other containers
+                    warn.accept("Cannot remove sandbox container " + c.name + ": " + e.getMessage() + " " + keptMessage(c.name));
+                }
             } else {
                 registry.forget(p.slotKey());
             }
