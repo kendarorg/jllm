@@ -211,6 +211,22 @@ class GroupsTest {
     }
 
     @Test
+    void startSavesWorkspaceAndImageQuotasInMbAsBytes() throws Exception {
+        StartGroup group = new StartGroup();
+        group.put(drafts, json("{\"ui\":\"web\",\"store\":{\"kind\":\"directory\",\"directory\":\"" + esc(dir.resolve("out")) + "\"},"
+                + "\"level\":\"standard\",\"authMode\":\"password\","
+                + "\"cleanup\":{\"maxWorkspaceMb\":512,\"maxImageMb\":0}}"));
+
+        JsonNode cleanup = drafts.sections().get("sandbox").get("docker").get("cleanup");
+        assertEquals(512L * 1024 * 1024, cleanup.get("maxWorkspaceBytes").asLong());
+        assertEquals(0L, cleanup.get("maxImageBytes").asLong());
+
+        JsonNode reopened = group.get(drafts).get("cleanup");
+        assertEquals(512, reopened.get("maxWorkspaceMb").asInt());
+        assertEquals(0, reopened.get("maxImageMb").asInt());
+    }
+
+    @Test
     void startKeepsPluginFolderAndOtherCleanupKeys() throws Exception {
         drafts.saveChoices(new org.kendar.llm.setup.draft.WizardChoices("web", null, "standard", "password", null, "/plugins", null, null));
         drafts.save(java.util.Map.of("sandbox", json("{\"docker\":{\"cleanup\":{\"action\":\"stop\",\"idleMinutes\":5}}}")));

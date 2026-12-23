@@ -4,7 +4,7 @@ Source review was pasted externally and verified against the actual codebase (`l
 
 ## Findings (worst first)
 
-### 1. A failed restore can end in an empty workspace — HIGH
+### 1. A failed restore can end in an empty workspace — HIGH — **FIXED**
 **Location:** `ContainerRegistry.create()`
 - L616: `freshVolume = p.volume() == null || !volumeExists(ep, p.volume())`
 - L665-669: `docker create ... -v p.volume():/workspace` — Docker creates the named volume at container-create time, before anything is uploaded.
@@ -19,9 +19,11 @@ Source review was pasted externally and verified against the actual codebase (`l
 
 Recommend (a) first — smaller change, no sandbox-agent.py changes needed.
 
+**Applied:** option (a). The `catch` block in `create()` now also calls `ep.removeVolume(p.volume())` when `freshVolume` was true for the failed attempt, so a volume that was never validly restored is discarded instead of left behind for the next attempt to wrongly treat as already-populated.
+
 ---
 
-### 2. Backups can exceed what can be restored — HIGH
+### 2. Backups can exceed what can be restored — HIGH — **PARTIALLY FIXED**
 **Locations:**
 - `HarnessConfig.java`: `DEFAULT_MAX_WORKSPACE_BYTES = 1024L*1024*1024` (1 GiB backup quota); default container memory `"512m"`.
 - `sandbox-agent.py` L70: `MAX_UPLOAD = 256 * 1024 * 1024` — uploads over 256 MiB rejected with 413 before restore logic runs.
@@ -35,9 +37,15 @@ Recommend (a) first — smaller change, no sandbox-agent.py changes needed.
 - Stream both directions instead of buffering: `do_backup()` should stream the zip to the response; `_body()`/`do_setup()` should stream the incoming upload to disk/extraction instead of buffering into memory.
 - Guard rail: before removing a container whose backup exceeds the restore-side limit, keep the container instead (never strand a backup that can't be restored).
 
+**Applied (limit alignment only):** the two limits were never actually wired to each other — `JLLM_MAX_UPLOAD` was a Python-side constant/env-only knob the Java harness never set, so raising `sandbox.docker.cleanup.maxWorkspaceBytes` (already configurable per role via the CLI/web settings path — `RoleSandbox.Cleanup` → `DockerSettings.CleanupSettings` → `HarnessConfig.Cleanup`, surfaced in `AdminApi`'s role-settings endpoint) only made the mismatch worse. `ContainerRegistry.create()` now passes `-e JLLM_MAX_UPLOAD=<n>` at `docker create` time, computed with `WorkspaceBackups.cap()` (now package-visible) — the same quota-plus-overhead formula already used to cap backup downloads. The accept-side and enforce-side limits now derive from the one configured value, at every call site, with no new setting to manage. No admin action needed for existing deployments: the env var is set on every container `create`, future and recreated alike.
+
+`maxWorkspaceBytes`/`maxImageBytes` were configurable (per role via the web Administration UI, or by hand-editing `settings.json`) but **not** through `jllm-setup`'s "Global Docker cleanup" step — only `idleMinutes`/`retentionDays`/`keepImages` were. Added `maxWorkspaceMb`/`maxImageMb` fields there too (`StartGroup.get()`/`put()`, `setup-start.js`): shown and typed in MB for usability, stored as the same `sandbox.docker.cleanup.maxWorkspaceBytes`/`maxImageBytes` bytes fields everything else reads, `0` meaning no limit (consistent with the existing fields). `docs/guides/sandbox.md`'s cleanup table updated to match.
+
+**Still open:** the buffering half of this finding is untouched — `do_backup()`'s `tmp.read()` and `_body()`'s `rfile.read(n)` still materialize the whole archive/upload as one `bytes` object inside the container (risking OOM under the 512 MB default memory cap even though the two size limits no longer disagree). That's a streaming rewrite of both paths in `sandbox-agent.py` and still deserves its own review pass per the sequencing note below.
+
 ---
 
-### 3. Idle removal can delete new work — MEDIUM-HIGH
+### 3. Idle removal can delete new work — MEDIUM-HIGH — **FIXED**
 **Location:** `ContainerRegistry.sweep()` (L910-917) and `reap()` (L1135-1169)
 - `sweep()` checks `c.busy()` once; if false, calls `reap()`.
 - `reap()`'s `backup-remove` path (L1140-1153): `Backup b = backup(c); ... remove(p); ... removeVolume(p);` — no re-check of activity between backup and removal, and no lock (unlike `acquire()`, which takes a lock via `locks.computeIfAbsent(slotKey)` at L355).
@@ -48,9 +56,11 @@ Recommend (a) first — smaller change, no sandbox-agent.py changes needed.
 - Take the same per-slot lock `acquire()` uses around the backup+remove sequence in `reap()`, so a concurrent `acquire()` and a reap can't interleave.
 - Re-check `c.busy()`/last-activity timestamp immediately before `remove(p)`/`removeVolume(p)`, not just once at sweep-entry; abort the reap for that container this cycle if it became active.
 
+**Applied:** `reap()` now runs under `synchronized (locks.computeIfAbsent(p.slotKey(), k -> new Object()))` — the same per-slot lock `acquire()` uses — so a concurrent `acquire()` of the same slot can no longer interleave with a reap. On entry it re-checks `containers.get(p.slotKey()) != c || c.busy()` and aborts (returns null, left for the next sweep pass) if the container became busy or was replaced since `sweep()`'s own check; for `backup-remove` specifically, that same check runs again right after `backup(c)` returns, since the backup is the long-running step the finding describes.
+
 ---
 
-### 4. A temporary Docker error can bring back old files — MEDIUM
+### 4. A temporary Docker error can bring back old files — MEDIUM — **FIXED**
 **Location:** `volumeExists()` (L717-723):
 ```java
 private static boolean volumeExists(DockerEndpoint ep, String volume) {
@@ -64,6 +74,8 @@ private static boolean volumeExists(DockerEndpoint ep, String volume) {
 Any `IOException` (including a transient Docker failure) is treated identically to "volume does not exist," setting `freshVolume=true` and triggering `upload()` (L697), which unpacks the stored snapshot over the container's current files (`do_setup` has no "replace" semantics — it overwrites matching files without clearing first).
 
 **Fix:** only a real "no such volume" result (specific exit code/stderr match) should mean "missing." Any other `IOException` should propagate (or surface via a tri-state result / dedicated exception) so callers abort the restore instead of guessing.
+
+**Applied:** `volumeExists()` no longer catches `IOException` — it now declares `throws IOException` and lets a real exec/process failure propagate to its one caller (`create()`, which already declares `throws IOException`), instead of silently treating it as "volume does not exist."
 
 ---
 
@@ -79,7 +91,7 @@ Any `IOException` (including a transient Docker failure) is treated identically 
 
 ---
 
-### 6. Deleting a user can report success with data left behind — MEDIUM
+### 6. Deleting a user can report success with data left behind — MEDIUM — **FIXED**
 **Locations:**
 - `ContainerRegistry.dropUser()` (L1305-1364): Docker `reachable()`/`ps`/`rm` calls wrapped in `catch (IOException | RuntimeException e) { log.debug(...); removed.add("host ... unreachable, skipped"); }` (L1318-1321) — swallowed, never rethrown.
 - `DockerEndpoint.removeContainer()` (L167-175) and `removeVolume()` (L190-195): both `catch (IOException ignored) { // already gone }` — any removal failure, not just "already gone," is silently dropped.
@@ -87,14 +99,20 @@ Any `IOException` (including a transient Docker failure) is treated identically 
 
 **Fix:** stop swallowing in `dropUser()` — propagate a failure (throw, or return a checked result) when the host is unreachable or a removal call fails, so `UserLifecycle`'s existing fail-stop logic actually fires. In `DockerEndpoint`, only treat a specific "already gone" error as success; propagate everything else. This is the cleanest fix of the six — the orchestration layer is already correct, only the leaf methods lie about success.
 
+**Applied:**
+- `DockerEndpoint.removeContainer`/`removeVolume` now `throws IOException`: a clean exit or a "no such container/network/volume" result (matched in stderr) is still treated as success, but any other failure (real nonzero exit, timeout, or the process itself failing to start) is collected and thrown instead of silently dropped.
+- `ContainerRegistry.dropUser()` keeps going through every host/container/volume/backup/snapshot/lease exactly as before (an unreachable host is still just logged and skipped, not a failure), but now collects genuine removal failures separately and, once everything has been attempted, throws a `RuntimeException` summarizing them if any occurred.
+- `ContainerRegistry.remove(Placement)` and the `reap()` call sites, plus three call sites in `RemoteExecSandboxExecutor` (`deleteWorkDir`, `clean`, `close`), were updated for the new checked exception, each kept best-effort/non-aborting where that was already their behavior.
+- `HarnessFactory`'s `"sandbox"` lifecycle step now wraps `docker.dropUser(...)` so a thrown `RuntimeException` still propagates into `UserLifecycle.run()` (marking the step failed and skipping the `ACCOUNT` phase, i.e. keeping the user row), while `tellNodes(cluster, u)` still runs via `finally` regardless of outcome.
+
 ---
 
 ## Fix sequencing
 
-1. **#1 and #4** — small, single-method changes. Do first.
-2. **#3** — reuse the existing per-slot lock; contained change to `reap()`.
-3. **#6** — stop swallowing errors in `dropUser()`/`DockerEndpoint`; lets existing `UserLifecycle` fail-stop logic work as designed.
-4. **#2** — streaming rewrite on both backup and restore paths in `sandbox-agent.py`; touches more code, deserves its own review pass.
-5. **#5** — largest change (installation ID across labels, sweep filter, and name derivation) plus a migration/backfill step for existing containers/volumes. Until shipped, document "one installation per Docker host" as a hard operational constraint.
+1. ~~**#1 and #4** — small, single-method changes. Do first.~~ **Fixed.**
+2. ~~**#3** — reuse the existing per-slot lock; contained change to `reap()`.~~ **Fixed.**
+3. ~~**#6** — stop swallowing errors in `dropUser()`/`DockerEndpoint`; lets existing `UserLifecycle` fail-stop logic work as designed.~~ **Fixed.**
+4. **#2** — limit alignment done (`JLLM_MAX_UPLOAD` now derived from `cleanup.maxWorkspaceBytes`); streaming rewrite on both backup and restore paths in `sandbox-agent.py` still open, touches more code, deserves its own review pass. **Partially fixed.**
+5. **#5** — largest change (installation ID across labels, sweep filter, and name derivation) plus a migration/backfill step for existing containers/volumes. Until shipped, document "one installation per Docker host" as a hard operational constraint. **Open.**
 
-**Recommendation:** keep `backup-remove` disabled until #1-#3 land, since #2 and #3 both interact directly with the empty-workspace failure mode in #1.
+**Status:** #1, #3, #4 and #6 are fixed (compiled and covered by each touched module's test suite, including the existing sandbox/drop/lease-race tests). #2's quota-vs-upload-limit mismatch is fixed; its unbounded in-memory buffering on both the backup and restore paths, and #5's missing installation identifier (which lets two JLLM installations collide on a shared Docker host), remain open and are why `backup-remove` should stay disabled until they land.

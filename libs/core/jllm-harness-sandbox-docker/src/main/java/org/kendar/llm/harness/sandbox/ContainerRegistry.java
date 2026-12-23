@@ -624,7 +624,10 @@ final class ContainerRegistry {
                 "--user", d.user(),
                 "-e", "HOME=/tmp", "-e", "JLLM_PORT=" + RemoteExecSandboxExecutor.DAEMON_PORT,
                 "-e", "JLLM_BIND=0.0.0.0", "-e", "JLLM_WORKSPACE=" + RemoteExecSandboxExecutor.WORKSPACE,
-                "-e", "JLLM_EXTERNAL_LINKS=" + externalLinks().settingValue()));
+                "-e", "JLLM_EXTERNAL_LINKS=" + externalLinks().settingValue(),
+                // kept equal to what WorkspaceBackups.cap() allows back out, so a backup the quota accepts is never
+                // one a restore then refuses: both derive from the same cleanup.maxWorkspaceBytes setting
+                "-e", "JLLM_MAX_UPLOAD=" + WorkspaceBackups.cap(d.cleanup().maxWorkspaceBytes())));
         if (tls == TlsMode.PINNED) {
             a.addAll(List.of("-e", "JLLM_TLS=generate", "-e", "JLLM_TLS_DAYS=" + tlsDays(d)));
         }
