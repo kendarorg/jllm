@@ -64,6 +64,15 @@ public interface HarnessIdentity {
     }
 
     /**
+     * This deployment's id: mixed into sandbox container/volume names and carried as a label, so two installations
+     * sharing one Docker host never collide on a chat or user id the other happens to reuse, and the orphan sweep
+     * never removes the other's containers; null: not configured (a single installation on the host).
+     */
+    default String installationId() {
+        return null;
+    }
+
+    /**
      * The image reference of a role's sandbox, taken from the admin's allowed-image list: the role's default,
      * pinned by digest when the entry has one. Null: the role names none, the configured default image applies.
      *

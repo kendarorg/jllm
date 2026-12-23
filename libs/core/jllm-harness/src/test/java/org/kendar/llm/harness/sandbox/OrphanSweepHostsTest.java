@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The orphan sweep visits the main docker host and every host of the allowlist, skipping unreachable ones. */
@@ -66,6 +67,10 @@ class OrphanSweepHostsTest {
                 kind, tmp, null, null, null, null);
     }
 
+    private RemoteExecSandboxExecutor web(HostsDocker docker, String installationId) {
+        return web(docker, RemoteExecSandboxExecutor.Kind.WEB).installationId(() -> installationId);
+    }
+
     private static DockerHostSpec spec(String name, String host) {
         return new DockerHostSpec(name, host, "/trust/" + name + ".p12", "pw", false);
     }
@@ -108,6 +113,34 @@ class OrphanSweepHostsTest {
     }
 
     @Test
+    void aContainerOfAnotherInstallationSharingTheHostIsNeverTouchedByTheOrphanSweep() {
+        var docker = new HostsDocker();
+        // both "gone" to their own installation's chat/user store (neither chat id "gone" exists to either one)
+        docker.listings.put("", "jllm-web-gone-mine " + GONE + ",jllm.installation=mine\n"
+                + "jllm-web-gone-theirs " + GONE + ",jllm.installation=theirs\n"
+                + "jllm-web-gone-unlabelled " + GONE + "\n");
+        var removed = web(docker, "mine").sweepOrphans(c -> false, List.of());
+        assertEquals(List.of("jllm-web-gone-mine"), removed, "only this installation's own orphan is removed");
+    }
+
+    @Test
+    void dropAndStopUserNeverTouchAnotherInstallationsContainerEvenWithTheSameUserLabel() {
+        var docker = new HostsDocker();
+        docker.listings.put("", "jllm-web-mine jllm.user=alice,jllm.installation=mine\n"
+                + "jllm-web-theirs jllm.user=alice,jllm.installation=theirs\n");
+        var dropped = web(docker, "mine").dropUser("alice", List.of(), List.of());
+        assertTrue(dropped.contains("jllm-web-mine"), dropped.toString());
+        assertTrue(docker.removed.contains("|jllm-web-mine"));
+        assertFalse(docker.removed.contains("|jllm-web-theirs"), "another installation's container is left alone");
+
+        docker.stopped.clear();
+        var stopped = web(docker, "mine").stopUser("alice", List.of());
+        assertTrue(stopped.contains("jllm-web-mine"), stopped.toString());
+        assertTrue(docker.stopped.contains("|jllm-web-mine"));
+        assertFalse(docker.stopped.contains("|jllm-web-theirs"), "another installation's container is left alone");
+    }
+
+    @Test
     void theCliSweepsNothing() {
         var docker = new HostsDocker();
         docker.listings.put("tcp://a:2376", "jllm-web-gone-a " + GONE + "\n");
@@ -118,9 +151,9 @@ class OrphanSweepHostsTest {
     @Test
     void droppingAUserRemovesTheirContainersAndVolumeOnEveryAllowlistedHost() {
         var docker = new HostsDocker();
-        docker.listings.put("", "jllm-web-main\n");
-        docker.listings.put("tcp://a:2376", "jllm-web-a\n");
-        docker.listings.put("ssh://u@b", "jllm-web-b\n");
+        docker.listings.put("", "jllm-web-main jllm.user=alice\n");
+        docker.listings.put("tcp://a:2376", "jllm-web-a jllm.user=alice\n");
+        docker.listings.put("ssh://u@b", "jllm-web-b jllm.user=alice\n");
         docker.unreachable = java.util.Set.of("ssh://u@b");
         var removed = web(docker, RemoteExecSandboxExecutor.Kind.WEB).dropUser("alice", List.of(),
                 List.of(spec("a", "tcp://a:2376"), spec("b", "ssh://u@b")));
@@ -134,9 +167,9 @@ class OrphanSweepHostsTest {
     @Test
     void stoppingAUserStopsTheirContainersOnEveryHostAndKeepsEverythingElse() {
         var docker = new HostsDocker();
-        docker.listings.put("", "jllm-web-main\n");
-        docker.listings.put("tcp://a:2376", "jllm-web-a\n");
-        docker.listings.put("ssh://u@b", "jllm-web-b\n");
+        docker.listings.put("", "jllm-web-main jllm.user=alice\n");
+        docker.listings.put("tcp://a:2376", "jllm-web-a jllm.user=alice\n");
+        docker.listings.put("ssh://u@b", "jllm-web-b jllm.user=alice\n");
         docker.unreachable = java.util.Set.of("ssh://u@b");
         var box = web(docker, RemoteExecSandboxExecutor.Kind.WEB);
         List<String> events = new CopyOnWriteArrayList<>();

@@ -145,6 +145,7 @@ class OAuthWebTest {
                                         org.kendar.llm.web.commons.auth.RoleMappingProperties.NONE, null, null), new LocalLoginThrottle(),
                                 new org.kendar.llm.web.commons.admin.DockerHostSettings(null),
                                 new org.kendar.llm.web.commons.admin.ImageSettings(null),
+                                new org.kendar.llm.web.commons.admin.InstallationSettings(null),
                                 new org.kendar.llm.harness.identity.UserLifecycle(),
                                 org.kendar.llm.web.commons.users.SandboxBackend.of(harness), org.kendar.llm.web.commons.admin.LiteLlmKeys.disabled())),
                         new ChatController(new ChatApi(harness, MAPPER, auth, RateLimits.NONE), auth),

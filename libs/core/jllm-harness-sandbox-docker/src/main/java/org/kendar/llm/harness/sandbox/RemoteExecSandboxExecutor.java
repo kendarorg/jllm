@@ -70,6 +70,8 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
 
     private final Map<String, Placed> placed = new ConcurrentHashMap<>();
     private volatile long logLimit = TailCapture.DEFAULT_LOG_LIMIT;
+    /** This deployment's id, mixed into web container/volume names and labels; null: none configured. */
+    private volatile Supplier<String> installationIdOf = () -> null;
 
     /** As the long form with the docker host of this process, no users, no per-user policy and file backup records. */
     public RemoteExecSandboxExecutor(HarnessConfig config, DockerCommandRunner runner, Layout layout, Kind kind,
@@ -157,6 +159,18 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
      */
     public RemoteExecSandboxExecutor lostHosts(Supplier<java.util.Set<String>> lost) {
         registry.lostHosts(lost);
+        return this;
+    }
+
+    /**
+     * This deployment's id: mixed into the name and volume of every web container made from now on, and into the
+     * {@code jllm.installation} label the orphan sweep checks, so a chat or user id that collides with another
+     * installation's (both sharing one Docker host) never collides in Docker. Null (the default): not configured, so
+     * names and the sweep behave as with a single installation on the host.
+     */
+    public RemoteExecSandboxExecutor installationId(Supplier<String> installationId) {
+        this.installationIdOf = installationId == null ? () -> null : installationId;
+        registry.installationId(this.installationIdOf);
         return this;
     }
 
@@ -336,12 +350,14 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
                 warn.accept("Chat " + chatId + " has no user: its container is per chat instead of per user.");
                 user = false;
             }
+            String installation = installationIdOf.get();
             if (user) {
-                String key = Placement.safe(userId);
+                String key = installation == null ? Placement.safe(userId) : Placement.scoped(installation, userId);
                 return new Placement(d, host, key, containerName(kind, "user-" + key), "jllm-" + key,
                         null, null, userId, true, null);
             }
-            return new Placement(d, host, chatId, containerName(kind, chatId), null, null, null, userId, false, null);
+            String name = installation == null ? chatId : Placement.scoped(installation, chatId);
+            return new Placement(d, host, chatId, containerName(kind, name), null, null, null, userId, false, null);
         }
         String h = projectHash();
         String key = user ? h : h + "-" + Placement.safe(chatId);

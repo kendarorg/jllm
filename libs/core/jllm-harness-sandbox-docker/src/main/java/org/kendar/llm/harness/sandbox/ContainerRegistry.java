@@ -138,6 +138,9 @@ final class ContainerRegistry {
     private final java.util.Set<String> foreignWarned = ConcurrentHashMap.newKeySet();
     private volatile Consumer<SandboxEvent> events = e -> { };
     private volatile java.util.function.Supplier<java.util.Set<String>> lost = java.util.Set::of;
+    /** This deployment's id, carried as the {@code jllm.installation} label and checked by the sweeps; null: none
+     * configured (single-installation use, e.g. the CLI), so every container on the host is treated as this one's. */
+    private volatile java.util.function.Supplier<String> installationId = () -> null;
 
     /**
      * Whether file writes are refused: flagged by the quota check of this node or, on a shared cluster, of the node
@@ -639,6 +642,8 @@ final class ContainerRegistry {
                     "-v", d.tlsKey().strip() + ":/run/jllm-tls/key.pem:ro"));
         }
         if (!allowed.isEmpty()) a.addAll(List.of("-e", "JLLM_ALLOWED_CLIENTS=" + allowed));
+        String installation = installationId.get();
+        if (installation != null && !installation.isBlank()) a.addAll(List.of("--label", "jllm.installation=" + installation));
         if (p.project() != null) a.addAll(List.of("--label", "jllm.project=" + p.project()));
         if (p.projectPath() != null) a.addAll(List.of("--label", "jllm.path=" + p.projectPath()));
         if (p.userId() != null) a.addAll(List.of("--label", "jllm.user=" + p.userId()));
@@ -1034,6 +1039,22 @@ final class ContainerRegistry {
         this.lost = lost == null ? java.util.Set::of : lost;
     }
 
+    /**
+     * This deployment's id, so two installations sharing a Docker host never collide: carried as the
+     * {@code jllm.installation} label of every container made from now on, and checked by the sweeps (a container
+     * without it, or with a different one, is left alone). Null (the default): no installation configured, so every
+     * container on the host is treated as this one's, as before.
+     */
+    void installationId(java.util.function.Supplier<String> installationId) {
+        this.installationId = installationId == null ? () -> null : installationId;
+    }
+
+    /** Whether a container's labels mark it as belonging to this installation; true when none is configured. */
+    private boolean ownInstallation(String labels) {
+        String id = installationId.get();
+        return id == null || id.isBlank() || id.equals(label(labels, "jllm.installation"));
+    }
+
     private java.util.Set<String> lostHosts() {
         try {
             java.util.Set<String> out = new java.util.HashSet<>();
@@ -1252,6 +1273,9 @@ final class ContainerRegistry {
                 if (f.length < 2) continue;
                 String owner = label(f[1], "jllm.owner");
                 if (owner == null) continue;
+                // a container of another installation sharing this Docker host is invisible to this sweep: this
+                // installation's chat/user ids mean nothing to it, so "exists.test(id)" could never tell them apart
+                if (!ownInstallation(f[1])) continue;
                 String containerScope = Objects.requireNonNullElse(label(f[1], "jllm.scope"), "chat");
                 if (!containerScope.equals(scope)) continue;
                 // the owner of a user container is the user id made safe for a docker name (hashed when it is not):
@@ -1296,11 +1320,13 @@ final class ContainerRegistry {
         for (DockerEndpoint ep : targets.values()) {
             try {
                 ep.reachable();
-                String out = ep.docker("ps", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}}");
-                for (String name : out.split("\\R")) {
-                    if (name.isBlank()) continue;
-                    ep.run("stop", "-t", "2", name.strip());
-                    stopped.add(name.strip());
+                // {{.Labels}} is "a=b,c=d": no quotes in the template, which survive neither wsl.exe nor cmd
+                String out = ep.docker("ps", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}} {{.Labels}}");
+                for (String line : out.split("\\R")) {
+                    String[] f = line.strip().split("\\s+", 2);
+                    if (f.length < 2 || !ownInstallation(f[1])) continue; // another installation's container, left alone
+                    ep.run("stop", "-t", "2", f[0]);
+                    stopped.add(f[0]);
                 }
             } catch (IOException | RuntimeException e) { // boundary: the other hosts go on
                 log.debug("Docker part of stopping {} on {} skipped: {}", userId, ep.key(), e.getMessage());
@@ -1335,19 +1361,23 @@ final class ContainerRegistry {
     List<String> dropUser(String userId, Collection<String> chatIds, Collection<DockerHostSpec> hosts) {
         List<String> removed = new ArrayList<>();
         List<String> failures = new ArrayList<>();
-        String safe = Placement.safe(userId);
+        String installation = installationId.get();
+        // the same key RemoteExecSandboxExecutor.placementOf computed for this user's container/volume at creation
+        String safe = installation == null ? Placement.safe(userId) : Placement.scoped(installation, userId);
         Map<String, DockerEndpoint> targets = targets(hosts, true);
         for (DockerEndpoint ep : targets.values()) {
             try {
                 ep.reachable();
-                String out = ep.docker("ps", "-a", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}}");
-                for (String name : out.split("\\R")) {
-                    if (name.isBlank()) continue;
+                // {{.Labels}} is "a=b,c=d": no quotes in the template, which survive neither wsl.exe nor cmd
+                String out = ep.docker("ps", "-a", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}} {{.Labels}}");
+                for (String line : out.split("\\R")) {
+                    String[] f = line.strip().split("\\s+", 2);
+                    if (f.length < 2 || !ownInstallation(f[1])) continue; // another installation's container, left alone
                     try {
-                        ep.removeContainer(name.strip());
-                        removed.add(name.strip());
+                        ep.removeContainer(f[0]);
+                        removed.add(f[0]);
                     } catch (IOException e) { // a real removal failure, not merely a host that is unreachable
-                        String msg = name.strip() + " on " + ep.key() + " not removed: " + e.getMessage();
+                        String msg = f[0] + " on " + ep.key() + " not removed: " + e.getMessage();
                         removed.add(msg);
                         failures.add(msg);
                     }

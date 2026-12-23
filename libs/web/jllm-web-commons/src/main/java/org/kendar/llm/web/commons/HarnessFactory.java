@@ -365,6 +365,9 @@ public final class HarnessFactory {
         }
         // users without an override of their own: the least loaded host of the pool, when the admin chose that
         docker.placementPool(identity::placementPool);
+        // this deployment's id: so a chat or user id colliding with another installation's, on a shared docker host,
+        // never collides on a container/volume name nor fools the orphan sweep
+        docker.installationId(identity::installationId);
         docker.onWarning(LOG::warn);
         // lifecycle events (start, stop, backup, remove, drop, sweep): audit trail through the hooks, and the counters
         docker.onEvent(e -> {
