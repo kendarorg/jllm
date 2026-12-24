@@ -55,7 +55,7 @@
     </modules>
 
     <properties>
-        <revision>3.0.0-jllm</revision>
+        <revision>3.1.0-jllm</revision>
         <central-publish.skip>false</central-publish.skip>
         <!-- -DskipTests also skips the coverage gates (jacoco-check): without a test run they would read stale data -->
         <skipTests>false</skipTests>
