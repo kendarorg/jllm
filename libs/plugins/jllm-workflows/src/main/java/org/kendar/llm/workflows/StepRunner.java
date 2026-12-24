@@ -549,11 +549,12 @@ final class StepRunner {
         }
     }
 
-    String llmChoose(JsonNode s) {
+    /** @param question the question of the step, its slots filled */
+    String llmChoose(JsonNode s, String question) {
         Registry.ModelGateway gw = registry.model();
         if (gw == null) throw new FlowException(FlowException.Kind.PERMISSION, "No model is configured");
         String prompt = (s.has("prompt") ? ctx.render(s.get("prompt").asText()) : "")
-                + "\n\nQuestion: " + s.path("question").asText()
+                + "\n\nQuestion: " + question
                 + "\nAnswer with exactly one of these words and nothing else: " + names(s.path("outcomes"));
         try {
             RunResult r = gw.execute(new RunRequest(rec.user, s.path("agent").asText(),

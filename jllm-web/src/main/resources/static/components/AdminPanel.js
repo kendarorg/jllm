@@ -313,7 +313,7 @@ export default {
           <h3>New user</h3>
           <div class="form-row">
             <div class="field"><label for="nu-id">Login</label>
-              <input id="nu-id" type="text" v-model="nu.id" pattern="[a-z0-9_-]{1,64}" required /></div>
+              <input id="nu-id" type="text" v-model="nu.id" pattern="[a-z0-9_\\-]{1,64}" required /></div>
             <div class="field"><label for="nu-name">Name</label>
               <input id="nu-name" type="text" v-model="nu.name" /></div>
             <div class="field"><label for="nu-email">Email</label>
@@ -343,7 +343,7 @@ export default {
                   title="Has tools that run without a question">allow: {{ Object.values(r.toolPermissions).filter(d => d === 'allow').length }}</span>
           </button>
           <form class="inline-form" @submit.prevent="createRole">
-            <input type="text" v-model="newRole" placeholder="new role" pattern="[a-z0-9_-]{1,64}" aria-label="New role name" />
+            <input type="text" v-model="newRole" placeholder="new role" pattern="[a-z0-9_\\-]{1,64}" aria-label="New role name" />
             <button type="submit" :disabled="!newRole.trim()">Add</button>
           </form>
         </aside>

@@ -40,7 +40,7 @@ export default {
     <ul v-if="problems.length" class="sf-problems"><li v-for="p in problems" :key="p" class="err">{{ p }}</li></ul>
     <div class="sf-row">
       <div class="field"><label for="fs-name">Name</label>
-        <input id="fs-name" type="text" v-model.trim="doc.name" :readonly="readOnly || !isNew" pattern="[A-Za-z0-9_.-]+"
+        <input id="fs-name" type="text" v-model.trim="doc.name" :readonly="readOnly || !isNew" pattern="[A-Za-z0-9_.\\-]+"
                :title="isNew ? '' : 'A saved flow keeps its name; use Copy to make another'" /></div>
       <div class="field"><label>Scope</label>
         <input type="text" :value="global ? 'global (everybody it is shared with)' : 'personal (only you)'" readonly /></div>

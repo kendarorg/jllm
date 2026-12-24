@@ -125,7 +125,7 @@ export default {
   <div v-if="step" class="sf" :aria-label="'Step ' + id">
     <div class="sf-row">
       <div class="field"><label for="sf-id">Step id</label>
-        <input id="sf-id" type="text" :value="id" :readonly="dis" pattern="[A-Za-z0-9_-]+"
+        <input id="sf-id" type="text" :value="id" :readonly="dis" pattern="[A-Za-z0-9_\\-]+"
                @change="emit('rename', $event.target.value.trim())" /></div>
       <div class="field"><label for="sf-type">Type</label>
         <select id="sf-type" :value="step.type" :disabled="dis" @change="changeType($event.target.value)">

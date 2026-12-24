@@ -69,6 +69,27 @@ class WaitingTest {
     }
 
     @Test
+    void theQuestionIsFilledWhereverItIsStoredOrShown() {
+        var f = flow("""
+                {'name':'q','start':'op','steps':{
+                  'op':{'type':'decide','by':'user','question':'Pay {{input.who}}?','outcomes':{'yes':'note'}},
+                  'note':{'type':'ask','kind':'text','text':'Note for {{input.who}}','next':'end'},
+                  'end':{'type':'finish','result':{}}}}""");
+        var e = new FlowEngine(new Registry(), new RunStore.Files(dir), FlowLibrary.empty());
+        var r = e.run(f, j("{'who':'Ann'}"), "u");
+        assertEquals("Pay Ann?", r.pending().title());
+        assertEquals("Pay Ann?", e.store().load(r.runId()).get().pending.path("title").asText());
+        r = e.resume(r.runId(), j("'yes'"), "u");
+        assertEquals("Note for Ann", r.pending().title());
+        assertEquals("Note for Ann", e.store().load(r.runId()).get().pending.path("title").asText());
+        r = e.resume(r.runId(), j("'ok'"), "u");
+        assertEquals("Pay Ann?", r.context().decisions().get(0).question());
+        String history = e.store().load(r.runId()).get().history.toString();
+        assertTrue(history.contains("Pay Ann?"), history);
+        assertFalse(history.contains("{{"), history);
+    }
+
+    @Test
     void javaActionAndChooserAskQuestionsAndAreRerun() {
         AtomicInteger runs = new AtomicInteger();
         AtomicInteger effects = new AtomicInteger();

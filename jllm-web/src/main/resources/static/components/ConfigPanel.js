@@ -99,7 +99,7 @@ export default {
           <option v-for="n in SYSTEM_NAMES" :key="n" :value="n">{{ n }}</option>
         </select>
         <input v-else id="ins-name" type="text" v-model="editing.form.name" :disabled="!editing.isNew"
-               pattern="[A-Za-z0-9_.-]{1,64}" required />
+               pattern="[A-Za-z0-9_.\\-]{1,64}" required />
         <label for="ins-body">Text</label>
         <textarea id="ins-body" v-model="editing.form.content" rows="14"></textarea>
         <div class="row-actions">
@@ -130,7 +130,7 @@ export default {
       <form v-if="editing && editing.kind === 'agent'" class="card" @submit.prevent="saveAgent">
         <label for="ag-name">Name</label>
         <input id="ag-name" type="text" v-model="editing.form.name" :disabled="!editing.isNew"
-               pattern="[a-z0-9_-]{1,64}" placeholder="lowercase, digits, _ and -" required />
+               pattern="[a-z0-9_\\-]{1,64}" placeholder="lowercase, digits, _ and -" required />
         <label for="ag-desc">Description</label>
         <input id="ag-desc" type="text" v-model="editing.form.description" />
         <label for="ag-tools">Tools (comma separated, empty = all)</label>

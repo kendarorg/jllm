@@ -206,7 +206,7 @@ export default {
     <form v-if="editing" class="card" @submit.prevent="save">
       <label for="pv-name">Name</label>
       <input id="pv-name" type="text" v-model="editing.form.name" :disabled="!editing.isNew"
-             pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,63}" required />
+             pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}" required />
       <label for="pv-type">Type</label>
       <select id="pv-type" v-model="editing.form.type"><option v-for="t in TYPES" :key="t" :value="t">{{ t }}</option></select>
       <label v-if="editing.form.type !== 'fake'" for="pv-url">Base URL (empty = the default of the type)</label>

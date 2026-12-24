@@ -69,6 +69,22 @@ class FlowRequestsTest {
     }
 
     @Test
+    void theTitleIsFilledLikeTheTextAndOnlyOnce() {
+        FlowContext ctx = new FlowContext("r", "u", Json.M.createObjectNode().put("who", "Ann {{input.x}}").put("x", "X"));
+        Question both = FlowRequests.buildQuestion(ctx, "k", j("{'question':'Pay {{input.who}}?','text':'For {{input.x}}'}"),
+                List.of());
+        assertEquals("Pay Ann {{input.x}}?", both.title());
+        assertEquals("For X", both.text());
+        for (String field : List.of("question", "text")) {
+            Question one = FlowRequests.buildQuestion(ctx, "k", j("{'" + field + "':'Pay {{input.who}}?'}"), List.of());
+            assertEquals("Pay Ann {{input.x}}?", one.title());
+            assertEquals("Pay Ann {{input.x}}?", one.text());
+        }
+        assertThrows(FlowException.class, () -> FlowRequests.buildQuestion(ctx, "k", j("{'question':'{{input.none}}'}"),
+                List.of()));
+    }
+
+    @Test
     void storeAnswerValidatesAndRecordsByKey() {
         RunRecord rec = new RunRecord("r", "u", Json.M.createObjectNode(), Json.M.createObjectNode());
         rec.pending = Question.text("q1", "Name?").toJson();

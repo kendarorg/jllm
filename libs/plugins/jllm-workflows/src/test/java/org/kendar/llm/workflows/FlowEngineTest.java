@@ -135,6 +135,20 @@ class FlowEngineTest {
     }
 
     @Test
+    void theModelIsAskedTheQuestionWithItsValues() {
+        List<String> prompts = new java.util.ArrayList<>();
+        Registry reg = new Registry().model(Models.text(c -> {
+            prompts.add(c.prompt());
+            return "approve";
+        }));
+        var f = flow(BRANCH.replace("'by':'java','chooser':'rule','question':'auto?'",
+                "'by':'llm','agent':'ag','question':'Pay {{input.amount}}?'"));
+        var r = FlowEngine.simple(reg).run(f, j("{'amount':5}"), "u");
+        assertTrue(prompts.get(0).contains("Question: Pay 5?"), prompts.toString());
+        assertEquals("Pay 5?", r.context().decisions().get(0).question());
+    }
+
+    @Test
     void modelChoiceIsClosedAndReplayReusesDecisions() {
         AtomicInteger asked = new AtomicInteger();
         Registry reg = new Registry().model(Models.text(c -> {
