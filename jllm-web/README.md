@@ -394,6 +394,23 @@ JavaScript objects with a `template` string, so nothing is compiled or transpile
 | `components/ApprovalDialog.js` | shows `approvals[0]`; approve, "Allow for this chat" (sends `remember: true`, tool approvals only), reject, edit a proposed context summary |
 | `app.css`, `chat.css`, `files.css`, `admin.css` | styles |
 
+### Tests of the frontend
+
+The `Ui*Test` classes run the scripts above, as shipped, in GraalJS: no browser, no Node. They are part of the normal
+`mvn verify`. The DOM is [linkedom](https://github.com/WebReflection/linkedom), vendored in `src/test/resources/ui/linkedom`.
+
+| Class | Role |
+|---|---|
+| `UiRuntime` | loads the modules of `/static`; event loop with a clock that only `advance` moves. An error logged by a script, or a rejected promise nobody handles, fails the test |
+| `UiPage` | the page and its user: `click("Approve")`, `type`, `press`, `text`. `component(...)` mounts one component, `application(...)` the whole app |
+| `UiStub`, `UiHttp` | what answers the requests: canned answers, or a running server over HTTP |
+| `src/test/resources/ui/web-api.js`, `dom.js` | the browser globals GraalJS lacks; forms, focus and window events that linkedom lacks |
+
+`UiApplicationTest` signs in, chats, answers approvals and edits a role on a real server with the `fake` model.
+`UiFlowsPanelTest` uses canned answers: the workflow plugin is not on the test class path. `UiTemplatesTest` compiles the
+template of every component. Not covered, since there is
+no layout and no browser policy: CSS, scrolling, the geometry of `FlowCanvas`, the CSP, the isolation of the plugin frame.
+
 ## Java classes
 
 The handlers (chat, files, OAuth, sign-in, own settings, admin), the `Gate` and the `jllm.*` properties live in

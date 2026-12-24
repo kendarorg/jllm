@@ -44,11 +44,12 @@ final class RealHttpApp {
     /** As above, with plugins passed by the application. */
     static ConfigurableApplicationContext start(Path home, String work, Function<String, String> env,
                                                 List<HarnessPlugin> plugins, String... extra) {
-        List<String> args = new ArrayList<>(List.of("--server.port=0", "--server.address=127.0.0.1", "--jllm.provider=ollama",
+        List<String> args = new ArrayList<>(List.of("--server.port=0", "--server.address=127.0.0.1",
                 "--jllm.chats-dir=" + slashes(home.resolve(work)),
                 "--spring.main.banner-mode=off"));
         if (java.util.Arrays.stream(extra).noneMatch(a -> a.startsWith("--jllm.sql.url="))) args.add("--jllm.sql.url=jdbc:sqlite:" + slashes(home.resolve("jllm.db"))); // a repeated flag would be a list
         args.addAll(List.of(extra));
+        if (args.stream().noneMatch(a -> a.startsWith("--jllm.provider="))) args.add("--jllm.provider=ollama"); // a repeated flag would be a list
         // never the default relative webauth folder: backups and uploads would land in the working copy
         if (args.stream().noneMatch(a -> a.startsWith("--jllm.webauth-dir="))) args.add("--jllm.webauth-dir=" + slashes(home.resolve("webauth")));
         if (args.stream().noneMatch(a -> a.startsWith("--jllm.store="))) args.add("--jllm.store=sql"); // a repeated flag would be a list

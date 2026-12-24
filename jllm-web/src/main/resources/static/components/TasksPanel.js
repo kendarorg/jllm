@@ -235,8 +235,8 @@ export default {
           <div class="field"><label for="tk-prompt">Prompt</label>
             <textarea id="tk-prompt" rows="6" v-model="cur.doc.prompt" :readonly="readOnly"></textarea>
             <select v-if="!readOnly && varNames.length" class="sf-slot" aria-label="Insert variable" @change="appendSlot($event.target.value); $event.target.value = ''">
-              <option value="">insert variable…</option><option v-for="n in varNames" :key="n" :value="n">{{ '{{' + n + '}}' }}</option></select>
-            <small class="muted">Variables are plain text slots written {{ '{{name}}' }}. A value is put in once; it is never read as a template.</small></div>
+              <option value="">insert variable…</option><option v-for="n in varNames" :key="n" :value="n" v-text="'{{' + n + '}}'"></option></select>
+            <small class="muted">Variables are plain text slots written <code v-pre>{{name}}</code>. A value is put in once; it is never read as a template.</small></div>
 
           <div class="field"><label>Variables</label>
             <table v-if="varNames.length" class="kv-table">

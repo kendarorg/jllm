@@ -21,3 +21,4 @@
 | local/19-monitoring-alerting-load.md | E16, E29, E32 |
 | local/20-open-test-entry.md | E20, E23, E24, E26, E28, H6.14 |
 | local/21-known-limits-and-decisions.md | TODO known limits and decisions |
+| local/22-ui-tests-without-browser.md | UI tests in JUnit, no browser |

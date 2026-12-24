@@ -78,6 +78,8 @@ export JAVA_HOME=<path of a JDK 21+>       # PowerShell: $env:JAVA_HOME = "<path
 
 Maven takes module paths from the root: `mvn -pl libs/core/jllm-harness -am test`.
 
+A change to the frontend of `jllm-web` is tested without a browser: see "Tests of the frontend" in its [README](jllm-web/README.md).
+
 ## Scripts layout
 
 - `dev/`: `setup.*` (GraalJS set, SQL drivers, first build); `run-cli.*`, `run-web.*` run the apps from a source checkout

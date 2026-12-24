@@ -162,7 +162,7 @@ export default {
             <option value="">—</option>
             <option v-if="step.task && !taskNames.includes(step.task)" :value="step.task">{{ step.task }} (missing)</option>
             <option v-for="t in taskNames" :key="t" :value="t">{{ t }}</option>
-          </select><small class="muted">Use {{ '{{item.title}}' }} in the task prompt.</small></div>
+          </select><small class="muted">Use <code v-pre>{{item.title}}</code> in the task prompt.</small></div>
         <div class="field"><label>Next</label>
           <StepPicker v-model="step.next" :steps="steps" :exclude="id" :read-only="dis" label="Next step"
                       @create="createFor(v => step.next = v)" /></div>
