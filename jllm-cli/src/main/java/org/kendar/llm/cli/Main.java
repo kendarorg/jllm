@@ -226,7 +226,10 @@ public final class Main {
         AgentHarnessBuilder builder = new AgentHarnessBuilder();
         if (a.containsKey("plugin-dir")) builder.pluginDir(Path.of(a.get("plugin-dir")));
         else if (java.nio.file.Files.isDirectory(Path.of("plugins"))) builder.pluginDir(Path.of("plugins"));
+        var services = new org.kendar.llm.harness.plugin.ServiceRegistry(); // the plugins keep their documents in the project
+        services.publish(org.kendar.llm.harness.plugin.PluginStorages.class, provider.pluginStorages());
         AgentHarness harness = builder
+                .services(services)
                 .activeProvider(choice.name())
                 .sessionProvider(choice.session())
                 .config(config)

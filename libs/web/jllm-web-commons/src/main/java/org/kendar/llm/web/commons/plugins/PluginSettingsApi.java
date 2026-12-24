@@ -38,7 +38,8 @@ import java.util.Set;
  * level, when it does not fit the field, or when the plugin refuses the merged values. Nothing is stored on a refusal.
  * <p>
  * A stored value applies from the next call on every node ({@link StoredPluginValues}); a field that needs a restart
- * and the switch apply at the next start.
+ * applies at the next start. A loaded plugin is switched off and on again at once; one that is not loaded, and one the
+ * application passes itself, needs a restart.
  */
 public class PluginSettingsApi {
 
@@ -189,8 +190,9 @@ public class PluginSettingsApi {
     }
 
     private boolean restartRequired(PluginCatalog.Entry plugin) {
-        if (values.enabled(plugin) != plugin.loaded()) return true;
-        return plugin.loaded() && restartFieldsDiffer(plugin, values.atStart(plugin.id()), values.global(plugin.id()));
+        boolean enabled = values.enabled(plugin);
+        if (enabled != plugin.loaded()) return enabled || plugin.code(); // a loaded plugin is switched off at once
+        return enabled && restartFieldsDiffer(plugin, values.atStart(plugin.id()), values.global(plugin.id()));
     }
 
     private static boolean restartFieldsDiffer(PluginCatalog.Entry plugin, JsonNode a, JsonNode b) {
@@ -307,10 +309,10 @@ public class PluginSettingsApi {
 
     // ---- users
 
-    /** {@code GET /api/me/plugins}: the loaded plugins with a field a user can set, those fields only. */
+    /** {@code GET /api/me/plugins}: the running plugins with a field a user can set, those fields only. */
     public Map<String, Object> mine(Principal user) {
         signedIn(user);
-        return Map.of("plugins", catalog.all().stream().filter(p -> p.loaded() && !fields(p, Level.USER).isEmpty())
+        return Map.of("plugins", catalog.all().stream().filter(p -> catalog.running(p.id()) && !fields(p, Level.USER).isEmpty())
                 .map(p -> userView(user, p)).toList());
     }
 
@@ -318,7 +320,7 @@ public class PluginSettingsApi {
     public Map<String, Object> putMine(String id, Map<String, Object> body, Principal user) {
         signedIn(user);
         PluginCatalog.Entry plugin = known(id);
-        if (!plugin.loaded()) throw new ApiException(404, "Unknown plugin " + id);
+        if (!catalog.running(id)) throw new ApiException(404, "Unknown plugin " + id);
         JsonNode in = body(body, Set.of("settings")).get("settings");
         return leases.write(LEASE + ":" + user.id(), WHAT, () -> {
             Change change = change(plugin, Level.USER, values.userValues(id, user.id()), in);

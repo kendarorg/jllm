@@ -1,7 +1,9 @@
 package org.kendar.llm.workflows;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.kendar.llm.harness.auth.FlowToolSwitches;
 import org.kendar.llm.harness.plugin.PluginStorage;
+import org.kendar.llm.harness.workflows.FlowToolSwitchService;
 
 import java.util.List;
 import java.util.Optional;
@@ -134,6 +136,42 @@ public final class PluginStores {
         @Override
         public List<RunRecord> listAll() {
             return st.owners(C).stream().flatMap(u -> list(u).stream()).toList();
+        }
+    }
+
+    /** The tools a user switched off per flow, collection {@code tool-switches}, for a host without user profiles. */
+    static final class Switches implements FlowToolSwitchService {
+        private static final String C = "tool-switches";
+        private static final String DOC = "flows";
+        private final PluginStorage st;
+
+        Switches(PluginStorage st) {
+            this.st = st;
+        }
+
+        private FlowToolSwitches read(String user) {
+            return st.get(user, C, DOC).map(FlowToolSwitches::fromJson).orElse(FlowToolSwitches.NONE);
+        }
+
+        private void write(String user, FlowToolSwitches s) {
+            if (s.isEmpty()) st.delete(user, C, DOC);
+            else st.put(user, C, DOC, Json.M.valueToTree(s.toJson()));
+        }
+
+        @Override
+        public List<String> disabled(String user, String flowKey) {
+            return read(user).of(flowKey);
+        }
+
+        @Override
+        public synchronized void setDisabled(String user, String flowKey, List<String> patterns) {
+            FlowToolSwitches.checkKey(flowKey);
+            write(user, read(user).with(flowKey, FlowToolSwitches.check(patterns)));
+        }
+
+        @Override
+        public synchronized void forget(String user, String flowKey) {
+            for (String u : user != null ? List.of(user) : st.owners(C)) write(u, read(u).without(flowKey));
         }
     }
 }

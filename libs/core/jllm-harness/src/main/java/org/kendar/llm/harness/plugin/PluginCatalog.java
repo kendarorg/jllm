@@ -42,6 +42,8 @@ public final class PluginCatalog {
     }
 
     private final Map<String, Found> plugins = new LinkedHashMap<>();
+    /** Where the switch of the host is; null: none. */
+    private ServiceRegistry services;
 
     /** The catalog of the registry, published when it is not there yet. */
     public static PluginCatalog of(ServiceRegistry services) {
@@ -49,6 +51,7 @@ public final class PluginCatalog {
             var there = services.lookup(PluginCatalog.class);
             if (there.isPresent()) return there.get();
             PluginCatalog fresh = new PluginCatalog();
+            fresh.services = services;
             services.publish(PluginCatalog.class, fresh);
             return fresh;
         }
@@ -86,6 +89,11 @@ public final class PluginCatalog {
         if (f != null) f.loaded = true;
     }
 
+    /** Loaded, and not switched off since ({@link PluginSwitch}). */
+    public boolean running(String id) {
+        return find(id).map(Entry::loaded).orElse(false) && (services == null || PluginSwitch.isOn(services, id));
+    }
+
     /** Every plugin, by id. */
     public synchronized List<Entry> all() {
         return plugins.entrySet().stream().map(e -> entry(e.getKey(), e.getValue()))
@@ -116,12 +124,13 @@ public final class PluginCatalog {
     }
 
     /**
-     * A file of the page of a loaded plugin; empty for a plugin that is not loaded or has no page, and for a path that is
+     * A file of the page of a running plugin; empty for a plugin that is not loaded, is switched off or has no page, and for a path that is
      * not a file below the declared folder of the plugin's own jar.
      *
      * @param path relative to the folder
      */
     public Optional<byte[]> page(String id, String path) throws IOException {
+        if (!running(id)) return Optional.empty();
         List<JllmPlugin> halves;
         UiEntry ui;
         synchronized (this) {

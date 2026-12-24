@@ -11,6 +11,7 @@ import org.kendar.llm.harness.llm.Usage;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
 import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
+import org.kendar.llm.harness.plugin.PluginSettings;
 import org.kendar.llm.harness.plugin.SettingField;
 
 import java.io.IOException;
@@ -40,7 +41,8 @@ public final class TracePlugin implements HarnessPlugin {
             DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmssSSS").withZone(ZoneOffset.UTC);
 
     private final Path configuredDir;
-    private volatile Path dir;
+    /** The settings of the host; null when the plugin was installed without. */
+    private volatile PluginSettings settings;
     private final Map<String, Run> runs = new ConcurrentHashMap<>();
 
     public TracePlugin() {
@@ -50,16 +52,16 @@ public final class TracePlugin implements HarnessPlugin {
     /** @param dir where the runs go; null for {@code ~/.jllm/trace} */
     public TracePlugin(Path dir) {
         this.configuredDir = dir;
-        this.dir = initialDir();
     }
 
     public static Path defaultDir() {
         return Path.of(System.getProperty("user.home"), ".jllm", "trace");
     }
 
-    /** The directory in use. */
+    /** The directory new runs go to, as it is set now. */
     public Path dir() {
-        return dir;
+        PluginSettings s = settings;
+        return s == null ? initialDir() : dirOf(s.effective((String) null));
     }
 
     @Override
@@ -72,8 +74,9 @@ public final class TracePlugin implements HarnessPlugin {
         return new PluginDescriptor("Writes a trace file of every run: agents, model calls, tool calls, times and tokens. "
                 + "/trace prints the last one.",
                 List.of(SettingField.of("dir", SettingField.Type.STRING, "Trace directory")
-                        .withHelp("A directory of the server; one folder per chat is created in it")
-                        .withDefault(initialDir().toString()).needsRestart()), null, null);
+                        .withHelp("A directory of the server; one folder per chat is created in it. "
+                                + "After a change /trace no longer finds the runs of the old one")
+                        .withDefault(initialDir().toString())), null, null);
     }
 
     @Override
@@ -99,7 +102,8 @@ public final class TracePlugin implements HarnessPlugin {
 
     @Override
     public void install(PluginRegistrar r, JsonNode settings) {
-        dir = dirOf(settings);
+        dirOf(settings); // a bad value stops the start
+        this.settings = r.pluginSettings();
         install(r);
     }
 
@@ -122,7 +126,7 @@ public final class TracePlugin implements HarnessPlugin {
             return HookResult.allow();
         });
         r.command("/trace", "Print the trace of the last run (/trace list, /trace <runId>)", (chatId, arg, history) -> {
-            TraceReader reader = new TraceReader(dir);
+            TraceReader reader = new TraceReader(dir());
             String a = arg == null ? "" : arg.trim();
             if (a.equals("list")) {
                 List<Path> all = reader.runs(chatId);
@@ -155,7 +159,7 @@ public final class TracePlugin implements HarnessPlugin {
         synchronized (runs) {
             r = runs.get(key);
             if (r == null) {
-                Path chatDir = dir.resolve(safe(chatId));
+                Path chatDir = dir().resolve(safe(chatId));
                 Files.createDirectories(chatDir);
                 String id = UUID.randomUUID().toString().substring(0, 8);
                 r = new Run(id, chatDir.resolve(STAMP.format(Instant.now()) + "_" + id + ".jsonl"));

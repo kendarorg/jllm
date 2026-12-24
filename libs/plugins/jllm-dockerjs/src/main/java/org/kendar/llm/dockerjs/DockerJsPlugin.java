@@ -5,6 +5,7 @@ import org.kendar.llm.harness.plugin.HarnessPlugin;
 import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.kendar.llm.harness.plugin.PluginSettings;
+import org.kendar.llm.harness.plugin.PluginSwitch;
 import org.kendar.llm.harness.plugin.ServiceRegistry;
 import org.kendar.llm.harness.plugin.SettingField;
 import org.kendar.llm.harness.sandbox.ContainerExec;
@@ -53,6 +54,7 @@ public final class DockerJsPlugin implements HarnessPlugin {
      */
     static Supplier<String> imageOf(ServiceRegistry services, PluginSettings values) {
         return () -> {
+            if (!PluginSwitch.isOn(services, "dockerjs")) throw new IllegalArgumentException(PluginSwitch.refusal("dockerjs"));
             String host = services.lookup(ScriptImage.class).map(ScriptImage::image).orElse(null);
             if (host != null && !host.isBlank()) return host;
             return image(values.effective((String) null));

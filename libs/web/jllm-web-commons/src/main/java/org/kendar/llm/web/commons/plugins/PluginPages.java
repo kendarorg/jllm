@@ -52,9 +52,9 @@ public class PluginPages {
         this.publicUrl = publicUrl;
     }
 
-    /** {@code GET /api/plugins}: the loaded plugins with a page; the {@code url} is relative to the web UI. */
+    /** {@code GET /api/plugins}: the running plugins with a page; the {@code url} is relative to the web UI. */
     public List<Map<String, Object>> list() {
-        return catalog.all().stream().filter(p -> p.loaded() && p.descriptor().ui() != null).map(p -> {
+        return catalog.all().stream().filter(p -> catalog.running(p.id()) && p.descriptor().ui() != null).map(p -> {
             UiEntry ui = p.descriptor().ui();
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", p.id());

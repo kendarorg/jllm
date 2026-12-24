@@ -2,7 +2,6 @@ package org.kendar.llm.workflows;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.commands.CustomCommand;
 import org.kendar.llm.harness.hooks.Hook;
 import org.kendar.llm.harness.hooks.HookEvent;
@@ -16,7 +15,6 @@ import org.kendar.llm.harness.tools.DocumentReader;
 import org.kendar.llm.harness.tools.HarnessTool;
 import org.kendar.llm.harness.workflows.WorkflowApi;
 
-import java.nio.file.Path;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -26,14 +24,19 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkflowsPluginTest {
-    @TempDir
-    Path dir;
-
     /** Collects what a plugin contributes. */
     static final class Recorder implements PluginRegistrar {
         final Map<String, CustomCommand> commands = new LinkedHashMap<>();
         final java.util.List<HarnessTool> tools = new java.util.ArrayList<>();
         final ServiceRegistry services = new ServiceRegistry();
+        final JsonNode installed;
+
+        final MemoryPluginStorage storage = new MemoryPluginStorage();
+
+        Recorder(JsonNode installed) {
+            this.installed = installed;
+            services.publish(PluginStorages.class, id -> storage);
+        }
 
         public PluginRegistrar tool(HarnessTool t) {
             tools.add(t);
@@ -62,7 +65,8 @@ class WorkflowsPluginTest {
         }
 
         public org.kendar.llm.harness.plugin.PluginSettings pluginSettings() {
-            return null;
+            return new org.kendar.llm.harness.plugin.PluginServices(WorkflowsPlugin.ID, new WorkflowsPlugin().describe(),
+                    installed, services);
         }
 
         public org.kendar.llm.harness.plugin.PluginConnections connections() {
@@ -83,12 +87,12 @@ class WorkflowsPluginTest {
     }
 
     private JsonNode settings() {
-        return j("{'dir':'" + dir.toString().replace("\\", "/") + "','chatUser':'ann'}");
+        return j("{'chatUser':'ann'}");
     }
 
     @Test
     void installsCommandsAndServiceButNoTools() throws Exception {
-        Recorder r = new Recorder();
+        Recorder r = new Recorder(settings());
         new WorkflowsPlugin().install(r, settings());
         assertTrue(r.tools.isEmpty(), "flows are never tools");
         assertEquals(Set.of("/flows", "/flow-start", "/flow-resume", "/flow-request", "/flow-cancel"), r.commands.keySet());
@@ -113,19 +117,17 @@ class WorkflowsPluginTest {
     }
 
     @Test
-    void usesHostPluginStorageWhenPublished() {
-        Recorder r = new Recorder();
-        MemoryPluginStorage mem = new MemoryPluginStorage();
-        r.services.publish(PluginStorages.class, id -> mem);
+    void keepsTheFlowsInThePluginStorageOfTheHost() {
+        Recorder r = new Recorder(settings());
         new WorkflowsPlugin().install(r, settings());
         WorkflowApi api = r.services.lookup(WorkflowApi.class).orElseThrow();
         api.save("ann", Set.of(), "personal", j("{'name':'x','start':'e','steps':{'e':{'type':'finish'}}}"));
-        assertEquals(java.util.List.of("x"), mem.ids("ann", "flows"));
+        assertEquals(java.util.List.of("x"), r.storage.ids("ann", "flows"));
     }
 
     @Test
     void secondPluginInstanceIsRefusedAsDuplicateService() {
-        Recorder r = new Recorder();
+        Recorder r = new Recorder(settings());
         new WorkflowsPlugin().install(r, settings());
         assertThrows(IllegalStateException.class, () -> new WorkflowsPlugin().install(r, settings()));
     }
@@ -133,20 +135,61 @@ class WorkflowsPluginTest {
     @Test
     void everySettingIsDeclaredWithTheDefaultOfTheCode() {
         var d = new WorkflowsPlugin().describe();
-        assertEquals(Set.of("dir", "adminRole", "chatUser", "chatRoles", "commandRoles", "taskTimeoutSeconds"),
+        assertEquals(Set.of("adminRole", "chatUser", "chatRoles", "commandRoles", "taskTimeoutSeconds"),
                 d.fields().stream().map(SettingField::key).collect(java.util.stream.Collectors.toSet()));
         assertEquals(WorkflowsPlugin.Settings.from(null),
                 WorkflowsPlugin.Settings.from(PluginMerge.merge(d, null, java.util.List.of())));
-        assertTrue(d.fields().stream().allMatch(SettingField::restart), "all are read when the plugin is installed");
+        assertTrue(d.fields().stream().noneMatch(SettingField::restart), "all are read at each use");
     }
 
     @Test
-    void theSettingsCheckRefusesATimeoutThatIsNotPositiveAndAnInvalidPath() {
+    void aChangedSettingAppliesFromTheNextCall() throws Exception {
+        Recorder r = new Recorder(settings());
+        var now = new java.util.concurrent.atomic.AtomicReference<>(settings());
+        r.services.publish(org.kendar.llm.harness.plugin.PluginValues.class, new org.kendar.llm.harness.plugin.PluginValues() {
+            @Override
+            public JsonNode global(String pluginId) {
+                return now.get();
+            }
+
+            @Override
+            public java.util.List<Layer> overrides(String pluginId, String user, Set<String> roles) {
+                return java.util.List.of();
+            }
+        });
+        new WorkflowsPlugin().install(r, settings());
+        WorkflowApi api = r.services.lookup(WorkflowApi.class).orElseThrow();
+        JsonNode flow = j("{'name':'x','start':'e','steps':{'e':{'type':'finish'}}}");
+        api.save("bob", Set.of(), "personal", flow);
+        assertEquals("No flows.", r.commands.get("/flows").run("c", "", java.util.List.of()));
+        assertThrows(FlowException.class, () -> api.save("bob", Set.of("boss"), "global", flow));
+
+        now.set(j("{'chatUser':'bob','adminRole':'boss'}"));
+        assertTrue(r.commands.get("/flows").run("c", "", java.util.List.of()).contains("personal/x"));
+        api.save("bob", Set.of("boss"), "global", flow);
+        assertThrows(FlowException.class, () -> api.save("ann", Set.of("admin"), "global", flow), "no longer the role");
+    }
+
+    @Test
+    void theSettingsCheckRefusesATimeoutThatIsNotPositive() {
         WorkflowsPlugin p = new WorkflowsPlugin();
         p.validateSettings(j("{'taskTimeoutSeconds':0.5}"));
         assertTrue(assertThrows(IllegalArgumentException.class, () -> p.validateSettings(j("{'taskTimeoutSeconds':0}")))
                 .getMessage().contains("taskTimeoutSeconds"));
-        assertThrows(IllegalArgumentException.class, () -> p.validateSettings(
-                com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("dir", "a\0b")));
+    }
+
+    @Test
+    void theToolsSwitchedOffPerFlowAreKeptBesideTheFlows() {
+        MemoryPluginStorage mem = new MemoryPluginStorage();
+        var s = new PluginStores.Switches(mem);
+        s.setDisabled("ann", "personal/a", java.util.List.of("bash", "grep"));
+        s.setDisabled("bob", "personal/a", java.util.List.of("bash"));
+        assertEquals(java.util.List.of("bash", "grep"), new PluginStores.Switches(mem).disabled("ann", "personal/a"));
+        s.forget("ann", "personal/a");
+        assertTrue(s.disabled("ann", "personal/a").isEmpty());
+        assertEquals(java.util.List.of("bash"), s.disabled("bob", "personal/a"));
+        s.forget(null, "personal/a");
+        assertTrue(s.disabled("bob", "personal/a").isEmpty());
+        assertTrue(mem.owners("tool-switches").isEmpty(), "nothing is left");
     }
 }

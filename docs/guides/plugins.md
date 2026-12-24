@@ -293,9 +293,33 @@ JsonNode s = c.pluginSettings().effective(request);  // an endpoint
 
 The defaults are already in. A change applies from the next call, on every node, without a restart.
 
-A value you can only use in `install` (a directory, the size of a pool) must be declared with `needsRestart()`; the form
-then says so. Such a field is always `GLOBAL`, and `effective` keeps returning the value of the last start. A field
+**A setting should not need a restart.** Do not copy a value into a field in `install`. Keep `pluginSettings()` and ask it
+where the value is used. Outside a call (a timer, a background thread) there is no user: `effective((String) null)`
+gives the global values.
+
+```java
+Supplier<JsonNode> now = () -> r.pluginSettings().effective((String) null);
+```
+
+- A timer reads its period again before each wait, so a shorter one does not wait for the end of the longer one.
+- Work in progress ends with the values it started with; the next one takes the new values.
+- Still check the values in `install`, so that a bad settings file is refused at the start.
+
+A value that builds something shared by every call, and that cannot be replaced while calls use it (an open store, a
+script engine), is the exception: declare it with `needsRestart()`; the form then says so. Such a field is always `GLOBAL`, and `effective` keeps returning the value of the last start. A field
 without `needsRestart()` that you read only once is a bug: the administrator changes it and nothing happens.
+
+**On several nodes** the plugin has nothing to do, as long as it asks at each use: with `jllm.cluster=redis` a change is
+signalled and every node reads the stored settings again; without the signal a node sees it at its next poll
+(`jllm.maintenance.poll-seconds`). Consequences:
+
+- For a moment two nodes can use different values. Do not build a lock or a unique choice on a setting.
+- A value cached in a field, or passed on to other nodes by the plugin itself, is wrong on the others: cache nothing.
+- A path names a directory of each node: it must exist, or be shared, on all of them.
+- A `needsRestart()` field needs a restart of every node; they can be restarted one at a time, and until the last one the
+  nodes run with different values.
+
+The cluster itself (`jllm.cluster` and its Redis address) is not a plugin setting: it is read once, when a node starts.
 
 `install(registrar, settings)` and `WebContext.settings()` hold the global values as configured, **without** the defaults.
 
@@ -434,7 +458,14 @@ load();
      "notes": { "enabled": true, "settings": { "maxNotes": 50 } }
    }
    ```
-4. Restart. Enabling and disabling always need one.
+4. Restart: a plugin is loaded only at the start.
+
+A loaded plugin can be switched off in Admin > Plugins without a restart, on every node: its tools, commands, endpoints,
+page and document readers refuse, its hooks do nothing (except `AUDIT`), and all work again when it is back on. The tools
+stay in the list the model sees, so a chat keeps its prompt cache. Work in progress goes on. What the plugin does by itself (a
+timer, a service other plugins call) is its own job: ask `PluginSwitch.isOn(services, ID)` there. A built-in tool it
+replaced comes back only after a restart. The plugins the application passes itself (audit, limits) are switched by a
+restart only.
 
 What an administrator saves in Admin > Plugins wins over the settings file and the `jllm.plugins.*` properties, one key
 at a time. *Reset* gives the value of the file back.

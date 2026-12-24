@@ -17,7 +17,6 @@ import org.kendar.llm.harness.tools.HarnessTool;
 import org.kendar.llm.harness.workflows.WorkflowApi;
 import org.kendar.llm.workflows.WorkflowsPlugin;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -62,7 +61,8 @@ class FlowSweepTest {
         }
 
         public org.kendar.llm.harness.plugin.PluginSettings pluginSettings() {
-            return null;
+            return new org.kendar.llm.harness.plugin.PluginServices(WorkflowsPlugin.ID, new WorkflowsPlugin().describe(),
+                    com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode(), services);
         }
 
         public org.kendar.llm.harness.plugin.PluginConnections connections() {
@@ -91,8 +91,7 @@ class FlowSweepTest {
         Rec rec = new Rec();
         MemoryPluginStorage mem = new MemoryPluginStorage();
         rec.services.publish(PluginStorages.class, id -> mem);
-        new WorkflowsPlugin().install(rec, j("{'dir':'" + Path.of(System.getProperty("java.io.tmpdir"))
-                .toString().replace("\\", "/") + "'}"));
+        new WorkflowsPlugin().install(rec, j("{}"));
         WorkflowApi api = rec.services.lookup(WorkflowApi.class).orElseThrow();
         api.save("ann", Set.of(), "personal", j(WAITS));
         return new Setup(api, mem, rec);
@@ -150,6 +149,64 @@ class FlowSweepTest {
         }
     }
 
+    /** Global values an administrator can change. */
+    private static org.kendar.llm.harness.plugin.PluginValues values(java.util.function.Supplier<JsonNode> now) {
+        return new org.kendar.llm.harness.plugin.PluginValues() {
+            @Override
+            public JsonNode global(String pluginId) {
+                return now.get();
+            }
+
+            @Override
+            public List<Layer> overrides(String pluginId, String user, Set<String> roles) {
+                return List.of();
+            }
+        };
+    }
+
+    @Test
+    void aShorterPeriodIsUsedWithoutARestart() throws Exception {
+        Setup s = engine();
+        var now = new java.util.concurrent.atomic.AtomicReference<JsonNode>(j("{'sweepSeconds':3600}"));
+        s.rec().services.publish(org.kendar.llm.harness.plugin.PluginValues.class, values(now::get));
+        WebPluginHost h = host(s, 3600);
+        try {
+            Thread.sleep(300); // the sweep at the start is over
+            String id = s.api().start("ann", Set.of(), "waits", "personal", j("{}"), null).path("runId").asText();
+            Thread.sleep(1500); // the wait is overdue and the setting was looked at
+            assertEquals("waiting", s.api().run("ann", Set.of(), id).path("status").asText());
+            now.set(j("{'sweepSeconds':0.05}"));
+            until(s.api(), id, "completed");
+        } finally {
+            h.close();
+        }
+    }
+
+    @Test
+    void nothingIsServedOrSweptWhileOneOfThePluginsIsOff() throws Exception {
+        Setup s = engine();
+        Set<String> off = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        s.rec().services.publish(org.kendar.llm.harness.plugin.PluginSwitch.class, id -> !off.contains(id));
+        off.add(WorkflowsPlugin.ID);
+        WebPluginHost h = host(s, 0.05);
+        var get = new org.kendar.llm.harness.plugin.WebRequest("GET", "/flows", java.util.Map.of(), java.util.Map.of(), null,
+                "ann", false, Set.of());
+        try {
+            String id = s.api().start("ann", Set.of(), "waits", "personal", j("{}"), null).path("runId").asText();
+            Thread.sleep(400); // several periods
+            assertEquals("waiting", s.api().run("ann", Set.of(), id).path("status").asText());
+            assertEquals(404, h.dispatch(WorkflowWebPlugin.ID, get).status(), "the engine is off");
+            off.clear();
+            until(s.api(), id, "completed");
+            assertEquals(200, h.dispatch(WorkflowWebPlugin.ID, get).status());
+            off.add(WorkflowWebPlugin.ID);
+            assertEquals(404, h.dispatch(WorkflowWebPlugin.ID, get).status());
+            assertNull(h.events(WorkflowWebPlugin.ID));
+        } finally {
+            h.close();
+        }
+    }
+
     @Test
     void closeStopsTheSweep() throws Exception {
         Setup s = engine();
@@ -175,7 +232,7 @@ class FlowSweepTest {
         WorkflowWebPlugin p = new WorkflowWebPlugin();
         var fields = p.describe().fields();
         assertEquals(List.of("sweepSeconds"), fields.stream().map(SettingField::key).toList());
-        assertTrue(fields.get(0).restart());
+        assertFalse(fields.get(0).restart());
         assertEquals(WorkflowWebPlugin.DEFAULT_SWEEP.toSeconds(), fields.get(0).defaultValue().asLong());
         assertEquals(WorkflowWebPlugin.DEFAULT_SWEEP, WorkflowWebPlugin.sweepPeriod(null));
         p.validateSettings(j("{'sweepSeconds':0.5}"));

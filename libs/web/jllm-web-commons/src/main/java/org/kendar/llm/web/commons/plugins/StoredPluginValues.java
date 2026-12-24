@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.harness.plugin.PluginCatalog;
 import org.kendar.llm.harness.plugin.PluginStorage;
 import org.kendar.llm.harness.plugin.PluginStorages;
+import org.kendar.llm.harness.plugin.PluginSwitch;
 import org.kendar.llm.harness.plugin.PluginValues;
 import org.kendar.llm.harness.plugin.ServiceRegistry;
 import org.kendar.llm.harness.plugin.SettingField;
@@ -33,7 +34,7 @@ import java.util.TreeSet;
  *     <li>plugin storage, area {@value #AREA}: one document per user and plugin, the user's values.</li>
  * </ul>
  */
-public final class StoredPluginValues implements PluginValues {
+public final class StoredPluginValues implements PluginValues, PluginSwitch {
 
     /** The section of the global values. */
     public static final String SECTION = "plugins";
@@ -143,7 +144,13 @@ public final class StoredPluginValues implements PluginValues {
         return section(SECTION).get(id) instanceof ObjectNode o ? o : F.objectNode();
     }
 
-    /** Whether the plugin runs after the next start. */
+    /** What the application passes itself (audit, limits) runs until a restart, whatever the switch says. */
+    @Override
+    public boolean on(String pluginId) {
+        return PluginCatalog.of(services).find(pluginId).map(p -> p.code() || enabled(p)).orElse(true);
+    }
+
+    /** Whether the administrator wants the plugin on; a plugin that is not loaded needs a restart for it. */
     boolean enabled(PluginCatalog.Entry plugin) {
         JsonNode own = stored(plugin.id()).path("enabled");
         return own.isBoolean() ? own.asBoolean() : enabledInFiles(plugin);

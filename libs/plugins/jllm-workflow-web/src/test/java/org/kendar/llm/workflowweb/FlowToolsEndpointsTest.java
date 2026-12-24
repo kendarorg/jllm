@@ -67,7 +67,8 @@ class FlowToolsEndpointsTest {
         }
 
         public org.kendar.llm.harness.plugin.PluginSettings pluginSettings() {
-            return null;
+            return new org.kendar.llm.harness.plugin.PluginServices(WorkflowsPlugin.ID, new WorkflowsPlugin().describe(),
+                    com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode(), services);
         }
 
         public org.kendar.llm.harness.plugin.PluginConnections connections() {
@@ -90,7 +91,7 @@ class FlowToolsEndpointsTest {
         MemoryPluginStorage mem = new MemoryPluginStorage();
         rec.services.publish(PluginStorages.class, id -> mem);
         rec.services.publish(FlowToolSwitchService.class, switches);
-        new WorkflowsPlugin().install(rec, j("{'dir':'" + dir.toString().replace("\\", "/") + "'}"));
+        new WorkflowsPlugin().install(rec, j("{}"));
         WebPluginHost h = new WebPluginHost(rec.services, id -> mem, j("{'jllm-workflow-web':{'enabled':true}}"));
         h.load(List.of(new WorkflowWebPlugin()));
         return h;

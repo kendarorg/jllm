@@ -72,14 +72,15 @@ export default {
   template: `
   <div class="plugins-panel">
     <p>The plugins found on the server. A setting applies to everybody, unless a role or a user has its own value; it is used
-      from the next call, or after a restart where marked. Switching a plugin on or off needs a restart.</p>
+      from the next call, or after a restart where marked. A loaded plugin is switched off and on
+      at once: while it is off its calls are refused. One that is not loaded needs a restart to be switched on.</p>
     <p v-if="waiting.length" class="banner plugin-restart" role="alert">Restart the application to apply the changes of: {{ waiting.join(', ') }}.</p>
     <p v-if="!plugins" class="spinner"></p>
     <p v-else-if="!plugins.length" class="empty">No plugin was found.</p>
     <section v-for="p in plugins || []" :key="p.id" class="card plugin-card" :aria-labelledby="'plugin-' + p.id">
       <div class="plugin-head">
         <h3 :id="'plugin-' + p.id"><code>{{ p.id }}</code></h3>
-        <span class="badge" :class="{ own: p.loaded }">{{ p.loaded ? 'loaded' : 'not loaded' }}</span>
+        <span class="badge" :class="{ own: p.loaded && (p.enabled || p.code) }">{{ !p.loaded ? 'not loaded' : p.enabled || p.code ? 'loaded' : 'switched off' }}</span>
         <span v-if="p.restartRequired" class="badge warn">restart required</span>
         <small v-if="p.source" class="muted">{{ p.source }}</small>
         <label class="tp-check plugin-switch"><input type="checkbox" role="switch" :checked="p.enabled"

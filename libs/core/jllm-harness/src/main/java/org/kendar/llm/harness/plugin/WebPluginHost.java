@@ -224,17 +224,18 @@ public final class WebPluginHost {
     }
 
     public boolean has(String pluginId) {
-        return routes.containsKey(pluginId);
+        return routes.containsKey(pluginId) && PluginSwitch.isOn(services, pluginId);
     }
 
-    /** The plugin's event channel; null when the plugin is not loaded. */
+    /** The plugin's event channel; null when the plugin is not loaded or switched off. */
     public PluginEvents events(String pluginId) {
-        return hubs.get(pluginId);
+        return has(pluginId) ? hubs.get(pluginId) : null;
     }
 
     public WebResponse dispatch(String pluginId, WebRequest req) {
         List<Route> rs = routes.get(pluginId);
         if (rs == null) return WebResponse.error(404, "No such plugin");
+        if (!PluginSwitch.isOn(services, pluginId)) return WebResponse.error(404, PluginSwitch.refusal(pluginId));
         String[] path = split(req.path());
         boolean pathKnown = false;
         for (Route r : rs) {

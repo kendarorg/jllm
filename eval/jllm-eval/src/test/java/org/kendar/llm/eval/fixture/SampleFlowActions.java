@@ -29,7 +29,7 @@ public final class SampleFlowActions implements ActionProvider {
     private record Entry(String runId, String what) {
     }
 
-    /** Executions of the runs stored in {@code runsDir} (a {@code RunStore.Files} folder), in order. */
+    /** Executions of the runs stored in {@code runsDir} (one {@code <run id>.json} each), in order. */
     public static List<String> executions(Path runsDir) {
         Set<String> runs = runIds(runsDir);
         synchronized (LOG) {

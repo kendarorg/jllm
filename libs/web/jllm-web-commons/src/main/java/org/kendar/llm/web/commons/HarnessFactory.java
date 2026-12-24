@@ -162,6 +162,7 @@ public final class HarnessFactory {
                         .plugins(), settingsSink, storages, services);
         services.publish(org.kendar.llm.harness.plugin.PluginValues.class, pluginValues);
         services.publish(StoredPluginValues.class, pluginValues);
+        services.publish(org.kendar.llm.harness.plugin.PluginSwitch.class, pluginValues);
         settings = withUntrustedScriptPolicy(settings.toBuilder().plugins(pluginValues.atStart()).build());
         services.publish(org.kendar.llm.harness.plugin.PluginsSettings.class,
                 new org.kendar.llm.harness.plugin.PluginsSettings(settings.plugins()));

@@ -216,9 +216,12 @@ public final class Fixtures implements AutoCloseable {
             }
             if (workflows) {
                 workflowDir = tempDir();
-                SampleFlows.install(workflowDir);
-                root.putObject("plugins").putObject(WorkflowsPlugin.ID).put("enabled", true).putObject("settings")
-                        .put("dir", workflowDir.toString());
+                var storages = new org.kendar.llm.harness.plugin.FilePluginStorage(workflowDir,
+                        new com.fasterxml.jackson.databind.ObjectMapper());
+                SampleFlows.install(storages.forPlugin(WorkflowsPlugin.ID));
+                var services = new org.kendar.llm.harness.plugin.ServiceRegistry();
+                services.publish(org.kendar.llm.harness.plugin.PluginStorages.class, storages);
+                b.services(services);
                 b.plugin(new WorkflowsPlugin());
             }
             for (Source s : concat()) if (s.downAtStart) s.server.setDown(true);
@@ -253,7 +256,7 @@ public final class Fixtures implements AutoCloseable {
     }
 
     private Path runsDir() {
-        return workflowDir.resolve("runs");
+        return workflowDir.resolve(WorkflowsPlugin.ID).resolve(SampleFlows.USER).resolve("runs");
     }
 
     /** The sample flow actions run by this fixture's own flows since the last reset, in order. */

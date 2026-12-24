@@ -74,35 +74,38 @@ final class PluginInstaller {
             String id = i.plugin().id();
             PluginDescriptor descriptor = i.plugin().describe();
             connections.addAll(PluginServices.configured(id, descriptor, i.settings(), System::getenv, LOG::warn));
-            i.plugin().install(registrar(new PluginServices(id, descriptor, i.settings(), services)), i.settings());
+            // what the application passes itself (audit, limits) is no feature to switch while running: a restart is needed
+            SwitchedPlugin gate = explicitPlugins.contains(i.plugin()) ? null : new SwitchedPlugin(id, services);
+            i.plugin().install(registrar(new PluginServices(id, descriptor, i.settings(), services), gate), i.settings());
             catalog.loaded(id);
         }
         return r;
     }
 
-    private PluginRegistrar registrar(PluginServices own) {
+    /** @param gate the switch the contributions are behind; null: always on */
+    private PluginRegistrar registrar(PluginServices own, SwitchedPlugin gate) {
         return new PluginRegistrar() {
             @Override
             public PluginRegistrar tool(HarnessTool tool) {
-                tools.add(tool);
+                tools.add(gate == null ? tool : gate.tool(tool));
                 return this;
             }
 
             @Override
             public PluginRegistrar hook(HookEvent event, Hook hook) {
-                hooks.add(event, hook);
+                hooks.add(event, gate == null ? hook : gate.hook(event, hook));
                 return this;
             }
 
             @Override
             public PluginRegistrar command(String name, String description, CustomCommand command) {
-                commands.add(new CommandSpec(name, description, command));
+                commands.add(new CommandSpec(name, description, gate == null ? command : gate.command(command)));
                 return this;
             }
 
             @Override
             public PluginRegistrar documentReader(DocumentReader reader) {
-                documentReaders.register(reader);
+                documentReaders.register(gate == null ? reader : gate.reader(reader));
                 return this;
             }
 

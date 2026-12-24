@@ -374,7 +374,7 @@ class FlowEngineTest {
         RunRecord live = crashedIn(e, flow(TWO_ACTIONS), "a", "action", "n2");
         RunRecord dead = crashedIn(e, flow(TWO_ACTIONS), "a", "action", "n3");
         var w = new Workflows(reg, store, new FlowStore.Memory(), new TaskStore.Memory(), u -> java.util.Set.of(),
-                "admin", null).nodes(new RunNodes() {
+                () -> "admin", null).nodes(new RunNodes() {
             public String nodeId() {
                 return "n1";
             }

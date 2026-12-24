@@ -25,21 +25,24 @@ Without it there are no flows, no flow commands and no flow screens.
 
 ```json
 "plugins": {
-  "jllm-workflows":    { "enabled": true, "settings": { "dir": "~/.jllm-workflows", "adminRole": "admin" } },
+  "jllm-workflows":    { "enabled": true, "settings": { "adminRole": "admin" } },
   "jllm-workflow-web": { "enabled": true }
 }
 ```
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `dir` | `~/.jllm-workflows` | where flows and runs are kept when the host offers no plugin storage |
 | `adminRole` | `admin` | the role that may manage global flows |
 | `commandRoles` | `[]` | roles, besides the admin role, that may run shell commands from flows (`run-command`, checklist `checks` and `commit`). Used when the host does not publish its own list; the web application does: tick "Shell commands in flows" in the role editor |
 | `chatUser` | `local` | the user that chat slash commands act as (chat has no sign-in) |
 | `chatRoles` | none | the roles of that user |
 
-In the web application the engine uses the host's plugin storage instead of `dir`, so it follows whichever storage the
-web application is configured with. `jllm-workflow-web` needs `jllm-workflows`; if that one is missing or disabled it is
+No setting needs a restart: these, and `sweepSeconds` of `jllm-workflow-web`, apply at once when an administrator changes
+them.
+
+Flows, tasks and runs are kept in the plugin storage of the host: the database or the files of the web application
+(`jllm.store`), and `.jllm/plugin-data` of the project on the command line. An application that embeds the harness must
+publish a `PluginStorages` service, or the plugin does not start. `jllm-workflow-web` needs `jllm-workflows`; if that one is missing or disabled it is
 skipped with a warning.
 
 Flows are never exposed to the model as tools. A flow starts only when someone asks for it: a slash command, the command
@@ -743,7 +746,7 @@ CREATE TABLE plugin_doc (
 run by its id).
 
 **B. Implement `FlowStore` and `RunStore` directly** (a different schema, such as one row per step or indexed columns).
-Construct them in your own plugin or host and pass them to `WorkflowApiImpl.create(registry, runs, flows, adminRole)`;
+Construct them in your own plugin or host and pass them to `WorkflowApiImpl.create(registry, runs, flows, tasks, () -> adminRole, null)`;
 `WorkflowsPlugin.install` shows the wiring.
 
 ```java

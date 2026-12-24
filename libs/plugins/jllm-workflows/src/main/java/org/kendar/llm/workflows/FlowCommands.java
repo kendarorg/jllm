@@ -6,29 +6,29 @@ import org.kendar.llm.harness.workflows.WorkflowApi;
 import org.kendar.llm.harness.commands.CustomCommand.ChatLine;
 
 import java.util.List;
-import java.util.Set;
 
 /** The chat slash commands over {@link WorkflowApi}. Output is plain text for the chat. */
 final class FlowCommands {
     private final WorkflowApi api;
-    private final String user;
-    private final Set<String> roles;
+    private final java.util.function.Supplier<WorkflowsPlugin.Settings> settings;
 
-    FlowCommands(WorkflowApi api, String user, Set<String> roles) {
+    /** @param settings the user and the roles the commands act with, asked at each command */
+    FlowCommands(WorkflowApi api, java.util.function.Supplier<WorkflowsPlugin.Settings> settings) {
         this.api = api;
-        this.user = user;
-        this.roles = roles;
+        this.settings = settings;
     }
 
     String list(String chatId, String arg, List<ChatLine> history) {
+        WorkflowsPlugin.Settings s = settings.get();
         StringBuilder sb = new StringBuilder();
-        for (JsonNode f : api.list(user, roles)) {
+        for (JsonNode f : api.list(s.chatUser(), s.chatRoles())) {
             sb.append(f.path("scope").asText()).append('/').append(f.path("name").asText()).append('\n');
         }
         return sb.isEmpty() ? "No flows." : sb.toString().stripTrailing();
     }
 
     String start(String chatId, String arg, List<ChatLine> history) {
+        WorkflowsPlugin.Settings s = settings.get();
         boolean withChat = false;
         String a = arg == null ? "" : arg.trim();
         if (a.equals("--chat") || a.startsWith("--chat ")) { // the conversation is optional input, copied in
@@ -54,28 +54,31 @@ final class FlowCommands {
             for (ChatLine l : history) arr.addObject().put("role", l.role()).put("text", l.text());
             chat = arr;
         }
-        return show(api.start(user, roles, name, scope, in, chat));
+        return show(api.start(s.chatUser(), s.chatRoles(), name, scope, in, chat));
     }
 
     String resume(String chatId, String arg, List<ChatLine> history) {
+        WorkflowsPlugin.Settings s = settings.get();
         String[] p = split(arg, 2);
         if (p[0].isEmpty() || p[1].isEmpty()) return "Usage: /flow-resume RUN ANSWER (a JSON list for several picks)";
         String a = p[1];
         JsonNode answer = a.startsWith("[") ? Json.parse(a) : Json.M.getNodeFactory().textNode(a);
-        return show(api.answer(user, roles, p[0], answer));
+        return show(api.answer(s.chatUser(), s.chatRoles(), p[0], answer));
     }
 
     String request(String chatId, String arg, List<ChatLine> history) {
+        WorkflowsPlugin.Settings s = settings.get();
         String[] p = split(arg, 3);
         if (p[0].isEmpty() || p[1].isEmpty()) return "Usage: /flow-request RUN KIND [JSON]";
         JsonNode payload = p[2].isEmpty() ? Json.M.nullNode() : tryJson(p[2]);
-        return show(api.request(user, roles, p[0], p[1], payload));
+        return show(api.request(s.chatUser(), s.chatRoles(), p[0], p[1], payload));
     }
 
     String cancel(String chatId, String arg, List<ChatLine> history) {
+        WorkflowsPlugin.Settings s = settings.get();
         String id = arg == null ? "" : arg.trim();
         if (id.isEmpty()) return "Usage: /flow-cancel RUN";
-        api.cancel(user, roles, id);
+        api.cancel(s.chatUser(), s.chatRoles(), id);
         return "Cancelled " + id;
     }
 
