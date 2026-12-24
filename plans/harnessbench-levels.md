@@ -12,17 +12,6 @@ Builds on the correction plan (`harnessbench.md`). Counts from upstream at the p
 
 Office files (Word, Excel, PowerPoint, PDF) are text work; the agent image already has the office toolchain.
 
-## Done
-
-- Steps 1 and 2: `Task.level()` / `Task.leftOut()` (the media filter looks at the file types of the seed workspace and of
-  the required artifacts), `Levels`, `--level` (repeatable, replaces `--domain`), selection of several levels as one list
-  sorted by id, `--id` checked against the requested levels, `--limit` on the joined list, resume refuses other levels.
-- Report: Levels line in the summary, the batch total and the store run page; Level column in the task tables; per-level
-  pass rate and statistics when a run has more than one level; Levels column in the store runs index, the store page
-  and the Reports runs list of the eval runner; `params.levels` in the run line; compare marks runs of different
-  levels as not comparable and compares only tasks present in every run. Runs from before the levels show `base`.
-- Eval runner page: **Levels** checkboxes (base, lev1, lev2); lev2 is refused until it is built.
-
 ## Left
 
 1. Reference and fake runs of lev1 (expect 95 of 95 and zero) and of base + lev1.

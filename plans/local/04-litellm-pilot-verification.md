@@ -1,6 +1,6 @@
 # LiteLLM: verify against a real proxy and real model (owner)
 
-The integration was verified only against a fake upstream (`scripts/test/litellm_smoke.py`).
+The smoke test (`test/stack/litellm_smoke.py`) runs a real proxy with a fake upstream model.
 
 - [ ] `/key/delete` reply for an unknown alias.
 - [ ] `keys[].key_alias` in `/user/info`.

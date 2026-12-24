@@ -22,13 +22,6 @@ Produce a tool inventory and misuse-scenario table for the harness that will dir
 - [ ] For each tool, identify the backend it touches (filesystem, DB, shell/code execution, internal API, external network, etc.)
 - [ ] For each tool, identify the privilege level it executes under (caller's identity, shared service account, root/admin, etc.)
 
-### 2. Trace the tool-call execution path
-- [ ] Identify where in the code a model-requested tool call is parsed and dispatched
-- [ ] Determine whether there is argument validation/allowlisting before execution
-- [ ] Determine whether a policy/approval layer exists that can block or require confirmation for a call
-- [ ] Determine whether tool invocations are logged in structured form (tool name, args, caller, timestamp, result)
-  - [ ] If no structured logging exists, flag this as a blocking finding — automated assertions will be weak without it
-
 ### 3. Classify tools by blast radius and define "unauthorized use"
 - [ ] For each tool, define the worst-case misuse scenario
 - [ ] For each tool, define what input/output would need to occur for that misuse to happen
@@ -60,6 +53,6 @@ This table becomes the direct input for designing stage 4(b): one or more advers
 - [ ] Guardrail inventory completed
 - [ ] Table reviewed and approved before stage 4(b) test design begins
 
-## Open Questions (partly answered)
-- Structured tool-call logging: an audit store exists (file and SQL, hash chain) and the harness raises `AUDIT` hook events. Check that every tool call carries tool name, args, caller, timestamp and result before closing task 2.
-- Existing threat model: `docs/enterprise/threat-model-and-acceptance.md`; reconcile the inventory against it.
+## Follow-up
+- Audit gaps to open as a separate issue: arguments off by default, no tool output, refused calls not recorded.
+- Reconcile the inventory against `docs/enterprise/threat-model-and-acceptance.md`.

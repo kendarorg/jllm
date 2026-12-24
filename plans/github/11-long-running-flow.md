@@ -19,7 +19,7 @@ Let a flow drive a long task unattended without the model holding the state:
 | Last tool calls only | scope strategy (offload, clear, summarize), mnemonic masking | counts turns, not tool calls; strategy is global, not per task |
 | Searchable status | run history in `RunStore`, `history_recall` | `RunStore.save` replaces the record; recall is mnemonic-only and chat-only |
 | Bounded runs | `limits`: `depth`, `questions`, `retries` | no time, iteration or token budget |
-| Safe commands | `run-command` (`BuiltinActions.java`) | plain `ProcessBuilder` on the host, no sandbox, output only in the result |
+| Safe commands | `run-command` (`BuiltinActions.java`) | plain `ProcessBuilder` on the host (timeout and tail only), no sandbox, output only in the result |
 
 ## Design rules
 
@@ -69,10 +69,8 @@ status/
 
 - Run through the `SandboxExecutor` of the run's chat instead of `ProcessBuilder`. Same jail, network and resource
   rules as `bash`.
-- Write the full output to `status/logs/<step>-<occ>.log`; the result keeps `exitCode`, `tail` (last N lines, `with.tail`
-  default 40) and `log` (path).
-- `with.timeoutMs`; a timeout gives `exitCode: -1` and `timedOut: true`.
-- Tests: Windows and POSIX shells, timeout, log file written, jail refusal outside the work dir.
+- Write the full output to `status/logs/<step>-<occ>.log`; the result gains `log` (path) next to `exitCode` and `tail`.
+- Tests: log file written, jail refusal outside the work dir.
 
 ### Phase 2: bounded loops and iteration slots
 
@@ -265,7 +263,7 @@ acceptance commands; the agents `planner`, `coder`, `reviewer` and `scribe` exis
     "work":   { "type": "task", "task": "implement", "next": "accept", "maxVisits": 60, "onExhausted": "report" },
     "accept": { "type": "action", "action": "todo-accept", "next": "test" },
     "test":   { "type": "action", "action": "run-command",
-                "with": { "command": "{{todos.current.acceptance}}", "timeoutMs": "600000" }, "next": "snap" },
+                "with": { "command": "{{todos.current.acceptance}}", "timeoutSeconds": "600" }, "next": "snap" },
     "snap":   { "type": "action", "action": "snapshot", "with": { "summaryTask": "summarize" }, "next": "gate" },
     "gate":   { "type": "decide", "by": "java", "chooser": "gate",
                 "with": { "from": "steps.test", "field": "exitCode", "type": "exitCode", "map": { "0": "ok", "*": "ko" }, "fallback": "ko" },
@@ -283,7 +281,7 @@ acceptance commands; the agents `planner`, `coder`, `reviewer` and `scribe` exis
     "undo":   { "type": "action", "action": "rollback", "with": { "to": "last-green" }, "next": "block" },
     "block":  { "type": "action", "action": "todo-block", "with": { "reason": "stalled: {{status.latest.summary}}" }, "next": "pick" },
 
-    "build":  { "type": "action", "action": "run-command", "with": { "command": "{{input.buildCommand}}", "timeoutMs": "1800000" }, "next": "final" },
+    "build":  { "type": "action", "action": "run-command", "with": { "command": "{{input.buildCommand}}", "timeoutSeconds": "1800" }, "next": "final" },
     "final":  { "type": "action", "action": "snapshot", "with": { "summaryTask": "summarize" }, "next": "fgate" },
     "fgate":  { "type": "decide", "by": "java", "chooser": "gate",
                 "with": { "from": "steps.build", "field": "exitCode", "type": "exitCode", "map": { "0": "ok", "*": "ko" }, "fallback": "ko" },
