@@ -14,7 +14,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- Community Edition GraalJS from Maven Central; must equal graalvm.version of the root pom (the in-process engine) and match the builder image (native-image-community 25i5 = 25.0.5.0.3) -->
         <graaljs.version>25.5.5.0.3</graaljs.version>
-        <jackson.version>2.18.2</jackson.version>
+        <!-- must equal the jackson-bom version of the root pom -->
+        <jackson.version>2.21.9</jackson.version>
     </properties>
 
     <dependencies>

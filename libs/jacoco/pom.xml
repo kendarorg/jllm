@@ -42,20 +42,20 @@
                                 <taskdef name="report" classname="org.jacoco.ant.ReportTask"/>
                                 <report>
                                     <executiondata>
-                                        <fileset dir="${basedir}/..">
+                                        <fileset dir="${maven.multiModuleProjectDirectory}">
                                             <include name="**/target/jacoco.exec"/>
                                             <exclude name="**/.*/**"/>
                                         </fileset>
                                     </executiondata>
                                     <structure name="jllm coverage">
                                         <sourcefiles encoding="UTF-8">
-                                            <dirset dir="${basedir}/..">
+                                            <dirset dir="${maven.multiModuleProjectDirectory}">
                                                 <include name="**/src/main/java"/>
                                                 <exclude name="**/.*/**"/>
                                             </dirset>
                                         </sourcefiles>
                                         <classfiles>
-                                            <fileset dir="${basedir}/..">
+                                            <fileset dir="${maven.multiModuleProjectDirectory}">
                                                 <include name="**/target/classes/org/kendar/**/*.class"/>
                                                 <exclude name="**/.*/**"/>
                                             </fileset>

@@ -360,14 +360,6 @@
     </build>
 
     <profiles>
-        <!-- coverage aggregation: part of the default build, NOT of -Pdeploy (activeByDefault is switched off by any explicitly activated profile). Never published. -->
-        <profile>
-            <id>coverage</id>
-            <activation><activeByDefault>true</activeByDefault></activation>
-            <modules>
-                <module>libs/jacoco</module>
-            </modules>
-        </profile>
         <!-- jllm-eval: real-model evaluation, never part of the default build. Use: mvn -Peval -pl eval/jllm-eval -am test
              jllm-eval-report: the reports of the jllm-eval runs, rebuilt from eval-results (used by jllm-eval and jllm-eval-runner)
              jllm-eval-runner: local web page that runs the evals and benchmarks. Use: dev/run-eval-runner.ps1 (or .sh) -->
@@ -388,6 +380,14 @@
             <modules>
                 <module>docker/sandbox/jsrunner</module>
                 <module>test/fake-openai</module>
+            </modules>
+        </profile>
+        <!-- coverage aggregation: part of the default build, NOT of -Pdeploy (activeByDefault is switched off by any explicitly activated profile). Never published. Declared after eval and tools so that the report is built last in the reactor. -->
+        <profile>
+            <id>coverage</id>
+            <activation><activeByDefault>true</activeByDefault></activation>
+            <modules>
+                <module>libs/jacoco</module>
             </modules>
         </profile>
         <!-- Dependency scan, never part of the default build. Use: mvn -Powasp verify (see CONTRIBUTING.md).
