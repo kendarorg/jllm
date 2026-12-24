@@ -393,12 +393,11 @@ public class JllmWebAutoConfiguration {
         return new PluginApi(host);
     }
 
-    /** The pages of the plugins; the files are looked up at each request, once every plugin is loaded. */
+    /** The menu items of the plugins; the files are looked up at each request, once every plugin is loaded. */
     @Bean
-    public org.kendar.llm.web.commons.plugins.PluginPages pluginPages(AgentHarness harness, JllmProperties p) {
+    public org.kendar.llm.web.commons.plugins.PluginPages pluginPages(AgentHarness harness) {
         return new org.kendar.llm.web.commons.plugins.PluginPages(
-                org.kendar.llm.harness.plugin.PluginCatalog.of(harness.services()),
-                org.kendar.llm.web.commons.LoginRequirements.publicUrl(p));
+                org.kendar.llm.harness.plugin.PluginCatalog.of(harness.services()));
     }
 
     @Bean

@@ -81,7 +81,7 @@ public final class PluginCatalog {
         List<UserConnection> connections = new ArrayList<>(a.connections());
         b.connections().stream().filter(c -> connections.stream().noneMatch(o -> o.name().equals(c.name())))
                 .forEach(connections::add);
-        return new PluginDescriptor(a.description(), settings, connections, a.ui() != null ? a.ui() : b.ui());
+        return new PluginDescriptor(a.description(), settings, connections, a.menu() != null ? a.menu() : b.menu());
     }
 
     public synchronized void loaded(String id) {
@@ -124,28 +124,25 @@ public final class PluginCatalog {
     }
 
     /**
-     * A file of the page of a running plugin; empty for a plugin that is not loaded, is switched off or has no page, and for a path that is
-     * not a file below the declared folder of the plugin's own jar.
+     * A file of the menu of a running plugin; empty for a plugin that is not loaded, is switched off or has no menu, and
+     * for a path that is not a file below the declared folder, in the jar of the half that declares it.
      *
      * @param path relative to the folder
      */
-    public Optional<byte[]> page(String id, String path) throws IOException {
-        if (!running(id)) return Optional.empty();
+    public Optional<byte[]> file(String id, String path) throws IOException {
+        if (!running(id) || !PluginMenu.relative(path)) return Optional.empty();
         List<JllmPlugin> halves;
-        UiEntry ui;
         synchronized (this) {
-            Found f = plugins.get(id);
-            if (f == null || !f.loaded || f.descriptor.ui() == null) return Optional.empty();
-            ui = f.descriptor.ui();
-            halves = List.copyOf(f.halves);
+            halves = List.copyOf(plugins.get(id).halves);
         }
-        if (!UiEntry.relative(path)) return Optional.empty();
         for (JllmPlugin p : halves) {
+            PluginMenu menu = p.describe().menu();
+            if (menu == null) continue;
             ClassLoader loader = p.getClass().getClassLoader();
+            String name = menu.root() + path;
             // only the plugin's own jar: getResource would look in the host first
-            URL url = loader instanceof URLClassLoader u
-                    ? u.findResource(ui.root() + path) : loader.getResource(ui.root() + path);
-            if (url == null || directory(url)) continue;
+            URL url = loader instanceof URLClassLoader u ? u.findResource(name) : loader.getResource(name);
+            if (url == null || directory(url)) return Optional.empty();
             URLConnection c = url.openConnection();
             c.setUseCaches(false);
             try (InputStream in = c.getInputStream()) {

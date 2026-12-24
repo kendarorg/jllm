@@ -12,7 +12,7 @@ async function call(path, opts = {}) {
   return ct.includes('json') ? r.json() : null;
 }
 const q = p => encodeURIComponent(p);
-const fs = () => '/api/chat/' + encodeURIComponent(store.chatId) + '/fs';
+const fs = () => 'api/chat/' + encodeURIComponent(store.chatId) + '/fs';
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export default {

@@ -28,8 +28,8 @@ They're not separate products or mandatory dependencies. They're working example
 | [jllm-web-commons](../../libs/web/jllm-web-commons) | framework-free handlers of the web API (chat, files, sign-in, users) and the `Gate` | [README](../../libs/web/jllm-web-commons/README.md) |
 | [jllm-sql](../../libs/core/jllm-sql), [jllm-sql-spring-starter](../../libs/frameworks/jllm-sql-spring-starter) | SQL stores (SQLite, MySQL, PostgreSQL by JDBC url; plain JDBC, no JPA) and the auto-configuration that selects them | [README](../../libs/frameworks/jllm-sql-spring-starter/README.md) |
 | [jllm-web-spring-starter](../../libs/frameworks/jllm-web-spring-starter) | Spring Boot controllers, interceptors and auto-configuration over them | [README](../../libs/frameworks/jllm-web-spring-starter/README.md) |
-| [jllm-web](../../jllm-web) | Spring Boot application: startup, sign-in and permissions, no-build Vue 3 chat UI, flow editor and runs screens | [README](../../jllm-web/README.md) |
-| [jllm-workflows](../../libs/plugins/jllm-workflows) / [jllm-workflow-web](../../libs/plugins/jllm-workflow-web) | optional plugins: the flow engine with chat commands and command line, and its web endpoints | [WORKFLOW](../guides/workflow.md) |
+| [jllm-web](../../jllm-web) | Spring Boot application: startup, sign-in and permissions, no-build Vue 3 chat UI, menu items of the plugins | [README](../../jllm-web/README.md) |
+| [jllm-workflows](../../libs/plugins/jllm-workflows) / [jllm-workflow-web](../../libs/plugins/jllm-workflow-web) | optional plugins: the flow engine with chat commands and command line, and its web endpoints and screens | [WORKFLOW](../guides/workflow.md) |
 
 Also: [HISTORY](history.md) (how the harness evolved) and [HARNESSES-COMPARE](../comparisons/harnesses-compare.md) (feature matrix against mini-swe-agent, Pi, OpenCode, Qwen Code, Hermes Agent, Claude Code; [sources](../comparisons/harnesses-sources.md)).
 
@@ -164,7 +164,7 @@ Approve the refund of 120? [single, asks operator]
 ```
 
 Run them from any front end with `/flows`, `/flow-start`, `/flow-resume`, `/flow-request` and `/flow-cancel`; from a
-command line with `WorkflowCli` (`list`, `start`, `resume`, `history`, `cancel`; no chat needed); or from the `jllm-web`
+command line with `WorkflowCli` (`list`, `start`, `resume`, `history`, `cancel`; no chat needed); or from the web UI, with its
 Flows screen (graph designer with server-side validation, personal and global flows) and Runs screen (history, cancel,
 open questions, a badge with the waiting count). Enable both plugins under `plugins` in the settings file. A sample
 flow, `develop-app` (plan, implement, review loop, test loop), is in [configs/unsafe/flows](../../configs/unsafe/flows) and seeded as a

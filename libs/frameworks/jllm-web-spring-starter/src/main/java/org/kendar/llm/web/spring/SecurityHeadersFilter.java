@@ -10,8 +10,7 @@ import java.io.IOException;
 
 /**
  * Adds {@code Content-Security-Policy}, {@code X-Content-Type-Options} and {@code Referrer-Policy} to every response
- * (static files, API, SSE). Headers a handler already set are left alone; the files of a plugin
- * page replace the policy with their own, whatever is configured here ({@link PluginPageController}).
+ * (static files, those of the plugins, API, SSE). Headers a handler already set are left alone.
  *
  * <p>The default policy matches the bundled UI: same-origin scripts, styles, fetch and EventSource; inline styles
  * ({@code style=""} attributes in templates); {@code 'unsafe-eval'} because Vue compiles its string templates in the
@@ -46,8 +45,7 @@ class SecurityHeadersFilter extends OncePerRequestFilter {
         if (!response.containsHeader("Permissions-Policy")) {
             response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
         }
-        String uri = request.getRequestURI();
-        if (uri != null && uri.startsWith("/api/") && !response.containsHeader("Cache-Control")) {
+        if (ApiInterceptor.path(request).startsWith("/api/") && !response.containsHeader("Cache-Control")) {
             response.setHeader("Cache-Control", "no-store");
         }
         chain.doFilter(request, response);

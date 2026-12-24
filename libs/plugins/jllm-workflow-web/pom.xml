@@ -14,7 +14,7 @@
     <artifactId>jllm-workflow-web</artifactId>
     <packaging>jar</packaging>
     <name>jllm-workflow-web</name>
-    <description>Web API (no screens) for the deterministic flows plugin.</description>
+    <description>Screens and web API of the deterministic flows plugin.</description>
 
     <url>https://github.com/kendarorg/jllm</url>
 
@@ -56,7 +56,7 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <!-- runs the settings form of the web UI in the tests; brings GraalJS, for the tests only -->
+            <!-- runs the screens and the settings form in the tests, with the scripts of the web UI; brings GraalJS, for the tests only -->
             <groupId>org.kendar.llm</groupId>
             <artifactId>jllm-test-ui</artifactId>
             <version>${project.version}</version>

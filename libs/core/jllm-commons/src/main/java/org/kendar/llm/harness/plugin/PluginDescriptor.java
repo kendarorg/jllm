@@ -12,10 +12,10 @@ import java.util.Set;
  * @param description one or two sentences, never blank
  * @param settings    the fields the host draws; empty when there is nothing to set
  * @param connections the logins of the users; empty when there is none
- * @param ui          the page of the plugin; null when there is none
+ * @param menu        the entries in the main menu; null when there is none
  */
 public record PluginDescriptor(String description, List<SettingField> settings, List<UserConnection> connections,
-                               UiEntry ui) {
+                               PluginMenu menu) {
 
     public PluginDescriptor {
         if (description == null || description.isBlank()) {
@@ -33,7 +33,7 @@ public record PluginDescriptor(String description, List<SettingField> settings, 
         }
     }
 
-    /** A plugin without settings, connections and page. */
+    /** A plugin without settings, connections and menu. */
     public static PluginDescriptor of(String description) {
         return new PluginDescriptor(description, null, null, null);
     }

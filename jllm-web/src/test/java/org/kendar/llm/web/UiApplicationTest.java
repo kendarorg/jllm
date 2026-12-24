@@ -9,9 +9,7 @@ import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.kendar.llm.harness.tools.SimpleTool;
 import org.kendar.llm.harness.tools.ToolKind;
-import org.kendar.llm.testui.UiHttp;
 import org.kendar.llm.testui.UiPage;
-import org.springframework.context.ConfigurableApplicationContext;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -21,8 +19,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** The whole UI on the real server over HTTP, with the offline {@code fake} model: what a user does first. */
 class UiApplicationTest {
-
-    private static final String PASSWORD = "a-long-new-password";
 
     /** A tool that needs an approval and records its runs. */
     private static final class Doorbell implements HarnessPlugin {
@@ -54,48 +50,16 @@ class UiApplicationTest {
 
     @TempDir
     static Path home;
-    private static ConfigurableApplicationContext server;
+    private static UiServer server;
 
     @BeforeAll
     static void start() {
-        server = RealHttpApp.start(home, "w", null, List.of(DOORBELL), "--jllm.provider=fake",
-                "--server.shutdown=immediate"); // otherwise it waits for the event streams
-        try (UiPage page = open()) { // the first sign-in has to choose a password
-            signIn(page, "admin");
-            page.waitForText("body", "Choose a new password");
-            assertEquals(0, page.count(".sidebar"));
-            page.type("#fp-current", "admin");
-            page.type("#fp-next", PASSWORD);
-            page.type("#fp-repeat", PASSWORD);
-            page.click("Change password");
-            page.waitForText(".sidebar", "New chat");
-        }
+        server = new UiServer(home, "", DOORBELL);
     }
 
     @AfterAll
     static void stop() {
         if (server != null) server.close();
-    }
-
-    private static UiPage open() {
-        UiPage page = UiPage.application(new UiHttp(Integer.parseInt(server.getEnvironment().getProperty("local.server.port"))));
-        page.until("the sign-in form", () -> page.count("#signin-id") == 1);
-        return page;
-    }
-
-    private static void signIn(UiPage page, String password) {
-        page.type("#signin-id", "admin");
-        page.type("#signin-password", password);
-        page.click("Sign in");
-    }
-
-    private static UiPage openChat() {
-        UiPage page = open();
-        signIn(page, PASSWORD);
-        page.waitForText(".sidebar", "New chat");
-        page.click("+ New chat");
-        page.until("the composer", () -> page.count(".composer textarea") == 1);
-        return page;
     }
 
     private static void say(UiPage page, String text) {
@@ -106,11 +70,11 @@ class UiApplicationTest {
 
     @Test
     void aWrongPasswordIsRefusedAndTheRightOneOpensTheChats() {
-        try (UiPage page = open()) {
-            signIn(page, "wrong");
+        try (UiPage page = server.open()) {
+            UiServer.signIn(page, "wrong");
             page.until("the refusal", () -> page.count(".signin [role=alert]") == 1);
             assertEquals(0, page.count(".sidebar"));
-            page.type("#signin-password", PASSWORD);
+            page.type("#signin-password", UiServer.PASSWORD);
             page.click("Sign in");
             page.waitForText("header", "(admin)");
             assertEquals(0, page.count(".signin"));
@@ -121,7 +85,7 @@ class UiApplicationTest {
 
     @Test
     void aMessageIsAnsweredOnce() {
-        try (UiPage page = openChat()) {
+        try (UiPage page = server.openChat()) {
             say(page, "hello there");
             page.waitForText(".stream", "echo hello there");
             page.until("the end of the run", () -> page.text(".toolbar .status").isEmpty());
@@ -143,7 +107,7 @@ class UiApplicationTest {
 
     @Test
     void anApprovedToolRuns() {
-        try (UiPage page = openChat()) {
+        try (UiPage page = server.openChat()) {
             ring(page, "ann");
             page.click("Approve");
             page.waitForText(".msg.assistant:last-of-type", "rang for ann");
@@ -157,7 +121,7 @@ class UiApplicationTest {
 
     @Test
     void aRejectedToolDoesNotRun() {
-        try (UiPage page = openChat()) {
+        try (UiPage page = server.openChat()) {
             ring(page, "bob");
             page.click("Reject");
             page.until("the refusal", () -> page.count(".gstatus-err") == 1);
@@ -167,7 +131,7 @@ class UiApplicationTest {
     }
 
     private static void openRoles(UiPage page) {
-        signIn(page, PASSWORD);
+        UiServer.signIn(page, UiServer.PASSWORD);
         page.waitForText("header", "Administration");
         page.click("Administration");
         page.click("Roles");
@@ -176,7 +140,7 @@ class UiApplicationTest {
 
     @Test
     void aNewRoleIsEditedSavedAndReadBack() {
-        try (UiPage page = open()) {
+        try (UiPage page = server.open()) {
             openRoles(page);
             page.type(".role-list input", "ringers");
             page.click("Add");
@@ -188,7 +152,7 @@ class UiApplicationTest {
             page.click("Save role");
             page.waitForText("#toast", "Role saved");
         }
-        try (UiPage page = open()) { // another browser: what it shows comes from the server
+        try (UiPage page = server.open()) { // another browser: what it shows comes from the server
             openRoles(page);
             page.click("ringers 0whitelist"); // the users of the role and its badge
             page.waitForText(".role-editor h3", "ringers");

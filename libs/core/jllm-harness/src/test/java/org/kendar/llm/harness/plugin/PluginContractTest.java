@@ -132,15 +132,21 @@ class PluginContractTest {
         assertTrue(c.needsRedirect());
     }
 
-    static final class Paged implements WebPlugin {
+    /** What a path may not be, declared by a plugin or asked by a browser. */
+    private static final List<String> ESCAPES = List.of("", "/a.js", "../a.js", "sub/../a.js", "./a.js", "sub//a.js", "//evil.test/a.js",
+            "https://evil.test/a.js", "..\\a.js", "sub\\a.js", "%2e%2e/a.js", "%2E%2E/a.js", "..%2fa.js", "sub%2fa.js", "sub%5ca.js",
+            "%252e%252e/a.js", "..%252fa.js", "sub%255ca.js", "..;/a.js", "a.js;x=1", ".a.js", "sub/.a.js", "a.js?x", "a.js#x", "a.js\n");
+
+    /** The half with the menu, or the other one. */
+    private record Half(PluginMenu menu) implements WebPlugin {
         @Override
         public String id() {
-            return "paged";
+            return "menus";
         }
 
         @Override
         public PluginDescriptor describe() {
-            return new PluginDescriptor("test", null, null, new UiEntry("Page", null, "/pluginpage/", "index.html"));
+            return new PluginDescriptor("test", null, null, menu);
         }
 
         @Override
@@ -149,17 +155,40 @@ class PluginContractTest {
     }
 
     @Test
-    void onlyTheFilesOfThePageOfALoadedPluginAreServed() throws Exception {
+    void onlyTheFilesOfTheMenuOfALoadedPluginAreServed() throws Exception {
         PluginCatalog catalog = new PluginCatalog();
-        catalog.add(new Paged(), "classpath");
-        assertTrue(catalog.page("paged", "index.html").isEmpty());
-        catalog.loaded("paged");
-        assertEquals("<p>page</p>", new String(catalog.page("paged", "index.html").orElseThrow()).strip());
-        for (String bad : List.of("", "/index.html", "../pluginpage/index.html", "sub", "sub/", "sub/../index.html",
-                "..\\index.html", ".hidden", "missing.js")) {
-            assertTrue(catalog.page("paged", bad).isEmpty(), bad);
+        catalog.add(new Half(null), "classpath");
+        catalog.add(new Half(new PluginMenu("/pluginmenu/", List.of(new MenuItem("a", "A", null, 1, "sub/a.js")), null, null)), "classpath");
+        assertTrue(catalog.file("menus", "sub/a.js").isEmpty());
+        catalog.loaded("menus");
+        assertEquals("1;", new String(catalog.file("menus", "sub/a.js").orElseThrow()).strip());
+        for (String bad : ESCAPES) assertTrue(catalog.file("menus", bad).isEmpty(), bad);
+        for (String bad : List.of("sub", "sub/", "missing.js", "../pluginmenu/sub/a.js", "a" + "/a".repeat(30_000))) {
+            assertTrue(catalog.file("menus", bad).isEmpty(), bad);
         }
-        assertTrue(catalog.page("paged", "sub/a.js").isPresent());
-        assertThrows(IllegalArgumentException.class, () -> new UiEntry("Page", null, "/", "index.html"));
+        assertTrue(catalog.file("nope", "sub/a.js").isEmpty());
+    }
+
+    @Test
+    void aMenuNamesFilesOfItsFolderOnly() {
+        MenuItem ok = new MenuItem("a", "A", null, 1, "sub/a.js");
+        assertEquals("pluginmenu/", new PluginMenu("/pluginmenu", List.of(ok), null, null).root());
+        List<String> refused = new ArrayList<>(ESCAPES);
+        refused.add("a.txt");
+        for (String bad : refused) {
+            assertThrows(IllegalArgumentException.class, () -> new MenuItem("a", "A", null, 1, bad), bad);
+            assertThrows(IllegalArgumentException.class, () -> new PluginMenu("/pluginmenu/", List.of(ok), null, bad), bad);
+            String style = bad.replace(".js", ".css");
+            assertThrows(IllegalArgumentException.class, () -> new PluginMenu("/pluginmenu/", List.of(ok), style, null), style);
+        }
+        for (String bad : List.of("..", "/webui/../", "%2e%2e", "web%2fui", "web\\ui", "https://evil.test/", ".hidden")) {
+            assertThrows(IllegalArgumentException.class, () -> new PluginMenu(bad, List.of(ok), null, null), bad);
+        }
+        assertThrows(IllegalArgumentException.class, () -> new MenuItem("A b", "A", null, 1, "a.js"));
+        assertThrows(IllegalArgumentException.class, () -> new MenuItem("a", " ", null, 1, "a.js"));
+        assertThrows(IllegalArgumentException.class, () -> new PluginMenu("/", List.of(ok), null, null));
+        assertThrows(IllegalArgumentException.class, () -> new PluginMenu("/pluginmenu/", List.of(), null, null));
+        assertThrows(IllegalArgumentException.class, () -> new PluginMenu("/pluginmenu/", List.of(ok, ok), null, null));
+        assertThrows(IllegalArgumentException.class, () -> new PluginMenu("/pluginmenu/", List.of(ok), "a.js", null));
     }
 }

@@ -55,7 +55,7 @@ class UiSignInTest {
         server.answer("GET", "/api/auth/config", 200, "{\"password\":false,\"oidc\":{\"name\":\"Corp\",\"loginUrl\":\"/api/auth/oidc\"}}");
         open();
         assertEquals(0, page.count("form"));
-        assertEquals("Sign in with Corp", page.text("a[href='/api/auth/oidc']"));
+        assertEquals("Sign in with Corp", page.text("a[href='api/auth/oidc']"));
     }
 
     @Test

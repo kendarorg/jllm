@@ -16,7 +16,7 @@ public interface JllmPlugin {
     /** The unique id, matching {@link #ID_PATTERN}; the key of the plugin under {@code plugins} in the settings. */
     String id();
 
-    /** The description, the settings, the user connections and the page. Always the same answer. */
+    /** The description, the settings, the user connections and the menu. Always the same answer. */
     PluginDescriptor describe();
 
     /**

@@ -275,7 +275,7 @@ SQL, can be plugged in without touching controllers or the harness. File impleme
 - **Plugin API in core:** `AgentRuns`, `RunRequest`, `RunResult`, `PluginEvents`, `PluginStorage`, `ServiceRegistry`, `WebContext`, `WebRequest`,
   `WebResponse`, `WorkflowApi`.
 - **Web plugin host:** `WebPlugin`, `WebPluginHost`, `PluginController` (starter; `PluginApi` in web-commons) and file-backed `PluginStorage`. The
-  `jllm-workflow-web` module exposes the API only; all UI lives in `jllm-web`.
+  `jllm-workflow-web` module exposed the API only; its screens were in `jllm-web` until plugins could add menu items.
 - **OIDC sign-in** in `jllm-web` (`OidcClient`, `OidcController`, `OidcProperties`).
 - **UI:** a flow editor (canvas, step, task and settings forms), workflow and skills panels, with parts of the admin
   and settings panels moved to shared components. Per-role permissions for flows and a sample `develop-app` flow.

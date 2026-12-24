@@ -264,7 +264,7 @@ export default {
                     <option v-for="n in hostNames" :key="n" :value="n">docker host: {{ n }}</option>
                   </select>
                   <button v-if="u.source !== 'oidc'" class="btn-sm" @click="pwFor = pwFor === u.id ? null : u.id; pwValue = ''">Password</button>
-                  <a class="btn-sm" :href="'/api/admin/users/' + enc(u.id) + '/export'" download
+                  <a class="btn-sm" :href="'api/admin/users/' + enc(u.id) + '/export'" download
                      title="Download a zip of this user's data (chats, files, skills, plugin storage, ...)">Export data</a>
                   <button class="btn-danger" @click="removeUser(u)" :disabled="u.id === me.id || lastAdmin(u)"
                           :title="u.id === me.id ? 'You cannot delete your own account' : ''">Delete</button>

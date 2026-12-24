@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
+import org.kendar.llm.harness.plugin.MenuItem;
 import org.kendar.llm.harness.plugin.PluginDescriptor;
+import org.kendar.llm.harness.plugin.PluginMenu;
 import org.kendar.llm.harness.plugin.PluginSwitch;
 import org.kendar.llm.harness.plugin.ServiceRegistry;
 import org.kendar.llm.harness.plugin.SettingField;
@@ -16,8 +18,9 @@ import org.kendar.llm.harness.plugin.WebResponse;
 import org.kendar.llm.harness.workflows.WorkflowApi;
 
 /**
- * The web API of the flows plugin: endpoints only, no screens. All logic (running, choosing, storing) is the engine's,
- * reached through {@link WorkflowApi}; this module maps HTTP to it and pushes live events.
+ * The flows plugin on the web: its endpoints, and the Flows, Tasks and Runs screens in {@code webui}. All logic (running,
+ * choosing, storing) is the engine's, reached through {@link WorkflowApi}; this module maps HTTP to it and pushes live
+ * events.
  *
  * <pre>
  * GET    /flows                         flows the user may run, both scopes ({scope,name,roles,canEdit,sharedWithYou})
@@ -58,12 +61,16 @@ public final class WorkflowWebPlugin implements WebPlugin {
 
     @Override
     public PluginDescriptor describe() {
-        return new PluginDescriptor("The web API of the flows: list, edit, start and answer flows and tasks from the "
+        return new PluginDescriptor("The screens and the web API of the flows: list, edit, start and answer flows and tasks from the "
                 + "browser. It needs the jllm-workflows plugin.",
                 List.of(SettingField.of("sweepSeconds", SettingField.Type.NUMBER, "Sweep period (seconds)")
                         .withHelp("How often waits whose time passed are ended and the runs of a stopped server continued; "
                                 + "above 0")
-                        .withDefault(DEFAULT_SWEEP.toSeconds()).withRange(0, null)), null, null);
+                        .withDefault(DEFAULT_SWEEP.toSeconds()).withRange(0, null)), null,
+                new PluginMenu("/webui/", List.of(
+                        new MenuItem("flows", "Flows", null, 10, "components/FlowsPanel.js"),
+                        new MenuItem("tasks", "Tasks", null, 20, "components/TasksPanel.js"),
+                        new MenuItem("runs", "Runs", null, 30, "components/WorkflowsPanel.js")), "flows.css", "start.js"));
     }
 
     @Override

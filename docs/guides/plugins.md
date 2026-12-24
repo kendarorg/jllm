@@ -1,18 +1,18 @@
 # How to create a plugin
 
-A plugin is a jar that adds tools, hooks, slash commands, endpoints or a page to jllm. This guide builds one, `notes`,
-step by step: short notes per user, with settings, an account on another system, an API and a page. The other extension
+A plugin is a jar that adds tools, hooks, slash commands, endpoints or screens to jllm. This guide builds one, `notes`,
+step by step: short notes per user, with settings, an account on another system, an API and a screen. The other extension
 points are in [Extending the harness](extending.md).
 
 | Step | You get |
 |---|---|
 | [1](#1-the-project) | a project that compiles |
-| [2](#2-describe-the-plugin) | the id, the description, the settings, the connections, the page |
+| [2](#2-describe-the-plugin) | the id, the description, the settings, the connections, the menu |
 | [3](#3-the-harness-half-tools-hooks-commands) | tools, hooks and commands |
 | [4](#4-the-web-half-endpoints-and-storage) | endpoints and storage |
 | [5](#5-settings) | how settings are set, merged, locked and read |
 | [6](#6-user-connections) | calls with the user's own account |
-| [7](#7-a-page) | a page in the web application |
+| [7](#7-a-screen-in-the-main-menu) | a screen in the web application |
 | [8](#8-install-and-enable) | the plugin running |
 | [9](#9-test) | tests |
 | [10](#10-when-something-does-not-work) | common errors |
@@ -21,8 +21,10 @@ A plugin has one or two halves with the same id. The **harness half** (`HarnessP
 application and in an embedding program. The **web half** (`WebPlugin`) adds endpoints and works only in the web
 application. Write only the one you need.
 
-A plugin jar runs with the full rights of the application. Install only jars you trust, and keep untrusted users out of
-the plugin directory.
+**Installing a plugin means trusting it completely.** Its jar runs with the full rights of the server, and its screens run in
+the page of the web application with the session of the signed-in user: what an administrator can do, a script of the
+plugin can do while an administrator is signed in. Nothing isolates either of them. Install only jars you trust, and keep
+untrusted users out of the plugin directory.
 
 ## 1. The project
 
@@ -34,7 +36,7 @@ notes-plugin/
   src/main/java/example/notes/NotesWebPlugin.java
   src/main/resources/META-INF/services/org.kendar.llm.harness.plugin.HarnessPlugin
   src/main/resources/META-INF/services/org.kendar.llm.harness.plugin.WebPlugin
-  src/main/resources/webui/index.html, notes.css, notes.js
+  src/main/resources/webui/NotesScreen.js, notes.css, start.js
 ```
 
 `pom.xml`:
@@ -76,11 +78,12 @@ Both halves say the same things about themselves, so they share a class:
 package example.notes;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.kendar.llm.harness.plugin.MenuItem;
 import org.kendar.llm.harness.plugin.PluginDescriptor;
+import org.kendar.llm.harness.plugin.PluginMenu;
 import org.kendar.llm.harness.plugin.SettingField;
 import org.kendar.llm.harness.plugin.SettingField.Level;
 import org.kendar.llm.harness.plugin.SettingField.Type;
-import org.kendar.llm.harness.plugin.UiEntry;
 import org.kendar.llm.harness.plugin.UserConnection;
 
 import java.util.List;
@@ -98,7 +101,7 @@ final class Notes {
                             .withHelp("Which notes come first").withLevels(Level.GLOBAL, Level.ROLE, Level.USER),
                     SettingField.of("greeting", Type.STRING, "Greeting").withDefault("Your notes").needsRestart()),
             List.of(new UserConnection("tracker", "Issue tracker", UserConnection.Kind.TOKEN, true)),
-            new UiEntry("Notes", "📝", "/webui/", "index.html"));
+            new PluginMenu("/webui/", List.of(new MenuItem("list", "Notes", "📝", 50, "NotesScreen.js")), "notes.css", "start.js"));
 
     private Notes() {
     }
@@ -112,7 +115,8 @@ final class Notes {
 ```
 
 - `id()` matches `[a-z][a-z0-9-]{1,31}` and is unique. It is the key in the settings and part of every address.
-- `describe()` is mandatory. With nothing to set, `PluginDescriptor.of("What it does.")` is enough.
+- `describe()` is mandatory. With nothing to set, `PluginDescriptor.of("What it does.")` is enough; a missing part is `null`.
+- When both halves declare a menu, the one found first counts: declare it once, or the same in both.
 - `validateSettings` checks what the fields cannot say (two values that must agree, for example) and throws
   `IllegalArgumentException` with the message to show. It gets the merged values, defaults included.
 - The setup wizard and Admin > Plugins call these methods on a plugin that is **not installed**. Do not open files or
@@ -193,7 +197,7 @@ import org.kendar.llm.harness.plugin.WebResponse;
 import java.util.Collections;
 import java.util.List;
 
-/** The web half: the endpoints under /api/plugins/notes/ that the page calls. */
+/** The web half: the endpoints under /api/plugins/notes/ that the screen calls. */
 public final class NotesWebPlugin implements WebPlugin {
 
     @Override
@@ -248,7 +252,7 @@ public final class NotesWebPlugin implements WebPlugin {
   what the user can fix.
 - `c.storage()` keeps JSON documents by user and collection, in files or in the database, as the host is configured.
   `PluginStorage.GLOBAL` is the shared area. The user's documents are in the data export and go when the user is deleted.
-- `c.events().push(user, type, data)` reaches the pages the user has open, on every node of a cluster.
+- `c.events().push(user, type, data)` reaches the browsers of the user, on every node of a cluster.
 - `requires()` lists the ids of web plugins that must load first. `close()` runs when the application stops.
 
 ## 5. Settings
@@ -355,96 +359,136 @@ Map<String, String> headers = r.connections().headers(ctx, "tracker");
 In the web application, per-user connections need the environment variable `JLLM_TOKEN_KEY`, and a browser login also
 needs `jllm.web.public-url`. Without them the plugin cannot be enabled, and the message says which one is missing.
 
-## 7. A page
+## 7. A screen in the main menu
 
-`new UiEntry(label, icon, folder, file)` adds an entry to the navigation of the web application. The files are static and
-inside the jar; if you use a build tool, ship its output. They are served **without sign-in** at `/plugins/<id>/ui/`, so
-they must not contain secrets. Folder and file names use letters, digits, `.`, `_` and `-`.
+A plugin adds a screen with a menu item: the web application puts the entry in its main menu and shows the component of the
+plugin in the main view. There is no other way to add one. A component is a [Vue 3](https://vuejs.org) object with a
+`template`, in a JavaScript module: nothing is compiled.
 
-`webui/index.html`:
+| `PluginMenu` | |
+|---|---|
+| `root` | the resource folder in the jar, such as `/webui/` |
+| `items` | at least one `MenuItem` |
+| `style` | a stylesheet in the folder, for all the items; may be `null` |
+| `script` | a module in the folder that runs once after the sign-in, with every screen closed; may be `null` |
 
-```html
-<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<title>Notes</title>
-<link rel="stylesheet" href="notes.css">
-<h1 id="greeting"></h1>
-<form id="add"><input id="text" aria-label="New note"><button>Add</button></form>
-<p id="error" role="alert"></p>
-<ul id="notes"></ul>
-<script type="module" src="notes.js"></script>
+| `MenuItem` | |
+|---|---|
+| `id` | unique in the plugin, `[a-z][a-z0-9-]*`. `<plugin>/<id>`, here `notes/list`, is the key of the item in the scripts |
+| `label`, `icon` | the entry; the icon is one or two characters (an emoji), or `null` |
+| `order` | the items of all the plugins are sorted by it, the lowest first; Flows, Tasks and Runs have 10, 20 and 30 |
+| `component` | the module whose default export is the component |
+
+`webui/NotesScreen.js`:
+
+```js
+import {api, onMounted, onUnmounted, post, ref} from '../../../host.js';
+import {onAdded, seen} from './start.js';
+
+export default {
+  props: {me: {type: Object, required: true}, param: {default: null}},
+  setup() {
+    const greeting = ref(''), notes = ref([]), text = ref(''), error = ref('');
+    async function load() {
+      const r = await api('/api/plugins/notes/notes');
+      greeting.value = r.greeting;
+      notes.value = r.notes;
+    }
+    async function add() {
+      error.value = '';
+      try {
+        await post('/api/plugins/notes/notes', {text: text.value});
+        text.value = '';
+        await load();
+      } catch (e) { error.value = e.message; }
+    }
+    let stop = null;
+    onMounted(() => { seen(); stop = onAdded(load); return load(); });
+    onUnmounted(() => stop());
+    return {greeting, notes, text, error, add};
+  },
+  template: `
+  <section class="notes" aria-label="Notes">
+    <h2>{{ greeting }}, {{ me.name }}</h2>
+    <form @submit.prevent="add">
+      <input type="text" v-model="text" aria-label="New note" />
+      <button class="btn-primary" type="submit">Add</button>
+    </form>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <ul><li v-for="(n, i) in notes" :key="i">{{ n.text }}</li></ul>
+  </section>
+`,
+};
+```
+
+`webui/start.js` counts the notes added while the screen is closed, by a tool or in another tab:
+
+```js
+import {updateItem, url} from '../../../host.js';
+
+const listeners = new Set();
+let count = 0;
+
+function show() {
+  updateItem('notes/list', {badge: count, badgeLabel: count + ' new notes', notice: count ? 'You have new notes' : null});
+}
+
+/** The user looks at the notes. */
+export function seen() { count = 0; show(); }
+
+/** Calls fn after each new note; returns the function that stops it. */
+export function onAdded(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
+new EventSource(url('/api/plugins/notes/events')).addEventListener('added', () => {
+  if (listeners.size) listeners.forEach(fn => fn());
+  else { count++; show(); }
+});
 ```
 
 `webui/notes.css`:
 
 ```css
-body { font: 15px sans-serif; margin: 1.5rem; }
-body[data-theme=dark] { background: #1b1d21; color: #e8e8e8; }
+.notes { padding: 1.5rem; max-width: 720px; }
+.notes form { display: flex; gap: 0.5rem; margin: 1rem 0; }
+.notes li { border-bottom: 1px solid var(--border); padding: 0.4rem 0; }
 ```
 
-The page runs in a sandboxed frame. It has no cookie, no `localStorage` and no access to the web application, and `fetch`
-is blocked. It asks the web application to call its API. `webui/notes.js`:
+### What `host.js` offers
 
-```js
-// The page has no session: the web application makes the calls for it.
-const waiting = new Map();
-let next = 1;
+`host.js` is the only file of the web application a plugin may import; every other one changes without notice. The files of
+a plugin are at `plugins/<id>/ui/`, so the path is `'../../../host.js'`, with one more `../` for each folder below it.
 
-function call(method, path, body) {
-  return new Promise((resolve, reject) => {
-    const id = next++;
-    waiting.set(id, {resolve, reject});
-    parent.postMessage({type: 'jllm:request', id, method, path, body}, '*');
-  });
-}
+| Export | Use |
+|---|---|
+| everything of Vue | `ref`, `computed`, `onMounted`, ... Do not ship another copy of Vue |
+| `api(path, options)`, `post(path, body)`, `put(path, body)`, `del(path)` | a call with the session of the user; returns the JSON, throws an `Error` with the message of the server and its `status` |
+| `url(path)` | the same address for an `EventSource`, a link or a download |
+| `toast(text, type)` | a short message; type `'success'` or `'error'` |
+| `openItem(key, param)` | opens a menu item, of this or another plugin |
+| `updateItem(key, fields)` | changes what the menu shows of an item, also while its screen is closed |
+| `KeyValueTable`, `ToolPicker`, `wildcard` | the table of names and values, the tree of tools, and the match of its patterns |
 
-addEventListener('message', e => {
-  if (e.source !== parent) return;
-  const m = e.data;
-  if (m.type === 'jllm:response') {
-    const w = waiting.get(m.id);
-    waiting.delete(m.id);
-    if (m.status >= 200 && m.status < 300) w.resolve(m.body);
-    else w.reject(new Error(m.body?.error || 'Error ' + m.status));
-  } else if (m.type === 'jllm:theme') document.body.dataset.theme = m.theme;
-  else if (m.type === 'jllm:event' && m.event === 'added') load();
-});
+- Write addresses as `/api/...` and pass them to `api` or `url`: the application may run under a context path.
+- The component gets two props: `me`, the signed-in user (`id`, `name`, `role`), and `param`, what `openItem` was called with, or `null`
+  when the user chose the menu entry. `openItem` always makes a new screen, also for the item already open.
+- `updateItem` changes only the fields it is given: `badge` (a number after the label; nothing for 0), `badgeLabel` (the same for
+  a screen reader), `notice` (a line in the chat with a button that opens the item) and `hidden` (out of the menu).
+- Module state is kept while the user moves between the screens; what a component starts it must stop in `onUnmounted`.
+- `me.role` only decides what to show. The endpoint checks the rights of the user, as in [step 4](#4-the-web-half-endpoints-and-storage).
+- A component that fails shows its error in its own view, and the rest of the application goes on. The browser console has the
+  whole error.
+- Show text of users with `{{ }}`, never with `v-html`: what it runs has the session of whoever looks at it.
 
-const $ = id => document.getElementById(id);
+### Styles and files
 
-async function load() {
-  const r = await call('GET', '/notes');
-  $('greeting').textContent = r.greeting;
-  $('notes').replaceChildren(...r.notes.map(n => {
-    const li = document.createElement('li');
-    li.textContent = n.text; // never innerHTML: the text comes from a user
-    return li;
-  }));
-}
-
-$('add').addEventListener('submit', async e => {
-  e.preventDefault();
-  $('error').textContent = '';
-  try {
-    await call('POST', '/notes', {text: $('text').value});
-    $('text').value = '';
-  } catch (err) { $('error').textContent = err.message; }
-});
-
-load();
-```
-
-| Message | Direction | Content |
-|---|---|---|
-| `jllm:request` | page to host | `id`, `method` (GET, POST, PUT, DELETE), `path` relative to `/api/plugins/<id>`, `body` |
-| `jllm:response` | host to page | `id`, `status`, `body`. Status 0: the server did not answer |
-| `jllm:event` | host to page | `event` (the type), `data`: what `events().push` sent |
-| `jllm:theme` | host to page | `theme`: `dark` or `light` |
-
-- Scripts, styles, images and fonts load only from the plugin's own folder: no CDN, no inline script.
-- Keep to one HTML document and switch views in it. When the frame loads another document, the host closes the bridge.
-- Handle forms in JavaScript with `preventDefault()`; a form that submits by itself is blocked.
+- The stylesheet applies to the whole application: start every selector with a class of the plugin, as `.notes` above.
+- Use the variables of the application (`--bg`, `--surface`, `--surface2`, `--border`, `--accent`, `--text`, `--text-muted`, `--green`, `--red`,
+  `--yellow`) and its classes (`btn-primary`, `btn-sm`, `btn-danger`, `card`, `muted`, `small`, `empty`, `error`, `badge`, `field`).
+- The files are served **without sign-in** at `/plugins/<id>/ui/`, so they must not contain secrets. Only the declared
+  folder of the jar is served, and nothing while the plugin is off.
+- File and folder names use letters, digits, `.`, `_` and `-`, and do not start with a dot.
+- The `Content-Security-Policy` of the web application holds: scripts, styles, images and calls come from this server only. No
+  CDN, no inline script, no `data:` image.
 
 ## 8. Install and enable
 
@@ -461,7 +505,7 @@ load();
 4. Restart: a plugin is loaded only at the start.
 
 A loaded plugin can be switched off in Admin > Plugins without a restart, on every node: its tools, commands, endpoints,
-page and document readers refuse, its hooks do nothing (except `AUDIT`), and all work again when it is back on. The tools
+screens and document readers refuse, its hooks do nothing (except `AUDIT`), and all work again when it is back on. The tools
 stay in the list the model sees, so a chat keeps its prompt cache. Work in progress goes on. What the plugin does by itself (a
 timer, a service other plugins call) is its own job: ask `PluginSwitch.isOn(services, ID)` there. A built-in tool it
 replaced comes back only after a restart. The plugins the application passes itself (audit, limits) are switched by a
@@ -519,6 +563,28 @@ void anAdministratorChangesTheSettings() {
 `change` types the value, saves, and checks the request and the answer; the server side is the real settings API, which calls
 `validateSettings`. The plugin is never installed.
 
+The same module runs a screen, with the real scripts of the web application on a simulated page and canned answers:
+
+```java
+@Test
+void aNoteIsAdded() {
+    UiStub server = new UiStub()
+            .answer("GET", "/api/plugins/notes/notes", 200, "{\"greeting\":\"Your notes\",\"notes\":[]}")
+            .answer("POST", "/api/plugins/notes/notes", 200, "{\"text\":\"hello\"}");
+    try (UiPage page = UiPage.screen(server, new NotesWebPlugin(), "list", "{me: {id: 'ann', name: 'Ann', role: 'user'}, param: null}")) {
+        assertEquals("Your notes, Ann", page.text(".notes h2"));
+        page.type(".notes input", "hello");
+        page.click("Add");
+        assertEquals("[{\"text\":\"hello\"}]", server.sent("POST", "/api/plugins/notes/notes").toString());
+    }
+}
+```
+
+`UiPage.application(server)` opens the whole web application instead, to test the menu, the badge and `start.js`;
+`server.push("notes", "added", "{}")` sends an event of the plugin; `UiTemplates.compile(...)` finds a template that does not
+compile. There is no layout and no browser policy there: look at the screen in a browser too. The tests of
+[jllm-workflow-web](../../libs/plugins/jllm-workflow-web/src/test/java/org/kendar/llm/workflowweb) are complete examples.
+
 `PluginMerge`, `MemoryPluginStorage`, `ServiceRegistry` and `WebPluginHost` are in `org.kendar.llm.harness.plugin`; add
 `jllm-harness` and JUnit with scope `test`. To test tools with a scripted model see [testing](extending.md#12-testing).
 
@@ -533,7 +599,10 @@ void anAdministratorChangesTheSettings() {
 | `has an invalid description: ...` | a field or a connection is declared wrongly; the message names it |
 | `connection 'x' of plugin 'y' is not configured` | an administrator must set its issuer or token URL, then restart |
 | A setting changes nothing | it is read only in `install` and not declared with `needsRestart()` |
-| A page is blank | look at the browser console: usually an inline script, a file from another server, or `fetch` |
+| `The screen X failed: ...` in the view | the component threw, or its file or one it imports is missing; the browser console has the whole error |
+| The menu entry is missing | the plugin is off or not loaded, or its script hid the item |
+| A part of a screen is empty | its template does not compile: look at the browser console |
+| A file of the screen is a 404 | it is outside the declared folder, or its name has other characters than letters, digits, `.`, `_`, `-` |
 | `ClassCastException` between equal class names | a `jllm-*` jar is packed inside the plugin |
 
 The start log has one line that sums up what loaded: `plugins loaded: [...], disabled: [...], not listed: [...]`.

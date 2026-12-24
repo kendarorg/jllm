@@ -83,7 +83,7 @@ export default {
         backupNote.value = r.message;
       } catch (e) { backupNote.value = e.message; }
     }
-    const backupUrl = () => '/api/me/sandbox/backup?chat=' + encodeURIComponent(chosenChat.value);
+    const backupUrl = () => 'api/me/sandbox/backup?chat=' + encodeURIComponent(chosenChat.value);
 
     // connections: logins and tokens of REST APIs, MCP servers, providers and plugins (never shown here)
     const connections = ref(null);

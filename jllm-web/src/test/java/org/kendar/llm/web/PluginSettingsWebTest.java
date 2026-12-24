@@ -7,12 +7,13 @@ import org.kendar.llm.harness.auth.LoginRequiredException;
 import org.kendar.llm.harness.identity.User;
 import org.kendar.llm.harness.identity.UserRepository;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
+import org.kendar.llm.harness.plugin.MenuItem;
 import org.kendar.llm.harness.plugin.PluginConnections;
 import org.kendar.llm.harness.plugin.PluginDescriptor;
+import org.kendar.llm.harness.plugin.PluginMenu;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.kendar.llm.harness.plugin.PluginSettings;
 import org.kendar.llm.harness.plugin.SettingField;
-import org.kendar.llm.harness.plugin.UiEntry;
 import org.kendar.llm.harness.plugin.UserConnection;
 import org.kendar.llm.harness.plugin.WebContext;
 import org.kendar.llm.harness.plugin.WebPlugin;
@@ -34,7 +35,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** The plugins over real HTTP: settings per level, tokens of the connections, and the isolated pages. */
+/** The plugins over real HTTP: settings per level, tokens of the connections, and the files of the menu items. */
 class PluginSettingsWebTest {
 
     private static final class UiProbe implements HarnessPlugin {
@@ -48,14 +49,14 @@ class PluginSettingsWebTest {
 
         @Override
         public PluginDescriptor describe() {
-            return new PluginDescriptor("Has a page, settings and two tokens.", List.of(
+            return new PluginDescriptor("Has a menu item, settings and two tokens.", List.of(
                     SettingField.of("greeting", SettingField.Type.STRING, "Greeting").withDefault("hello")
                             .withLevels(SettingField.Level.GLOBAL, SettingField.Level.ROLE, SettingField.Level.USER),
                     SettingField.of("limit", SettingField.Type.INT, "Limit").withDefault(5)
                             .withLevels(SettingField.Level.GLOBAL, SettingField.Level.ROLE)),
                     List.of(new UserConnection("own", "Own account", UserConnection.Kind.TOKEN, true),
                             new UserConnection("team", "Team account", UserConnection.Kind.TOKEN, false)),
-                    new UiEntry("Probe", "P", "/uiprobe/", "index.html"));
+                    new PluginMenu("/menuprobe/", List.of(new MenuItem("gauge", "Gauge", "G", 1, "screens/gauge.js")), "gauge.css", null));
         }
 
         @Override
@@ -198,52 +199,49 @@ class PluginSettingsWebTest {
     }
 
     @Test
-    void aPageIsServedIsolatedWhateverPolicyIsConfigured() throws Exception {
+    void theFilesOfAMenuArePublicAndHaveTheHeadersOfTheWebUi() throws Exception {
+        String files = "/plugins/uiprobe/ui/";
         for (String configured : new String[]{"", "off"}) {
             try (ConfigurableApplicationContext c = RealHttpApp.start(home, "w" + configured, null, List.of(new UiProbe()),
                     "--server.servlet.context-path=/jllm", "--jllm.web.content-security-policy=" + configured)) {
                 Client cl = new Client(c);
-                HttpResponse<String> js = cl.send("GET", "/plugins/uiprobe/ui/app.js", null); // nobody is signed in
+                HttpResponse<String> index = cl.send("GET", "/", null);
+                HttpResponse<String> js = cl.send("GET", files + "screens/gauge.js", null); // nobody is signed in
                 assertEquals(200, js.statusCode());
                 assertEquals("text/javascript;charset=UTF-8", header(js, "Content-Type"));
-                assertEquals("nosniff", header(js, "X-Content-Type-Options"));
                 assertEquals("no-cache", header(js, "Cache-Control"));
-                assertEquals("*", header(js, "Access-Control-Allow-Origin"));
-                assertTrue(js.headers().firstValue("Access-Control-Allow-Credentials").isEmpty());
-                List<String> policies = js.headers().allValues("Content-Security-Policy");
-                assertEquals(1, policies.size(), "a second policy would block the frame: " + policies);
-                String policy = policies.get(0);
-                assertTrue(policy.contains("script-src " + cl.base + "/plugins/uiprobe/ui/;"), policy);
-                assertTrue(policy.contains("frame-ancestors 'self'") && policy.contains("connect-src 'none'")
-                        && policy.endsWith("sandbox allow-scripts allow-forms"), policy);
-                assertEquals("text/html;charset=UTF-8", header(cl.send("GET", "/plugins/uiprobe/ui/index.html", null), "Content-Type"));
-
-                // the web UI may frame its own pages, nobody may frame it
-                HttpResponse<String> index = cl.send("GET", "/", null);
-                assertTrue(index.headers().firstValue("Access-Control-Allow-Origin").isEmpty());
-                if (configured.isEmpty()) {
-                    String own = header(index, "Content-Security-Policy");
-                    assertTrue(own.contains("default-src 'self'") && !own.contains("frame-src")
-                            && own.contains("frame-ancestors 'none'"), own);
+                assertEquals("nosniff", header(js, "X-Content-Type-Options"));
+                assertTrue(js.headers().firstValue("Access-Control-Allow-Origin").isEmpty());
+                for (String name : List.of("Content-Security-Policy", "Referrer-Policy", "Permissions-Policy")) {
+                    assertEquals(index.headers().allValues(name), js.headers().allValues(name));
                 }
+                List<String> policy = js.headers().allValues("Content-Security-Policy");
+                assertEquals(configured.isEmpty() ? 1 : 0, policy.size());
+                if (configured.isEmpty()) assertTrue(policy.get(0).contains("default-src 'self'") && policy.get(0).contains("frame-ancestors 'none'"));
+                assertEquals("text/css;charset=UTF-8", header(cl.send("GET", files + "gauge.css", null), "Content-Type"));
 
                 assertEquals(200, cl.login("admin", "admin"));
-                JsonNode pages = json(cl.send("GET", "/api/plugins", null));
-                JsonNode page = null;
-                for (JsonNode p : pages) if ("uiprobe".equals(p.path("id").asText())) page = p;
-                assertNotNull(page, pages.toString());
-                assertEquals("plugins/uiprobe/ui/index.html", page.path("url").asText());
-                assertEquals("Probe", page.path("label").asText());
+                HttpResponse<String> listed = cl.send("GET", "/api/plugins", null);
+                assertEquals("no-store", header(listed, "Cache-Control"));
+                JsonNode probe = null;
+                for (JsonNode p : json(listed)) if ("uiprobe".equals(p.path("id").asText())) probe = p;
+                assertNotNull(probe, listed.body());
+                assertEquals("{\"id\":\"uiprobe\",\"items\":[{\"id\":\"gauge\",\"label\":\"Gauge\",\"icon\":\"G\",\"order\":1,"
+                        + "\"url\":\"plugins/uiprobe/ui/screens/gauge.js\"}],\"style\":\"plugins/uiprobe/ui/gauge.css\"}", probe.toString());
                 assertEquals(404, cl.send("GET", "/api/plugins/nope/x", null).statusCode(), "the calls of a plugin keep their route");
 
                 int port = URI.create(cl.base).getPort();
-                for (String path : List.of("/plugins/uiprobe/ui/../../application.properties", "/plugins/uiprobe/ui/%2e%2e/application.properties",
-                        "/plugins/uiprobe/ui/..%2fapplication.properties", "/plugins/uiprobe/ui/%2e%2e%2f%2e%2e%2fapplication.properties",
-                        "/plugins/uiprobe/ui/%252e%252e/application.properties", "/plugins/uiprobe/ui/..;/application.properties",
-                        "/plugins/uiprobe/ui/..%5capplication.properties", "/plugins/uiprobe/ui/x/../index.html",
-                        "/plugins/uiprobe/ui/", "/plugins/uiprobe/ui", "/plugins/nope/ui/index.html")) {
-                    String answer = raw(port, "/jllm" + path);
+                assertTrue(raw(port, "/jllm" + files + "gauge.css").startsWith("HTTP/1.1 200"));
+                for (String path : List.of("../../application.properties", "%2e%2e/application.properties", "..%2fapplication.properties",
+                        "%2e%2e%2f%2e%2e%2fapplication.properties", "%252e%252e/application.properties", "..%252fapplication.properties",
+                        "..;/application.properties", "..%5capplication.properties", "..\\application.properties", "screens%5cgauge.js",
+                        "screens%2fgauge.js", "screens%252fgauge.js", "screens/../gauge.css", "x/../gauge.css", "/gauge.css", "https://evil.test/a.js",
+                        "gauge.css;x=1", "", "screens", "a" + "/a".repeat(3000))) {
+                    String answer = raw(port, "/jllm" + files + path);
                     assertTrue(answer.matches("(?s)HTTP/1.1 40[04].*"), path + ": " + answer.lines().findFirst().orElse(""));
+                }
+                for (String path : List.of("/plugins/uiprobe/ui", "/plugins/nope/ui/gauge.css")) {
+                    assertTrue(raw(port, "/jllm" + path).startsWith("HTTP/1.1 404"), path);
                 }
             }
         }

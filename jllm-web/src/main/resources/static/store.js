@@ -354,7 +354,7 @@ function connect() {
   closeStream();   // at most one stream: a second connect must not leak the first
   const id = store.chatId;
   if (!id) return;
-  const source = new EventSource(`/api/chat/${id}/events?after=${store.lastSeq}`);
+  const source = new EventSource(`api/chat/${id}/events?after=${store.lastSeq}`);
   es = source;
   EVENTS.forEach(t => source.addEventListener(t, e => {
     if (es !== source || store.chatId !== id) return;

@@ -22,7 +22,7 @@ Add `org.kendar.llm:jllm-web-spring-starter`. Its auto-configuration (`JllmWebAu
 | `SecurityHeadersFilter` | `Content-Security-Policy` (`jllm.web.content-security-policy`: blank = built-in, `off` = none), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` |
 | `ChatApi`, `FilesApi`, `OAuthApi`, `PluginApi`, `PluginPages` | the handlers |
 | `ChatController`, `FilesController`, `OAuthController`, `PluginController` | `/api/chat/**`, `/api/chat/{id}/fs/**`, OAuth, `/api/plugins/**` |
-| `PluginPageController` | `GET /api/plugins` and the static files of the plugin pages, `/plugins/{id}/ui/**`: public, with a policy of their own (sandboxed, framed by the web UI only) that `jllm.web.content-security-policy` does not change |
+| `PluginPageController` | `GET /api/plugins` and the static files of the menu items of the plugins, `/plugins/{id}/ui/**`: public, with the same security headers as the rest |
 | `AuthController`, `OidcController`, `MeController`, `AdminController`, `PluginSettingsController` | mounted when the application defines the matching `AuthApi`, `OidcApi`, `MeApi`, `AdminApi` or `PluginSettingsApi` bean (they need the user, role and skill repositories, which the application chooses) |
 
 ## SQL store
