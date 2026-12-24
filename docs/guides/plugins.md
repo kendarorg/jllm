@@ -582,7 +582,8 @@ void aNoteIsAdded() {
 
 `UiPage.application(server)` opens the whole web application instead, to test the menu, the badge and `start.js`;
 `server.push("notes", "added", "{}")` sends an event of the plugin; `UiTemplates.compile(...)` finds a template that does not
-compile. There is no layout and no browser policy there: look at the screen in a browser too. The tests of
+compile, `UiTemplates.patterns(...)` an input `pattern` that a browser ignores. There is no layout and no
+browser policy there: look at the screen in a browser too. The tests of
 [jllm-workflow-web](../../libs/plugins/jllm-workflow-web/src/test/java/org/kendar/llm/workflowweb) are complete examples.
 
 `PluginMerge`, `MemoryPluginStorage`, `ServiceRegistry` and `WebPluginHost` are in `org.kendar.llm.harness.plugin`; add

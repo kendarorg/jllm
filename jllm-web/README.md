@@ -410,13 +410,13 @@ test-only module `libs/web/jllm-test-ui`, never part of a shipped jar:
 | `UiRuntime` | loads the modules of `/static`; event loop with a clock that only `advance` moves. An error logged by a script, or a rejected promise nobody handles, fails the test |
 | `UiPage` | the page and its user: `click("Approve")`, `type`, `press`, `text`. `component(...)` mounts one component, `screen(...)` the one of a menu item of a plugin, `application(...)` the whole app |
 | `UiStub`, `UiHttp` | what answers the requests: canned answers, or a running server over HTTP. The scripts of a plugin come from there too, at their address in the browser: `UiStub.plugin(...)` serves them from its class path |
-| `UiTemplates` | compiles the templates of a folder of components |
+| `UiTemplates` | compiles the templates of a folder of components, and the `pattern` of their inputs |
 | `UiPluginForm` | the settings of a plugin in the forms of the web UI, answered by the real settings API with stores in memory |
 | `src/main/resources/ui/web-api.js`, `dom.js`, `linkedom/` | the browser globals GraalJS lacks; forms, focus and window events that linkedom lacks |
 
 `UiApplicationTest` signs in, chats, answers approvals and edits a role on a real server with the `fake` model.
 `UiPluginMenuTest` opens the menu items of a small plugin on a real server under a context path. `UiTemplatesTest` compiles
-the template of every component. Not covered, since there is
+the template of every component and the `pattern` of every input. Not covered, since there is
 no layout and no browser policy: CSS, scrolling, the geometry of `FlowCanvas`, the CSP.
 
 Each plugin of `libs/plugins` that declares settings has a `*SettingsFormTest` in its own module: the form is drawn from its
