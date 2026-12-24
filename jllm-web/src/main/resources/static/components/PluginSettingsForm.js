@@ -27,6 +27,8 @@ export default {
 
     const canLock = f => props.level === 'GLOBAL' && f.locked !== undefined;
     const readOnly = f => props.level === 'USER' && f.locked === true;
+    // a field only roles or users set: the administrator can lock it, not give it a global value
+    const lockOnly = f => props.level === 'GLOBAL' && !f.levels.includes('GLOBAL');
     const fresh = f => ({draft: toDraft(f, f.value !== undefined ? f.value : f.effective), own: f.value !== undefined, reset: false});
     const dirty = f => !!drafts[f.key] && !same(drafts[f.key], fresh(f));
     const lockDirty = f => canLock(f) && locks[f.key] !== f.locked;
@@ -116,7 +118,7 @@ export default {
       : f.effective !== undefined && f.effective !== null ? PIN : null;
     const sentence = text => /[.!?]$/.test(text) ? text : text + '.';
     const hasDefault = f => f.default !== undefined && f.default !== null && (f.value !== undefined || f.origin !== 'default');
-    return {drafts, locks, errors, error, saved, busy, canLock, readOnly, edit, action, sentence, setLock, discard, changed, submit,
+    return {drafts, locks, errors, error, saved, busy, canLock, readOnly, lockOnly, edit, action, sentence, setLock, discard, changed, submit,
       id, described, from, hasDefault, range, show, origin};
   },
   template: `
@@ -127,6 +129,12 @@ export default {
         <output class="plugin-value">{{ show(f, f.effective) }}</output>
         <p :id="id(f) + '-from'" class="muted small">Set by the administrator</p>
         <p v-if="f.help" class="muted small">{{ f.help }}</p>
+      </template>
+      <template v-else-if="lockOnly(f)">
+        <div class="plugin-field-head"><span :id="id(f) + '-label'" class="plugin-field-name">{{ f.label }}</span></div>
+        <p class="muted small"><template v-if="f.help">{{ sentence(f.help) }} </template>It has no global value.</p>
+        <label v-if="canLock(f)" class="tp-check"><input type="checkbox" role="switch" :checked="!locks[f.key]"
+          @change="setLock(f, !$event.target.checked)" /> Users can change this</label>
       </template>
       <template v-else>
         <div class="plugin-field-head">

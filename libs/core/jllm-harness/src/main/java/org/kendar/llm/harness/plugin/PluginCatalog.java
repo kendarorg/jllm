@@ -61,6 +61,9 @@ public final class PluginCatalog {
             d = plugin.describe();
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException("Plugin '" + plugin.id() + "' has an invalid description: " + e.getMessage(), e);
+        } catch (AbstractMethodError e) { // a jar compiled before describe() existed
+            throw new IllegalStateException("Plugin '" + plugin.id() + "' (" + source + ") was built for another version of "
+                    + "jllm: it has no describe(). Build it again, or list its jar in .jarignore", e);
         }
         if (d == null) throw new IllegalStateException("Plugin '" + plugin.id() + "' does not describe itself");
         Found f = plugins.computeIfAbsent(plugin.id(), k -> new Found());

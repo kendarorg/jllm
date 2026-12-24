@@ -59,7 +59,7 @@ The file tools never follow a symlink or junction that leaves a chat's work dir:
 | `jllm.store`, `jllm.sql.url`, `.user`, `.password`, `.pool`, `.seed`, `.driver-dir` | `sql` with the SQL starter, else `file` | where users, roles, chats, tokens and settings live; see [SQL store](#sql-store). `jllm.webauth-dir` (default `webauth`) is the file store folder and the default place of the SQLite file |
 | `jllm.admin.provider-env-allow` | `*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*` | environment variable names an admin may reference as `${NAME}` in a provider (comma separated, `*` wildcard); anything else is refused |
 | `jllm.plugin-dir` | `./plugins` when it exists | directory of plugin jars |
-| `jllm.plugins.<id>.enabled`, `jllm.plugins.<id>.settings.*` | none | per-plugin switch and settings; win over the `plugins` section of the settings file |
+| `jllm.plugins.<id>.enabled`, `jllm.plugins.<id>.settings.*` | none | per-plugin switch and settings; win over the `plugins` section of the settings file. What an administrator saves in Admin > Plugins wins over both, key by key; a reset gives the value here back |
 | env `JLLM_UPLOAD_MAX_FILE_SIZE`, `JLLM_UPLOAD_MAX_REQUEST_SIZE` | 100MB, 200MB | multipart upload limits |
 
 ## Virtual configuration

@@ -33,6 +33,7 @@ Then pick the path that matches your role.
 | [Fake provider](guides/fake-provider.md) | offline model for demos and tests: echo, tool calls, canned replies |
 | [JavaScript sandbox](guides/js.md) | scripting with no host access of its own; reaches the world only through the role's tools |
 | [Flows](guides/workflow.md) | deterministic business processes |
+| [How to create a plugin](guides/plugins.md) | a plugin step by step: tools, commands, settings, user connections, endpoints, a page |
 | [Extending](guides/extending.md) | custom tools, hooks, plugins, policies, model providers, stores |
 
 ## Operating

@@ -212,6 +212,7 @@ Set `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`, `GROK_API_KEY`, `QWEN_API_KEY`) fi
 | [SANDBOX](../guides/sandbox.md) | the four sandbox executors: directories, isolation, Docker settings |
 | [MCP](../guides/mcp.md) | MCP servers and OpenAPI REST APIs as tools |
 | [SKILLS](../guides/skills.md) | skills, instruction files, agent prompts |
+| [How to create a plugin](../guides/plugins.md) | a plugin step by step: settings, user connections, endpoints, a page |
 | [EXTENDING](../guides/extending.md) | custom tools, hooks, plugins, policies, model providers, agent types, context strategies, stores, sandbox, tests |
 | [CACHES](caches.md) | prompt-cache layout, compaction, mnemonic and scope algorithms |
 | [INTERNALS](internals.md) | architecture, run lifecycle, loop, approvals, sub-agents, concurrency, persistence |

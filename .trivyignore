@@ -2,3 +2,5 @@
 # (no XsltView/ViewResolver/template engine, no SseEmitter), so neither path is reachable. Remove on Spring Boot 4.
 CVE-2026-47884
 CVE-2026-47890
+CVE-2026-59313
+
