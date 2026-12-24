@@ -74,6 +74,9 @@ public final class Main {
     private static final long STOP_ANSWER_MILLIS = 30_000;
     private static volatile long runStart;
     private static volatile long lastInterrupt;
+    /** Ctrl+C presses in a row, each within two seconds of the one before. */
+    private static int interrupts;
+    private static long lastPress;
 
     private Main() {
     }
@@ -95,7 +98,8 @@ public final class Main {
     static java.util.function.BiFunction<Map<String, String>, Path, Term> terminal = Term::open;
 
     public static void main(String[] argv) {
-        System.exit(exitCode(argv));
+        org.kendar.llm.commons.ForceQuit.install();
+        org.kendar.llm.commons.ForceQuit.exit(exitCode(argv));
     }
 
     /** How long a run cancelled by {@code --timeout} may take to stop before the CLI stops waiting for it. */
@@ -222,7 +226,10 @@ public final class Main {
         AgentHarnessBuilder builder = new AgentHarnessBuilder();
         if (a.containsKey("plugin-dir")) builder.pluginDir(Path.of(a.get("plugin-dir")));
         else if (java.nio.file.Files.isDirectory(Path.of("plugins"))) builder.pluginDir(Path.of("plugins"));
+        var services = new org.kendar.llm.harness.plugin.ServiceRegistry(); // the plugins keep their documents in the project
+        services.publish(org.kendar.llm.harness.plugin.PluginStorages.class, provider.pluginStorages());
         AgentHarness harness = builder
+                .services(services)
                 .activeProvider(choice.name())
                 .sessionProvider(choice.session())
                 .config(config)
@@ -269,6 +276,7 @@ public final class Main {
         names.put("/price", "prices of the providers, USD per 1M tokens: /price [provider [in out cacheRead cacheWrite reasoning | clear]]");
         names.put("/settings", "export or import the user settings file: /settings export|import <file>");
         term = a.containsKey("prompt") ? null : terminal.apply(names, cwdSandbox.historyRoot().resolve("cli-history"));
+        org.kendar.llm.commons.ForceQuit.install(); // again: the terminal library sets its own handler
         renderer = new Renderer(Main::say, Main::sayErr, term != null);
         say("project dir: " + harness.sandbox().location() + (settings.dockerSandbox()
                 ? " (shell commands run in a container from docker image " + config.sandbox().docker().image()
@@ -457,12 +465,18 @@ public final class Main {
             while (true) {
                 String l = term.readLine(Term.PROMPT, () -> {
                     long now = System.currentTimeMillis();
+                    interrupts = now - lastPress < 2000 ? interrupts + 1 : 1;
+                    lastPress = now;
+                    if (interrupts >= 3) { // whatever is asked or still stopping
+                        term.close();
+                        Runtime.getRuntime().halt(org.kendar.llm.commons.ForceQuit.EXIT_CODE);
+                    }
                     if (rejectPendingApproval(harness, in)) {
                         lastInterrupt = 0; // a second ctrl+c stops the run, it does not exit
                         return;
                     }
                     if (running) requestStop(harness, chat.id);
-                    else if (now - lastInterrupt < 2000) System.exit(0);
+                    else if (now - lastInterrupt < 2000) org.kendar.llm.commons.ForceQuit.exit(0);
                     else say(Renderer.DIM + "(press ctrl+c again to exit)" + Renderer.RESET);
                     lastInterrupt = now;
                 });
@@ -651,7 +665,7 @@ public final class Main {
                     exitPending = false;
                     if (typed.strip().toLowerCase().startsWith("y")) {
                         harness.cancel(chatId, false);
-                        System.exit(0);
+                        org.kendar.llm.commons.ForceQuit.exit(0);
                     }
                     say("Continuing.");
                     continue;

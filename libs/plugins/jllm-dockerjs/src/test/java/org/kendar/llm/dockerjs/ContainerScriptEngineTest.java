@@ -59,6 +59,24 @@ class ContainerScriptEngineTest {
     }
 
     @Test
+    void theLimitsOfTheRequestWinOverThoseTheEngineWasOpenedWith() throws Exception {
+        FakeRunner f = new FakeRunner(r -> r.done(true, OK_JSON, "", null));
+        var limits = org.kendar.llm.js.JsSettings.from(Wire.MAPPER.readTree("{\"maxTimeoutSeconds\":3,\"maxWallSeconds\":4,"
+                + "\"statementLimit\":5,\"maxInnerCalls\":6,\"maxStackFrames\":7,\"maxAstDepth\":8,\"maxHeapMemory\":9}"));
+        try (ContainerScriptEngine e = engine(f)) {
+            assertTrue(e.run(run("a").request("code", 60, Fixtures.tools("a")).withLimits(limits)).ok());
+        }
+        JsonNode l = f.runners.get(0).start.path("limits");
+        assertEquals(3000, l.path("timeoutMs").asLong());
+        assertEquals(4000, l.path("wallMs").asLong());
+        assertEquals(5, l.path("statementLimit").asLong());
+        assertEquals(6, l.path("maxCalls").asInt());
+        assertEquals(7, l.path("maxStackFrames").asInt());
+        assertEquals(1000, l.path("maxAstDepth").asInt(), "that of the start, as the memory");
+        assertEquals(256L << 20, l.path("heapBytes").asLong());
+    }
+
+    @Test
     void unknownToolGoesThroughThePolicyAndIsRefusedWithoutEndingTheRun() {
         FakeRunner f = new FakeRunner(r -> {
             JsonNode refused = r.call(1, "bash", "{}");
@@ -273,7 +291,7 @@ class ContainerScriptEngineTest {
             r.done(false, null, "partial", "Cancelled");
         });
         ScriptRequest req = new ScriptRequest("run", "chat-1", "code", 30, Fixtures.tools("a"), run("a").policy,
-                stop::get, null);
+                stop::get, null, null);
         JsResult res;
         try (ContainerScriptEngine e = engine(polite)) {
             res = e.run(req);
@@ -292,7 +310,7 @@ class ContainerScriptEngineTest {
         long t0 = System.nanoTime();
         try (ContainerScriptEngine e = engine(stubborn)) {
             res = e.run(new ScriptRequest("run", "chat-1", "code", 30, Fixtures.tools("a"), run("a").policy,
-                    () -> true, null));
+                    () -> true, null, null));
         }
         assertFalse(res.ok());
         assertEquals("Cancelled by the user", res.error());
@@ -307,7 +325,7 @@ class ContainerScriptEngineTest {
         JsResult res;
         try (ContainerScriptEngine e = engine(f)) {
             res = e.run(new ScriptRequest("run", "chat-1", "code", 30, Fixtures.tools("a"), run("a").policy,
-                    () -> true, () -> true));
+                    () -> true, () -> true, null));
         }
         assertFalse(res.ok());
         assertEquals(1, f.kills.size());
@@ -472,7 +490,7 @@ class ContainerScriptEngineTest {
             }
 
             @Override
-            public void restartContainer(String chatId) {
+            public void restartContainer(String chatId, String runId) {
             }
         };
         try (ContainerScriptEngine e = new ContainerScriptEngine(Fixtures.settings(300, 200, 4), Fixtures.fast(), bad)) {

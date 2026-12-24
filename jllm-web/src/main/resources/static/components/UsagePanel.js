@@ -23,7 +23,7 @@ export default {
     const rows = computed(() => (data.value && data.value.users) || []);
     const usd = n => '$' + Number(n || 0).toFixed(4);
     const hits = r => r.limitHits ? r.limitHits + ' (' + Object.entries(r.limitHitsByKey || {}).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '0';
-    const csvHref = computed(() => '/api/admin/usage.csv?period=' + encodeURIComponent(period.value));
+    const csvHref = computed(() => 'api/admin/usage.csv?period=' + encodeURIComponent(period.value));
     const installDemo = guard(async () => {
       const roles = demoRoles.value.split(',').map(s => s.trim()).filter(Boolean);
       const r = await post('/api/admin/demo/install', {roles});

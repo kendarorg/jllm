@@ -32,9 +32,10 @@ public final class SetupFile {
      * @param draftDir the draft folder of the last run
      * @param choices  the wizard choices; null before group 0 is saved
      * @param run      the run options of group 8; null = defaults
+     * @param publicUrl the public URL of jllm-web given in group 2; null = not given
      */
-    public record Content(String draftDir, WizardChoices choices, Run run) {
-        static final Content EMPTY = new Content(null, null, null);
+    public record Content(String draftDir, WizardChoices choices, Run run, String publicUrl) {
+        static final Content EMPTY = new Content(null, null, null, null);
     }
 
     /**
@@ -84,15 +85,24 @@ public final class SetupFile {
     }
 
     public synchronized void writeDraftDir(Path draftDir) {
-        update(c -> new Content(draftDir.toString(), c.choices(), c.run()));
+        update(c -> new Content(draftDir.toString(), c.choices(), c.run(), c.publicUrl()));
     }
 
     public synchronized void writeChoices(WizardChoices choices) {
-        update(c -> new Content(c.draftDir(), choices, c.run()));
+        update(c -> new Content(c.draftDir(), choices, c.run(), c.publicUrl()));
     }
 
     public synchronized void writeRun(Run run) {
-        update(c -> new Content(c.draftDir(), c.choices(), run));
+        update(c -> new Content(c.draftDir(), c.choices(), run, c.publicUrl()));
+    }
+
+    public synchronized Optional<String> publicUrl() {
+        return Optional.ofNullable(read().publicUrl());
+    }
+
+    /** @param publicUrl null clears it */
+    public synchronized void writePublicUrl(String publicUrl) {
+        update(c -> new Content(c.draftDir(), c.choices(), c.run(), publicUrl));
     }
 
     private void update(UnaryOperator<Content> change) {
@@ -141,7 +151,7 @@ public final class SetupFile {
             w = new WizardChoices(w.ui(), store, w.level(), w.authMode(), w.oidc(), map.apply(w.pluginDir()),
                     map.apply(w.webJar()), map.apply(w.cliJar()));
         }
-        return new Content(map.apply(c.draftDir()), w, c.run());
+        return new Content(map.apply(c.draftDir()), w, c.run(), c.publicUrl());
     }
 
     /** A path inside the folder of setup.json becomes relative to it, with forward slashes; any other stays as given. */

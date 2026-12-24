@@ -18,7 +18,6 @@ final class ConstrainedProfile implements JsProfile {
     private final boolean sandboxLimits;
     private final boolean debug;
     private final OutputStream debugSink;
-    private final ResourceLimits limits;
     private final Engine engine;
 
     ConstrainedProfile(JsSettings settings, boolean sandboxLimits) {
@@ -31,7 +30,6 @@ final class ConstrainedProfile implements JsProfile {
         this.sandboxLimits = sandboxLimits;
         this.debug = debug;
         this.debugSink = debugSink;
-        this.limits = ResourceLimits.newBuilder().statementLimit(settings.statementLimit(), null).build();
         this.engine = buildEngine();
         if (!sandboxLimits) MemoryWatchdog.installGuard(settings.heapKillRatio());
     }
@@ -63,18 +61,18 @@ final class ConstrainedProfile implements JsProfile {
     }
 
     @Override
-    public Context newContext(OutputStream out, long cpuMillis) {
+    public Context newContext(OutputStream out, long cpuMillis, JsSettings limits) {
         Context.Builder b = Context.newBuilder("js", "regex")
                 .engine(engine)
                 .sandbox(SandboxPolicy.CONSTRAINED)
-                .resourceLimits(limits)
+                .resourceLimits(ResourceLimits.newBuilder().statementLimit(limits.statementLimit(), null).build())
                 .out(out)
                 .err(out);
         JsContexts.removeGlobals(b);
         if (sandboxLimits) {
             b.option("sandbox.MaxHeapMemory", Sizes.megabytes(settings.maxHeapMemory()))
                     .option("sandbox.MaxCPUTime", cpuMillis + "ms")
-                    .option("sandbox.MaxStackFrames", Integer.toString(settings.maxStackFrames()))
+                    .option("sandbox.MaxStackFrames", Integer.toString(limits.maxStackFrames()))
                     .option("sandbox.MaxASTDepth", Integer.toString(settings.maxAstDepth()));
         }
         return b.build();

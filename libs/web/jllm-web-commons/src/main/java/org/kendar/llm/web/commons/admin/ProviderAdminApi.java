@@ -57,14 +57,12 @@ public class ProviderAdminApi {
 
     private final VirtualConfigProvider config;
     private final StoredProviders store;
-    private final Object lock = new Object();
+    private final SettingsLease leases;
     private final AgentHarness harness;
     private final UserRepository users;
     private final SettingsSink sink;
-    private final org.kendar.llm.cluster.Cluster cluster;
     /** The cluster lease of a change of the providers. */
     static final String WRITE_LEASE = "settings:providers";
-    private static final java.time.Duration WRITE_WAIT = java.time.Duration.ofSeconds(10);
     private static final ThreadLocal<Boolean> WRITING = ThreadLocal.withInitial(() -> false);
     /** The stored providers and default provider last applied to the harness (JSON), to apply only a change. */
     private volatile String applied;
@@ -81,7 +79,7 @@ public class ProviderAdminApi {
         this.harness = harness;
         this.users = users;
         this.sink = sink;
-        this.cluster = cluster;
+        this.leases = new SettingsLease(cluster, sink);
         this.applied = storedState();
         sink.onChange(sections -> applyStored());
     }
@@ -115,34 +113,16 @@ public class ProviderAdminApi {
 
     /** Runs a change under the local lock and the cluster lease, on a fresh read of the store. */
     private <T> T write(java.util.function.Supplier<T> change) {
-        synchronized (lock) {
+        return leases.write(WRITE_LEASE, "The providers", () -> {
+            WRITING.set(true);
             try {
-                long end = System.nanoTime() + WRITE_WAIT.toNanos();
-                while (!cluster.locks().acquire(WRITE_LEASE, cluster.nodeId(), WRITE_WAIT.multipliedBy(3))) {
-                    if (System.nanoTime() > end) throw new ApiException(409, "The providers are being changed on another node; try again");
-                    lock.wait(100); // the lease is not held yet: other threads of this node may go on
-                }
-            } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
-                throw new ApiException(503, "The providers cannot be changed now: the cluster backend is unavailable");
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new ApiException(503, "Interrupted");
-            }
-            try {
-                sink.reload(); // another node's last change, applied here too
-                WRITING.set(true);
                 T out = change.get();
                 applied = storedState();
                 return out;
             } finally {
                 WRITING.remove();
-                try {
-                    cluster.locks().release(WRITE_LEASE, cluster.nodeId());
-                } catch (org.kendar.llm.cluster.ClusterUnavailableException e) {
-                    // the lease expires by itself
-                }
             }
-        }
+        });
     }
 
     // ---- read

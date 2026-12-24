@@ -31,6 +31,7 @@ import org.kendar.llm.harness.settings.SettingsSource;
 import org.kendar.llm.harness.state.FileStateStore;
 import org.kendar.llm.harness.state.StateStore;
 import org.kendar.llm.harness.tools.ExternalLinks;
+import org.kendar.llm.web.commons.plugins.StoredPluginValues;
 
 import java.nio.file.Path;
 
@@ -84,7 +85,8 @@ public final class HarnessFactory {
      *                       server-only directory); anything else, or none, stops the start. No file of a working or chat
      *                       directory is ever read
      * @param settingsSink   the settings an administrator stored at runtime: their sections join the layers last, so a
-     *                       stored value wins (null: none). Read when the harness is built
+     *                       stored value wins (null: none). Read when the harness is built, but the plugins' values,
+     *                       read at each call ({@link StoredPluginValues})
      * @param sessionStore   the chats (null: files under each chat's history root)
      * @param backupRecords  where the sandbox keeps the backup record of a removed container (the SQL store; null: a
      *                       file per owner). The workspaces go to the snapshot store an administrator chose
@@ -117,9 +119,8 @@ public final class HarnessFactory {
         String pluginDirName = JllmProperties.blankToNull(p.pluginDir());
         if (pluginDirName != null) serverPaths.put("jllm.plugin-dir", Path.of(pluginDirName));
         ChatsDirGuard.check(chatsDir, serverPaths);
-        SettingsSource source = virtualOnly(virtual.settings());
-        if (settingsSink != null) source = settingsSink.over(source);
-        SettingsSource layers = source;
+        SettingsSource files = virtualOnly(virtual.settings());
+        SettingsSource layers = settingsSink == null ? files : withStored(files, settingsSink);
         SettingsSource checked = () -> {
             var all = layers.layers();
             for (var layer : all) PathSettings.check(layer.tree(), layer.origin());
@@ -153,14 +154,16 @@ public final class HarnessFactory {
             b.dockerRemote(p.dockerRemote(), JllmProperties.blankToNull(p.dockerRemoteHost()));
         }
         settings = b.build();
-        if (p.plugins() != null) {
-            for (var e : p.plugins().entrySet()) {
-                if (e.getValue() == null) continue;
-                settings = settings.withPlugin(e.getKey(), e.getValue().enabled(),
-                        e.getValue().settings() == null ? null : mapper.valueToTree(e.getValue().settings()));
-            }
-        }
-        settings = withUntrustedScriptPolicy(settings);
+        // the plugins: settings files, then the properties; what an administrator stored wins, key by key, at the start
+        // and at each call alike
+        var storages = virtual.pluginStorages();
+        var pluginValues = new StoredPluginValues(withPluginProperties(settings, p, mapper).plugins(),
+                withPluginProperties(HarnessSettings.empty().toBuilder().plugins(StoredPluginValues.raw(files)).build(), p, mapper)
+                        .plugins(), settingsSink, storages, services);
+        services.publish(org.kendar.llm.harness.plugin.PluginValues.class, pluginValues);
+        services.publish(StoredPluginValues.class, pluginValues);
+        services.publish(org.kendar.llm.harness.plugin.PluginSwitch.class, pluginValues);
+        settings = withUntrustedScriptPolicy(settings.toBuilder().plugins(pluginValues.atStart()).build());
         services.publish(org.kendar.llm.harness.plugin.PluginsSettings.class,
                 new org.kendar.llm.harness.plugin.PluginsSettings(settings.plugins()));
         HarnessConfig config = HarnessConfigMapper.apply(settings, HarnessConfig.defaults());
@@ -172,8 +175,8 @@ public final class HarnessFactory {
 
         ChatDirLayout sandbox = new ChatDirLayout(chatsDir);
         HistoryRootLock.acquire(sandbox.location()); // one process per base directory; held until the process ends
-        // plugins find the host's plugin storage in the shared registry: the provider's
-        services.publish(org.kendar.llm.harness.plugin.PluginStorages.class, virtual.pluginStorages());
+        // plugins find the host's plugin storage in the shared registry: the provider's, without the area of the host
+        services.publish(org.kendar.llm.harness.plugin.PluginStorages.class, StoredPluginValues.guarded(storages));
         // flows may be marked unattended only by administrators and by roles that have the flag
         services.publish(org.kendar.llm.harness.workflows.UnattendedRoles.class, identity::mayRunUnattended);
         // shell commands from flows: administrators and roles with run-commands (editable in the role editor)
@@ -298,6 +301,33 @@ public final class HarnessFactory {
             }
             return all;
         };
+    }
+
+    /**
+     * The layers, then the stored sections but {@code plugins}: those values replace each other whole and are never
+     * expanded ({@link StoredPluginValues}).
+     */
+    private static SettingsSource withStored(SettingsSource base, SettingsSink sink) {
+        return () -> {
+            var out = new java.util.ArrayList<>(base.layers());
+            sink.layer().ifPresent(l -> {
+                var tree = ((com.fasterxml.jackson.databind.node.ObjectNode) l.tree()).deepCopy();
+                tree.remove(StoredPluginValues.SECTION);
+                if (!tree.isEmpty()) out.add(new org.kendar.llm.harness.settings.SettingsLayer(l.kind(), l.origin(), tree));
+            });
+            return out;
+        };
+    }
+
+    /** The settings with the {@code jllm.plugins} properties over their plugins. */
+    private static HarnessSettings withPluginProperties(HarnessSettings settings, JllmProperties p, ObjectMapper mapper) {
+        if (p.plugins() == null) return settings;
+        for (var e : p.plugins().entrySet()) {
+            if (e.getValue() == null) continue;
+            settings = settings.withPlugin(e.getKey(), e.getValue().enabled(),
+                    e.getValue().settings() == null ? null : mapper.valueToTree(e.getValue().settings()));
+        }
+        return settings;
     }
 
     /** The agents of the settings, the provider's agents replacing those of the same name. */
@@ -538,7 +568,7 @@ public final class HarnessFactory {
     }
 
     /**
-     * Loads the web plugins listed and enabled in the harness settings' {@code plugins} section (properties win). Built
+     * Loads the web plugins listed and enabled in the {@code plugins} the harness started with. Built
      * after the harness, whose plugins they may need.
      */
     public static org.kendar.llm.harness.plugin.WebPluginHost webPluginHost(AgentHarness harness, JllmProperties p) {

@@ -59,7 +59,7 @@ The file tools never follow a symlink or junction that leaves a chat's work dir:
 | `jllm.store`, `jllm.sql.url`, `.user`, `.password`, `.pool`, `.seed`, `.driver-dir` | `sql` with the SQL starter, else `file` | where users, roles, chats, tokens and settings live; see [SQL store](#sql-store). `jllm.webauth-dir` (default `webauth`) is the file store folder and the default place of the SQLite file |
 | `jllm.admin.provider-env-allow` | `*_API_KEY,*_API_TOKEN,JLLM_PROVIDER_*` | environment variable names an admin may reference as `${NAME}` in a provider (comma separated, `*` wildcard); anything else is refused |
 | `jllm.plugin-dir` | `./plugins` when it exists | directory of plugin jars |
-| `jllm.plugins.<id>.enabled`, `jllm.plugins.<id>.settings.*` | none | per-plugin switch and settings; win over the `plugins` section of the settings file |
+| `jllm.plugins.<id>.enabled`, `jllm.plugins.<id>.settings.*` | none | per-plugin switch and settings; win over the `plugins` section of the settings file. What an administrator saves in Admin > Plugins wins over both, key by key; a reset gives the value here back |
 | env `JLLM_UPLOAD_MAX_FILE_SIZE`, `JLLM_UPLOAD_MAX_REQUEST_SIZE` | 100MB, 200MB | multipart upload limits |
 
 ## Virtual configuration
@@ -173,7 +173,9 @@ jllm.web.abuseContact=abuse@example.com                # "Report abuse" link in 
   never changes a role, unless the role mapping is enabled (below).
 - A user with an `externalId` and no password cannot use `/api/login`, has no default password, and the page
   hides password changes for them.
-- Failures go to `/?authError=<code>` (`denied`, `invalid_token`, `unknown_user`, `domain_not_allowed`,
+- Every address of a sign-in is below `jllm.web.public-url`, whose path must be the one the browser sees: with
+  `server.servlet.context-path=/jllm`, or behind a proxy that adds it, `https://example.com/jllm`.
+- Failures go to `<public-url>/?authError=<code>` (`denied`, `invalid_token`, `unknown_user`, `domain_not_allowed`,
   `email_not_verified`, `expired`, `no_role`). An address is limited like the password sign-in (100 attempts per 10 minutes).
 - A pre-created user is linked by a verified email only if their role is not `admin` and not `unattended`: an administrator links
   those (set the `externalId`). Set `jllm.auth.oidc.allowed-domains` so only your domains can sign in or be provisioned.
@@ -241,7 +243,7 @@ jllm.web.abuseContact=abuse@example.com                # "Report abuse" link in 
 Users (create, rename, change role, set or reset password, delete with their own skills), roles (with every tool,
 MCP server and REST API the harness knows, also disabled or failing sources). Global skills are edited in the Skills screen.
 
-### Flows and runs (when the `jllm-workflow-web` plugin answers)
+### Flows and runs (menu items of the `jllm-workflow-web` plugin, while it and `jllm-workflows` are on)
 - **Flows** (every user): personal and global flows. The designer shows the flow structure as a graph on top and the data
   of the selected step below; further tabs for the error handler, tasks and flow settings; raw JSON as a fallback. The
   server validates before every save. Global flows: administrators see and edit all of them (and choose the roles they
@@ -309,6 +311,7 @@ Chat endpoints are under `/api/chat`; the other tables below list their own path
 | `GET /api/chat/{id}/references` | | references of the chat |
 | `GET /api/content-warnings` | | warnings found in loaded files (suspicious content) |
 | `GET/PUT /api/chat/{id}/fs/content`, `POST .../fs/upload`, `POST .../fs/rename`, `GET .../fs/download`, `GET .../fs/glob`, `GET .../fs/tree` | | file explorer over the chat's work directory (FilesApi) |
+| `GET /api/plugins` | | the menu items of the running plugins: `id`, `items` (`id`, `label`, `icon`, `order`, `url`), `style`, `script` |
 | `/api/plugins/{id}/**`, `GET /api/plugins/{id}/events` | | web plugins and their event stream |
 | `GET /auth/oidc/login`, `GET /auth/oidc/callback` | | OpenID Connect sign-in (see above) |
 
@@ -379,7 +382,9 @@ JavaScript objects with a `template` string, so nothing is compiled or transpile
 | `index.html` | stylesheets, mount point |
 | `main.js`, `App.js` | create the app, layout |
 | `store.js` | state, SSE subscription, actions (send, cancel, mode, approvals) |
-| `api.js` | `fetch` wrapper (`api`, `post`) that turns `{error}` into exceptions |
+| `api.js` | `fetch` wrapper (`api`, `post`) that turns `{error}` into exceptions; every address is relative to the page, so it holds under a context path |
+| `pluginMenu.js`, `components/PluginScreen.js` | the menu items of the plugins: their badges, notices and scripts; the component of the open one, whose failures stay in its view |
+| `host.js` | everything a script of a plugin may import: Vue, `api`, `toast`, `openItem`, `updateItem`, `KeyValueTable`, `ToolPicker` |
 | `components/SessionList.js` | chats list, new and delete |
 | `components/ChatToolbar.js` | mode selector, cancel, token and cost meter |
 | `components/MessageStream.js` | messages and grouped tool calls |
@@ -393,6 +398,32 @@ JavaScript objects with a `template` string, so nothing is compiled or transpile
 | `components/SkillEditor.js` | name, description, markdown body of a skill |
 | `components/ApprovalDialog.js` | shows `approvals[0]`; approve, "Allow for this chat" (sends `remember: true`, tool approvals only), reject, edit a proposed context summary |
 | `app.css`, `chat.css`, `files.css`, `admin.css` | styles |
+
+### Tests of the frontend
+
+The `Ui*Test` classes run the scripts above, as shipped, in GraalJS: no browser, no Node. They are part of the normal
+`mvn verify`. The DOM is [linkedom](https://github.com/WebReflection/linkedom), vendored. The driver is the
+test-only module `libs/web/jllm-test-ui`, never part of a shipped jar:
+
+| Class | Role |
+|---|---|
+| `UiRuntime` | loads the modules of `/static`; event loop with a clock that only `advance` moves. An error logged by a script, or a rejected promise nobody handles, fails the test |
+| `UiPage` | the page and its user: `click("Approve")`, `type`, `press`, `text`. `component(...)` mounts one component, `screen(...)` the one of a menu item of a plugin, `application(...)` the whole app |
+| `UiStub`, `UiHttp` | what answers the requests: canned answers, or a running server over HTTP. The scripts of a plugin come from there too, at their address in the browser: `UiStub.plugin(...)` serves them from its class path |
+| `UiTemplates` | compiles the templates of a folder of components, and the `pattern` of their inputs |
+| `UiPluginForm` | the settings of a plugin in the forms of the web UI, answered by the real settings API with stores in memory |
+| `src/main/resources/ui/web-api.js`, `dom.js`, `linkedom/` | the browser globals GraalJS lacks; forms, focus and window events that linkedom lacks |
+
+`UiApplicationTest` signs in, chats, answers approvals and edits a role on a real server with the `fake` model.
+`UiPluginMenuTest` opens the menu items of a small plugin on a real server under a context path. `UiTemplatesTest` compiles
+the template of every component and the `pattern` of every input. Not covered, since there is
+no layout and no browser policy: CSS, scrolling, the geometry of `FlowCanvas`, the CSP.
+
+Each plugin of `libs/plugins` that declares settings has a `*SettingsFormTest` in its own module: the form is drawn from its
+`describe()` and saves through its `validateSettings`. A plugin cannot depend on this module, so there the scripts are read
+from `jllm-web/src/main/resources/static` of the source tree. A change to `PluginsPanel`, `PluginLevelPanel` or
+`PluginSettingsForm` needs those tests too, and a change to `host.js` or what it exports those of `jllm-workflow-web`, which
+tests its screens in the same way: `mvn -pl libs/plugins/jllm-js,libs/plugins/jllm-workflows,libs/plugins/jllm-workflow-web -am test`.
 
 ## Java classes
 

@@ -3,12 +3,16 @@ package org.kendar.llm.trace;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.InvalidPathException;
 import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.llm.Usage;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
+import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
+import org.kendar.llm.harness.plugin.PluginSettings;
+import org.kendar.llm.harness.plugin.SettingField;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -37,7 +41,8 @@ public final class TracePlugin implements HarnessPlugin {
             DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmssSSS").withZone(ZoneOffset.UTC);
 
     private final Path configuredDir;
-    private volatile Path dir;
+    /** The settings of the host; null when the plugin was installed without. */
+    private volatile PluginSettings settings;
     private final Map<String, Run> runs = new ConcurrentHashMap<>();
 
     public TracePlugin() {
@@ -47,16 +52,16 @@ public final class TracePlugin implements HarnessPlugin {
     /** @param dir where the runs go; null for {@code ~/.jllm/trace} */
     public TracePlugin(Path dir) {
         this.configuredDir = dir;
-        this.dir = dir != null ? dir : defaultDir();
     }
 
     public static Path defaultDir() {
         return Path.of(System.getProperty("user.home"), ".jllm", "trace");
     }
 
-    /** The directory in use. */
+    /** The directory new runs go to, as it is set now. */
     public Path dir() {
-        return dir;
+        PluginSettings s = settings;
+        return s == null ? initialDir() : dirOf(s.effective((String) null));
     }
 
     @Override
@@ -65,10 +70,40 @@ public final class TracePlugin implements HarnessPlugin {
     }
 
     @Override
-    public void install(PluginRegistrar r, JsonNode settings) {
+    public PluginDescriptor describe() {
+        return new PluginDescriptor("Writes a trace file of every run: agents, model calls, tool calls, times and tokens. "
+                + "/trace prints the last one.",
+                List.of(SettingField.of("dir", SettingField.Type.STRING, "Trace directory")
+                        .withHelp("A directory of the server; one folder per chat is created in it. "
+                                + "After a change /trace no longer finds the runs of the old one")
+                        .withDefault(initialDir().toString())), null, null);
+    }
+
+    @Override
+    public void validateSettings(JsonNode settings) {
+        dirOf(settings);
+    }
+
+    /** The directory without the setting. */
+    private Path initialDir() {
+        return configuredDir != null ? configuredDir : defaultDir();
+    }
+
+    /** The setting {@code dir}, else {@link #initialDir()}; throws {@link IllegalArgumentException} when it is not a path. */
+    private Path dirOf(JsonNode settings) {
         JsonNode d = settings == null ? null : settings.get("dir");
-        dir = d != null && d.isTextual() && !d.asText().isBlank() ? Path.of(d.asText()).toAbsolutePath().normalize()
-                : configuredDir != null ? configuredDir : defaultDir();
+        if (d == null || !d.isTextual() || d.asText().isBlank()) return initialDir();
+        try {
+            return Path.of(d.asText().strip()).toAbsolutePath().normalize();
+        } catch (InvalidPathException e) {
+            throw new IllegalArgumentException("Plugin 'trace': 'dir' is not a valid path: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void install(PluginRegistrar r, JsonNode settings) {
+        dirOf(settings); // a bad value stops the start
+        this.settings = r.pluginSettings();
         install(r);
     }
 
@@ -91,7 +126,7 @@ public final class TracePlugin implements HarnessPlugin {
             return HookResult.allow();
         });
         r.command("/trace", "Print the trace of the last run (/trace list, /trace <runId>)", (chatId, arg, history) -> {
-            TraceReader reader = new TraceReader(dir);
+            TraceReader reader = new TraceReader(dir());
             String a = arg == null ? "" : arg.trim();
             if (a.equals("list")) {
                 List<Path> all = reader.runs(chatId);
@@ -124,7 +159,7 @@ public final class TracePlugin implements HarnessPlugin {
         synchronized (runs) {
             r = runs.get(key);
             if (r == null) {
-                Path chatDir = dir.resolve(safe(chatId));
+                Path chatDir = dir().resolve(safe(chatId));
                 Files.createDirectories(chatDir);
                 String id = UUID.randomUUID().toString().substring(0, 8);
                 r = new Run(id, chatDir.resolve(STAMP.format(Instant.now()) + "_" + id + ".jsonl"));

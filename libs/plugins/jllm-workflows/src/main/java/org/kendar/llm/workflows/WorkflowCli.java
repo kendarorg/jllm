@@ -63,7 +63,7 @@ public final class WorkflowCli {
         Path base = Path.of(dir);
         registry.switches(new FileFlowToolSwitches(base.resolve("tool-switches")));
         Workflows w = new Workflows(registry, new RunStore.Files(base.resolve("runs")),
-                new FlowStore.Files(base.resolve("flows")), new TaskStore.Files(base.resolve("tasks")), u -> roles, "admin", null);
+                new FlowStore.Files(base.resolve("flows")), new TaskStore.Files(base.resolve("tasks")), u -> roles, () -> "admin", null);
         BufferedReader rd = new BufferedReader(new InputStreamReader(in));
         try {
             switch (rest.get(0)) {

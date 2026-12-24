@@ -82,7 +82,7 @@ public final class SampleFlows {
         return m;
     }
 
-    /** Writes the personal flows of {@link #USER} as the plugin's file store reads them; {@code dir} is the plugin's {@code dir} setting. */
+    /** Writes the personal flows of {@link #USER} as {@code FlowStore.Files} reads them. */
     public static void install(Path dir) {
         Path folder = dir.resolve("flows").resolve("users").resolve(USER);
         try {
@@ -93,5 +93,17 @@ public final class SampleFlows {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /** The same in the storage of the workflows plugin. */
+    public static void install(org.kendar.llm.harness.plugin.PluginStorage storage) {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        all().forEach((name, flow) -> {
+            try {
+                storage.put(USER, "flows", name, mapper.readTree(flow.replace('\'', '"')));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
     }
 }

@@ -16,6 +16,6 @@ public interface RunnerLauncher {
     /** Asks the in-container daemon to kill the process group of the run; true when it answered success. */
     boolean kill(String chatId, String runId, Duration wait);
 
-    /** Last resort when {@link #kill} did not work: restarts the chat's container through Docker. */
-    void restartContainer(String chatId);
+    /** Last resort when {@link #kill} did not work: restarts the container of the run through Docker. */
+    void restartContainer(String chatId, String runId);
 }

@@ -365,8 +365,12 @@ public class JllmWebAutoConfiguration {
         return new FilesApi(harness, limits.getIfAvailable(() -> RateLimits.NONE));
     }
 
-    /** Refuses to start when a per-user source cannot work (see {@link OAuthApi#check}). */
+    /**
+     * Refuses to start when a per-user source cannot work (see {@link OAuthApi#check}). After the web plugins, whose
+     * connections are sources too.
+     */
     @Bean(initMethod = "check")
+    @org.springframework.context.annotation.DependsOn("webPluginHost")
     public OAuthApi oAuthApi(AgentHarness harness, JllmProperties p,
                              org.springframework.beans.factory.ObjectProvider<org.kendar.llm.web.commons.users.Permissions> permissions,
                              org.springframework.beans.factory.ObjectProvider<org.kendar.llm.harness.identity.UserRepository> users,
@@ -387,6 +391,18 @@ public class JllmWebAutoConfiguration {
     @Bean
     public PluginApi pluginApi(WebPluginHost host) {
         return new PluginApi(host);
+    }
+
+    /** The menu items of the plugins; the files are looked up at each request, once every plugin is loaded. */
+    @Bean
+    public org.kendar.llm.web.commons.plugins.PluginPages pluginPages(AgentHarness harness) {
+        return new org.kendar.llm.web.commons.plugins.PluginPages(
+                org.kendar.llm.harness.plugin.PluginCatalog.of(harness.services()));
+    }
+
+    @Bean
+    public PluginPageController pluginPageController(org.kendar.llm.web.commons.plugins.PluginPages pages) {
+        return new PluginPageController(pages);
     }
 
     @Bean
@@ -503,6 +519,12 @@ public class JllmWebAutoConfiguration {
         @ConditionalOnBean(org.kendar.llm.web.commons.admin.ProviderAdminApi.class)
         ProviderAdminController providerAdminController(org.kendar.llm.web.commons.admin.ProviderAdminApi api) {
             return new ProviderAdminController(api);
+        }
+
+        @Bean
+        @ConditionalOnBean(org.kendar.llm.web.commons.plugins.PluginSettingsApi.class)
+        PluginSettingsController pluginSettingsController(org.kendar.llm.web.commons.plugins.PluginSettingsApi api) {
+            return new PluginSettingsController(api);
         }
 
         @Bean

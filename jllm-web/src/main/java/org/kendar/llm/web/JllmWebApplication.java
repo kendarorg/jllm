@@ -41,6 +41,7 @@ public class JllmWebApplication {
             + System.lineSeparator() + "Flags take --flag value or --flag=value. Spring's own flags (--server.port=9000) work too.";
 
     public static void main(String[] args) {
+        org.kendar.llm.commons.ForceQuit.install(); // open chats can hold the ordered stop: a second Ctrl+C kills
         if (BackupCli.is(args)) {
             System.exit(backupCommand(args));
         }

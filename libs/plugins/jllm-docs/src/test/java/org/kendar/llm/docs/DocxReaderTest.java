@@ -116,4 +116,11 @@ class DocxReaderTest {
     void pluginIsDiscoverable() {
         assertTrue(ServiceLoader.load(HarnessPlugin.class).stream().anyMatch(p -> p.type() == DocsPlugin.class));
     }
+
+    @Test
+    void describesItselfWithoutSettings() {
+        var d = new DocsPlugin().describe();
+        assertFalse(d.description().isBlank());
+        assertTrue(d.fields().isEmpty());
+    }
 }

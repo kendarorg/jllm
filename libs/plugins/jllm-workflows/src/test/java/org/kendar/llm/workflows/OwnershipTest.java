@@ -30,7 +30,7 @@ class OwnershipTest {
     private Workflows wf(Registry reg) {
         Map<String, Set<String>> roles = Map.of("root", Set.of("admin"), "ann", Set.of("user"), "bob", Set.of("user"));
         return new Workflows(reg, new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")), new TaskStore.Files(dir.resolve("tasks")),
-                u -> roles.getOrDefault(u, Set.of()), "admin", null);
+                u -> roles.getOrDefault(u, Set.of()), () -> "admin", null);
     }
 
     @Test
@@ -132,7 +132,7 @@ class OwnershipTest {
     private Workflows wfUnattended(Registry reg) {
         Map<String, Set<String>> roles = Map.of("root", Set.of("admin"), "ann", Set.of("user"), "nina", Set.of("night"));
         return new Workflows(reg, new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")), new TaskStore.Files(dir.resolve("tasks")),
-                u -> roles.getOrDefault(u, Set.of()), "admin", r -> r.contains("night"));
+                u -> roles.getOrDefault(u, Set.of()), () -> "admin", r -> r.contains("night"));
     }
 
     private static final String UNATTENDED = "{'name':'nightly','unattended':true,'start':'e','steps':{'e':{'type':'finish','result':{'r':'ok'}}}}";
@@ -158,7 +158,7 @@ class OwnershipTest {
         java.util.concurrent.atomic.AtomicBoolean flag = new java.util.concurrent.atomic.AtomicBoolean(true);
         Map<String, Set<String>> roles = Map.of("ann", Set.of("night"));
         var w = new Workflows(new Registry(), new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")), new TaskStore.Files(dir.resolve("tasks")),
-                u -> roles.getOrDefault(u, Set.of()), "admin", r -> flag.get());
+                u -> roles.getOrDefault(u, Set.of()), () -> "admin", r -> flag.get());
         w.save("ann", FlowLibrary.PERSONAL, flow(UNATTENDED));
         flag.set(false);
         assertThrows(FlowException.class, () -> w.start("ann", "nightly", null, null));

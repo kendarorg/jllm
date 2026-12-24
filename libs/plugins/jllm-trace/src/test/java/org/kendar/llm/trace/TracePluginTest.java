@@ -1,5 +1,7 @@
 package org.kendar.llm.trace;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.commands.CustomCommand;
@@ -9,6 +11,7 @@ import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.llm.Usage;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
+import org.kendar.llm.harness.plugin.SettingField;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
@@ -25,14 +28,24 @@ class TracePluginTest {
     private final Map<HookEvent, Hook> hooks = new EnumMap<>(HookEvent.class);
     private final Map<String, CustomCommand> commands = new java.util.HashMap<>();
 
+    /** The global values the registrar answers with. */
+    private JsonNode values = JsonNodeFactory.instance.objectNode();
+
     private void install(TracePlugin plugin) {
-        PluginRegistrar r = (PluginRegistrar) Proxy.newProxyInstance(getClass().getClassLoader(),
+        plugin.install(registrar());
+    }
+
+    private PluginRegistrar registrar() {
+        return (PluginRegistrar) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{PluginRegistrar.class}, (proxy, m, a) -> {
                     if (m.getName().equals("hook")) hooks.put((HookEvent) a[0], (Hook) a[1]);
+                    if (m.getName().equals("pluginSettings")) {
+                        return new org.kendar.llm.harness.plugin.PluginServices("trace", new TracePlugin().describe(), values,
+                                new org.kendar.llm.harness.plugin.ServiceRegistry());
+                    }
                     if (m.getName().equals("command")) commands.put((String) a[0], (CustomCommand) a[2]);
                     return proxy;
                 });
-        plugin.install(r);
     }
 
     private void fire(HookContext c) throws Exception {
@@ -104,5 +117,57 @@ class TracePluginTest {
     @Test
     void discoverableByServiceLoader() {
         assertTrue(ServiceLoader.load(HarnessPlugin.class).stream().anyMatch(p -> p.type() == TracePlugin.class));
+    }
+
+    private static JsonNode dir(String value) {
+        return JsonNodeFactory.instance.objectNode().put("dir", value);
+    }
+
+    @Test
+    void theDirectoryIsDeclaredWithTheDefaultInUse(@TempDir Path dir) {
+        for (TracePlugin p : List.of(new TracePlugin(), new TracePlugin(dir))) {
+            var fields = p.describe().fields();
+            assertEquals(List.of("dir"), fields.stream().map(SettingField::key).toList());
+            assertFalse(fields.get(0).restart());
+            assertEquals(p.dir().toString(), fields.get(0).defaultValue().asText());
+        }
+    }
+
+    @Test
+    void theDirectoryOfTheSettingsIsCheckedAndUsed(@TempDir Path dir) {
+        TracePlugin p = new TracePlugin(dir);
+        assertThrows(IllegalArgumentException.class, () -> p.validateSettings(dir("a\0b")));
+        p.validateSettings(dir(dir.resolve("t").toString()));
+        assertEquals(dir, p.dir(), "a check changes nothing");
+        values = dir(dir.resolve("t").toString());
+        p.install(registrar(), values);
+        assertEquals(dir.resolve("t").toAbsolutePath().normalize(), p.dir());
+        values = dir(" ");
+        p.install(registrar(), values);
+        assertEquals(dir, p.dir());
+    }
+
+    @Test
+    void aChangedDirectoryIsUsedByTheNextRun(@TempDir Path dir) throws Exception {
+        var now = new java.util.concurrent.atomic.AtomicReference<>(dir(dir.resolve("a").toString()));
+        var services = new org.kendar.llm.harness.plugin.ServiceRegistry();
+        services.publish(org.kendar.llm.harness.plugin.PluginValues.class, new org.kendar.llm.harness.plugin.PluginValues() {
+            @Override
+            public JsonNode global(String pluginId) {
+                return now.get();
+            }
+
+            @Override
+            public List<Layer> overrides(String pluginId, String user, java.util.Set<String> roles) {
+                return List.of();
+            }
+        });
+        TracePlugin p = new TracePlugin(dir);
+        var live = new org.kendar.llm.harness.plugin.PluginServices("trace", p.describe(), now.get(), services);
+        p.install((PluginRegistrar) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{PluginRegistrar.class},
+                (proxy, m, a) -> m.getName().equals("pluginSettings") ? live : proxy), now.get());
+        assertEquals(dir.resolve("a").toAbsolutePath().normalize(), p.dir());
+        now.set(dir(dir.resolve("b").toString()));
+        assertEquals(dir.resolve("b").toAbsolutePath().normalize(), p.dir());
     }
 }

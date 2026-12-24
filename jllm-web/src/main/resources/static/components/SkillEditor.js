@@ -24,7 +24,7 @@ export default {
   <form class="skill-editor card" @submit.prevent="save">
     <label for="skill-name">Name</label>
     <input id="skill-name" type="text" v-model="form.name" :disabled="!!skill || !editable"
-           pattern="[a-z0-9_-]{1,64}" placeholder="lowercase, digits, _ and -" required />
+           pattern="[a-z0-9_\\-]{1,64}" placeholder="lowercase, digits, _ and -" required />
     <label for="skill-desc">Description (when to use it)</label>
     <input id="skill-desc" type="text" v-model="form.description" :disabled="!editable" />
     <label for="skill-body">Instructions (markdown)</label>

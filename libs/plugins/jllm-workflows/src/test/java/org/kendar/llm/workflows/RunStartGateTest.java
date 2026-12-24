@@ -25,7 +25,7 @@ class RunStartGateTest {
         RunStartGate gate = admin -> off.get() && !admin ? "Runs are disabled" : null;
         var api = WorkflowApiImpl.create(new Registry().action("noop", c -> null),
                 new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")),
-                new TaskStore.Files(dir.resolve("tasks")), "admin", null, () -> gate);
+                new TaskStore.Files(dir.resolve("tasks")), () -> "admin", null, () -> gate);
         var flow = M.readTree("{\"name\":\"f\",\"start\":\"s\",\"steps\":{\"s\":{\"type\":\"finish\"}}}");
         api.save("rita", Set.of("admin"), "personal", flow);
         api.save("gus", Set.of("user"), "personal", flow);

@@ -68,8 +68,8 @@ class SettingsFileStartupTest {
 
     @Test
     void listedAndEnabledPluginsLoadAndServeFromTheSettingsFile() throws Exception {
-        String s = "{\"plugins\":{\"jllm-workflows\":{\"enabled\":true,\"settings\":{\"dir\":\""
-                + dir.resolve("flows").toString().replace("\\", "/") + "\"}},\"jllm-workflow-web\":{\"enabled\":true}}}";
+        String s = "{\"plugins\":{\"jllm-workflows\":{\"enabled\":true},"
+                + "\"jllm-workflow-web\":{\"enabled\":true}}}";
         Started st = start(s);
         assertTrue(st.services().lookup(WorkflowApi.class).isPresent());
         assertEquals(List.of(WorkflowWebPlugin.ID), st.web().loaded());

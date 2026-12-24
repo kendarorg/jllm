@@ -36,20 +36,20 @@ public final class Workflows {
     private final TaskStore tasks;
     private final Registry registry;
     private final Function<String, Set<String>> rolesOf;
-    private final String adminRole;
+    private final java.util.function.Supplier<String> adminRole;
     private final java.util.function.Predicate<Set<String>> mayRunUnattended;
     private final java.util.function.Predicate<Set<String>> commandRoles;
     private final FlowLibrary library = new StoreLibrary();
 
     /**
      * @param rolesOf   the roles of a user, from the host
-     * @param adminRole the role that may manage global flows
+     * @param adminRole the role that may manage global flows, asked at each call
      * @param mayRunUnattended whether a user holding these roles may own an unattended flow (administrators always
      *                  may); null: every user may (single user)
      */
     public Workflows(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks,
                      Function<String, Set<String>> rolesOf,
-                     String adminRole, java.util.function.Predicate<Set<String>> mayRunUnattended) {
+                     java.util.function.Supplier<String> adminRole, java.util.function.Predicate<Set<String>> mayRunUnattended) {
         this(registry, runs, flows, tasks, rolesOf, adminRole, mayRunUnattended, null);
     }
 
@@ -59,7 +59,7 @@ public final class Workflows {
      */
     public Workflows(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks,
                      Function<String, Set<String>> rolesOf,
-                     String adminRole, java.util.function.Predicate<Set<String>> mayRunUnattended,
+                     java.util.function.Supplier<String> adminRole, java.util.function.Predicate<Set<String>> mayRunUnattended,
                      java.util.function.Predicate<Set<String>> commandRoles) {
         this.mayRunUnattended = mayRunUnattended;
         this.commandRoles = commandRoles;
@@ -118,7 +118,7 @@ public final class Workflows {
             + "own an unattended flow";
 
     public boolean isAdmin(String user) {
-        return rolesOf.apply(user).contains(adminRole);
+        return rolesOf.apply(user).contains(adminRole.get());
     }
 
     /** Administrators see every global flow, whatever its roles. */

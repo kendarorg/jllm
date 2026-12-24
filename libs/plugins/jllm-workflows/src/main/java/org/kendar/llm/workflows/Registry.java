@@ -93,20 +93,22 @@ public final class Registry {
     private volatile Classifier classifier;
     private volatile FlowToolSwitchService switches = FlowToolSwitchService.NONE;
     private volatile java.util.function.Supplier<Map<String, String>> settings = Map::of;
-    private volatile java.time.Duration taskTimeout = DEFAULT_TASK_TIMEOUT;
+    private volatile java.util.function.Supplier<java.time.Duration> taskTimeout = () -> DEFAULT_TASK_TIMEOUT;
 
     /** Wall-clock limit of a model task of a flow that sets none itself. */
     public static final java.time.Duration DEFAULT_TASK_TIMEOUT = java.time.Duration.ofMinutes(15);
 
-    /** The limit of a model task when neither the task nor its flow names one (a plugin setting); always positive. */
-    public Registry taskTimeout(java.time.Duration d) {
-        if (d == null || d.isZero() || d.isNegative()) throw new IllegalArgumentException("The task timeout must be positive");
+    /** The limit of a model task when neither the task nor its flow names one (a plugin setting), asked for each task. */
+    public Registry taskTimeout(java.util.function.Supplier<java.time.Duration> d) {
         this.taskTimeout = d;
         return this;
     }
 
+    /** @throws IllegalArgumentException when the limit is not positive */
     public java.time.Duration taskTimeout() {
-        return taskTimeout;
+        java.time.Duration d = taskTimeout.get();
+        if (d == null || d.isZero() || d.isNegative()) throw new IllegalArgumentException("The task timeout must be positive");
+        return d;
     }
 
     /** The host settings a run pins when it starts (model and similar), looked up when a run is made or resumed. */

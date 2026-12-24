@@ -275,7 +275,7 @@ SQL, can be plugged in without touching controllers or the harness. File impleme
 - **Plugin API in core:** `AgentRuns`, `RunRequest`, `RunResult`, `PluginEvents`, `PluginStorage`, `ServiceRegistry`, `WebContext`, `WebRequest`,
   `WebResponse`, `WorkflowApi`.
 - **Web plugin host:** `WebPlugin`, `WebPluginHost`, `PluginController` (starter; `PluginApi` in web-commons) and file-backed `PluginStorage`. The
-  `jllm-workflow-web` module exposes the API only; all UI lives in `jllm-web`.
+  `jllm-workflow-web` module exposed the API only; its screens were in `jllm-web` until plugins could add menu items.
 - **OIDC sign-in** in `jllm-web` (`OidcClient`, `OidcController`, `OidcProperties`).
 - **UI:** a flow editor (canvas, step, task and settings forms), workflow and skills panels, with parts of the admin
   and settings panels moved to shared components. Per-role permissions for flows and a sample `develop-app` flow.
@@ -779,10 +779,38 @@ Two points of the review did not hold against the code: web fetch already blocks
   The stream watcher of the test replayed earlier runs and matched their results; it now reads only its own run, and
   answers the tool confirmation the injection guard asks for once a chat holds tool output.
 
+## 37. Plugins that describe themselves, with screens
+- **Descriptor:** every plugin implements `JllmPlugin`: an id and `describe()`, a `PluginDescriptor` with a description,
+  settings, user connections and menu, readable without installing the plugin. A `SettingField` has a type, a range or
+  options, and the levels it can be set at: global, role or user, the most specific one wins. The host draws the forms
+  (Admin > Plugins, the role editor, Settings, and the setup wizard for the global level), checks the values and stores
+  them. Values apply from the next call, except the fields marked as needing a restart.
+- **User connections:** a plugin declares an account on another system (`UserConnection`, a login or a pasted token);
+  the host does the login, keeps the token and gives the plugin the headers of a call.
+- **Screens:** the first version showed a page of the plugin in a sandboxed frame, with a bridge for its API calls. It
+  was dropped before any plugin used it: the policy of the frame blocks the compilation of Vue templates at runtime and
+  the browser's dialogs, and every page would have needed its own Vue and styles, while the jar of the plugin already
+  runs with the rights of the server. Now a plugin adds menu items (`PluginMenu`, `MenuItem`), whose Vue component loads
+  directly in the main view and imports what `host.js` offers. The accepted cost: a screen runs with the session of the
+  signed-in user, so installing a plugin means trusting it.
+- **Workflow screens:** Flows, Tasks and Runs moved from `jllm-web` into `jllm-workflow-web`, as menu items. This
+  replaces the rule that the module exposes APIs only.
+- **UI tests without a browser:** the shipped scripts run in GraalJS on a simulated DOM (linkedom), in JUnit, with
+  canned answers or a real server. The driver is a test-only module, `libs/web/jllm-test-ui`, shared by `jllm-web` and
+  the plugins. It has no CSS, layout or browser policy, and the pages of the wizard are not covered. The check that
+  every template compiles found two that did not: the step form of Flows and the Tasks screen.
+- **Fixes:** under a context path the UI called the API at the root of the server, the identity provider sign-in
+  returned there, and API responses lacked `Cache-Control: no-store`. A very long plugin file path overflowed the stack.
+  A Runs screen closed while it loaded left its listener behind. The question of a step showed its `{{...}}` slots
+  instead of the values, in the title, in the recorded decision and in the prompt of a model that decides. The `pattern`
+  of eight name fields, the login of a new user among them, did not compile in browsers, which read it with the `v`
+  flag, where a `-` in a class needs a backslash, and was silently ignored; a test now compiles every pattern that way.
+
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a
   plugin host with workflows and pluggable storage, then a harness split into domain modules behind one jar, then a synchronous run API with per-user limits that workflows and embedders share, then several web nodes on one
-  SQL store and Redis, with failover of runs and containers.
+  SQL store and Redis, with failover of runs and containers, then plugins that declare their settings and add their own
+  screens.
 - **Model target:** Anthropic, then local llama.cpp/Qwen, then small models, then OpenAI's Responses API (GPT-6.2).
 - **Context management:** three-tier compaction, then opencode-style compaction, then a second strategy that never
   rewrites the log, then a budgeted one with offloading and a task list.
@@ -796,5 +824,6 @@ Two points of the review did not hold against the code: web fetch already blocks
 - **Verification:** scripted fake models, then a live eval suite against real models with a recorded history and
   baselines, whose failures drive the wording of what the model is told, then a SWE-bench run in containers scored
   by the official harness and compared with mini-swe-agent, then a two-node test that kills nodes on purpose, then
-  one eval runner with a tracked result store and harness-bench runs against opencode and mini under the same limits.
+  one eval runner with a tracked result store and harness-bench runs against opencode and mini under the same limits,
+  then outage and disaster recovery drills, then tests of the web UI on a simulated DOM.
 - **Unchanged throughout:** the prompt-cache prefix must stay byte-stable.

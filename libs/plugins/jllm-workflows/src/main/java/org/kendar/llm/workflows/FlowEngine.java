@@ -705,6 +705,7 @@ public final class FlowEngine {
         String decide(String id, String key, JsonNode s) {
             JsonNode outcomes = s.path("outcomes");
             String by = s.path("by").asText();
+            String question = runner.guard(id, () -> ctx.render(s.path("question").asText("")));
             String outcome;
             String decidedBy = by;
             JsonNode detail = rec.decisionDetails.get(key);
@@ -727,7 +728,7 @@ public final class FlowEngine {
                     raw = c.outcome();
                     detail = c.detail();
                 } else {
-                    raw = runner.guard(id, () -> runner.llmChoose(s));
+                    raw = runner.guard(id, () -> runner.llmChoose(s, question));
                 }
                 outcome = raw == null ? "" : raw.trim();
             }
@@ -746,12 +747,12 @@ public final class FlowEngine {
             rec.decisions.put(key, outcome);
             if (!rec.deciders.has(key)) rec.deciders.put(key, decidedBy);
             if (detail != null && !rec.decisionDetails.has(key)) rec.decisionDetails.set(key, detail);
-            ctx.addDecision(new FlowContext.Decision(id, s.path("question").asText(""), outcome, decidedBy,
+            ctx.addDecision(new FlowContext.Decision(id, question, outcome, decidedBy,
                     detail == null ? Json.M.createObjectNode() : detail));
             ObjectNode d = Json.M.createObjectNode();
             d.put("outcome", outcome).put("decidedBy", decidedBy).put("target", target);
             if (detail != null) d.set("detail", detail);
-            log(id, "decision", s.path("question").asText(""), d);
+            log(id, "decision", question, d);
             return target;
         }
 

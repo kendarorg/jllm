@@ -35,7 +35,7 @@ export default {
       includeSecrets: opts.includeSecrets, encryptArchive: opts.encryptArchive, passphrase: needsPassphrase.value ? opts.passphrase : null});
 
     const download = guard(async () => {
-      const r = await fetch('/api/admin/backup', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body())});
+      const r = await fetch('api/admin/backup', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body())});
       if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).error || m; } catch (e) { /* not json */ } throw new Error(m); }
       const url = URL.createObjectURL(await r.blob());
       const a = document.createElement('a');
@@ -53,7 +53,7 @@ export default {
     const query = () => '?mode=' + enc(restoreOpts.mode) + restoreOpts.skip.map(s => '&skip=' + enc(s)).join('');
     const headers = () => restoreOpts.passphrase ? {'X-Backup-Passphrase': restoreOpts.passphrase} : {};
     const validateServer = guard(async b => {
-      const r = await fetch('/api/admin/restore/validate' + query() + '&source=' + enc(b.id), {method: 'POST', headers: headers()});
+      const r = await fetch('api/admin/restore/validate' + query() + '&source=' + enc(b.id), {method: 'POST', headers: headers()});
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
       source.value = j.source; report.value = j.report; restoreOpts.confirm = '';
@@ -61,7 +61,7 @@ export default {
     const validateUpload = guard(async ev => {
       const f = ev.target.files[0];
       if (!f) return;
-      const r = await fetch('/api/admin/restore/validate' + query(), {method: 'POST', headers: headers(), body: f});
+      const r = await fetch('api/admin/restore/validate' + query(), {method: 'POST', headers: headers(), body: f});
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
       source.value = j.source; report.value = j.report; restoreOpts.confirm = '';
@@ -126,7 +126,7 @@ export default {
           <td>{{ size(b.bytes) }}</td>
           <td><span v-if="b.error" class="error">{{ b.error }}</span><span v-else-if="b.encrypted">encrypted archive: validate with the passphrase to see what it holds</span><span v-else>{{ b.sections.join(', ') }} ({{ b.storeKind }})</span></td>
           <td>
-            <a class="btn-sm" :href="'/api/admin/backups/' + enc(b.id)" download>Download</a>
+            <a class="btn-sm" :href="'api/admin/backups/' + enc(b.id)" download>Download</a>
             <button class="btn-sm" :disabled="busy || b.error" @click="validateServer(b)">Validate</button>
             <button class="btn-sm" :disabled="busy" @click="removeBackup(b)">Delete</button>
           </td>

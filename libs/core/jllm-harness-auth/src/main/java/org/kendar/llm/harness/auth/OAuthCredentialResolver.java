@@ -83,6 +83,13 @@ public final class OAuthCredentialResolver implements CredentialResolver {
         }
     }
 
+    /** Adds sources; one with the name of a source that is there replaces it. */
+    public synchronized void addSources(Iterable<Source> more) {
+        Map<String, Source> m = new LinkedHashMap<>(sources);
+        for (Source s : more) m.put(s.name(), s);
+        this.sources = Map.copyOf(m);
+    }
+
     public boolean isEmpty() {
         return sources.isEmpty();
     }

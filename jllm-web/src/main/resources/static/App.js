@@ -13,24 +13,21 @@ import HistoryPanel from './components/HistoryPanel.js';
 import ForcedPassword from './components/ForcedPassword.js';
 import SettingsPanel from './components/SettingsPanel.js';
 import AdminPanel from './components/AdminPanel.js';
-import WorkflowsPanel from './components/WorkflowsPanel.js';
 import SkillsPanel from './components/SkillsPanel.js';
-import FlowsPanel from './components/FlowsPanel.js';
-import TasksPanel from './components/TasksPanel.js';
 import LegalPanel from './components/LegalPanel.js';
-import {initWorkflows, workflows} from './workflows.js';
+import PluginScreen from './components/PluginScreen.js';
+import {items, loadPlugins, marks, menuItems, notices, opened, openItem, view} from './pluginMenu.js';
 
 const TABS = [['chat', 'Chat'], ['files', 'Files'], ['history', 'History']];
 
 export default {
   components: { ForcedPassword, SignIn, SessionList, ChatToolbar, MessageStream, ChatComposer, ApprovalDialog, FilesPanel, HistoryPanel,
-    SettingsPanel, AdminPanel, WorkflowsPanel, SkillsPanel, FlowsPanel, TasksPanel, LegalPanel },
+    SettingsPanel, AdminPanel, SkillsPanel, LegalPanel, PluginScreen },
   setup() {
     // undefined: checking; null: signed out (show the picker); otherwise the signed-in user
     const me = ref(undefined);
-    // chat | settings | skills | flows | tasks | runs | admin; the chat view stays mounted underneath
-    const view = ref('chat');
-    const focusRun = ref(null);
+    // the chat view stays mounted under the other ones
+    const pluginItem = computed(() => items.value.find(i => i.key === view.value) || null);
     // the maintenance mode, polled: a banner for everyone while it is entering or on
     const maint = ref(null);
     let maintTimer = null;
@@ -93,13 +90,10 @@ export default {
       if (me.value && me.value.defaultPassword) return;
       if (legalAccept.value) return;
       await init();
-      initWorkflows();
+      loadPlugins();
     }
     function show(v) { view.value = view.value === v ? 'chat' : v; }
-    function onStarted(run) {
-      focusRun.value = run.runId; view.value = 'runs';
-      toast('Started ' + run.flow + ' (' + String(run.runId).slice(0, 8) + '): ' + run.status, 'success');
-    }
+    function toggleItem(key) { if (view.value === key) view.value = 'chat'; else openItem(key); }
     async function onPasswordChanged() {
       if (!me.value) return;
       me.value = { ...me.value, defaultPassword: false };
@@ -117,7 +111,7 @@ export default {
       store.tab = TABS[(n + TABS.length) % TABS.length][0];
       e.preventDefault();
     }
-    return { contentWarningText, dismissContentWarnings, dismissToast, focusRun, onStarted, workflows, store, TABS, onKey, continueOffer, dismissOffer, newChat, shortId, me, onSignedIn, signOut, view, show,
+    return { pluginItem, marks, menuItems, notices, opened, openItem, toggleItem, contentWarningText, dismissContentWarnings, dismissToast, store, TABS, onKey, continueOffer, dismissOffer, newChat, shortId, me, onSignedIn, signOut, view, show,
       onPasswordChanged, forced, maint, abuse, legal, legalAccept, legalOpen, onLegalAccepted, signOutLegal: signOut, fb, sendFeedback };
   },
   template: `
@@ -128,13 +122,10 @@ export default {
       <button v-if="view !== 'chat'" class="btn-sm" @click="view = 'chat'">Chats</button>
       <button class="btn-sm" :class="{ active: view === 'settings' }" @click="show('settings')">Settings</button>
       <button class="btn-sm" :class="{ active: view === 'skills' }" @click="show('skills')">Skills</button>
-      <button v-if="workflows.available" class="btn-sm" :class="{ active: view === 'flows' }"
-              @click="show('flows')">Flows</button>
-      <button v-if="workflows.available" class="btn-sm" :class="{ active: view === 'tasks' }"
-              @click="show('tasks')">Tasks</button>
-      <button v-if="workflows.available" class="btn-sm" :class="{ active: view === 'runs' }"
-              @click="focusRun = null; show('runs')">Runs<span v-if="workflows.count" class="wf-badge"
-              :aria-label="workflows.count + ' waiting'">{{ workflows.count }}</span></button>
+      <button v-for="i in menuItems" :key="i.key" class="btn-sm" :class="{ active: view === i.key }"
+              @click="toggleItem(i.key)"><span v-if="i.icon" class="plugin-icon" aria-hidden="true">{{ i.icon }}</span>{{ i.label
+              }}<span v-if="marks[i.key] && marks[i.key].badge" class="menu-badge"
+              :aria-label="marks[i.key].badgeLabel || null">{{ marks[i.key].badge }}</span></button>
       <button v-if="me.role === 'admin'" class="btn-sm" :class="{ active: view === 'admin' }"
               @click="show('admin')">Administration</button>
       <button class="btn-sm" @click="signOut">Sign out</button></span>
@@ -152,9 +143,8 @@ export default {
   <SettingsPanel v-if="me && view === 'settings'" :me="me" @password-changed="onPasswordChanged" />
   <AdminPanel v-if="me && me.role === 'admin' && view === 'admin'" :me="me" />
   <SkillsPanel v-if="me && view === 'skills'" :me="me" />
-  <FlowsPanel v-if="me && workflows.available && view === 'flows'" :me="me" @started="onStarted" />
-  <TasksPanel v-if="me && workflows.available && view === 'tasks'" :me="me" @started="onStarted" />
-  <WorkflowsPanel v-if="me && workflows.available && view === 'runs'" :me="me" :focus-run="focusRun" />
+  <PluginScreen v-if="me && pluginItem" :key="pluginItem.key + ' ' + opened.count" :item="pluginItem" :me="me" :param="opened.param" />
+  <div v-if="me && view.includes('/') && !pluginItem" class="empty">This screen is not available.</div>
   <div v-if="me" v-show="view === 'chat'" class="chat-layout">
     <SessionList />
     <section class="chat-main" aria-label="Workspace">
@@ -174,9 +164,9 @@ export default {
         <div v-show="store.tab === 'chat'" class="tabpane" role="tabpanel">
           <ChatToolbar />
           <MessageStream />
-          <div v-if="workflows.count" class="wf-attach" role="status">
-            {{ workflows.count }} workflow question{{ workflows.count === 1 ? '' : 's' }} waiting for you
-            <button class="btn-sm" @click="focusRun = null; view = 'runs'">Open</button>
+          <div v-for="i in notices" :key="i.key" class="menu-notice" role="status">
+            {{ marks[i.key].notice }}
+            <button class="btn-sm" @click="openItem(i.key)">Open</button>
           </div>
           <ChatComposer />
         </div>

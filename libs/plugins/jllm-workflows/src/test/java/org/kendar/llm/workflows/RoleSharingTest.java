@@ -16,7 +16,7 @@ class RoleSharingTest {
         Registry r = new Registry();
         new BuiltinActions().register(r);
         WorkflowApiImpl api = WorkflowApiImpl.create(r, new RunStore.Memory(), new FlowStore.Memory(),
-                new TaskStore.Memory(), "admin", null);
+                new TaskStore.Memory(), () -> "admin", null);
         // the admin identity is known to the facade through the roles of its own call
         api.list("root", Set.of("admin"));
         api.workflows().save("root", FlowLibrary.GLOBAL, FlowDef.parse(FLOW));

@@ -21,7 +21,6 @@ final class IsolatedProfile implements JsProfile {
     private final SandboxPolicy policy;
     private final boolean debug;
     private final OutputStream debugSink;
-    private final ResourceLimits limits;
     private volatile Engine engine;
     private volatile long generation;
 
@@ -34,7 +33,6 @@ final class IsolatedProfile implements JsProfile {
         this.policy = settings.policy() == JsSettings.Policy.UNTRUSTED ? SandboxPolicy.UNTRUSTED : SandboxPolicy.ISOLATED;
         this.debug = debug;
         this.debugSink = debugSink;
-        this.limits = ResourceLimits.newBuilder().statementLimit(settings.statementLimit(), null).build();
         this.engine = buildEngine();
     }
 
@@ -65,16 +63,16 @@ final class IsolatedProfile implements JsProfile {
     }
 
     @Override
-    public Context newContext(OutputStream out, long cpuMillis) {
+    public Context newContext(OutputStream out, long cpuMillis, JsSettings limits) {
         Context.Builder b = Context.newBuilder("js")
                 .engine(engine)
                 .sandbox(policy)
-                .resourceLimits(limits)
+                .resourceLimits(ResourceLimits.newBuilder().statementLimit(limits.statementLimit(), null).build())
                 .out(out)
                 .err(out)
                 .option("sandbox.MaxCPUTime", cpuMillis + "ms")
                 .option("sandbox.MaxHeapMemory", Sizes.megabytes(settings.maxHeapMemory()))
-                .option("sandbox.MaxStackFrames", Integer.toString(settings.maxStackFrames()))
+                .option("sandbox.MaxStackFrames", Integer.toString(limits.maxStackFrames()))
                 .option("sandbox.MaxASTDepth", Integer.toString(settings.maxAstDepth()))
                 .option("sandbox.MaxOutputStreamSize", OUTPUT_LIMIT_BYTES + "B")
                 .option("sandbox.MaxErrorStreamSize", OUTPUT_LIMIT_BYTES + "B");

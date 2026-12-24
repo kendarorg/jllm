@@ -30,6 +30,11 @@ class ToolReplacementTest {
             }
 
             @Override
+            public org.kendar.llm.harness.plugin.PluginDescriptor describe() {
+                return org.kendar.llm.harness.plugin.PluginDescriptor.of("test");
+            }
+
+            @Override
             public void install(PluginRegistrar r) {
                 body.accept(r);
             }

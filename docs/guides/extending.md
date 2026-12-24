@@ -266,7 +266,8 @@ factories report `durationMs` 0. A hook that throws is logged and skipped.
 
 ## 3. Plugins and slash commands
 
-A plugin bundles tools, hooks and commands:
+A plugin bundles tools, hooks and commands. [How to create a plugin](plugins.md) builds one step by step, with settings,
+user connections, endpoints and a screen.
 
 ```java
 public final class DeployPlugin implements HarnessPlugin {
@@ -280,6 +281,9 @@ public final class DeployPlugin implements HarnessPlugin {
 
     @Override
     public String id() { return "deploy"; }
+
+    @Override
+    public PluginDescriptor describe() { return PluginDescriptor.of("Deploys the current branch."); }
 }
 
 AgentHarness h = new AgentHarnessBuilder().modelClient(client).plugin(new DeployPlugin()).build();
@@ -303,9 +307,19 @@ required, cancels sub-agents and scripts, and ends the run as `TIMEOUT`. `runs.c
 short answer from the cheap model. See [embedding](../getting-started/embed-in-java.md#run-one-task-and-wait) for the
 statuses.
 
-Every plugin has an id, returned by `id()` (pattern `[a-z][a-z0-9-]{1,31}`, unique); a plugin without one fails startup.
-`install(registrar, settings)` receives `plugins.<id>.settings` (an empty object when absent); a plugin overrides
-whichever `install` it needs. Plugins passed with `builder.plugin(...)` are installed at `build()` and need no settings
+`HarnessPlugin` and `WebPlugin` extend `JllmPlugin`. Every plugin has an id, returned by `id()` (pattern
+`[a-z][a-z0-9-]{1,31}`, unique), and describes itself with `describe()`, a `PluginDescriptor`:
+
+| `PluginDescriptor` | Use |
+|---|---|
+| `description` | shown in Admin > Plugins and in the setup wizard |
+| `settings` | `SettingField`s: the host draws the form, checks and stores the values, globally, per role and per user |
+| `connections` | `UserConnection`s: OAuth logins and pasted tokens the host keeps per user |
+| `menu` | `PluginMenu`: entries in the main menu of the web application, each opening a Vue component of the jar in the main view ([how](plugins.md#7-a-screen-in-the-main-menu)) |
+
+`install(registrar, settings)` receives the global values, `plugins.<id>.settings` (an empty object when absent); a plugin
+overrides whichever `install` it needs. `registrar.pluginSettings().effective(ctx)` gives the values in force for the user
+of a call, `registrar.connections().headers(ctx, name)` their credentials. Plugins passed with `builder.plugin(...)` are installed at `build()` and need no settings
 entry (an entry with `"enabled": false` skips them). Plugins found by discovery, on the classpath or in
 `builder.pluginDir(dir)` (jars, loaded by a child class loader with their own libraries inside), load only when listed
 and enabled.
@@ -323,7 +337,8 @@ is skipped before it is opened, so none of its code runs:
 
 A found plugin that is not listed, or has no `enabled`, is skipped with a WARN; a listed plugin that is not found gets a
 WARN; a disabled one gets an INFO line. One INFO line summarises what loaded. Settings files merge per plugin id.
-Jars in the plugin directory run with full application rights: do not let untrusted users write there.
+Installing a plugin means trusting it completely: its jar runs with the full rights of the server, and its screens run with
+the session of the signed-in user. Do not let untrusted users write in the plugin directory.
 
 Commands must start with `/`, contain no spaces and not clash with a built-in. They run without the model; the
 returned string is shown to the user; an exception is shown as `error: …`. They appear in `/help`.

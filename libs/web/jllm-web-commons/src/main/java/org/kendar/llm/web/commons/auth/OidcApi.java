@@ -39,7 +39,7 @@ import java.util.function.Function;
  *   <li>{@code GET /auth/oidc/callback}: where the provider sends the browser back.</li>
  * </ul>
  * The state is single-use, expires after 10 minutes and is bound to the browser by a cookie. A failure redirects to
- * {@code /?authError=<code>} with a code of {@link OidcException#CODES}; nothing the provider said is repeated.
+ * {@code <public url>/?authError=<code>} with a code of {@link OidcException#CODES}; nothing the provider said is repeated.
  * <p>
  * With the role mapping enabled ({@link RoleMappingSettings}) the groups of the verified ID token pick the role of the
  * user at every sign-in through the provider ({@link RoleMapper}): a new user is created with it, an existing user
@@ -173,8 +173,8 @@ public class OidcApi {
     }
 
     /**
-     * Where the provider sends the browser back: a redirect to {@code /} with the session cookie, or to
-     * {@code /?authError=<code>}.
+     * Where the provider sends the browser back: a redirect to the web UI with the session cookie, or with
+     * {@code ?authError=<code>}.
      *
      * @param cookies the request's cookies, holding the binding of the state
      */
@@ -227,7 +227,7 @@ public class OidcApi {
                 sessions.revoke(token);
                 throw e;
             }
-            return Reply.empty(302).header("Location", "/")
+            return Reply.empty(302).header("Location", client.basePath() + "/")
                     .cookie(AuthApi.sessionCookie(token, Math.min(LoginSessionRepository.TTL.toSeconds(),
                             Duration.between(clock.instant(), notAfter).toSeconds()), secure))
                     .cookie(bindingCookie("", 0, secure));
@@ -426,7 +426,7 @@ public class OidcApi {
     }
 
     private Reply<Void> failure(String code, boolean secure) {
-        return Reply.empty(302).header("Location", "/?authError=" + code).cookie(bindingCookie("", 0, secure));
+        return Reply.empty(302).header("Location", client.basePath() + "/?authError=" + code).cookie(bindingCookie("", 0, secure));
     }
 
     private static String bindingOf(Cookies cookies) {
@@ -435,8 +435,8 @@ public class OidcApi {
     }
 
     /** Lax, not Strict: the callback is a cross-site top-level navigation and must carry it. */
-    private static CookieOut bindingCookie(String value, long maxAge, boolean secure) {
-        return new CookieOut(BINDING_COOKIE, value, "/auth/oidc", maxAge, true, secure, "Lax");
+    private CookieOut bindingCookie(String value, long maxAge, boolean secure) {
+        return new CookieOut(BINDING_COOKIE, value, client.basePath() + "/auth/oidc", maxAge, true, secure, "Lax");
     }
 
     private static String random(int bytes) {

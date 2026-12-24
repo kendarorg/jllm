@@ -16,6 +16,7 @@ import org.kendar.llm.setup.SetupException;
 import org.kendar.llm.setup.draft.DraftService;
 import org.kendar.llm.setup.draft.WizardChoices;
 import org.kendar.llm.setup.group.IntegrationGroup;
+import org.kendar.llm.setup.group.PluginFolder;
 import org.kendar.llm.web.commons.admin.ImageSettings;
 import org.kendar.llm.web.sql.Database;
 import org.kendar.llm.web.sql.SqlConfig;
@@ -334,6 +335,14 @@ public final class Applier {
         }
         if (!target.web()) {
             return;
+        }
+        if (drafts.publicUrl() == null) {
+            List<String> redirecting = PluginFolder.of(drafts).needingPublicUrl(drafts.sections().get("plugins"));
+            if (!redirecting.isEmpty()) {
+                throw SetupException.conflict("validation_failed", "Plugins " + String.join(", ", redirecting)
+                        + " log every user in through a browser redirect, and jllm-web does not start without its public "
+                        + "URL: give it in group 2 (Plugins)");
+            }
         }
         RoleRepository roles = new FileRoleRepository(stage.resolve(Target.PERMISSIONS), MAPPER);
         requireCount(stage.resolve(Target.PERMISSIONS), roles.all().size(), "role");

@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
-/** OAuth logins of REST APIs and MCP servers through the browser: binds the request, calls the {@link OAuthApi}. */
+/** OAuth logins of REST APIs, MCP servers and plugin connections through the browser: binds the request, calls the {@link OAuthApi}. */
 @RestController
 public class OAuthController {
 
@@ -57,9 +57,10 @@ public class OAuthController {
     @PutMapping("/api/oauth/{source}/token")
     public ResponseEntity<Void> setToken(@PathVariable String source,
                                          @RequestBody(required = false) Map<String, Object> body,
+                                         @RequestParam(value = "shared", required = false) Boolean shared,
                                          @RequestAttribute(value = Principal.ATTR, required = false) Principal user) {
         Object key = body == null ? null : body.get("key");
-        oauth.setToken(source, key instanceof String s ? s : null, user);
+        oauth.setToken(source, key instanceof String s ? s : null, shared, user);
         return Responses.noContent();
     }
 

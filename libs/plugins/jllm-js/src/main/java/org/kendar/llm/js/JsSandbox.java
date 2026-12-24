@@ -117,7 +117,7 @@ public final class JsSandbox implements ScriptEngine {
             }
         }
         try {
-            return onPlatformThread(code, timeoutSeconds, library, bridge, cancelled, killNow);
+            return onPlatformThread(code, timeoutSeconds, request.limitsOr(settings), library, bridge, cancelled, killNow);
         } finally {
             if (slots != null) slots.release();
         }
@@ -128,12 +128,12 @@ public final class JsSandbox implements ScriptEngine {
      * threads), and the allocation counter of the memory watchdog is per thread. The caller waits; if it is
      * interrupted the script is stopped.
      */
-    private JsResult onPlatformThread(String code, int timeoutSeconds, Source library, ScriptPolicy bridge,
-                                      BooleanSupplier cancelled, BooleanSupplier killNow) {
+    private JsResult onPlatformThread(String code, int timeoutSeconds, JsSettings limits, Source library,
+                                      ScriptPolicy bridge, BooleanSupplier cancelled, BooleanSupplier killNow) {
         AtomicBoolean abandoned = new AtomicBoolean();
         BooleanSupplier stop = () -> abandoned.get() || cancelled != null && cancelled.getAsBoolean();
         BooleanSupplier stopNow = () -> abandoned.get() || killNow != null && killNow.getAsBoolean();
-        Future<JsResult> f = RUNNERS.submit(() -> runOne(code, timeoutSeconds, library, bridge, stop, stopNow));
+        Future<JsResult> f = RUNNERS.submit(() -> runOne(code, timeoutSeconds, limits, library, bridge, stop, stopNow));
         try {
             return f.get();
         } catch (InterruptedException e) {
@@ -154,30 +154,35 @@ public final class JsSandbox implements ScriptEngine {
     /** What the bridge needs of the run in progress. */
     private static final class Run {
         final RunClock clock;
+        final JsSettings limits;
+        /** Script time of this run. */
+        final int secs;
         int innerCalls;
 
-        Run(RunClock clock) {
+        Run(RunClock clock, JsSettings limits, int secs) {
             this.clock = clock;
+            this.limits = limits;
+            this.secs = secs;
         }
     }
 
-    private JsResult runOne(String code, int timeoutSeconds, Source library, ScriptPolicy bridge, BooleanSupplier cancelled,
-                            BooleanSupplier killNow) {
-        int secs = Math.max(1, Math.min(timeoutSeconds, settings.maxTimeoutSeconds()));
+    private JsResult runOne(String code, int timeoutSeconds, JsSettings limits, Source library, ScriptPolicy bridge,
+                            BooleanSupplier cancelled, BooleanSupplier killNow) {
+        int secs = Math.max(1, Math.min(timeoutSeconds, limits.maxTimeoutSeconds()));
         CappedOutput console = new CappedOutput(CONSOLE_MAX_BYTES);
         long generation = profile.generation();
         Context ctx;
         try {
-            ctx = profile.newContext(console, (secs + CPU_MARGIN_SECONDS) * 1000L);
+            ctx = profile.newContext(console, (secs + CPU_MARGIN_SECONDS) * 1000L, limits);
         } catch (RuntimeException e) { // boundary: the context cannot be created: recover the profile, report
             profile.recover(generation);
             JsLog.LOG.warn("Could not create a script context: {}", e.toString());
             return failure("Internal error: the script engine failed to start a run: " + message(e));
         }
-        RunClock clock = new RunClock(secs * 1000L, settings.gracefulSeconds() * 1000L,
-                settings.maxWallSeconds() * 1000L, profile.usesWatchdog() ? settings.maxRunAllocatedBytes() : 0,
+        RunClock clock = new RunClock(secs * 1000L, limits.gracefulSeconds() * 1000L,
+                limits.maxWallSeconds() * 1000L, profile.usesWatchdog() ? limits.maxRunAllocatedBytes() : 0,
                 cancelled, killNow, () -> closeQuietly(ctx, true));
-        Run run = new Run(clock);
+        Run run = new Run(clock, limits, secs);
         try {
             if (library != null) {
                 ctx.getBindings("js").putMember("__invoke", (ProxyExecutable) args -> call(bridge, run, args));
@@ -191,10 +196,10 @@ public final class JsSandbox implements ScriptEngine {
             if (broken && !clock.killedByCancel() && !clock.expired() && !clock.wallExpired()) {
                 profile.recover(generation);
             }
-            return new JsResult(false, null, console.text(), errorOf(e, clock, secs), console.truncated(), null);
+            return new JsResult(false, null, console.text(), errorOf(e, run), console.truncated(), null);
         } catch (RuntimeException e) { // boundary: a context closed under the script or a dead isolate
             // a context closed under the script by the watchdog, or the failure of a dead isolate
-            String known = knownEnd(clock, secs);
+            String known = knownEnd(run);
             if (known == null) {
                 profile.recover(generation);
                 JsLog.LOG.warn("Script run failed: {}", e.toString());
@@ -221,24 +226,25 @@ public final class JsSandbox implements ScriptEngine {
     }
 
     /** The end the clock decided, in the fixed order: user cancel, timeouts, memory watchdog; null when none. */
-    private String knownEnd(RunClock clock, int secs) {
+    private static String knownEnd(Run run) {
+        RunClock clock = run.clock;
         if (clock.killedByCancel()) return "Cancelled by the user";
-        if (clock.expired()) return "Timeout: the script ran longer than " + secs + " seconds";
-        if (clock.wallExpired()) return wallMessage();
+        if (clock.expired()) return "Timeout: the script ran longer than " + run.secs + " seconds";
+        if (clock.wallExpired()) return wallMessage(run);
         if (clock.killedForMemory() != null) return "Memory limit: " + clock.killedForMemory();
         return null;
     }
 
-    private String wallMessage() {
-        return "Timeout: the script ran longer than " + settings.maxWallSeconds()
+    private static String wallMessage(Run run) {
+        return "Timeout: the script ran longer than " + run.limits.maxWallSeconds()
                 + " seconds in total, tool calls included";
     }
 
     /** Failure state decides, in a fixed order; then the kind of limit; then the engine's own message. */
-    private String errorOf(PolyglotException e, RunClock clock, int secs) {
-        String known = knownEnd(clock, secs);
+    private String errorOf(PolyglotException e, Run run) {
+        String known = knownEnd(run);
         if (known != null) return known;
-        if (e.isResourceExhausted()) return limitMessage(e);
+        if (e.isResourceExhausted()) return limitMessage(e, run.limits);
         if (e.isCancelled()) return "Cancelled";
         return describe(e);
     }
@@ -249,11 +255,11 @@ public final class JsSandbox implements ScriptEngine {
     }
 
     /** One sentence per kind of engine limit. */
-    private String limitMessage(PolyglotException e) {
+    private String limitMessage(PolyglotException e, JsSettings limits) {
         String m = String.valueOf(e.getMessage());
         String l = m.toLowerCase(Locale.ROOT);
         if (l.contains("statement count")) {
-            return "Limit reached: the script executed more than " + settings.statementLimit() + " statements";
+            return "Limit reached: the script executed more than " + limits.statementLimit() + " statements";
         }
         if (l.contains("cpu time")) return "Limit reached: the script used too much CPU time";
         if (l.contains("garbage-collected heap")) {
@@ -264,7 +270,7 @@ public final class JsSandbox implements ScriptEngine {
             return "Limit reached: the script used more than " + settings.maxHeapMemory() / Sizes.MIB + " MB of memory";
         }
         if (l.contains("frame")) {
-            return "Limit reached: the script call stack is deeper than " + settings.maxStackFrames() + " frames";
+            return "Limit reached: the script call stack is deeper than " + limits.maxStackFrames() + " frames";
         }
         if (l.contains("ast")) {
             return "Limit reached: the script is nested deeper than " + settings.maxAstDepth() + " levels";
@@ -277,7 +283,7 @@ public final class JsSandbox implements ScriptEngine {
     private Object call(ScriptPolicy bridge, Run run, Value[] args) {
         ObjectNode env = MAPPER.createObjectNode();
         if (run.clock.wallElapsed()) {
-            env.put("error", wallMessage() + ": return what you have");
+            env.put("error", wallMessage(run) + ": return what you have");
             return env.toString();
         }
         int number = ++run.innerCalls; // the policy decides on allow list, budget, gating, taint and audit

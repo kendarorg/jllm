@@ -96,6 +96,8 @@ class PluginAvailabilityTest {
         assertNotSame(JsPlugin.class, plugin, "a separate copy, defined by the hiding loader");
         HarnessPlugin p = (HarnessPlugin) plugin.getDeclaredConstructor().newInstance();
         List<HarnessTool> tools = new ArrayList<>();
+        assertFalse(p.describe().settings().isEmpty(), "described and checked without GraalJS");
+        p.validateSettings(MAPPER.createObjectNode());
 
         p.install(recorder(tools), MAPPER.createObjectNode());
 

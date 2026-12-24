@@ -23,8 +23,9 @@ interface JsProfile extends AutoCloseable {
     /**
      * @param out       receives console output (stdout and stderr)
      * @param cpuMillis CPU time the context may use; a profile that cannot count it ignores it
+     * @param limits    the limits of this run: statements and stack frames
      */
-    Context newContext(OutputStream out, long cpuMillis);
+    Context newContext(OutputStream out, long cpuMillis, JsSettings limits);
 
     /** True when the heap is bounded by the memory watchdog, not by the engine. */
     boolean usesWatchdog();

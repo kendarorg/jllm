@@ -1,5 +1,5 @@
 import {ref, onMounted} from '../vendor/vue.esm-browser.prod.js';
-import {api, post} from '../api.js';
+import {api, post, url} from '../api.js';
 
 const AUTH_ERRORS = {
   denied: 'The sign-in was refused.',
@@ -46,7 +46,7 @@ export default {
         busy.value = false;
       }
     }
-    return {id, password, error, busy, config, maint, submit};
+    return {id, password, error, busy, config, maint, submit, url};
   },
   template: `
   <section class="signin card" aria-label="Sign in">
@@ -60,7 +60,7 @@ export default {
       <button class="btn-primary signin-submit" type="submit" :disabled="busy || !id || !password">Sign in</button>
     </form>
     <p v-if="config.password && config.oidc" class="muted small">or</p>
-    <a v-if="config.oidc" class="btn-primary signin-submit" :href="config.oidc.loginUrl">Sign in with {{ config.oidc.name }}</a>
+    <a v-if="config.oidc" class="btn-primary signin-submit" :href="url(config.oidc.loginUrl)">Sign in with {{ config.oidc.name }}</a>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
   </section>
 `,

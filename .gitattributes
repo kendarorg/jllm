@@ -11,3 +11,6 @@ eval/data/*.jsonl text eol=lf merge=union
 
 # eval-runner fixtures are compared byte for byte (Python-written run.json): always LF
 wizards/jllm-eval-runner/src/test/resources/** text eol=lf
+
+# vendored for the UI tests: byte for byte the published file
+libs/web/jllm-test-ui/src/main/resources/ui/linkedom/worker.js -text

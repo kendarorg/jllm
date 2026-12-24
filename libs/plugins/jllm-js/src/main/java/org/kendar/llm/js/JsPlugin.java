@@ -2,6 +2,7 @@ package org.kendar.llm.js;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
+import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.slf4j.LoggerFactory;
 
@@ -16,13 +17,25 @@ import org.slf4j.LoggerFactory;
  * registered, else the harness starts without it. This class names no GraalJS type, so it loads
  * without them.
  *
- * <p>Settings are those of {@link JsSettings}; an invalid value fails the install with a message naming the key.
+ * <p>Settings are those of {@link JsSettings}; an invalid value fails the install with a message naming the key. The
+ * strategy and the limits of a run are read again at each call, for the user of the chat.
  */
 public final class JsPlugin implements HarnessPlugin {
 
     @Override
     public String id() {
         return "js";
+    }
+
+    @Override
+    public PluginDescriptor describe() {
+        return new PluginDescriptor("Adds run_js: the model writes JavaScript that runs in a sandbox and reaches only the "
+                + "tools of the agent.", JsSettings.fields(), null, null);
+    }
+
+    @Override
+    public void validateSettings(JsonNode settings) {
+        JsSettings.from(settings);
     }
 
     @Override

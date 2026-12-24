@@ -2,7 +2,7 @@
   "web": { "blockLocalHost": true },
   "sandbox": { "backend": "docker", "localFallback": false },
   "permissions": {
-    "deny": ["write_file(.*\.env)", "bash(rm -rf .*)"]
+    "deny": ["write_file(.*\\.env)", "bash(rm -rf .*)"]
   },
   "plugins": {
     "js":   { "enabled": true },

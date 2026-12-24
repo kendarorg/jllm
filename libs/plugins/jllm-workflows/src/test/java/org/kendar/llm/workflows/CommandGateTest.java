@@ -37,7 +37,7 @@ class CommandGateTest {
         Registry r = new Registry();
         new BuiltinActions().register(r);
         return new Workflows(r, new RunStore.Memory(), new FlowStore.Memory(), new TaskStore.Memory(),
-                u -> ROLES.getOrDefault(u, Set.of()), "admin", null, commandRoles);
+                u -> ROLES.getOrDefault(u, Set.of()), () -> "admin", null, commandRoles);
     }
 
     @Test

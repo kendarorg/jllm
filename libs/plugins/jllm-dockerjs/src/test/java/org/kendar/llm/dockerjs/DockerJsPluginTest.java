@@ -3,8 +3,12 @@ package org.kendar.llm.dockerjs;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import org.junit.jupiter.api.Test;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
+import org.kendar.llm.harness.plugin.PluginServices;
+import org.kendar.llm.harness.plugin.PluginValues;
 import org.kendar.llm.harness.plugin.ServiceRegistry;
+import org.kendar.llm.harness.plugin.SettingField;
 import org.kendar.llm.harness.sandbox.ContainerExec;
+import org.kendar.llm.harness.sandbox.ScriptImage;
 import org.kendar.llm.js.JsSettings;
 import org.kendar.llm.js.ScriptEngine;
 import org.kendar.llm.js.ScriptEngineUnavailableException;
@@ -75,33 +79,74 @@ class DockerJsPluginTest {
     @Test
     void imageSettingIsEmptyByDefaultAndValidated() {
         var json = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
-        assertNull(DockerJsPlugin.initialImage(json.objectNode()));
-        assertNull(DockerJsPlugin.initialImage(json.objectNode().put("image", "  ")));
-        assertNull(DockerJsPlugin.initialImage(null));
-        assertEquals("jllm-sandbox:js", DockerJsPlugin.initialImage(json.objectNode().put("image", " jllm-sandbox:js ")));
+        assertNull(DockerJsPlugin.image(json.objectNode()));
+        assertNull(DockerJsPlugin.image(json.objectNode().put("image", "  ")));
+        assertNull(DockerJsPlugin.image(null));
+        assertEquals("jllm-sandbox:js", DockerJsPlugin.image(json.objectNode().put("image", " jllm-sandbox:js ")));
         String digest = "repo/js@sha256:" + "a".repeat(64);
-        assertEquals(digest, DockerJsPlugin.initialImage(json.objectNode().put("image", digest)));
+        assertEquals(digest, DockerJsPlugin.image(json.objectNode().put("image", digest)));
         for (String bad : new String[]{"-x", "a b", "img;rm", "repo/js@sha256:abc", "$(x)"}) {
-            assertThrows(IllegalArgumentException.class, () -> DockerJsPlugin.initialImage(json.objectNode().put("image", bad)), bad);
+            assertThrows(IllegalArgumentException.class, () -> DockerJsPlugin.image(json.objectNode().put("image", bad)), bad);
         }
-        assertThrows(IllegalArgumentException.class, () -> DockerJsPlugin.initialImage(json.objectNode().put("image", 5)));
+        assertThrows(IllegalArgumentException.class, () -> DockerJsPlugin.image(json.objectNode().put("image", 5)));
+    }
+
+    /** The settings service over a value a test changes. */
+    private static org.kendar.llm.harness.plugin.PluginSettings values(ServiceRegistry services,
+                                                                       com.fasterxml.jackson.databind.JsonNode global) {
+        services.publish(PluginValues.class, new PluginValues() {
+            @Override
+            public com.fasterxml.jackson.databind.JsonNode global(String pluginId) {
+                return global;
+            }
+
+            @Override
+            public java.util.List<Layer> overrides(String pluginId, String user, java.util.Set<String> roles) {
+                return java.util.List.of();
+            }
+        });
+        return new PluginServices("dockerjs", new DockerJsPlugin().describe(), JsonNodeFactory.instance.objectNode(), services);
     }
 
     @Test
-    void theHostsImageOverridesTheSettingAndAnInvalidSettingFailsClosed() {
+    void theHostsImageWinsOverTheSettingWhichIsReadAtEachScript() {
         ServiceRegistry services = new ServiceRegistry();
-        var image = DockerJsPlugin.imageOf(services, "from-setting:1", null);
-        assertEquals("from-setting:1", image.get());
-        services.publish(org.kendar.llm.harness.sandbox.ScriptImage.class, () -> "from-web:2");
-        assertEquals("from-web:2", image.get());
+        var global = JsonNodeFactory.instance.objectNode();
+        String[] host = {null};
+        services.publish(ScriptImage.class, () -> host[0]);
+        var image = DockerJsPlugin.imageOf(services, values(services, global));
 
-        ServiceRegistry empty = new ServiceRegistry();
-        var invalid = DockerJsPlugin.imageOf(empty, null, "bad image");
-        assertThrows(IllegalStateException.class, invalid::get);
-        empty.publish(org.kendar.llm.harness.sandbox.ScriptImage.class, () -> " ");
-        assertThrows(IllegalStateException.class, invalid::get, "a blank host value does not hide an invalid setting");
-        ServiceRegistry web = new ServiceRegistry();
-        web.publish(org.kendar.llm.harness.sandbox.ScriptImage.class, () -> "ok:1");
-        assertEquals("ok:1", DockerJsPlugin.imageOf(web, null, "bad image").get());
+        assertNull(image.get(), "the sandbox container");
+        global.put("image", "from-setting:1");
+        assertEquals("from-setting:1", image.get());
+        host[0] = "from-web:2";
+        assertEquals("from-web:2", image.get());
+        host[0] = " ";
+        assertEquals("from-setting:1", image.get());
+    }
+
+    @Test
+    void anInvalidSettingFailsClosedUnlessTheHostHasAnImage() {
+        ServiceRegistry services = new ServiceRegistry();
+        var image = DockerJsPlugin.imageOf(services, values(services, JsonNodeFactory.instance.objectNode().put("image", "a b")));
+
+        assertThrows(IllegalArgumentException.class, image::get);
+        String[] host = {" "};
+        services.publish(ScriptImage.class, () -> host[0]);
+        assertThrows(IllegalArgumentException.class, image::get, "a blank host value does not hide an invalid setting");
+        host[0] = "ok:1";
+        assertEquals("ok:1", image.get());
+    }
+
+    @Test
+    void theDescriptorDeclaresTheImageAndTheCheckRefusesWhatIsNoReference() {
+        DockerJsPlugin plugin = new DockerJsPlugin();
+        var fields = plugin.describe().fields();
+        assertEquals(java.util.List.of("image"), fields.stream().map(SettingField::key).toList());
+        assertFalse(fields.get(0).restart());
+        assertNull(fields.get(0).defaultValue());
+        plugin.validateSettings(JsonNodeFactory.instance.objectNode());
+        assertThrows(IllegalArgumentException.class,
+                () -> plugin.validateSettings(JsonNodeFactory.instance.objectNode().put("image", "a b")));
     }
 }

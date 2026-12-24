@@ -1,5 +1,8 @@
+/** An address of this server for the browser: relative, so that it holds under any context path. */
+export const url = path => path.replace(/^\//, '');
+
 export async function api(path, opts = {}) {
-  const r = await fetch(path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
+  const r = await fetch(url(path), Object.assign({ headers: { 'Content-Type': 'application/json' } }, opts));
   if (!r.ok) {
     let msg = 'HTTP ' + r.status;
     try { msg = (await r.json()).error || msg; } catch (e) { /* not json */ }

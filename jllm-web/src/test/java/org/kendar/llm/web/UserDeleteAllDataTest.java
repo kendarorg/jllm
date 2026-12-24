@@ -101,6 +101,9 @@ class UserDeleteAllDataTest {
         permissions.instructionRepository().write(InstructionRepository.Scope.USER, ID, "note", "note of " + ID);
         var storage = harness.services().lookup(PluginStorages.class).orElseThrow().forPlugin("e6test");
         storage.put(ID, "docs", "d1", RealHttpApp.JSON.createObjectNode().put("owner", ID));
+        var ownSettings = c.getBean(org.kendar.llm.harness.settings.ConfigProvider.class).pluginStorages()
+                .forPlugin(org.kendar.llm.web.commons.plugins.StoredPluginValues.AREA);
+        ownSettings.put(ID, "e6test", "settings", RealHttpApp.JSON.createObjectNode().put("greeting", "from " + ID));
         storage.put("admin", "docs", "d1", RealHttpApp.JSON.createObjectNode().put("keep", true));
         harness.auth().tokenStore().put(ID, "api:svc", new OAuthToken("access-" + ID, "refresh", 0, Map.of()));
         users.setSettings(ID, "{\"theme\":\"dark\"}");
@@ -118,7 +121,7 @@ class UserDeleteAllDataTest {
         String cid = chat.chatId();
         for (String expected : List.of("manifest.json", "profile/user.json", "profile/settings.json",
                 "chats/" + cid + "/chat.json", "chats/" + cid + "/messages.jsonl", "files/" + cid + "/upload.txt",
-                "skills/my-skill/SKILL.md", "instructions/note.md", "plugin-storage/e6test/docs/d1.json",
+                "skills/my-skill/SKILL.md", "instructions/note.md", "plugin-storage/e6test/docs/d1.json", "plugin-storage/_settings/e6test/settings.json",
                 "tokens/connections.json", "spend/spend.json")) {
             assertTrue(names.contains(expected), expected + " in " + names);
         }
@@ -135,6 +138,7 @@ class UserDeleteAllDataTest {
         assertTrue(skills.own(ID).isEmpty());
         assertTrue(permissions.instructionRepository().list(InstructionRepository.Scope.USER, ID).isEmpty());
         assertTrue(storage.ids(ID, "docs").isEmpty());
+        assertTrue(ownSettings.ids(ID, "e6test").isEmpty(), "their plugin settings");
         assertEquals(List.of("d1"), storage.ids("admin", "docs"), "another owner keeps their documents");
         // (reading the file token store would create the lock file of the id again: the scan below covers it)
         if (Files.exists(home.resolve("jllm.db"))) assertTrue(harness.auth().tokenStore().names(ID).isEmpty());

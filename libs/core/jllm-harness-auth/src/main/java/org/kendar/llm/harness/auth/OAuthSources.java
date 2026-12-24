@@ -29,6 +29,7 @@ public final class OAuthSources {
     private final Map<String, Boolean> mcpPerUser;
     private volatile Map<String, OAuthLogin> providers;
     private volatile Map<String, ProviderSettings> providerSettings;
+    private volatile Map<String, PluginConnection> plugins = Map.of();
     private final HttpClient http;
     private final ObjectMapper mapper;
 
@@ -105,7 +106,7 @@ public final class OAuthSources {
             if (!p.perUser()) continue;
             OAuthLogin login = p.oauth() != null
                     ? new GenericOAuthLogin("Provider '" + p.name() + "'", p.source(), p.oauth(), http, mapper)
-                    : new ProviderTokenLogin(p.name(), key -> ProviderTokenLogin.header(p.effectiveType(), key));
+                    : new ProviderTokenLogin(p.source(), p.name(), key -> ProviderTokenLogin.header(p.effectiveType(), key));
             logins.put(p.source(), login);
             settings.put(p.source(), p);
             if (login instanceof GenericOAuthLogin g && p.oauth().clientCredentials()) {
@@ -134,6 +135,33 @@ public final class OAuthSources {
         this.providers = Map.copyOf(built.logins());
         this.providerSettings = Map.copyOf(built.settings());
         this.logins = Map.copyOf(all);
+    }
+
+    /**
+     * Adds the {@code plugin:<id>:<name>} logins and credential sources of plugins being loaded; the ones there stay.
+     */
+    public synchronized void addPlugins(List<PluginConnection> connections) {
+        if (connections.isEmpty()) return;
+        Map<String, OAuthLogin> allLogins = new LinkedHashMap<>(logins);
+        Map<String, PluginConnection> allPlugins = new LinkedHashMap<>(plugins);
+        List<OAuthCredentialResolver.Source> sources = new ArrayList<>();
+        for (PluginConnection c : connections) {
+            String label = c.connection().label();
+            OAuthLogin login = c.oauth() != null
+                    ? new GenericOAuthLogin("Connection '" + label + "' of plugin " + c.pluginId(), c.source(), c.oauth(), http, mapper)
+                    : new ProviderTokenLogin(c.source(), label, key -> ProviderTokenLogin.header(null, key));
+            allLogins.put(c.source(), login);
+            allPlugins.put(c.source(), c);
+            sources.add(new OAuthCredentialResolver.Source(c.source(), login, c.connection().perUser(), null, null));
+        }
+        resolver.addSources(sources);
+        this.plugins = Map.copyOf(allPlugins);
+        this.logins = Map.copyOf(allLogins);
+    }
+
+    /** The connection of a {@code plugin:<id>:<name>} source; null for any other. */
+    public PluginConnection plugin(String source) {
+        return plugins.get(source);
     }
 
     /** True for a {@code provider:<name>} source. */
@@ -182,7 +210,7 @@ public final class OAuthSources {
         return resolver;
     }
 
-    /** The logins of the sources, by name ({@code api:<name>}, {@code mcp:<server>}, {@code provider:<name>}); service accounts excluded. */
+    /** The logins of the sources, by name ({@code api:<name>}, {@code mcp:<server>}, {@code provider:<name>}, {@code plugin:<id>:<name>}); service accounts excluded. */
     public Map<String, OAuthLogin> logins() {
         return logins;
     }
@@ -190,6 +218,7 @@ public final class OAuthSources {
     /** Whether each user has their own token for the source (else one shared login, by an admin). */
     public boolean perUser(String source) {
         if (providers.containsKey(source)) return true;
+        if (plugins.containsKey(source)) return plugins.get(source).connection().perUser();
         if (apis.containsKey(source)) return apis.get(source).perUser() && !apis.get(source).clientCredentials();
         return Boolean.TRUE.equals(mcpPerUser.get(source));
     }
@@ -200,6 +229,7 @@ public final class OAuthSources {
         if (p != null) {
             return p instanceof GenericOAuthLogin g && OAuthSettings.AUTHORIZATION_CODE.equals(g.oauth().effectiveFlow());
         }
+        if (plugins.containsKey(source)) return plugins.get(source).needsRedirect();
         RestOAuthLogin l = apis.get(source);
         if (l == null) return mcpPerUser.containsKey(source);
         return OAuthSettings.AUTHORIZATION_CODE.equals(l.api().oauth().effectiveFlow());
@@ -216,6 +246,7 @@ public final class OAuthSources {
         List<String> out = new ArrayList<>(apis.keySet());
         out.addAll(mcpPerUser.keySet());
         out.addAll(providers.keySet());
+        out.addAll(plugins.keySet());
         out.sort(String::compareTo);
         return out;
     }

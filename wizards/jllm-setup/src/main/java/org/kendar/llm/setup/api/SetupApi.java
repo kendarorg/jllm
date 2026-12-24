@@ -165,7 +165,7 @@ public final class SetupApi {
             case "POST /api/probe/mcp" -> probe(probes.mcp(IntegrationGroup.checkMcp(drafts, parse(body, JsonNode.class))));
             case "POST /api/probe/openapi" -> probe(probes.openApi(IntegrationGroup.checkRest(drafts, parse(body, JsonNode.class))));
             case "POST /api/probe/docker" -> probe(probes.dockerImage(CatalogGroup.check(parse(body, JsonNode.class))));
-            case "POST /api/plugins/scan" -> ok(scan(parse(body, JsonNode.class)));
+            case "POST /api/plugins/scan" -> ok(plugins.scan(parse(body, JsonNode.class).path("directory").asText(null)));
             case "POST /api/roles/tools" -> ok(MAPPER.valueToTree(sourceTools(parse(body, JsonNode.class))));
             default -> error(404, "not_found", "No such endpoint");
         };
@@ -190,14 +190,6 @@ public final class SetupApi {
         }
         throw SetupException.badRequest("There is no " + ("mcp".equals(kind) ? "MCP server" : "REST API")
                 + " named '" + name + "' in group 3");
-    }
-
-    private ObjectNode scan(JsonNode body) {
-        PluginGroup.Scan found = plugins.scan(body.path("directory").asText(null));
-        ObjectNode out = MAPPER.createObjectNode();
-        out.set("plugins", MAPPER.valueToTree(found.plugins()));
-        out.set("warnings", MAPPER.valueToTree(found.warnings()));
-        return out;
     }
 
     private static Response probe(Probes.Probe result) {

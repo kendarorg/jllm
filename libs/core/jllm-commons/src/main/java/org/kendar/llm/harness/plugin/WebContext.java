@@ -4,7 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 /** What the host gives a web plugin: settings, storage, events, services and a way to register endpoints. */
 public interface WebContext {
+    /** The global values when the plugin is installed. */
     JsonNode settings();
+
+    /** The values as they are now, for the user of a request. */
+    PluginSettings pluginSettings();
+
+    /** The accounts of the users on other systems. */
+    PluginConnections connections();
 
     PluginStorage storage();
 

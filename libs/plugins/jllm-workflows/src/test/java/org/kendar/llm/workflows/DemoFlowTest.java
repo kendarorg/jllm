@@ -24,7 +24,7 @@ class DemoFlowTest {
         JsonNode flow = new ObjectMapper().readTree(Files.readString(file));
         var api = WorkflowApiImpl.create(new Registry().model(Models.text(c -> "- point one\nTakeaway: fine")),
                 new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")),
-                new TaskStore.Files(dir.resolve("tasks")), "admin", null);
+                new TaskStore.Files(dir.resolve("tasks")), () -> "admin", null);
         assertEquals(0, api.validate("admin", Set.of("admin"), "global", flow).path("errors").size(),
                 api.validate("admin", Set.of("admin"), "global", flow).toString());
         api.save("admin", Set.of("admin"), "global", flow);

@@ -54,7 +54,7 @@ final class FlowRequests {
     }
 
     static Question buildQuestion(FlowContext ctx, String key, JsonNode s, List<Question.Option> options) {
-        String title = s.path("question").asText(s.path("text").asText(""));
+        String title = ctx.render(s.path("question").asText(s.path("text").asText("")));
         String text = s.has("text") ? ctx.render(s.get("text").asText()) : title;
         QuestionKind kind = QuestionKind.valueOf(s.path("kind").asText("single").toUpperCase());
         return new Question(key, kind, title, text, options, s.path("min").asInt(kind == QuestionKind.SINGLE ? 1 : 0),

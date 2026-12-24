@@ -31,6 +31,12 @@ public interface PluginRegistrar {
      */
     PluginRegistrar toolNameCheck(java.util.function.Consumer<java.util.Collection<String>> check);
 
+    /** The values as they are now, for the user of a call. */
+    PluginSettings pluginSettings();
+
+    /** The accounts of the users on other systems. */
+    PluginConnections connections();
+
     /** The host's service registry: publish a service for other plugins and the host, or look one up. */
     ServiceRegistry services();
 

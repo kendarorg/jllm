@@ -107,7 +107,7 @@ class ProviderTokenApiTest {
         assertEquals(true, before.get("usesSharedCredential"));
         assertNull(entry(api.list(rita), "provider:work").get("access"), "no token in the list");
 
-        api.setToken("provider:work", " key-rita ", rita);
+        api.setToken("provider:work", " key-rita ", null, rita);
         assertEquals(true, entry(api.list(rita), "provider:work").get("connected"));
         assertFalse(api.list(rita).toString().contains("key-rita"), "the key is never listed");
 
@@ -142,10 +142,10 @@ class ProviderTokenApiTest {
     void aRoleThatMayNotOwnAKeyIsRefusedButTheAdminIsNot() {
         OAuthApi api = api(id -> false);
         ApiException e = assertThrows(ApiException.class,
-                () -> api.setToken("provider:work", "k", new User("rita", false)));
+                () -> api.setToken("provider:work", "k", null, new User("rita", false)));
         assertEquals(403, e.status());
         assertEquals(false, entry(api.list(new User("rita", false)), "provider:work").get("canSetToken"));
-        api.setToken("provider:work", "k", new User("root", true));
+        api.setToken("provider:work", "k", null, new User("root", true));
         assertEquals(true, entry(api.list(new User("root", true)), "provider:work").get("connected"));
     }
 
@@ -175,9 +175,9 @@ class ProviderTokenApiTest {
     void badRequestsAreRefused() {
         OAuthApi api = api(id -> true);
         User rita = new User("rita", false);
-        assertEquals(400, assertThrows(ApiException.class, () -> api.setToken("provider:work", " ", rita)).status());
-        assertEquals(404, assertThrows(ApiException.class, () -> api.setToken("provider:nope", "k", rita)).status());
-        assertEquals(401, assertThrows(ApiException.class, () -> api.setToken("provider:work", "k", null)).status());
+        assertEquals(400, assertThrows(ApiException.class, () -> api.setToken("provider:work", " ", null, rita)).status());
+        assertEquals(404, assertThrows(ApiException.class, () -> api.setToken("provider:nope", "k", null, rita)).status());
+        assertEquals(401, assertThrows(ApiException.class, () -> api.setToken("provider:work", "k", null, null)).status());
         assertEquals(404, assertThrows(ApiException.class, () -> api.test("provider:plain", rita)).status(),
                 "a provider with no userAuth has no source");
     }

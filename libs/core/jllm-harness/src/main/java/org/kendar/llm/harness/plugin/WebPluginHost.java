@@ -112,6 +112,7 @@ public final class WebPluginHost {
                 throw new IllegalStateException("Web plugin " + p.getClass().getName() + " has the invalid id " + id);
             }
             if (byId.put(id, p) != null) throw new IllegalStateException("Two web plugins have the id " + id);
+            PluginCatalog.of(services).add(p, sourceOf(p));
         }
         List<String> pending = new ArrayList<>();
         for (var e : byId.entrySet()) {
@@ -147,15 +148,35 @@ public final class WebPluginHost {
         }
     }
 
+    private static String sourceOf(WebPlugin p) {
+        return p.getClass().getClassLoader() instanceof URLClassLoader u && u != WebPluginHost.class.getClassLoader()
+                && u.getURLs().length == 1 ? u.getURLs()[0].getPath() : "classpath";
+    }
+
     private void install(WebPlugin p) {
         String id = p.id();
         List<Route> mine = new CopyOnWriteArrayList<>();
         Hub hub = new Hub(id);
-        JsonNode settings = pluginsSettings.path(id).path("settings");
+        JsonNode entry = pluginsSettings.path(id).path("settings");
+        JsonNode settings = entry.isObject() ? entry : JsonNodeFactory.instance.objectNode();
+        PluginDescriptor descriptor = p.describe();
+        PluginServices own = new PluginServices(id, descriptor, settings, services);
+        services.lookup(org.kendar.llm.harness.auth.OAuthSources.class).ifPresent(o -> o.addPlugins(
+                PluginServices.configured(id, descriptor, settings, System::getenv, warnings::add)));
         WebContext ctx = new WebContext() {
             @Override
             public JsonNode settings() {
-                return settings.isMissingNode() ? JsonNodeFactory.instance.objectNode() : settings;
+                return settings;
+            }
+
+            @Override
+            public PluginSettings pluginSettings() {
+                return own;
+            }
+
+            @Override
+            public PluginConnections connections() {
+                return own;
             }
 
             @Override
@@ -183,6 +204,7 @@ public final class WebPluginHost {
         routes.put(id, mine);
         hubs.put(id, hub);
         loaded.put(id, p);
+        PluginCatalog.of(services).loaded(id);
     }
 
     /** Unloads every plugin; their routes disappear. */
@@ -202,17 +224,18 @@ public final class WebPluginHost {
     }
 
     public boolean has(String pluginId) {
-        return routes.containsKey(pluginId);
+        return routes.containsKey(pluginId) && PluginSwitch.isOn(services, pluginId);
     }
 
-    /** The plugin's event channel; null when the plugin is not loaded. */
+    /** The plugin's event channel; null when the plugin is not loaded or switched off. */
     public PluginEvents events(String pluginId) {
-        return hubs.get(pluginId);
+        return has(pluginId) ? hubs.get(pluginId) : null;
     }
 
     public WebResponse dispatch(String pluginId, WebRequest req) {
         List<Route> rs = routes.get(pluginId);
         if (rs == null) return WebResponse.error(404, "No such plugin");
+        if (!PluginSwitch.isOn(services, pluginId)) return WebResponse.error(404, PluginSwitch.refusal(pluginId));
         String[] path = split(req.path());
         boolean pathKnown = false;
         for (Route r : rs) {
@@ -222,6 +245,10 @@ public final class WebPluginHost {
             if (!r.method().equals(req.method().toUpperCase())) continue;
             try {
                 return r.handler().handle(req.withPathParams(params));
+            } catch (org.kendar.llm.harness.auth.LoginRequiredException e) { // the user connects, then tries again
+                WebResponse refused = WebResponse.error(409, e.getMessage());
+                if (refused.body() instanceof com.fasterxml.jackson.databind.node.ObjectNode o) o.put("loginRequired", e.source());
+                return refused;
             } catch (Exception e) { // boundary: plugin isolation: a handler failure is a 500
                 log.warn("Web plugin {} handler failed", pluginId, e);
                 return WebResponse.error(500, String.valueOf(e.getMessage()));

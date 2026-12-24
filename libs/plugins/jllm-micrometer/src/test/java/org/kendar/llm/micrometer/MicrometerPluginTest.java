@@ -143,4 +143,11 @@ class MicrometerPluginTest {
     void discoverableByServiceLoader() {
         assertTrue(ServiceLoader.load(HarnessPlugin.class).stream().anyMatch(p -> p.type() == MicrometerPlugin.class));
     }
+
+    @Test
+    void describesItselfWithoutSettings() {
+        var d = new MicrometerPlugin().describe();
+        assertFalse(d.description().isBlank());
+        assertTrue(d.fields().isEmpty());
+    }
 }

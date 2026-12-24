@@ -10,7 +10,7 @@ export default {
     const load = async () => {
       try { data.value = await api('/api/admin/feedback?limit=500' + (kind.value ? '&kind=' + kind.value : '')); } catch (e) { toast(e.message, 'error'); }
     };
-    const csvHref = computed(() => '/api/admin/feedback.csv' + (kind.value ? '?kind=' + kind.value : ''));
+    const csvHref = computed(() => 'api/admin/feedback.csv' + (kind.value ? '?kind=' + kind.value : ''));
     onMounted(load);
     return {kind, data, load, csvHref};
   },

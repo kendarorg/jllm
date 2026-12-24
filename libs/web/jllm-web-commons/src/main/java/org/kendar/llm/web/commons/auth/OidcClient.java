@@ -131,6 +131,7 @@ public final class OidcClient {
 
     private final OidcProperties.Oidc config;
     private final String redirectUri;
+    private final String basePath;
     private final String secret;
     private final ObjectMapper mapper;
     private final HttpClient http;
@@ -148,9 +149,18 @@ public final class OidcClient {
         this.config = props.oidc();
         this.secret = props.oidcEnabled() ? props.secret(env) : null;
         this.redirectUri = publicUrl == null ? null : publicUrl.strip().replaceAll("/+$", "") + OidcApi.CALLBACK;
+        this.basePath = publicUrl == null ? "" : publicUrl.strip().replaceFirst("^[^:/]+://[^/]*", "").replaceAll("/+$", "");
         this.mapper = mapper;
         this.http = http;
         this.clock = clock;
+    }
+
+    /**
+     * The path of the public URL, empty or as {@code /jllm}: where the browser sees this server, under a context path or
+     * behind a proxy. The provider sends the browser back there, so it is right for every answer of a sign-in.
+     */
+    String basePath() {
+        return basePath;
     }
 
     public String issuer() {

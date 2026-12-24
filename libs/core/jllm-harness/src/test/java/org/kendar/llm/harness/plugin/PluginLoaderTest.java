@@ -29,12 +29,14 @@ class PluginLoaderTest {
         }
 
         @Override
+        public PluginDescriptor describe() {
+            return PluginDescriptor.of("test");
+        }
+
+        @Override
         public void install(PluginRegistrar r, JsonNode settings) {
             got = settings;
         }
-    }
-
-    private static final class NoId implements HarnessPlugin {
     }
 
     private static JsonNode json(String s) throws Exception {
@@ -50,13 +52,11 @@ class PluginLoaderTest {
     }
 
     @Test
-    void badIdAndMissingIdFailStartup() {
+    void badIdFailsStartup() {
         assertThrows(IllegalStateException.class,
                 () -> PluginLoader.resolve(List.of(cp(new P("Bad_Id"))), List.of(), null));
-        var e = assertThrows(IllegalStateException.class,
-                () -> PluginLoader.resolve(List.of(cp(new NoId())), List.of(), null));
-        assertTrue(e.getMessage().contains(NoId.class.getName()));
-        assertTrue(e.getMessage().contains("does not implement id()"));
+        assertThrows(IllegalStateException.class,
+                () -> PluginLoader.resolve(List.of(cp(new P(null))), List.of(), null));
     }
 
     @Test

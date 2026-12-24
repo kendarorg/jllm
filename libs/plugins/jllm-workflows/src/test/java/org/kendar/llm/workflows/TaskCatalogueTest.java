@@ -33,7 +33,7 @@ class TaskCatalogueTest {
     private Workflows wf(Registry reg) {
         Map<String, Set<String>> roles = Map.of("root", Set.of("admin"), "ann", Set.of("user"), "bob", Set.of("user"));
         return new Workflows(reg, new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")),
-                new TaskStore.Files(dir.resolve("tasks")), u -> roles.getOrDefault(u, Set.of()), "admin", null);
+                new TaskStore.Files(dir.resolve("tasks")), u -> roles.getOrDefault(u, Set.of()), () -> "admin", null);
     }
 
     private Registry reg() {

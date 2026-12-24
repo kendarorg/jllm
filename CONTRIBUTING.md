@@ -62,7 +62,7 @@ export JAVA_HOME=<path of a JDK 21+>       # PowerShell: $env:JAVA_HOME = "<path
 |---|---|
 | `libs/core/` | the harness and its domain modules (`jllm-harness`, `jllm-commons`, `jllm-fs`, `jllm-sql`, the model clients, the sandboxes, MCP, REST, test support) |
 | `libs/plugins/` | optional plugins (`jllm-js`, `jllm-dockerjs`, `jllm-pdf`, `jllm-docs`, `jllm-workflows`, `jllm-audit`, tracing, Redis cluster) |
-| `libs/web/` | framework-free web modules (`jllm-web-commons`, `jllm-web-backup`) |
+| `libs/web/` | framework-free web modules (`jllm-web-commons`, `jllm-web-backup`), `jllm-test-ui` (tests of the web UI without a browser, test scope only) |
 | `libs/frameworks/` | Spring Boot starters (web, harness, SQL, Redis cluster, OpenTelemetry, Micrometer) |
 | `libs/jacoco/` | the JaCoCo aggregate report (profile with coverage) |
 | `jllm-cli/`, `jllm-web/` | the two front ends |
@@ -77,6 +77,8 @@ export JAVA_HOME=<path of a JDK 21+>       # PowerShell: $env:JAVA_HOME = "<path
 | `docs/` | documentation |
 
 Maven takes module paths from the root: `mvn -pl libs/core/jllm-harness -am test`.
+
+A change to the frontend of `jllm-web` is tested without a browser: see "Tests of the frontend" in its [README](jllm-web/README.md).
 
 ## Scripts layout
 

@@ -18,28 +18,31 @@ Class names below are real; re-check against `libs/plugins/jllm-workflows` when 
 |---|---|
 | (in `jllm-commons`) | `org.kendar.llm.harness.workflows.WorkflowApi`, the interface shared by the engine, the web half and the web application |
 | `jllm-workflows` | the engine, the flow store, the chat slash commands and the command line (`WorkflowCli`) |
-| `jllm-workflow-web` | the web endpoints (API only); the screens live in `jllm-web` |
+| `jllm-workflow-web` | the web endpoints, and the Flows, Tasks and Runs screens it adds to the menu of the web application |
 
 `jllm-workflows` is an ordinary plugin: put the jar in the plugin directory and enable it by id in the settings file.
 Without it there are no flows, no flow commands and no flow screens.
 
 ```json
 "plugins": {
-  "jllm-workflows":    { "enabled": true, "settings": { "dir": "~/.jllm-workflows", "adminRole": "admin" } },
+  "jllm-workflows":    { "enabled": true, "settings": { "adminRole": "admin" } },
   "jllm-workflow-web": { "enabled": true }
 }
 ```
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `dir` | `~/.jllm-workflows` | where flows and runs are kept when the host offers no plugin storage |
 | `adminRole` | `admin` | the role that may manage global flows |
 | `commandRoles` | `[]` | roles, besides the admin role, that may run shell commands from flows (`run-command`, checklist `checks` and `commit`). Used when the host does not publish its own list; the web application does: tick "Shell commands in flows" in the role editor |
 | `chatUser` | `local` | the user that chat slash commands act as (chat has no sign-in) |
 | `chatRoles` | none | the roles of that user |
 
-In the web application the engine uses the host's plugin storage instead of `dir`, so it follows whichever storage the
-web application is configured with. `jllm-workflow-web` needs `jllm-workflows`; if that one is missing or disabled it is
+No setting needs a restart: these, and `sweepSeconds` of `jllm-workflow-web`, apply at once when an administrator changes
+them.
+
+Flows, tasks and runs are kept in the plugin storage of the host: the database or the files of the web application
+(`jllm.store`), and `.jllm/plugin-data` of the project on the command line. An application that embeds the harness must
+publish a `PluginStorages` service, or the plugin does not start. `jllm-workflow-web` needs `jllm-workflows`; if that one is missing or disabled it is
 skipped with a warning.
 
 Flows are never exposed to the model as tools. A flow starts only when someone asks for it: a slash command, the command
@@ -612,7 +615,7 @@ Creating and editing global flows is done in the web UI; it is not built on the 
 ### Web
 
 `jllm-workflow-web` mounts these endpoints under its plugin path (authentication is done by the host). The
-[jllm-web](../../jllm-web/README.md) **Flows** page edits flows as a graph on top of them (screenshot at the top of this page).
+**Flows** screen of the plugin, in the menu of [jllm-web](../../jllm-web/README.md), edits flows as a graph on top of them (screenshot at the top of this page).
 
 | Endpoint | Purpose |
 |---|---|
@@ -639,15 +642,15 @@ positive; stopped when the plugin closes): it ends the waiting runs whose `waitM
 process left behind (see 12). The users' streams get the usual `run` and `waiting` events for the runs it walks. While an
 administrator switched runs off, the sweep walks nothing and tries again at the next period.
 
-The Tasks screen of `jllm-web` edits the catalogue (list by scope, name, version, variables, prompt, answer type including
+The Tasks screen edits the catalogue (list by scope, name, version, variables, prompt, answer type including
 JSON Schema, validate, save with an automatic version bump, delete) and runs a task after asking for its variables. The
 Flows screen's task editor offers the same answer types.
 
-The screens in `jllm-web` are a Flows screen (personal and global flows; a designer with the flow structure as a graph on
+The screens of `jllm-workflow-web` are a Flows screen (personal and global flows; a designer with the flow structure as a graph on
 top and the data of the selected step below, tabs for the error handler, tasks and flow settings, a JSON escape hatch,
 validation before every save, start, copy, delete) and a Runs screen (runs with history, cancel and the open question by
-kind), a badge with the number of waiting questions and a strip in the chat view. They appear only when the plugin
-answers and follow its live events. Skills have their own Skills screen, for every user.
+kind), a badge with the number of waiting questions and a strip in the chat view. They are in the menu only while
+both plugins are on, and follow the live events. Skills have their own Skills screen, for every user.
 
 ## 7. Ownership: personal and global flows
 
@@ -743,7 +746,7 @@ CREATE TABLE plugin_doc (
 run by its id).
 
 **B. Implement `FlowStore` and `RunStore` directly** (a different schema, such as one row per step or indexed columns).
-Construct them in your own plugin or host and pass them to `WorkflowApiImpl.create(registry, runs, flows, adminRole)`;
+Construct them in your own plugin or host and pass them to `WorkflowApiImpl.create(registry, runs, flows, tasks, () -> adminRole, null)`;
 `WorkflowsPlugin.install` shows the wiring.
 
 ```java

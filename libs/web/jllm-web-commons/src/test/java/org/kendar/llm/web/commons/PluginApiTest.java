@@ -49,6 +49,10 @@ class PluginApiTest {
                 return "rolesprobe";
             }
 
+            public org.kendar.llm.harness.plugin.PluginDescriptor describe() {
+                return org.kendar.llm.harness.plugin.PluginDescriptor.of("Answers the roles.");
+            }
+
             public void install(org.kendar.llm.harness.plugin.WebContext c) {
                 c.route("GET", "/roles", r -> {
                     var a = Fixtures.MAPPER.createArrayNode();

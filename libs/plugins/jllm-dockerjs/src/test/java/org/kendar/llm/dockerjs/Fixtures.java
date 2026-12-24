@@ -25,7 +25,7 @@ final class Fixtures {
         JsSettings d = JsSettings.defaults();
         return new JsSettings(d.statementLimit(), d.maxTimeoutSeconds(), 1, d.fileJail(), maxWallSeconds, maxCalls,
                 maxConcurrent, d.engine(), d.policy(), d.maxHeapMemory(), d.maxIsolateMemory(), d.maxStackFrames(),
-                d.maxAstDepth(), d.maxRunAllocatedBytes(), d.heapKillRatio(), d.strategy(), d.roleStrategies(), true);
+                d.maxAstDepth(), d.maxRunAllocatedBytes(), d.heapKillRatio(), d.strategy(), true);
     }
 
     /** Short clocks: heartbeat 50 ms, silence 400 ms. */
@@ -53,7 +53,7 @@ final class Fixtures {
         }
 
         ScriptRequest request(String code, int timeoutSeconds, List<HarnessTool> tools) {
-            return new ScriptRequest("run", "chat-1", code, timeoutSeconds, tools, policy, null, null);
+            return new ScriptRequest("run", "chat-1", code, timeoutSeconds, tools, policy, null, null, null);
         }
 
         List<org.kendar.llm.js.CallDecision> decisions() {

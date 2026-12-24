@@ -14,6 +14,7 @@ import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.llm.Usage;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
+import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 
 import java.time.Instant;
@@ -71,6 +72,12 @@ public final class OtelPlugin implements HarnessPlugin {
     @Override
     public String id() {
         return "otel";
+    }
+
+    @Override
+    public PluginDescriptor describe() {
+        return PluginDescriptor.of("Sends OpenTelemetry spans of agents, model calls and tool calls to the "
+                + "OpenTelemetry SDK or agent of the process.");
     }
 
     @Override

@@ -25,7 +25,8 @@ public final class WorkflowApiImpl implements WorkflowApi {
     }
 
     /** Builds the facade and the API together; the host's roles arrive with every call. */
-    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks, String adminRole,
+    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks,
+                                         java.util.function.Supplier<String> adminRole,
                                          java.util.function.Predicate<Set<String>> mayRunUnattended) {
         return create(registry, runs, flows, tasks, adminRole, mayRunUnattended, () -> null);
     }
@@ -34,14 +35,16 @@ public final class WorkflowApiImpl implements WorkflowApi {
      * @param gate the kill switch of the host, read at each call (it may be published after the plugin loads); a null
      *             value or no gate = runs are never refused
      */
-    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks, String adminRole,
+    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks,
+                                         java.util.function.Supplier<String> adminRole,
                                          java.util.function.Predicate<Set<String>> mayRunUnattended,
                                          java.util.function.Supplier<RunStartGate> gate) {
         return create(registry, runs, flows, tasks, adminRole, mayRunUnattended, null, gate);
     }
 
     /** As above, with the roles (besides administrators) that may run shell commands; null: administrators only. */
-    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks, String adminRole,
+    public static WorkflowApiImpl create(Registry registry, RunStore runs, FlowStore flows, TaskStore tasks,
+                                         java.util.function.Supplier<String> adminRole,
                                          java.util.function.Predicate<Set<String>> mayRunUnattended,
                                          java.util.function.Predicate<Set<String>> commandRoles,
                                          java.util.function.Supplier<RunStartGate> gate) {

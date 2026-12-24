@@ -33,7 +33,7 @@ class SampleFlowsTest {
     void setUp() {
         SampleFlows.install(dir);
         api = WorkflowApiImpl.create(ActionProvider.load(getClass().getClassLoader()),
-                new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")), new TaskStore.Files(dir.resolve("tasks")), "admin", null);
+                new RunStore.Files(dir.resolve("runs")), new FlowStore.Files(dir.resolve("flows")), new TaskStore.Files(dir.resolve("tasks")), () -> "admin", null);
     }
 
     private List<String> executions() {

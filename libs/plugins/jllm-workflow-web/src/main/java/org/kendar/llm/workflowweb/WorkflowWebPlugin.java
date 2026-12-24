@@ -4,6 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.List;
+import org.kendar.llm.harness.plugin.MenuItem;
+import org.kendar.llm.harness.plugin.PluginDescriptor;
+import org.kendar.llm.harness.plugin.PluginMenu;
+import org.kendar.llm.harness.plugin.PluginSwitch;
+import org.kendar.llm.harness.plugin.ServiceRegistry;
+import org.kendar.llm.harness.plugin.SettingField;
 import org.kendar.llm.harness.plugin.WebContext;
 import org.kendar.llm.harness.plugin.WebPlugin;
 import org.kendar.llm.harness.plugin.WebRequest;
@@ -11,8 +18,9 @@ import org.kendar.llm.harness.plugin.WebResponse;
 import org.kendar.llm.harness.workflows.WorkflowApi;
 
 /**
- * The web API of the flows plugin: endpoints only, no screens. All logic (running, choosing, storing) is the engine's,
- * reached through {@link WorkflowApi}; this module maps HTTP to it and pushes live events.
+ * The flows plugin on the web: its endpoints, and the Flows, Tasks and Runs screens in {@code webui}. All logic (running,
+ * choosing, storing) is the engine's, reached through {@link WorkflowApi}; this module maps HTTP to it and pushes live
+ * events.
  *
  * <pre>
  * GET    /flows                         flows the user may run, both scopes ({scope,name,roles,canEdit,sharedWithYou})
@@ -44,10 +52,38 @@ import org.kendar.llm.harness.workflows.WorkflowApi;
  */
 public final class WorkflowWebPlugin implements WebPlugin {
     public static final String ID = "jllm-workflow-web";
+    private static final String ENGINE = "jllm-workflows";
 
     @Override
     public String id() {
         return ID;
+    }
+
+    @Override
+    public PluginDescriptor describe() {
+        return new PluginDescriptor("The screens and the web API of the flows: list, edit, start and answer flows and tasks from the "
+                + "browser. It needs the jllm-workflows plugin.",
+                List.of(SettingField.of("sweepSeconds", SettingField.Type.NUMBER, "Sweep period (seconds)")
+                        .withHelp("How often waits whose time passed are ended and the runs of a stopped server continued; "
+                                + "above 0")
+                        .withDefault(DEFAULT_SWEEP.toSeconds()).withRange(0, null)), null,
+                new PluginMenu("/webui/", List.of(
+                        new MenuItem("flows", "Flows", null, 10, "components/FlowsPanel.js"),
+                        new MenuItem("tasks", "Tasks", null, 20, "components/TasksPanel.js"),
+                        new MenuItem("runs", "Runs", null, 30, "components/WorkflowsPanel.js")), "flows.css", "start.js"));
+    }
+
+    @Override
+    public void validateSettings(JsonNode settings) {
+        sweepPeriod(settings);
+    }
+
+    /** The setting {@code sweepSeconds}; throws {@link IllegalArgumentException} when it is not positive. */
+    static java.time.Duration sweepPeriod(JsonNode settings) {
+        double seconds = settings == null ? DEFAULT_SWEEP.toSeconds()
+                : settings.path("sweepSeconds").asDouble(DEFAULT_SWEEP.toSeconds());
+        if (!(seconds > 0)) throw new IllegalArgumentException("sweepSeconds must be positive");
+        return java.time.Duration.ofMillis(Math.max(1, Math.round(seconds * 1000)));
     }
 
     @Override
@@ -152,13 +188,17 @@ public final class WorkflowWebPlugin implements WebPlugin {
         });
         route(ctx, "GET", "/waiting", r -> ok(api.waiting(r.user(), r.roles())));
         route(ctx, "GET", "/waiting/count", r -> ok(obj().put("count", api.waiting(r.user(), r.roles()).size())));
-        startSweep(api, events, ctx.settings());
+        sweepPeriod(ctx.settings()); // a bad value stops the start
+        startSweep(api, events, ctx.pluginSettings(), ctx.services());
     }
 
     /** Default period of the sweep that ends overdue waits and continues runs a stopped process left. */
     static final java.time.Duration DEFAULT_SWEEP = java.time.Duration.ofSeconds(30);
 
-    private java.util.concurrent.ScheduledExecutorService sweeper;
+    /** How soon a changed period is noticed. */
+    private static final java.time.Duration SETTING_CHECK = java.time.Duration.ofSeconds(1);
+
+    private java.util.concurrent.ScheduledThreadPoolExecutor sweeper;
     private boolean startRecovered;
 
     /**
@@ -167,22 +207,61 @@ public final class WorkflowWebPlugin implements WebPlugin {
      * gone, and it ends the waiting runs whose {@code waitMs} passed. Stopped by {@link #close}.
      */
     private synchronized void startSweep(WorkflowApi api, org.kendar.llm.harness.plugin.PluginEvents events,
-                                         JsonNode settings) {
-        double seconds = settings == null ? DEFAULT_SWEEP.toSeconds()
-                : settings.path("sweepSeconds").asDouble(DEFAULT_SWEEP.toSeconds());
-        if (!(seconds > 0)) throw new IllegalArgumentException("sweepSeconds must be positive");
-        java.time.Duration period = java.time.Duration.ofMillis(Math.max(1, Math.round(seconds * 1000)));
-        sweeper = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(rn -> {
+                                         org.kendar.llm.harness.plugin.PluginSettings settings, ServiceRegistry services) {
+        sweeper = new java.util.concurrent.ScheduledThreadPoolExecutor(1, rn -> {
             Thread t = new Thread(rn, "flow-sweep");
             t.setDaemon(true);
             return t;
         });
-        sweeper.scheduleWithFixedDelay(() -> sweep(api, events, period), 0, period.toMillis(),
-                java.util.concurrent.TimeUnit.MILLISECONDS);
+        sweeper.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        sweeper.execute(() -> {
+            sweep(api, events, services, period(settings));
+            next(api, events, settings, services, System.nanoTime());
+        });
     }
 
-    private void sweep(WorkflowApi api, org.kendar.llm.harness.plugin.PluginEvents events, java.time.Duration period) {
+    /** Waits for the end of the period, at most {@link #SETTING_CHECK} at a time: the setting may change meanwhile. */
+    private synchronized void next(WorkflowApi api, org.kendar.llm.harness.plugin.PluginEvents events,
+                                   org.kendar.llm.harness.plugin.PluginSettings settings, ServiceRegistry services,
+                                   long lastEnd) {
+        if (sweeper == null) return; // closed
+        java.time.Duration left = period(settings).minusNanos(System.nanoTime() - lastEnd);
+        java.time.Duration wait = left.compareTo(SETTING_CHECK) < 0 ? left : SETTING_CHECK;
+        sweeper.schedule(() -> {
+            long end = lastEnd;
+            java.time.Duration period = period(settings);
+            if (System.nanoTime() - lastEnd >= period.toNanos()) {
+                sweep(api, events, services, period);
+                end = System.nanoTime();
+            }
+            next(api, events, settings, services, end);
+        }, Math.max(1, wait.toMillis()), java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    /** No sweep while one of the two plugins is switched off; the next period asks again. */
+    private static boolean on(ServiceRegistry services) {
+        return engineOn(services) && PluginSwitch.isOn(services, ID);
+    }
+
+    /** Whether the plugin that runs the flows is on. */
+    private static boolean engineOn(ServiceRegistry services) {
+        return PluginSwitch.isOn(services, ENGINE);
+    }
+
+    /** The period as it is set now. */
+    private static java.time.Duration period(org.kendar.llm.harness.plugin.PluginSettings settings) {
         try {
+            return sweepPeriod(settings.effective((String) null));
+        } catch (RuntimeException e) { // boundary: scheduler: unreadable settings must not stop the sweep
+            System.getLogger(ID).log(System.Logger.Level.WARNING, "sweepSeconds cannot be read, using the default: " + e);
+            return DEFAULT_SWEEP;
+        }
+    }
+
+    private void sweep(WorkflowApi api, org.kendar.llm.harness.plugin.PluginEvents events, ServiceRegistry services,
+                       java.time.Duration period) {
+        try {
+            if (!on(services)) return;
             notify(events, api.recoverRuns(!startRecovered, period));
             startRecovered = true;
             notify(events, api.expireWaiting(period));
@@ -259,6 +338,7 @@ public final class WorkflowWebPlugin implements WebPlugin {
     /** Engine errors (refused answer, not allowed, unknown run) become 4xx, not server errors. */
     private static void route(WebContext ctx, String method, String pattern, org.kendar.llm.harness.plugin.WebHandler h) {
         ctx.route(method, pattern, r -> {
+            if (!engineOn(ctx.services())) return WebResponse.error(404, PluginSwitch.refusal(ENGINE));
             try {
                 return h.handle(r);
             } catch (org.kendar.llm.harness.workflows.RunsDisabledException e) { // the kill switch

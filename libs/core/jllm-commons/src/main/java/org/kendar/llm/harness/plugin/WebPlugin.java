@@ -7,10 +7,7 @@ import java.util.List;
  * {@link java.util.ServiceLoader}), switched on in the same settings under its id. It carries no web framework
  * classes: it registers neutral handlers and the host mounts them.
  */
-public interface WebPlugin {
-
-    /** Same rules as {@link HarnessPlugin#ID_PATTERN}. */
-    String id();
+public interface WebPlugin extends JllmPlugin {
 
     /** Ids of plugins that must be loaded first; when one is missing or disabled this plugin is skipped. */
     default List<String> requires() {

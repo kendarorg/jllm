@@ -16,6 +16,23 @@ if ($cfg -eq 'unsafe') {
 } else {
   Write-Host 'Open http://localhost:8080  (the administrator password is in the startup log, shown once)'
 }
+if ($cfg -eq 'webSafe' -and -not $env:JLLM_TOKEN_KEY -and -not [Console]::IsInputRedirected) {
+  $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+  $key = [Convert]::ToBase64String($b)
+  Write-Host @"
+
+NOTE: JLLM_TOKEN_KEY is not set. webSafe needs it to encrypt the stored OAuth tokens and does not start without it.
+A new key was generated for this run only. To keep it, run this once and open a new terminal:
+
+  [Environment]::SetEnvironmentVariable('JLLM_TOKEN_KEY', '$key', 'User')
+
+Without the same key at the next start, the tokens stored in this run cannot be read.
+The administrator password is written once to the startup log ("Generated password for administrator"): copy it.
+
+"@
+  Read-Host 'Press Enter to start with this key, Ctrl+C to stop' | Out-Null
+  $env:JLLM_TOKEN_KEY = $key
+}
 # GraalJS (run_js) comes from lib-ext, the SQL store from lib-ext/sql, the Redis cluster (jllm.cluster=redis) from
 # lib-ext/cluster, through the loader path; an empty lib-ext starts normally
 # (MySQL only: .\fetch-sql-driver.ps1 puts its driver into lib-ext, see configs/<name>/application.properties)

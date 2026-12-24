@@ -139,8 +139,8 @@
                 }
                 return h('section', { class: 'card' }, [
                     h('h3', 'To confirm'),
-                    h('p', { class: 'hint' }, 'These settings are weaker than the security level you chose, or apply '
-                        + 'writes them differently from the draft. To apply anyway, tick each one.'),
+                    h('p', { class: 'hint' }, 'These settings are weaker than the security level you chose, apply writes '
+                        + 'them differently from the draft, or they need something from you before the start. To apply anyway, tick each one.'),
                     h('ul', { class: 'warnings' }, warnings.map((w) => h('li', { key: w.id }, [
                         S.ui.checkbox(w.message, !!confirmed[w.id], (value) => { confirmed[w.id] = value; }, { wide: true })
                     ])))

@@ -30,7 +30,7 @@ class UserDropTest {
     private Workflows wf(RunStore runs) {
         Map<String, Set<String>> roles = Map.of("root", Set.of("admin"), "ann", Set.of("user"), "bob", Set.of("user"));
         var w = new Workflows(new Registry(), runs, new FlowStore.Files(dir.resolve("flows")),
-                new TaskStore.Files(dir.resolve("tasks")), u -> roles.getOrDefault(u, Set.of()), "admin", null);
+                new TaskStore.Files(dir.resolve("tasks")), u -> roles.getOrDefault(u, Set.of()), () -> "admin", null);
         w.save("root", FlowLibrary.GLOBAL, FlowDef.parse(ASKING.replace('\'', '"')));
         w.save("root", FlowLibrary.GLOBAL, FlowDef.parse(SIMPLE.replace('\'', '"')));
         return w;
@@ -76,8 +76,7 @@ class UserDropTest {
         services.publish(UserLifecycle.class, lifecycle);
         MemoryPluginStorage mem = new MemoryPluginStorage();
         services.publish(PluginStorages.class, id -> mem);
-        new WorkflowsPlugin().install(registrar(services), new ObjectMapper().readTree(
-                "{\"dir\":\"" + dir.toString().replace("\\", "/") + "\"}"));
+        new WorkflowsPlugin().install(registrar(services), new ObjectMapper().createObjectNode());
         assertTrue(lifecycle.steps().contains("flow-runs"));
 
         var runs = new PluginStores.Runs(mem);

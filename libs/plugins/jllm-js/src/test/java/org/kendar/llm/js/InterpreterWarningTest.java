@@ -13,7 +13,7 @@ class InterpreterWarningTest {
     private static String diagnostics(boolean debug) {
         ByteArrayOutputStream sink = new ByteArrayOutputStream();
         try (var f = new ConstrainedProfile(JsSettings.defaults(), false, debug, sink);
-             var ctx = f.newContext(new ByteArrayOutputStream(), 10_000)) {
+             var ctx = f.newContext(new ByteArrayOutputStream(), 10_000, JsSettings.defaults())) {
             ctx.eval("js", "1+1");
         }
         return sink.toString();

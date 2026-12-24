@@ -24,6 +24,14 @@ class WorkflowStorageBootTest {
         return c.getBean(AgentHarness.class).services().lookup(PluginStorages.class).orElseThrow();
     }
 
+    /** The store behind {@link #storages}, which only keeps the area of the host from the plugins. */
+    private void storedIn(Class<? extends PluginStorages> store, ConfigurableApplicationContext c) {
+        PluginStorages real = c.getBean(org.kendar.llm.harness.settings.ConfigProvider.class).pluginStorages();
+        assertInstanceOf(store, real);
+        storages(c).forPlugin("storetest").put("admin", "docs", "d", RealHttpApp.JSON.createObjectNode().put("n", 1));
+        assertEquals(1, real.forPlugin("storetest").get("admin", "docs", "d").orElseThrow().path("n").asInt());
+    }
+
     @Test
     void sqlFlowsAndRunsSurviveARestart() throws Exception {
         Path seed = home.resolve("seed");
@@ -31,7 +39,7 @@ class WorkflowStorageBootTest {
         Files.writeString(seed.resolve("f.json"), "{\"name\":\"sample\"}");
         try (ConfigurableApplicationContext c = RealHttpApp.start(home, "w1",
                 "--jllm.flows-seed-dir=" + RealHttpApp.slashes(seed))) {
-            assertInstanceOf(SqlPluginStorage.class, storages(c));
+            storedIn(SqlPluginStorage.class, c);
             PluginStorage st = storages(c).forPlugin(SampleFlows.FLOWS_PLUGIN);
             assertTrue(st.get(PluginStorage.GLOBAL, "flows", "sample").isPresent(), "seeded into SQL");
             st.put("admin", "runs", "r1", RealHttpApp.JSON.createObjectNode().put("runId", "r1"));
@@ -48,7 +56,7 @@ class WorkflowStorageBootTest {
     void fileModeStillUsesFiles() {
         try (ConfigurableApplicationContext c = RealHttpApp.start(home, "w3", "--jllm.store=file",
                 "--jllm.webauth-dir=" + RealHttpApp.slashes(home.resolve("webauth")))) {
-            assertInstanceOf(FilePluginStorage.class, storages(c));
+            storedIn(FilePluginStorage.class, c);
         }
     }
 }

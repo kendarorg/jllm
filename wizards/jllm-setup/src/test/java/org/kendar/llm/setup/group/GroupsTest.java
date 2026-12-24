@@ -274,6 +274,30 @@ class GroupsTest {
     }
 
     @Test
+    void savingThePluginPageKeepsTheSettingsOfEveryPlugin() throws Exception {
+        Path skill = Files.writeString(dir.resolve("SKILL.md"), "# skill");
+        drafts.save(java.util.Map.of("plugins", json("{\"js\":{\"enabled\":true,\"settings\":{\"strategy\":\"graal\"}},"
+                + "\"elsewhere\":{\"enabled\":false,\"settings\":{\"deep\":{\"list\":[1,2]}},\"note\":\"mine\"}}")));
+        JsonNode before = drafts.sections().get("plugins");
+        PluginGroup group = new PluginGroup();
+
+        // what the page sent back is what it got
+        group.put(drafts, json("{\"plugins\":" + group.get(drafts).get("plugins") + ",\"skills\":[]}"));
+        assertEquals(before, drafts.sections().get("plugins"));
+
+        // a skill edit
+        group.put(drafts, json("{\"plugins\":" + before + ",\"skills\":[{\"name\":\"review\",\"path\":\"" + esc(skill) + "\"}]}"));
+        assertEquals(before, drafts.sections().get("plugins"));
+
+        // a toggle, which names only the plugin it changes
+        group.put(drafts, json("{\"plugins\":{\"js\":{\"enabled\":false}}}"));
+        JsonNode after = drafts.sections().get("plugins");
+        assertFalse(after.at("/js/enabled").asBoolean());
+        assertEquals("graal", after.at("/js/settings/strategy").asText());
+        assertEquals(before.get("elsewhere"), after.get("elsewhere"));
+    }
+
+    @Test
     void pluginFolderMustExist() throws Exception {
         assertThrows(SetupException.class, () -> new PluginGroup().put(drafts,
                 json("{\"pluginDir\":\"" + esc(dir.resolve("missing")) + "\"}")));

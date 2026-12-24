@@ -575,6 +575,25 @@ class OidcTest {
     }
 
     @Test
+    void theSignInWorksUnderAContextPath() throws Exception {
+        try (var c = RealHttpApp.start(dir.resolve("app"), "w", "--server.servlet.context-path=/jllm",
+                "--jllm.web.public-url=http://127.0.0.1:8080/jllm", "--jllm.auth.mode=both", "--jllm.auth.oidc.issuer=" + issuer,
+                "--jllm.auth.oidc.client-id=" + CLIENT, "--jllm.auth.oidc.client-secret=env:PATH", // any variable that is set
+                "--jllm.auth.oidc.auto-provision=true", "--jllm.auth.oidc.default-role=guest")) {
+            RealHttpApp.Client browser = new RealHttpApp.Client(c);
+            String login = RealHttpApp.JSON.readTree(browser.send("GET", "/api/auth/config", null).body()).at("/oidc/loginUrl").asText();
+            Map<String, String> q = query(browser.send("GET", login, null).headers().firstValue("Location").orElseThrow());
+            assertEquals("http://127.0.0.1:8080/jllm/auth/oidc/callback", q.get("redirect_uri"));
+            idToken = sign(claims(q.get("nonce"), "sub-1", "ann@example.com").build());
+            String back = "/auth/oidc/callback?code=the-code&state=" + q.get("state");
+            // the cookie that binds the state came back with the call, and the answer leads to the web UI
+            assertEquals("/jllm/", browser.send("GET", back, null).headers().firstValue("Location").orElseThrow());
+            assertEquals("ann", RealHttpApp.JSON.readTree(browser.send("GET", "/api/me", null).body()).path("id").asText());
+            assertEquals("/jllm/?authError=expired", browser.send("GET", back, null).headers().firstValue("Location").orElseThrow());
+        }
+    }
+
+    @Test
     void startupValidationNamesTheKey() {
         UnaryOperator<String> noEnv = n -> null;
         UnaryOperator<String> env = n -> "x";

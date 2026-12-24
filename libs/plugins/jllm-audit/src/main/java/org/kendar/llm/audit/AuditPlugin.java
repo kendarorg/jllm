@@ -9,6 +9,7 @@ import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
+import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.kendar.llm.harness.util.Uuids;
 
@@ -180,6 +181,12 @@ public final class AuditPlugin implements HarnessPlugin, AutoCloseable {
     @Override
     public String id() {
         return "audit";
+    }
+
+    @Override
+    public PluginDescriptor describe() {
+        return PluginDescriptor.of("Records who did what: runs, tool calls, approvals, sign-ins and administrator "
+                + "changes, in a chained audit trail.");
     }
 
     @Override

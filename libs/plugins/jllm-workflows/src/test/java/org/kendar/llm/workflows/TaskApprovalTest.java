@@ -114,7 +114,7 @@ class TaskApprovalTest {
         e.run(flow("{'name':'p','timeoutSeconds':90,'start':'a'," + TASK), j("{}"), "ann");
         e.run(flow("{'name':'p','timeoutSeconds':90,'start':'a'," + TASK.replace("'agent':'payer'",
                 "'agent':'payer','timeoutSeconds':5")), j("{}"), "ann");
-        reg.taskTimeout(java.time.Duration.ofSeconds(7));
+        reg.taskTimeout(() -> java.time.Duration.ofSeconds(7));
         e.run(flow("{'name':'p','start':'a'," + TASK), j("{}"), "ann");
         assertEquals(List.of(Registry.DEFAULT_TASK_TIMEOUT, java.time.Duration.ofSeconds(90),
                 java.time.Duration.ofSeconds(5), java.time.Duration.ofSeconds(7)), seen);
@@ -132,7 +132,8 @@ class TaskApprovalTest {
         }
         assertFalse(FlowValidator.check(flow("{'name':'p','start':'a'," + TASK.replace("'agent':'payer'",
                 "'agent':'payer','timeoutSeconds':-1")), reg).isEmpty());
-        assertThrows(IllegalArgumentException.class, () -> reg.taskTimeout(java.time.Duration.ZERO));
+        reg.taskTimeout(() -> java.time.Duration.ZERO);
+        assertThrows(IllegalArgumentException.class, reg::taskTimeout);
     }
 
     private static com.fasterxml.jackson.databind.JsonNode j(String s) {
