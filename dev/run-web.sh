@@ -20,9 +20,17 @@ p() { if [ "$win" = 1 ]; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 loader=""
 while IFS= read -r j; do loader="${loader:+$loader,}$(p "$j")"; done < <(find "$dir/repo" -name '*.jar' | sort)
 mkdir -p "$cdir/tmp"
-opts=("--jllm.webauth-dir=$(p "$cdir/webauth")" "--jllm.chats-dir=$(p "$cdir/tmp/chats")")
+# the server writes into webauth and config (passwords, stored settings): it runs on a copy, made once, not on the tracked files
+for d in webauth config; do
+  if [ -d "$cdir/$d" ] && [ ! -d "$cdir/tmp/$d" ]; then
+    rm -rf "$cdir/tmp/$d.part"
+    cp -R "$cdir/$d" "$cdir/tmp/$d.part"
+    mv "$cdir/tmp/$d.part" "$cdir/tmp/$d"
+  fi
+done
+opts=("--jllm.webauth-dir=$(p "$cdir/tmp/webauth")" "--jllm.chats-dir=$(p "$cdir/tmp/chats")")
 [ -f "$cdir/application.properties" ] && opts+=("--spring.config.additional-location=file:$(p "$cdir")/")
-[ -d "$cdir/config" ] && opts+=("--jllm.config-dir=$(p "$cdir/config")")
+[ -d "$cdir/tmp/config" ] && opts+=("--jllm.config-dir=$(p "$cdir/tmp/config")")
 [ -d "$cdir/flows" ] && opts+=("--jllm.flows-seed-dir=$(p "$cdir/flows")")
 [ -d "$root/target/plugins" ] && opts+=("--jllm.plugin-dir=$(p "$root/target/plugins")")
 if [ "$cfg" = unsafe ]; then

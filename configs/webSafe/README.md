@@ -15,7 +15,9 @@ Web application for testing on one trusted machine. Start it with `Web Safe Appl
 `webauth/users/` ships one user, `admin`, without a password. The generated hash is written into that file at first
 start. Create other users in Administration; they get a random password that an administrator can reset.
 
-`tmp/` is the working directory (the chats are in `tmp/chats`) and is ignored by git.
+`tmp/` is the working directory (the chats are in `tmp/chats`) and is ignored by git. `dev/run-web` copies `webauth/`
+and `config/` into it at the first start and runs on the copies, so the files here do not change. Delete
+`tmp/webauth` and `tmp/config` to start again from these files (users, passwords and stored settings are lost).
 
 Never expose it beyond loopback without a TLS reverse proxy.
 

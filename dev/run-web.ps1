@@ -19,9 +19,18 @@ if (-not (Test-Path $jar)) { throw "missing ${jar}: run mvn -DskipTests package"
 $jars = @(Get-ChildItem (Join-Path $dir 'repo') -Recurse -Filter *.jar | Sort-Object FullName | ForEach-Object { $_.FullName })
 $tmp = Join-Path $cdir 'tmp'
 New-Item -ItemType Directory -Force $tmp | Out-Null
-$opts = @("--jllm.webauth-dir=$(Join-Path $cdir 'webauth')", "--jllm.chats-dir=$(Join-Path $tmp 'chats')")
+# the server writes into webauth and config (passwords, stored settings): it runs on a copy, made once, not on the tracked files
+foreach ($d in 'webauth', 'config') {
+  $src = Join-Path $cdir $d; $dst = Join-Path $tmp $d
+  if ((Test-Path $src) -and -not (Test-Path $dst)) {
+    if (Test-Path "$dst.part") { Remove-Item -Recurse -Force "$dst.part" }
+    Copy-Item -Recurse $src "$dst.part"
+    Move-Item "$dst.part" $dst
+  }
+}
+$opts = @("--jllm.webauth-dir=$(Join-Path $tmp 'webauth')", "--jllm.chats-dir=$(Join-Path $tmp 'chats')")
 if (Test-Path (Join-Path $cdir 'application.properties')) { $opts += "--spring.config.additional-location=file:$cdir\" }
-if (Test-Path (Join-Path $cdir 'config')) { $opts += "--jllm.config-dir=$(Join-Path $cdir 'config')" }
+if (Test-Path (Join-Path $tmp 'config')) { $opts += "--jllm.config-dir=$(Join-Path $tmp 'config')" }
 if (Test-Path (Join-Path $cdir 'flows')) { $opts += "--jllm.flows-seed-dir=$(Join-Path $cdir 'flows')" }
 $pd = Join-Path $root 'target\plugins'
 if (Test-Path $pd) { $opts += "--jllm.plugin-dir=$pd" }

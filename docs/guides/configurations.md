@@ -11,7 +11,7 @@ Three ready-made configurations ship in the repository (`configs/`) and in the r
 `run-web` and `run-cli` take the configuration name as an optional first argument, both in the release zip
 (`run-web.sh|.cmd`, from `configs/`) and in a source checkout (`dev/run-web.sh|.ps1|.cmd`, from `configs/`).
 Without it the safe one runs; `unsafe` must be named explicitly. From source the web app runs in `configs/<name>/tmp`
-with its chats in `tmp/chats`; the CLI works on the current directory.
+with its chats in `tmp/chats`, on a copy of `webauth/` and `config/` made there at the first start; the CLI works on the current directory.
 
 Even `webSafe` and `cliSafe` are a baseline for one trusted user, not a ceiling: all three are for testing. A real
 setup is built with the [guided setup](../getting-started/setup-wizard.md), which starts from a `.jllm` directory, a SQL
