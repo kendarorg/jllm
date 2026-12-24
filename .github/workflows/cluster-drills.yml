@@ -21,13 +21,18 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Cache JDBC drivers
+      - name: Cache GraalJS libraries and JDBC drivers
         uses: actions/cache@v4
         with:
-          path: .downloaded-libs/postgres
-          key: pg-driver-${{ runner.os }}-${{ hashFiles('pom.xml', 'dist/template/fetch-sql-driver*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
-      - name: Fetch the PostgreSQL driver
-        run: dist/template/fetch-sql-driver.sh postgres
+          path: |
+            .downloaded-libs/graal
+            .downloaded-libs/mysql
+            .downloaded-libs/postgres
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'dev/setup*', 'dist/template/fetch-sql-driver*', 'dist/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          restore-keys: |
+            setup-libs-${{ runner.os }}-
+      - name: Set up GraalJS libraries and JDBC drivers
+        run: dev/setup.sh --accept-license --no-build
       - name: Multi-node failure test
         run: python3 test/stack/cluster_nodes.py --build --report drill-reports/cluster-nodes.json
       - name: Disaster recovery drill
