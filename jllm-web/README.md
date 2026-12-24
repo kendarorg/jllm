@@ -397,19 +397,26 @@ JavaScript objects with a `template` string, so nothing is compiled or transpile
 ### Tests of the frontend
 
 The `Ui*Test` classes run the scripts above, as shipped, in GraalJS: no browser, no Node. They are part of the normal
-`mvn verify`. The DOM is [linkedom](https://github.com/WebReflection/linkedom), vendored in `src/test/resources/ui/linkedom`.
+`mvn verify`. The DOM is [linkedom](https://github.com/WebReflection/linkedom), vendored. The driver is the
+test-only module `libs/web/jllm-test-ui`, never part of a shipped jar:
 
 | Class | Role |
 |---|---|
 | `UiRuntime` | loads the modules of `/static`; event loop with a clock that only `advance` moves. An error logged by a script, or a rejected promise nobody handles, fails the test |
 | `UiPage` | the page and its user: `click("Approve")`, `type`, `press`, `text`. `component(...)` mounts one component, `application(...)` the whole app |
 | `UiStub`, `UiHttp` | what answers the requests: canned answers, or a running server over HTTP |
-| `src/test/resources/ui/web-api.js`, `dom.js` | the browser globals GraalJS lacks; forms, focus and window events that linkedom lacks |
+| `UiPluginForm` | the settings of a plugin in the forms of the web UI, answered by the real settings API with stores in memory |
+| `src/main/resources/ui/web-api.js`, `dom.js`, `linkedom/` | the browser globals GraalJS lacks; forms, focus and window events that linkedom lacks |
 
 `UiApplicationTest` signs in, chats, answers approvals and edits a role on a real server with the `fake` model.
 `UiFlowsPanelTest` uses canned answers: the workflow plugin is not on the test class path. `UiTemplatesTest` compiles the
 template of every component. Not covered, since there is
 no layout and no browser policy: CSS, scrolling, the geometry of `FlowCanvas`, the CSP, the isolation of the plugin frame.
+
+Each plugin of `libs/plugins` that declares settings has a `*SettingsFormTest` in its own module: the form is drawn from its
+`describe()` and saves through its `validateSettings`. A plugin cannot depend on this module, so there the scripts are read
+from `jllm-web/src/main/resources/static` of the source tree. A change to `PluginsPanel`, `PluginLevelPanel` or
+`PluginSettingsForm` needs those tests too: `mvn -pl libs/plugins/jllm-js,libs/plugins/jllm-workflows -am test`.
 
 ## Java classes
 

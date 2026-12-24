@@ -501,6 +501,24 @@ void aUserSeesTheirOwnNotesOnly() throws Exception {
 }
 ```
 
+A plugin of this repository also tests its settings in the form of the web UI, without a browser. Add `jllm-test-ui` (not
+published) with scope `test`:
+
+```java
+@Test
+void anAdministratorChangesTheSettings() {
+    try (UiPluginForm form = UiPluginForm.global(new NotesPlugin())) { // role(...): the form of a role
+        form.showsEveryField();
+        form.change("maxNotes", 50);
+        form.refuses("maxNotes", 0, "must be at least 1");
+        form.reset("maxNotes");
+    }
+}
+```
+
+`change` types the value, saves, and checks the request and the answer; the server side is the real settings API, which calls
+`validateSettings`. The plugin is never installed.
+
 `PluginMerge`, `MemoryPluginStorage`, `ServiceRegistry` and `WebPluginHost` are in `org.kendar.llm.harness.plugin`; add
 `jllm-harness` and JUnit with scope `test`. To test tools with a scripted model see [testing](extending.md#12-testing).
 

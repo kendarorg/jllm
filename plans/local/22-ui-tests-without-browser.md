@@ -9,7 +9,7 @@ nothing downloaded by the tests.
 - [x] tests: `markdown`, `flowModel`, `flowCheck`, `flowLayout`, `pluginBridge`
 
 ## Step 2: spike, then components
-- [x] linkedom vendored under `src/test/resources` (version, licence, SHA-256 noted next to it; never in a shipped jar)
+- [x] linkedom vendored under the resources of the test driver (version, licence, SHA-256 noted next to it; never in a shipped jar)
 - [x] spike, the go/no-go: mount `ApprovalDialog` with the shipped Vue, click Approve, assert the POST
 - [x] fake `fetch` and `EventSource`; tests: `ApprovalDialog`, `SignIn`, `MessageStream`, `ChatComposer`
 
@@ -21,6 +21,11 @@ nothing downloaded by the tests.
 - [x] `RoleEditor` as a component, and create, edit, save and read back a role on the real server
 - [x] `FlowsPanel`: open, change, save, new, refused, start, run overlay, copy, delete
 - [x] every component template compiles (found `FlowStepForm` and `TasksPanel` broken, fixed)
+
+## Step 5: settings forms of the plugins
+- [x] the driver moved to its own test-only module, `libs/web/jllm-test-ui`
+- [x] `UiPluginForm`: the shipped form on the real settings API, scripts found in the source tree
+- [x] a form test in every plugin with settings: js (also per role), dockerjs, trace, workflows, workflow-web
 
 ## Finish
 - [x] full `jllm-web` test run

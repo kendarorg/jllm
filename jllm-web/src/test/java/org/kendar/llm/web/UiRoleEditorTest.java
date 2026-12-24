@@ -3,6 +3,8 @@ package org.kendar.llm.web;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.kendar.llm.testui.UiPage;
+import org.kendar.llm.testui.UiStub;
 
 import static org.junit.jupiter.api.Assertions.*;
 

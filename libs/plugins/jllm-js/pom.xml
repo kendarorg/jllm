@@ -63,6 +63,13 @@
             <artifactId>logback-classic</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <!-- runs the settings form of the web UI in the tests; brings GraalJS, for the tests only -->
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-test-ui</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

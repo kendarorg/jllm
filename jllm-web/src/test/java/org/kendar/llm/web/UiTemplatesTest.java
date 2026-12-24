@@ -2,6 +2,9 @@ package org.kendar.llm.web;
 
 import org.graalvm.polyglot.Value;
 import org.junit.jupiter.api.Test;
+import org.kendar.llm.testui.UiPage;
+import org.kendar.llm.testui.UiRuntime;
+import org.kendar.llm.testui.UiStub;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

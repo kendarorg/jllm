@@ -9,6 +9,8 @@ import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.kendar.llm.harness.tools.SimpleTool;
 import org.kendar.llm.harness.tools.ToolKind;
+import org.kendar.llm.testui.UiHttp;
+import org.kendar.llm.testui.UiPage;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import java.nio.file.Path;

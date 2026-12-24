@@ -28,5 +28,6 @@
     <modules>
         <module>jllm-web-commons</module>
         <module>jllm-web-backup</module>
+        <module>jllm-test-ui</module>
     </modules>
 </project>

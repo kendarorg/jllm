@@ -88,6 +88,20 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- test only: runs the scripts of the UI without a browser -->
+        <dependency>
+            <groupId>org.kendar.llm</groupId>
+            <artifactId>jllm-test-ui</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+            <exclusions>
+                <!-- comes with the starter, there without the javax swagger-core -->
+                <exclusion>
+                    <groupId>org.kendar.llm</groupId>
+                    <artifactId>jllm-web-commons</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
         <!-- test only: restore on PostgreSQL and MySQL in Testcontainers (skipped without Docker); drivers are never bundled -->
         <dependency>
             <groupId>org.kendar.llm</groupId>

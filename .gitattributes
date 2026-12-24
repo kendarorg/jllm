@@ -13,4 +13,4 @@ eval/data/*.jsonl text eol=lf merge=union
 wizards/jllm-eval-runner/src/test/resources/** text eol=lf
 
 # vendored for the UI tests: byte for byte the published file
-jllm-web/src/test/resources/ui/linkedom/worker.js -text
+libs/web/jllm-test-ui/src/main/resources/ui/linkedom/worker.js -text
