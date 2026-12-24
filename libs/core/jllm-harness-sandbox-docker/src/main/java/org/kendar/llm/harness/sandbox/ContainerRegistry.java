@@ -138,6 +138,9 @@ final class ContainerRegistry {
     private final java.util.Set<String> foreignWarned = ConcurrentHashMap.newKeySet();
     private volatile Consumer<SandboxEvent> events = e -> { };
     private volatile java.util.function.Supplier<java.util.Set<String>> lost = java.util.Set::of;
+    /** This deployment's id, carried as the {@code jllm.installation} label and checked by the sweeps; null: none
+     * configured (single-installation use, e.g. the CLI), so every container on the host is treated as this one's. */
+    private volatile java.util.function.Supplier<String> installationId = () -> null;
 
     /**
      * Whether file writes are refused: flagged by the quota check of this node or, on a shared cluster, of the node
@@ -624,7 +627,10 @@ final class ContainerRegistry {
                 "--user", d.user(),
                 "-e", "HOME=/tmp", "-e", "JLLM_PORT=" + RemoteExecSandboxExecutor.DAEMON_PORT,
                 "-e", "JLLM_BIND=0.0.0.0", "-e", "JLLM_WORKSPACE=" + RemoteExecSandboxExecutor.WORKSPACE,
-                "-e", "JLLM_EXTERNAL_LINKS=" + externalLinks().settingValue()));
+                "-e", "JLLM_EXTERNAL_LINKS=" + externalLinks().settingValue(),
+                // kept equal to what WorkspaceBackups.cap() allows back out, so a backup the quota accepts is never
+                // one a restore then refuses: both derive from the same cleanup.maxWorkspaceBytes setting
+                "-e", "JLLM_MAX_UPLOAD=" + WorkspaceBackups.cap(d.cleanup().maxWorkspaceBytes())));
         if (tls == TlsMode.PINNED) {
             a.addAll(List.of("-e", "JLLM_TLS=generate", "-e", "JLLM_TLS_DAYS=" + tlsDays(d)));
         }
@@ -636,6 +642,8 @@ final class ContainerRegistry {
                     "-v", d.tlsKey().strip() + ":/run/jllm-tls/key.pem:ro"));
         }
         if (!allowed.isEmpty()) a.addAll(List.of("-e", "JLLM_ALLOWED_CLIENTS=" + allowed));
+        String installation = installationId.get();
+        if (installation != null && !installation.isBlank()) a.addAll(List.of("--label", "jllm.installation=" + installation));
         if (p.project() != null) a.addAll(List.of("--label", "jllm.project=" + p.project()));
         if (p.projectPath() != null) a.addAll(List.of("--label", "jllm.path=" + p.projectPath()));
         if (p.userId() != null) a.addAll(List.of("--label", "jllm.user=" + p.userId()));
@@ -697,7 +705,12 @@ final class ContainerRegistry {
             if ((remote || kind == Kind.WEB) && freshVolume) upload(c, p);
             return c;
         } catch (IOException | RuntimeException e) { // boundary: remove the container, rethrown unchanged
-            ep.removeContainer(p.name());
+            try {
+                ep.removeContainer(p.name());
+                if (freshVolume && p.volume() != null) ep.removeVolume(p.volume());
+            } catch (IOException cleanup) { // boundary: the original failure is what the caller needs to see
+                log.debug("Cleaning up the failed container {} skipped: {}", p.name(), cleanup.getMessage());
+            }
             throw e;
         }
     }
@@ -714,12 +727,8 @@ final class ContainerRegistry {
                 + " but it did not answer within 10 s");
     }
 
-    private static boolean volumeExists(DockerEndpoint ep, String volume) {
-        try {
-            return ep.run("volume", "inspect", volume).exitCode() == 0;
-        } catch (IOException e) {
-            return false;
-        }
+    private static boolean volumeExists(DockerEndpoint ep, String volume) throws IOException {
+        return ep.run("volume", "inspect", volume).exitCode() == 0;
     }
 
     /** Sends the starting workspace to a container that was just created. */
@@ -814,8 +823,12 @@ final class ContainerRegistry {
 
     // ── removal ───────────────────────────────────────────────────────────────
 
-    /** Removes a container (and its anonymous volume) and forgets it; the named volume of a user stays. */
-    void remove(Placement p) {
+    /**
+     * Removes a container (and its anonymous volume) and forgets it; the named volume of a user stays.
+     *
+     * @throws IOException the container's removal genuinely failed (not merely that it was already gone)
+     */
+    void remove(Placement p) throws IOException {
         forget(p.slotKey());
         endpoint(p.dockerHost()).removeContainer(p.name());
         emit("remove", p.name(), p.userId(), "container removed");
@@ -846,8 +859,12 @@ final class ContainerRegistry {
         }
     }
 
-    /** Removes a volume on the docker host of the placement. */
-    void removeVolume(Placement p) {
+    /**
+     * Removes a volume on the docker host of the placement.
+     *
+     * @throws IOException the volume's removal genuinely failed (not merely that it was already gone)
+     */
+    void removeVolume(Placement p) throws IOException {
         if (p.volume() != null) endpoint(p.dockerHost()).removeVolume(p.volume());
     }
 
@@ -1022,6 +1039,22 @@ final class ContainerRegistry {
         this.lost = lost == null ? java.util.Set::of : lost;
     }
 
+    /**
+     * This deployment's id, so two installations sharing a Docker host never collide: carried as the
+     * {@code jllm.installation} label of every container made from now on, and checked by the sweeps (a container
+     * without it, or with a different one, is left alone). Null (the default): no installation configured, so every
+     * container on the host is treated as this one's, as before.
+     */
+    void installationId(java.util.function.Supplier<String> installationId) {
+        this.installationId = installationId == null ? () -> null : installationId;
+    }
+
+    /** Whether a container's labels mark it as belonging to this installation; true when none is configured. */
+    private boolean ownInstallation(String labels) {
+        String id = installationId.get();
+        return id == null || id.isBlank() || id.equals(label(labels, "jllm.installation"));
+    }
+
     private java.util.Set<String> lostHosts() {
         try {
             java.util.Set<String> out = new java.util.HashSet<>();
@@ -1132,39 +1165,49 @@ final class ContainerRegistry {
         return l;
     }
 
+    /**
+     * Stops, backs up+removes or removes an idle container, under the same per-slot lock {@link #acquire} uses, so a
+     * concurrent {@code acquire} of the same slot cannot interleave with it. Re-checks right before removal (and, for
+     * {@code backup-remove}, again after the backup, since that can take a while) that the container is still idle and
+     * still the one tracked for the slot; aborts (returns null) otherwise, leaving it for the next sweep pass.
+     */
     private String reap(Container c, HarnessConfig.Cleanup cl) {
         Placement p = c.placement;
         String action = cl.action() == null ? "stop" : cl.action().toLowerCase(Locale.ROOT);
-        try {
-            switch (action) {
-                case "backup-remove" -> {
-                    if (kind == Kind.WEB || p.docker().remote()) {
-                        Backup b = backup(c);
-                        if (!b.ok()) {
-                            c.lastUsed = nodeClock.millis(); // retry after another idle period
-                            warn.accept(b.message() + " The idle container " + c.name + " was kept.");
-                            return null;
+        synchronized (locks.computeIfAbsent(p.slotKey(), k -> new Object())) {
+            if (containers.get(p.slotKey()) != c || c.busy()) return null; // reused or replaced since the sweep checked
+            try {
+                switch (action) {
+                    case "backup-remove" -> {
+                        if (kind == Kind.WEB || p.docker().remote()) {
+                            Backup b = backup(c);
+                            if (!b.ok()) {
+                                c.lastUsed = nodeClock.millis(); // retry after another idle period
+                                warn.accept(b.message() + " The idle container " + c.name + " was kept.");
+                                return null;
+                            }
+                            log.info(b.message());
                         }
-                        log.info(b.message());
+                        if (containers.get(p.slotKey()) != c || c.busy()) return null; // became busy during the backup
+                        remove(p);
+                        if (p.volume() != null) endpoint(p.dockerHost()).removeVolume(p.volume());
+                        return "backed up and removed " + c.name;
                     }
-                    remove(p);
-                    if (p.volume() != null) endpoint(p.dockerHost()).removeVolume(p.volume());
-                    return "backed up and removed " + c.name;
+                    case "remove" -> {
+                        remove(p);
+                        return "removed " + c.name;
+                    }
+                    default -> {
+                        forget(p.slotKey());
+                        c.endpoint.run("stop", "-t", "5", c.name);
+                        emit("stop", c.name, p.userId(), "idle container stopped");
+                        return "stopped " + c.name;
+                    }
                 }
-                case "remove" -> {
-                    remove(p);
-                    return "removed " + c.name;
-                }
-                default -> {
-                    forget(p.slotKey());
-                    c.endpoint.run("stop", "-t", "5", c.name);
-                    emit("stop", c.name, p.userId(), "idle container stopped");
-                    return "stopped " + c.name;
-                }
+            } catch (IOException | RuntimeException e) { // boundary: the sweep is best effort
+                warn.accept("Cannot " + action + " the idle container " + c.name + ": " + e.getMessage());
+                return null;
             }
-        } catch (IOException | RuntimeException e) { // boundary: the sweep is best effort
-            warn.accept("Cannot " + action + " the idle container " + c.name + ": " + e.getMessage());
-            return null;
         }
     }
 
@@ -1230,6 +1273,9 @@ final class ContainerRegistry {
                 if (f.length < 2) continue;
                 String owner = label(f[1], "jllm.owner");
                 if (owner == null) continue;
+                // a container of another installation sharing this Docker host is invisible to this sweep: this
+                // installation's chat/user ids mean nothing to it, so "exists.test(id)" could never tell them apart
+                if (!ownInstallation(f[1])) continue;
                 String containerScope = Objects.requireNonNullElse(label(f[1], "jllm.scope"), "chat");
                 if (!containerScope.equals(scope)) continue;
                 // the owner of a user container is the user id made safe for a docker name (hashed when it is not):
@@ -1274,11 +1320,13 @@ final class ContainerRegistry {
         for (DockerEndpoint ep : targets.values()) {
             try {
                 ep.reachable();
-                String out = ep.docker("ps", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}}");
-                for (String name : out.split("\\R")) {
-                    if (name.isBlank()) continue;
-                    ep.run("stop", "-t", "2", name.strip());
-                    stopped.add(name.strip());
+                // {{.Labels}} is "a=b,c=d": no quotes in the template, which survive neither wsl.exe nor cmd
+                String out = ep.docker("ps", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}} {{.Labels}}");
+                for (String line : out.split("\\R")) {
+                    String[] f = line.strip().split("\\s+", 2);
+                    if (f.length < 2 || !ownInstallation(f[1])) continue; // another installation's container, left alone
+                    ep.run("stop", "-t", "2", f[0]);
+                    stopped.add(f[0]);
                 }
             } catch (IOException | RuntimeException e) { // boundary: the other hosts go on
                 log.debug("Docker part of stopping {} on {} skipped: {}", userId, ep.key(), e.getMessage());
@@ -1292,6 +1340,9 @@ final class ContainerRegistry {
     /**
      * A user was dropped: removes their containers, volumes, backups, snapshots and image records, whatever the scope.
      * Returns what was removed.
+     *
+     * @throws RuntimeException a container or volume genuinely failed to be removed; see {@link #dropUser(String,
+     *                          Collection, Collection)}
      */
     List<String> dropUser(String userId) {
         return dropUser(userId, List.of(), List.of());
@@ -1301,19 +1352,35 @@ final class ContainerRegistry {
      * As {@link #dropUser(String)}, also on every host of the allowlist given (the main host and the ones already used
      * are always covered), and with the snapshots, step links, quota flags and lease rows of the user's chats
      * {@code chatIds} (a {@code chat}-scope workspace is kept under its chat, not its user).
+     *
+     * @throws RuntimeException a container or volume genuinely failed to be removed (as opposed to a host that could
+     *                          not be reached, which is reported in the returned list instead): the user's data may
+     *                          not be fully gone, so the caller (the user-drop lifecycle step) must not treat this as
+     *                          success. Everything that could be removed still was: nothing is abandoned mid-way.
      */
     List<String> dropUser(String userId, Collection<String> chatIds, Collection<DockerHostSpec> hosts) {
         List<String> removed = new ArrayList<>();
-        String safe = Placement.safe(userId);
+        List<String> failures = new ArrayList<>();
+        String installation = installationId.get();
+        // the same key RemoteExecSandboxExecutor.placementOf computed for this user's container/volume at creation
+        String safe = installation == null ? Placement.safe(userId) : Placement.scoped(installation, userId);
         Map<String, DockerEndpoint> targets = targets(hosts, true);
         for (DockerEndpoint ep : targets.values()) {
             try {
                 ep.reachable();
-                String out = ep.docker("ps", "-a", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}}");
-                for (String name : out.split("\\R")) {
-                    if (name.isBlank()) continue;
-                    ep.removeContainer(name.strip());
-                    removed.add(name.strip());
+                // {{.Labels}} is "a=b,c=d": no quotes in the template, which survive neither wsl.exe nor cmd
+                String out = ep.docker("ps", "-a", "--filter", "label=jllm.user=" + userId, "--format", "{{.Names}} {{.Labels}}");
+                for (String line : out.split("\\R")) {
+                    String[] f = line.strip().split("\\s+", 2);
+                    if (f.length < 2 || !ownInstallation(f[1])) continue; // another installation's container, left alone
+                    try {
+                        ep.removeContainer(f[0]);
+                        removed.add(f[0]);
+                    } catch (IOException e) { // a real removal failure, not merely a host that is unreachable
+                        String msg = f[0] + " on " + ep.key() + " not removed: " + e.getMessage();
+                        removed.add(msg);
+                        failures.add(msg);
+                    }
                 }
             } catch (IOException | RuntimeException e) { // boundary: dropping goes on with the other hosts and the files
                 log.debug("Docker part of dropping {} on {} skipped: {}", userId, ep.key(), e.getMessage());
@@ -1328,7 +1395,21 @@ final class ContainerRegistry {
             }
             return mine;
         });
-        for (DockerEndpoint ep : targets.values()) ep.removeVolume("jllm-" + safe);
+        for (DockerEndpoint ep : targets.values()) {
+            try {
+                ep.reachable();
+            } catch (IOException | RuntimeException e) { // boundary: an unreachable host, already reported above
+                log.debug("Volume drop of {} on {} skipped: {}", userId, ep.key(), e.getMessage());
+                continue;
+            }
+            try {
+                ep.removeVolume("jllm-" + safe);
+            } catch (IOException e) { // a real removal failure: reported and causes the drop to fail, not swallowed
+                String msg = "volume jllm-" + safe + " on " + ep.key() + " not removed: " + e.getMessage();
+                removed.add(msg);
+                failures.add(msg);
+            }
+        }
         for (String key : new ArrayList<>(backups.store().keys())) {
             Optional<BackupRecord> r = backups.store().get(key);
             boolean mine = key.equals("user/" + userId) || (r.isPresent() && userId.equals(r.get().userId()));
@@ -1360,6 +1441,9 @@ final class ContainerRegistry {
             }
         }
         emit("drop", userId, userId, removed.isEmpty() ? "nothing left to remove" : String.join("; ", removed));
+        if (!failures.isEmpty()) {
+            throw new RuntimeException("Dropping " + userId + " left data behind: " + String.join("; ", failures));
+        }
         return removed;
     }
 

@@ -36,10 +36,10 @@ final class JllmEvalDriver implements Driver {
     }
 
     static final Map<String, ProviderDefaults> PROVIDERS = Map.of(
-            "anthropic", new ProviderDefaults("200000", "300", "", "20", "ANTHROPIC_API_KEY"),
-            "nvidia", new ProviderDefaults("16000", "10", "", "2", "NVIDIA_API_KEY"),
-            "ollama", new ProviderDefaults("16000", "0", "minimal", "1", null),
-            "llamacpp", new ProviderDefaults("16000", "0", "", "1", null));
+            "anthropic", new ProviderDefaults("200000", "300", "high", "20", "ANTHROPIC_API_KEY"),
+            "nvidia", new ProviderDefaults("16000", "10", "high", "2", "NVIDIA_API_KEY"),
+            "ollama", new ProviderDefaults("16000", "0", "high", "1", null),
+            "llamacpp", new ProviderDefaults("16000", "0", "high", "1", null));
     static final String NVIDIA_EXTRA = "Call tools only through the structured tool-calling interface with JSON arguments. "
             + "Never write a tool call as plain text or inside your reasoning.";
     private static final Pattern LINE = Pattern.compile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$");

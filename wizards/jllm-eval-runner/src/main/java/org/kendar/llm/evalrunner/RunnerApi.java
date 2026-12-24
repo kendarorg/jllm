@@ -153,6 +153,19 @@ public final class RunnerApi {
     private Map<String, Map<String, String>> allPresets() {
         Map<String, Map<String, String>> out = new java.util.TreeMap<>(filePresets());
         out.putAll(settings.models());
+        // thinking is mandatory: a saved configuration without a level gets high
+        for (Map<String, String> values : out.values()) {
+            for (String key : List.of("thinking", "TARGET_THINKING")) {
+                if (values.get(key) == null || values.get(key).isBlank()) {
+                    values.put(key, "high");
+                }
+            }
+            if (values.containsKey("JUDGE_THINKING") || values.containsKey("JUDGE_MODEL")) {
+                if (values.get("JUDGE_THINKING") == null || values.get("JUDGE_THINKING").isBlank()) {
+                    values.put("JUDGE_THINKING", "high");
+                }
+            }
+        }
         return out;
     }
 
@@ -364,7 +377,7 @@ public final class RunnerApi {
             runs.sort((a, b) -> b.id().compareTo(a.id()));
             for (StoredRun r : runs) {
                 ObjectNode n = list.addObject().put("id", r.id()).put("date", r.date()).put("harness", r.harness())
-                        .put("model", r.model()).put("status", r.status()).put("label", r.label())
+                        .put("model", r.model()).put("thinking", r.thinkingLevel()).put("status", r.status()).put("label", r.label())
                         .put("passed", r.totals().passed()).put("tasks", r.totals().tasks())
                         .put("detail", r.detail()).put("rawPresent", StoreImport.rawPresent(workspace.root(), r));
                 if ("harness-bench".equals(eval)) {

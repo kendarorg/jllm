@@ -160,8 +160,8 @@ class DriversTest {
         Recorder r = run(plan("swe-bench", Map.of("limit", "3", "workers", "2", "batchSize", "2")), c -> 0, ids("a", "b", "c"));
         String s = stamp();
         assertEquals(List.of(
-                "jllm-swe --run-id " + s + "-b01 --id a --id b --agent jllm --provider anthropic --model claude-haiku-5-5 --net closed --workers 2",
-                "jllm-swe --run-id " + s + "-b02 --id c --agent jllm --provider anthropic --model claude-haiku-5-5 --net closed --workers 2"),
+                "jllm-swe --run-id " + s + "-b01 --id a --id b --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --workers 2",
+                "jllm-swe --run-id " + s + "-b02 --id c --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --workers 2"),
                 r.commands);
         assertEquals("tcp://d:2375", r.envs.get(0).get("DOCKER_HOST"));
         assertTrue(r.log.contains("exit 0"));
@@ -181,7 +181,7 @@ class DriversTest {
         assertTrue(failed.log.contains("exit 1"));
 
         Recorder quota = run(plan("swe-bench", Map.of("limit", "2", "batchSize", "1")), c -> c.contains("--run-id") ? 75 : 0, ids("a", "b"));
-        assertEquals(List.of("jllm-swe --run-id " + stamp() + "-b01 --id a --agent jllm --provider anthropic --model claude-haiku-5-5 --net closed"),
+        assertEquals(List.of("jllm-swe --run-id " + stamp() + "-b01 --id a --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed"),
                 quota.commands); // the second batch never starts
         assertTrue(quota.log.contains("exit 75"));
     }
@@ -190,10 +190,10 @@ class DriversTest {
     void sweJllmSingleRunForFakeIdsResumeAndBatchZero() throws Exception {
         Recorder fake = run(plan("swe-bench", Map.of("run", "reference", "limit", "3", "trials", "2")), c -> 0, ids("a", "b", "c"));
         assertEquals(List.of("jllm-swe --run-id " + stamp()
-                + " --id a --id b --id c --provider anthropic --model claude-haiku-5-5 --net closed --fake gold"), fake.commands);
+                + " --id a --id b --id c --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --fake gold"), fake.commands);
         Recorder zero = run(plan("swe-bench", Map.of("all", "true", "batchSize", "0")), c -> 0, ids("a", "b"));
         assertEquals(List.of("jllm-swe --run-id " + stamp()
-                + " --id a --id b --agent jllm --provider anthropic --model claude-haiku-5-5 --net closed"), zero.commands);
+                + " --id a --id b --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed"), zero.commands);
     }
 
     @Test
@@ -201,8 +201,8 @@ class DriversTest {
         String s = stamp();
         Recorder r = run(plan("swe-bench", Map.of("run", "jllm,fake", "limit", "1")), c -> 0, ids("a"));
         assertEquals(List.of(
-                "jllm-swe --run-id " + s + "-jllm-b01 --id a --agent jllm --provider anthropic --model claude-haiku-5-5 --net closed",
-                "jllm-swe --run-id " + s + "-fake --id a --provider anthropic --model claude-haiku-5-5 --net closed --fake noop"),
+                "jllm-swe --run-id " + s + "-jllm-b01 --id a --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed",
+                "jllm-swe --run-id " + s + "-fake --id a --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --fake noop"),
                 r.commands);
         assertTrue(r.log.contains("=== jllm: 1 test scenarios, 1 batches of 5") && r.log.contains("=== fake: 1 test scenarios, one run "
                 + s + "-fake"), r.log.toString());
@@ -213,8 +213,8 @@ class DriversTest {
         // opencode and mini run through the same runner
         Recorder agents = run(plan("swe-bench", Map.of("run", "opencode,mini", "limit", "1")), c -> 0, ids("a"));
         assertEquals(List.of(
-                "jllm-swe --run-id " + s + "-opencode-b01 --id a --agent opencode --provider anthropic --model claude-haiku-5-5 --net closed",
-                "jllm-swe --run-id " + s + "-mini-b01 --id a --agent mini --provider anthropic --model claude-haiku-5-5 --net closed"),
+                "jllm-swe --run-id " + s + "-opencode-b01 --id a --agent opencode --provider anthropic --model claude-haiku-5-5 --thinking high --net closed",
+                "jllm-swe --run-id " + s + "-mini-b01 --id a --agent mini --provider anthropic --model claude-haiku-5-5 --thinking high --net closed"),
                 agents.commands);
     }
 
@@ -254,7 +254,7 @@ class DriversTest {
         Path leaf = root.resolve("eval/results/harness-bench/" + stamp());
         runJson(leaf, "fake", 0, false, true, 0.0);
         Recorder r = run(plan("harness-bench", Map.of("limit", "1", "run", "fake")), c -> 0, c -> "");
-        assertEquals(List.of("jllm-harness-bench --run-id " + stamp() + " --id A-1 --provider anthropic --model claude-haiku-5-5 --net closed --level base --fake"),
+        assertEquals(List.of("jllm-harness-bench --run-id " + stamp() + " --id A-1 --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --level base --fake"),
                 r.commands);
         assertEquals("tcp://d:2375", r.envs.get(0).get("DOCKER_HOST"));
         assertTrue(Files.readString(leaf.resolve("summary.md")).contains("Passed: 1/1"));
@@ -279,7 +279,7 @@ class DriversTest {
             return 0;
         };
         Recorder r = run(plan("harness-bench", Map.of("all", "true", "trials", "2", "levels", "lev1")), leaf, c -> "");
-        String opts = " --agent jllm --provider anthropic --model claude-haiku-5-5 --net closed --trials 2 --level lev1";
+        String opts = " --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --trials 2 --level lev1";
         assertEquals(List.of("jllm-harness-bench --run-id " + s + "-b01 --id D-1 --id D-2 --id D-3 --id D-4 --id D-5" + opts,
                 "jllm-harness-bench --run-id " + s + "-b02 --id D-6 --id D-7" + opts), r.commands);
         com.fasterxml.jackson.databind.JsonNode plan = new com.fasterxml.jackson.databind.ObjectMapper()
@@ -412,7 +412,7 @@ class DriversTest {
             assertTrue(mvn.contains("-Deval.judge.anthropic.model=sonnet"), mvn);
             assertTrue(mvn.contains("-Drun.parallelism=20"), mvn);
             assertTrue(mvn.contains("-Deval.trials=3"), mvn);
-            assertFalse(mvn.contains("thinking"), mvn);
+            assertTrue(mvn.contains("-Deval.anthropic.thinking=high"), mvn);
             assertEquals("sk-test", r.envs.get(0).get("EVAL_ANTHROPIC_APIKEY"));
             assertEquals("sk-test", r.envs.get(0).get("EVAL_JUDGE_ANTHROPIC_APIKEY"));
 

@@ -164,14 +164,16 @@ final class DockerEndpoint {
         }
     }
 
-    /** Removes the container and the network made for it ({@link #ensureNetwork}); either may already be gone. */
-    void removeContainer(String name) {
-        try {
-            run("rm", "-f", "-v", name);
-            run("network", "rm", name);
-        } catch (IOException ignored) {
-            // already gone
-        }
+    /**
+     * Removes the container and the network made for it ({@link #ensureNetwork}); either may already be gone, which
+     * is not reported. A removal that fails for another reason is reported by throwing, so a caller that must know
+     * whether the data is actually gone (a user drop) can tell.
+     */
+    void removeContainer(String name) throws IOException {
+        List<String> failures = new ArrayList<>();
+        collectRemovalFailure(failures, "rm", "-f", "-v", name);
+        collectRemovalFailure(failures, "network", "rm", name);
+        if (!failures.isEmpty()) throw new IOException(String.join("; ", failures));
     }
 
     /**
@@ -187,12 +189,38 @@ final class DockerEndpoint {
         throw new IOException("docker network failed: " + r.stderr().strip());
     }
 
-    void removeVolume(String name) {
+    /**
+     * Removes the named volume; already gone is not reported. A removal that fails for another reason is reported by
+     * throwing, so a caller that must know whether the data is actually gone (a user drop) can tell.
+     */
+    void removeVolume(String name) throws IOException {
+        List<String> failures = new ArrayList<>();
+        collectRemovalFailure(failures, "volume", "rm", "-f", name);
+        if (!failures.isEmpty()) throw new IOException(String.join("; ", failures));
+    }
+
+    /**
+     * Runs a {@code docker <args>} removal command (its first element names the subject it removes, for the
+     * message); a clean exit, or a failure saying the thing is already gone, is not reported. Anything else (a real
+     * failure, a timeout, or the process itself failing to start) is added to {@code failures}.
+     */
+    private void collectRemovalFailure(List<String> failures, String... args) {
         try {
-            run("volume", "rm", "-f", name);
-        } catch (IOException ignored) {
-            // already gone
+            DockerCommandRunner.Result r = run(args);
+            if (r.timedOut()) {
+                failures.add("docker " + String.join(" ", args) + " did not answer");
+            } else if (r.exitCode() != 0 && !isNotFound(r.stderr())) {
+                failures.add("docker " + String.join(" ", args) + " failed: " + r.stderr().strip());
+            }
+        } catch (IOException e) {
+            failures.add("docker " + String.join(" ", args) + " failed: " + e.getMessage());
         }
+    }
+
+    /** Whether docker's own removal failure means the container, network or volume was already gone. */
+    private static boolean isNotFound(String stderr) {
+        String s = stderr.toLowerCase(java.util.Locale.ROOT);
+        return s.contains("no such container") || s.contains("no such network") || s.contains("no such volume");
     }
 
     void removeImage(String image) {

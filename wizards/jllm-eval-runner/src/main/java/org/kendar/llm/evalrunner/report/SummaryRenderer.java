@@ -37,6 +37,7 @@ public final class SummaryRenderer {
                 "- Date: " + info.date(),
                 "- Model: " + info.model(),
                 "- Harness: " + info.harness(),
+                "- Thinking level: " + info.thinkingLevel(),
                 "- jllm commit: " + info.commit(),
                 "- " + info.label() + ": " + t.passed() + "/" + t.tasks() + " (" + PyFmt.percent(t.passRate(), 1) + ")"));
         if (ts != null) {
@@ -51,7 +52,7 @@ public final class SummaryRenderer {
                 + ", output " + t.tokensOut() + ", cache read " + t.cacheRead() + ", cache write " + t.cacheWrite() + ")");
         boolean measured = "harness-bench".equals(info.benchmark());
         if (measured) {
-            lines.add(lines.indexOf("- Harness: " + info.harness()) + 1, "- Levels: " + levels(info));
+            lines.add(lines.indexOf("- Thinking level: " + info.thinkingLevel()) + 1, "- Levels: " + levels(info));
             lines.add("- Thinking tokens: " + t.thinking() + " (part of output)");
         }
         lines.add("- Over a cap (scored as failed): " + t.overCap());

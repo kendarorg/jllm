@@ -51,6 +51,19 @@ record Placement(HarnessConfig.Docker docker, String dockerHost, String key, Str
         return id.matches("[A-Za-z0-9._-]{1,64}") && !id.contains("..") ? id : hash(id).substring(0, 16);
     }
 
+    /**
+     * As {@link #safe(String)}, with {@code installationId} mixed in first: two installations (for example a staging
+     * and a production deployment sharing one Docker host) that hand out the same chat or user id never produce the
+     * same container or volume name. The installation id and the id stay readable in the name when their combination
+     * is itself a valid docker name part, else the whole thing is hashed together (so the installation id cannot be
+     * stripped back off to recover the collision).
+     */
+    static String scoped(String installationId, String id) {
+        String combined = installationId + "-" + id;
+        return combined.matches("[A-Za-z0-9._-]{1,64}") && !combined.contains("..")
+                ? combined : hash(installationId + '\u0000' + id).substring(0, 16);
+    }
+
     static String hash(String s) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));

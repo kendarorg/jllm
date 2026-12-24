@@ -224,7 +224,9 @@ final class WebauthFixture {
                         new MeController(new MeApi(users, permissions, skills, sessions, throttle, harness, catalog, sandbox)),
                         new AdminController(new AdminApi(users, permissions, skills, sessions, harness, catalog, roleMapping, throttle,
                                 new org.kendar.llm.web.commons.admin.DockerHostSettings(settingsSink),
-                                new org.kendar.llm.web.commons.admin.ImageSettings(settingsSink), lifecycle, sandbox, liteLlm)),
+                                new org.kendar.llm.web.commons.admin.ImageSettings(settingsSink),
+                                new org.kendar.llm.web.commons.admin.InstallationSettings(settingsSink),
+                                lifecycle, sandbox, liteLlm)),
                         new ChatController(new ChatApi(harness, MAPPER, auth, limits).runsSwitch(runsSwitch), auth),
                         new org.kendar.llm.web.spring.AbuseControlController(new org.kendar.llm.web.commons.admin.AbuseControlApi(users, lifecycle, harness, runsSwitch, disabledUsers, activity, limits, spend, java.time.Clock.systemUTC())),
                         new org.kendar.llm.web.spring.LimitsController(limits)));

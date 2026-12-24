@@ -262,7 +262,7 @@ final class WorkspaceBackups {
     }
 
     /** Most bytes of an archive download: the quota plus archive overhead, or the default maximum. */
-    private static long cap(long quota) {
+    static long cap(long quota) {
         return quota > 0 ? quota + 1024 * 1024 : HarnessConfig.Cleanup.DEFAULT_MAX_WORKSPACE_BYTES;
     }
 

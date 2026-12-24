@@ -58,6 +58,8 @@ public final class StartGroup {
         cleanupNode.put("idleMinutes", cleanup.path("idleMinutes").isInt() ? cleanup.path("idleMinutes").asInt() : null);
         cleanupNode.put("retentionDays", cleanup.path("retentionDays").isInt() ? cleanup.path("retentionDays").asInt() : null);
         cleanupNode.put("keepImages", cleanup.path("keepImages").isInt() ? cleanup.path("keepImages").asInt() : null);
+        cleanupNode.put("maxWorkspaceMb", bytesToMb(cleanup.path("maxWorkspaceBytes")));
+        cleanupNode.put("maxImageMb", bytesToMb(cleanup.path("maxImageBytes")));
         return out;
     }
 
@@ -81,9 +83,11 @@ public final class StartGroup {
         Integer idle = positiveOrNull(in.get("cleanup"), "idleMinutes", 1);
         Integer retention = positiveOrNull(in.get("cleanup"), "retentionDays", 0);
         Integer keepImages = positiveOrNull(in.get("cleanup"), "keepImages", 0);
+        Integer maxWorkspaceMb = positiveOrNull(in.get("cleanup"), "maxWorkspaceMb", 0);
+        Integer maxImageMb = positiveOrNull(in.get("cleanup"), "maxImageMb", 0);
 
         Map<String, JsonNode> sections = new LinkedHashMap<>(drafts.sections());
-        withCleanup(sections, idle, retention, keepImages);
+        withCleanup(sections, idle, retention, keepImages, mbToBytes(maxWorkspaceMb), mbToBytes(maxImageMb));
         if ("hardened".equals(level)) {
             hardened(sections);
         }
@@ -184,14 +188,27 @@ public final class StartGroup {
         return value.asInt();
     }
 
+    /** The MB shown in the wizard form for a bytes value stored under {@code cleanup}; null when unset or not a number. */
+    private static Long bytesToMb(JsonNode bytes) {
+        return bytes.isIntegralNumber() ? bytes.asLong() / (1024 * 1024) : null;
+    }
+
+    /** The bytes stored under {@code cleanup} for an MB value typed into the wizard form; null when unset. */
+    private static Long mbToBytes(Integer mb) {
+        return mb == null ? null : mb * 1024L * 1024L;
+    }
+
     /** Sets or clears the wizard's cleanup values, keeping the other keys of {@code sandbox.docker.cleanup}. */
-    static void withCleanup(Map<String, JsonNode> sections, Integer idle, Integer retention, Integer keepImages) {
+    static void withCleanup(Map<String, JsonNode> sections, Integer idle, Integer retention, Integer keepImages,
+                             Long maxWorkspaceBytes, Long maxImageBytes) {
         ObjectNode sandbox = sections.get("sandbox") instanceof ObjectNode s ? s.deepCopy() : Fields.MAPPER.createObjectNode();
         ObjectNode docker = sandbox.get("docker") instanceof ObjectNode d ? d : sandbox.putObject("docker");
         ObjectNode cleanup = docker.get("cleanup") instanceof ObjectNode c ? c : docker.putObject("cleanup");
         setOrRemove(cleanup, "idleMinutes", idle);
         setOrRemove(cleanup, "retentionDays", retention);
         setOrRemove(cleanup, "keepImages", keepImages);
+        setOrRemove(cleanup, "maxWorkspaceBytes", maxWorkspaceBytes);
+        setOrRemove(cleanup, "maxImageBytes", maxImageBytes);
         if (cleanup.isEmpty()) {
             docker.remove("cleanup");
         }
@@ -206,6 +223,14 @@ public final class StartGroup {
     }
 
     private static void setOrRemove(ObjectNode node, String field, Integer value) {
+        if (value == null) {
+            node.remove(field);
+        } else {
+            node.put(field, value);
+        }
+    }
+
+    private static void setOrRemove(ObjectNode node, String field, Long value) {
         if (value == null) {
             node.remove(field);
         } else {

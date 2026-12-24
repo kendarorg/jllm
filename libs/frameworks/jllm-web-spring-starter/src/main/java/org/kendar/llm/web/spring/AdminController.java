@@ -73,6 +73,16 @@ public class AdminController {
         return Responses.noContent();
     }
 
+    @GetMapping("/sandbox/installation")
+    public Map<String, Object> installation() {
+        return admin.installation();
+    }
+
+    @PutMapping("/sandbox/installation")
+    public Map<String, Object> putInstallation(@RequestBody(required = false) Map<String, Object> body) {
+        return admin.putInstallation(body);
+    }
+
     @GetMapping("/sandbox/docker-hosts")
     public Map<String, Object> dockerHosts() {
         return admin.dockerHosts();

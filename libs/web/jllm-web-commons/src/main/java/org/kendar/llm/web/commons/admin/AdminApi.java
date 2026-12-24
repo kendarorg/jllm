@@ -58,6 +58,7 @@ public class AdminApi {
     private final LoginThrottle throttle;
     private final DockerHostSettings dockerHosts;
     private final ImageSettings images;
+    private final InstallationSettings installation;
     private final UserLifecycle lifecycle;
     private final ScopeMigration migration;
     private final LiteLlmKeys liteLlm;
@@ -66,22 +67,25 @@ public class AdminApi {
     /**
      * @param roleMapping the options of the identity provider role mapping
      * @param throttle    the sign-in throttle, whose locks an administrator can lift
-     * @param dockerHosts the allowlist of docker hosts for the sandbox containers
-     * @param images      the container images roles may use
-     * @param lifecycle   the clean-up steps run when a user is deleted
-     * @param sandbox     the container runner, for the workspace migration of a scope change
-     * @param liteLlm     the LiteLLM keys of the users ({@link LiteLlmKeys#disabled()} when not configured)
+     * @param dockerHosts  the allowlist of docker hosts for the sandbox containers
+     * @param images       the container images roles may use
+     * @param installation this deployment's id (mixed into sandbox container/volume names)
+     * @param lifecycle    the clean-up steps run when a user is deleted
+     * @param sandbox      the container runner, for the workspace migration of a scope change
+     * @param liteLlm      the LiteLLM keys of the users ({@link LiteLlmKeys#disabled()} when not configured)
      */
     public AdminApi(UserRepository users, Permissions permissions, SkillRepository skills, LoginSessionRepository sessions,
                     AgentHarness harness, ToolCatalogView catalog, RoleMappingSettings roleMapping,
                     LoginThrottle throttle, DockerHostSettings dockerHosts, ImageSettings images,
-                    UserLifecycle lifecycle, SandboxBackend sandbox, LiteLlmKeys liteLlm) {
+                    InstallationSettings installation, UserLifecycle lifecycle, SandboxBackend sandbox,
+                    LiteLlmKeys liteLlm) {
         this.liteLlm = liteLlm;
         UserDataSteps.register(lifecycle, harness, users, skills, permissions, sessions, throttle);
         this.migration = new ScopeMigration(users, harness, sandbox);
         this.sandbox = sandbox;
         this.throttle = throttle;
         this.images = images;
+        this.installation = installation;
         this.lifecycle = lifecycle;
         this.dockerHosts = dockerHosts;
         this.users = users;
@@ -339,6 +343,35 @@ public class AdminApi {
             var r = lifecycle.export(id, out);
             if (!r.complete()) log.warn("Export of user {}: sections failed: {}", id, r.failed());
         });
+    }
+
+    // ---- installation id
+
+    /**
+     * {@code GET /api/admin/sandbox/installation}: this deployment's id, mixed into sandbox container/volume names
+     * and labels so two installations never collide when they share a Docker host.
+     */
+    public Map<String, Object> installation() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", installation.current());
+        out.put("editable", installation.editable());
+        return out;
+    }
+
+    /**
+     * {@code PUT /api/admin/sandbox/installation}: sets this deployment's id (400 when invalid). Changing it is a
+     * breaking rename: every sandbox container and volume name made from now on differs from before.
+     */
+    public Map<String, Object> putInstallation(Map<String, Object> body) {
+        if (!installation.editable()) throw new ApiException(409, "The installation id is read-only here");
+        Object id = body == null ? null : body.get("id");
+        try {
+            installation.put(id == null ? null : String.valueOf(id));
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(400, e.getMessage());
+        }
+        audit("installation.update", "installation", installation.current());
+        return installation();
     }
 
     // ---- docker hosts

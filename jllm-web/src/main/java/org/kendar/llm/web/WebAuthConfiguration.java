@@ -142,6 +142,17 @@ public class WebAuthConfiguration {
         return new org.kendar.llm.web.commons.admin.ImageSettings(sink.getIfAvailable());
     }
 
+    /** This deployment's id, mixed into sandbox container/volume names so two installations never collide when they
+     * share a Docker host (stored settings; admin only). Provisioned now, at boot, rather than as a side effect of
+     * the first sandbox container placement: a backup taken right after startup then already carries it, so a
+     * restore to the same instance (or a dry-run comparison) never sees it as a spurious later change. */
+    @Bean
+    public org.kendar.llm.web.commons.admin.InstallationSettings installationSettings(ObjectProvider<SettingsSink> sink) {
+        var settings = new org.kendar.llm.web.commons.admin.InstallationSettings(sink.getIfAvailable());
+        settings.current();
+        return settings;
+    }
+
     /**
      * The LiteLLM keys of the users; the proxy client exists only when {@code jllm.litellm.url} and {@code master-key}
      * are set. A bad master-key reference stops the server.
@@ -389,10 +400,11 @@ public class WebAuthConfiguration {
                              RoleMappingSettings roleMapping, LoginThrottle throttle,
                              org.kendar.llm.web.commons.admin.DockerHostSettings dockerHosts,
                              org.kendar.llm.web.commons.admin.ImageSettings images,
+                             org.kendar.llm.web.commons.admin.InstallationSettings installation,
                              org.kendar.llm.harness.identity.UserLifecycle lifecycle,
                              org.kendar.llm.web.commons.admin.LiteLlmKeys liteLlm) {
         return new AdminApi(users, permissions, skills, sessions, harness, catalog, roleMapping, throttle, dockerHosts,
-                images, lifecycle, org.kendar.llm.web.commons.users.SandboxBackend.of(harness), liteLlm);
+                images, installation, lifecycle, org.kendar.llm.web.commons.users.SandboxBackend.of(harness), liteLlm);
     }
 
     /**
@@ -424,6 +436,7 @@ public class WebAuthConfiguration {
                                            ObjectProvider<TokenStore> tokenStoreBean,
                                            org.kendar.llm.web.commons.admin.DockerHostSettings dockerHosts,
                                            org.kendar.llm.web.commons.admin.ImageSettings images,
+                                           org.kendar.llm.web.commons.admin.InstallationSettings installation,
                                            org.kendar.llm.web.commons.users.UserBudgets budgets,
                                            org.kendar.llm.harness.identity.SpendingManager spend,
                                            ObjectProvider<AgentHarness> harnessLate,
@@ -468,6 +481,11 @@ public class WebAuthConfiguration {
             @Override
             public java.util.Set<String> lostDockerHosts() {
                 return dockerHosts.lostHosts();
+            }
+
+            @Override
+            public String installationId() {
+                return installation.current();
             }
 
             @Override

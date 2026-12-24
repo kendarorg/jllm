@@ -86,7 +86,7 @@ public final class RunState {
     }
 
     public synchronized RunInfo runInfo() {
-        return new RunInfo("swe", path.getParent().getFileName().toString(), info.path("date").asText(), SweRunner.modelName(spec), "jllm",
+        return new RunInfo("swe", path.getParent().getFileName().toString(), info.path("date").asText(), SweRunner.modelName(spec), "mini".equals(spec.agent()) ? "mini-swe-agent" : spec.agent(),
                 info.path("commit").asText(), info.get("params"), scored ? "Resolved" : "Patch", unfinishedLocked(), spec.capped(),
                 spec.fake() != null, null);
     }

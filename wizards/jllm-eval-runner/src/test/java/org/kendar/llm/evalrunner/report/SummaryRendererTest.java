@@ -33,7 +33,7 @@ class SummaryRendererTest {
                 new TaskRow("a", true, "completed", 1, 0, 0, List.of(), null, 1, 0, null, null, 0, 0, 0, 0, 0, null, 0, 0, null, "base"),
                 new TaskRow("b", false, "completed", 1, 0, 0, List.of(), null, 1, 0, null, null, 0, 0, 0, 0, 0, null, 0, 0, null, "lev1"));
         String md = SummaryRenderer.render(hb, rows);
-        assertTrue(md.contains("- Harness: jllm\n- Levels: base + lev1\n"), md);
+        assertTrue(md.contains("- Harness: jllm\n- Thinking level: unknown\n- Levels: base + lev1\n"), md);
         assertTrue(md.contains("| Task | Level | Result |"), md);
         assertTrue(md.contains("| a | base | pass |") && md.contains("| b | lev1 | fail |"), md);
         assertTrue(md.contains("### Level lev1"), md);

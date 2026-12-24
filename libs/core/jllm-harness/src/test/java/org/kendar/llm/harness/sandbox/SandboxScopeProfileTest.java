@@ -170,6 +170,26 @@ class SandboxScopeProfileTest {
     }
 
     @Test
+    void webScopeNamesAreMixedWithTheInstallationIdSoTwoInstallationsNeverCollide() throws Exception {
+        Path base = Files.createDirectories(tmp.resolve("web-install"));
+        RemoteExecSandboxExecutor chatBox = web(base, c -> "alice", null, null).installationId(() -> "prod");
+        Placement chat = chatBox.placement("chat-1");
+        assertEquals("chat-1", chat.key(), "the registry/lease key is still the plain chat id");
+        assertEquals("jllm-web-prod-chat-1", chat.name(), "the installation id is mixed into the container name");
+
+        config = config.withDockerScope("user");
+        RemoteExecSandboxExecutor userBox = web(base, c -> "alice", null, null).installationId(() -> "prod");
+        Placement user = userBox.placement("chat-1");
+        assertEquals("jllm-web-user-prod-alice", user.name());
+        assertEquals("jllm-prod-alice", user.volume());
+
+        RemoteExecSandboxExecutor otherInstall = web(base, c -> "alice", null, null).installationId(() -> "staging");
+        assertNotEquals(user.name(), otherInstall.placement("chat-1").name(),
+                "the same user id from another installation never collides on a container name");
+        assertNotEquals(user.volume(), otherInstall.placement("chat-1").volume());
+    }
+
+    @Test
     void policyScopeOverridesTheConfiguration() throws Exception {
         Path base = Files.createDirectories(tmp.resolve("web"));
         RemoteExecSandboxExecutor box = web(base, c -> "alice",
@@ -797,7 +817,7 @@ class SandboxScopeProfileTest {
         Path tar = base.resolve(".snapshots/user/alice");
         assertTrue(Files.isDirectory(tar), "user-scope snapshots in a dot directory, not a chat directory");
         assertTrue(Files.isRegularFile(base.resolve(".sandbox/alice/backup.json")));
-        docker.listing = "jllm-web-user-alice\n";
+        docker.listing = "jllm-web-user-alice jllm.user=alice\n";
         List<String> removed = box.dropUser("alice");
         assertTrue(removed.contains("jllm-web-user-alice") && removed.contains("backup user/alice"), removed.toString());
         assertFalse(Files.exists(tar));
@@ -822,7 +842,7 @@ class SandboxScopeProfileTest {
         assertTrue(box.backup("chat-b").startsWith("Backed up"));
         Path alice = base.resolve(".snapshots/user/alice"), bob = base.resolve(".snapshots/user/bob");
         assertTrue(Files.isDirectory(alice) && Files.isDirectory(bob));
-        docker.listing = "jllm-web-user-alice\n";
+        docker.listing = "jllm-web-user-alice jllm.user=alice\n";
         docker.calls.clear();
         var result = lifecycle.drop("alice");
         assertTrue(result.complete(), result.toString());

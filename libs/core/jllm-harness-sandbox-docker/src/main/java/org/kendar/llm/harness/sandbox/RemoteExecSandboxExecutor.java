@@ -70,6 +70,8 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
 
     private final Map<String, Placed> placed = new ConcurrentHashMap<>();
     private volatile long logLimit = TailCapture.DEFAULT_LOG_LIMIT;
+    /** This deployment's id, mixed into web container/volume names and labels; null: none configured. */
+    private volatile Supplier<String> installationIdOf = () -> null;
 
     /** As the long form with the docker host of this process, no users, no per-user policy and file backup records. */
     public RemoteExecSandboxExecutor(HarnessConfig config, DockerCommandRunner runner, Layout layout, Kind kind,
@@ -157,6 +159,18 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
      */
     public RemoteExecSandboxExecutor lostHosts(Supplier<java.util.Set<String>> lost) {
         registry.lostHosts(lost);
+        return this;
+    }
+
+    /**
+     * This deployment's id: mixed into the name and volume of every web container made from now on, and into the
+     * {@code jllm.installation} label the orphan sweep checks, so a chat or user id that collides with another
+     * installation's (both sharing one Docker host) never collides in Docker. Null (the default): not configured, so
+     * names and the sweep behave as with a single installation on the host.
+     */
+    public RemoteExecSandboxExecutor installationId(Supplier<String> installationId) {
+        this.installationIdOf = installationId == null ? () -> null : installationId;
+        registry.installationId(this.installationIdOf);
         return this;
     }
 
@@ -336,12 +350,14 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
                 warn.accept("Chat " + chatId + " has no user: its container is per chat instead of per user.");
                 user = false;
             }
+            String installation = installationIdOf.get();
             if (user) {
-                String key = Placement.safe(userId);
+                String key = installation == null ? Placement.safe(userId) : Placement.scoped(installation, userId);
                 return new Placement(d, host, key, containerName(kind, "user-" + key), "jllm-" + key,
                         null, null, userId, true, null);
             }
-            return new Placement(d, host, chatId, containerName(kind, chatId), null, null, null, userId, false, null);
+            String name = installation == null ? chatId : Placement.scoped(installation, chatId);
+            return new Placement(d, host, chatId, containerName(kind, name), null, null, null, userId, false, null);
         }
         String h = projectHash();
         String key = user ? h : h + "-" + Placement.safe(chatId);
@@ -737,9 +753,13 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
             if (p.userScope()) {
                 removeChatDirInContainer(chatId, p);
             } else {
-                registry.remove(p);
-                backups.expire(p.ownerKey(), registry::endpointOfRecord);
-                registry.remove(p.dedicated(p.docker().image())); // the script container of the chat, if any
+                try {
+                    registry.remove(p);
+                    backups.expire(p.ownerKey(), registry::endpointOfRecord);
+                    registry.remove(p.dedicated(p.docker().image())); // the script container of the chat, if any
+                } catch (IOException | RuntimeException e) { // boundary: the host directory is deleted anyway
+                    warn.accept("Cannot remove the sandbox container of chat " + chatId + ": " + e.getMessage());
+                }
             }
             backups.snapshots().links().deleteChat(chatId);
         }
@@ -782,7 +802,11 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
         } catch (IOException | RuntimeException e) { // boundary: reported to the caller as text
             return "Cannot clean the sandbox: " + e.getMessage();
         }
-        registry.remove(p);
+        try {
+            registry.remove(p);
+        } catch (IOException e) {
+            return "Cannot remove the sandbox container: " + e.getMessage() + "\n" + keptMessage(p.name());
+        }
         return (saved == null ? "" : saved + "\n") + "Removed sandbox container " + p.name()
                 + (remote() ? "." : " (project files untouched).");
     }
@@ -810,7 +834,11 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
             if (keep) {
                 registry.forget(p.slotKey());
             } else if (kind == Kind.WEB || !p.userScope()) {
-                registry.remove(p);
+                try {
+                    registry.remove(p);
+                } catch (IOException e) { // boundary: closing goes on with the other containers
+                    warn.accept("Cannot remove sandbox container " + c.name + ": " + e.getMessage() + " " + keptMessage(c.name));
+                }
             } else {
                 registry.forget(p.slotKey());
             }
@@ -1070,7 +1098,7 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
                 registry.removeVolume(p);
                 backups.expire(p.ownerKey(), registry::endpointOfRecord);
                 migrated.add(p.ownerKey());
-            } catch (RuntimeException e) { // boundary: the new layout is written; the old container stays for a retry
+            } catch (IOException | RuntimeException e) { // boundary: the new layout is written; the old container stays for a retry
                 failed.add(p.ownerKey() + ": cannot drop the old container: " + e.getMessage());
             }
         }
@@ -1165,6 +1193,8 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
     /**
      * A user was dropped (temporary user expired, user deleted): removes all of their data: containers, volume,
      * backups, snapshots and image records. Returns what was removed.
+     *
+     * @throws RuntimeException a container or volume genuinely failed to be removed; the data may not be fully gone
      */
     public List<String> dropUser(String userId) {
         return registry.dropUser(userId);
@@ -1188,6 +1218,8 @@ public class RemoteExecSandboxExecutor implements SandboxExecutor, ContainerExec
     /**
      * As {@link #dropUser(String)}, also on every docker host of the allowlist given, and with the snapshots, step
      * links and lease rows of the user's chats {@code chatIds} whatever their scope or sandbox now.
+     *
+     * @throws RuntimeException a container or volume genuinely failed to be removed; the data may not be fully gone
      */
     public List<String> dropUser(String userId, java.util.Collection<String> chatIds,
                                  java.util.Collection<DockerHostSpec> hosts) {

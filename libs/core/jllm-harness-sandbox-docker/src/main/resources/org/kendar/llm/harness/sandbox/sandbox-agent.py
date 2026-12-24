@@ -8,7 +8,10 @@ Standard library only. Configuration (environment):
   JLLM_TLS        empty (default): plain http. generate: the daemon makes an EC P-256 key and a self-signed certificate
                   (openssl) in the state dir and serves https. files: it serves the certificate and key of
                   JLLM_TLS_CERT / JLLM_TLS_KEY. It never falls back to plain http when TLS was requested.
-  JLLM_MAX_BODY / JLLM_MAX_UPLOAD  largest request body in bytes (default 16 MiB; 256 MiB for PUT /file and POST /setup)
+  JLLM_MAX_BODY / JLLM_MAX_UPLOAD  largest request body in bytes (default 16 MiB; 256 MiB for PUT /file and POST
+                  /setup). For PUT /file and POST /setup, the harness sets JLLM_MAX_UPLOAD itself from
+                  sandbox.docker.cleanup.maxWorkspaceBytes (the backup quota), so a workspace a backup accepts is
+                  never one a restore then refuses; the 256 MiB default only applies when run outside the harness.
   JLLM_MAX_CONNECTIONS  open connections at once (default 64); JLLM_IDLE_TIMEOUT  seconds without bytes (default 60)
   JLLM_TLS_DAYS   validity in days of the generated certificate (default 90, 1..398)
   JLLM_ALLOWED_CLIENTS  comma separated CIDRs; a peer outside them is dropped before the TLS handshake (default: all)
@@ -730,7 +733,9 @@ def excluded(rel_path):
 
 
 def do_backup():
-    """The whole workspace as a zip (regular files and directories; symlinks are skipped)."""
+    """The whole workspace as a zip (regular files and directories; symlinks are skipped). Returns the archive as a
+    seekable, already-closed-on-the-caller's-behalf temporary file and its size, so the caller can stream it to the
+    response instead of holding the whole archive as one buffer in memory; the caller must close() it."""
     tmp = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
     execs = []
     real = os.path.realpath(WORKSPACE)
@@ -750,8 +755,9 @@ def do_backup():
                 if os.stat(full).st_mode & 0o111:
                     execs.append(rp)
         z.writestr(EXEC_MANIFEST, "\n".join(execs))
+    size = tmp.tell()
     tmp.seek(0)
-    return tmp.read()
+    return tmp, size
 
 
 # Left alone by a restore: snapshots do not hold them (host configuration, version control, scratchpad, history)
@@ -813,14 +819,14 @@ def clear_for_restore(replace):
         os.close(fd)
 
 
-def do_setup(data, replace=None):
+def do_setup(stream, replace=None):
     """Extracts a zip into the workspace (overwriting); refuses names that would leave it. With replace (the
     workspace "" or a directory right under it) what that directory held is removed first, once every entry of the
-    archive was checked."""
+    archive was checked. `stream` is a seekable binary file-like object (the incoming upload, already on disk or in
+    a bounded in-memory spool, never the whole upload as one buffer) that the caller still owns and closes."""
     real = os.path.realpath(WORKSPACE)
     count = 0
-    with zipfile.ZipFile(tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
-                         if not data else __import__("io").BytesIO(data)) as z:
+    with zipfile.ZipFile(stream) as z:
         names = z.namelist()
         execs = set(z.read(EXEC_MANIFEST).decode().split("\n")) if EXEC_MANIFEST in names else set()
         infos = [i for i in z.infolist() if i.filename != EXEC_MANIFEST]
@@ -1014,8 +1020,19 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _body(self, limit=None):
-        limit = MAX_BODY if limit is None else limit
+    def _send_stream(self, code, stream, size, ctype):
+        """Like _send, but the body is a seekable file (already at position 0) of a known size, copied to the
+        socket in chunks instead of being held as one buffer in memory first."""
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(size))
+        if self.close_connection:
+            self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            shutil.copyfileobj(stream, self.wfile, length=1024 * 1024)
+
+    def _content_length(self, limit):
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -1024,7 +1041,27 @@ class Handler(BaseHTTPRequestHandler):
         if n < 0 or n > limit:
             self.close_connection = True  # the body is not read: the connection cannot be reused
             raise HttpError(413, "body too large")
+        return n
+
+    def _body(self, limit=None):
+        n = self._content_length(MAX_BODY if limit is None else limit)
         return self.rfile.read(n) if n else b""
+
+    def _body_to_spool(self, limit=None):
+        """Like _body, but the request body is streamed in chunks into a spooled temporary file (in memory under
+        64 MiB, spilled to disk above it) instead of read into one `bytes` object; the caller owns the returned file
+        and must close() it."""
+        n = self._content_length(MAX_BODY if limit is None else limit)
+        tmp = tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024)
+        remaining = n
+        while remaining > 0:
+            chunk = self.rfile.read(min(1024 * 1024, remaining))
+            if not chunk:
+                break
+            tmp.write(chunk)
+            remaining -= len(chunk)
+        tmp.seek(0)
+        return tmp
 
     def _json(self):
         raw = self._body()
@@ -1088,9 +1125,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/move" and method == "POST":
             return self._send(200, move_path(root, q.get("from"), q.get("to")))
         if path == "/backup" and method == "GET":
-            return self._send(200, do_backup(), "application/zip")
+            tmp, size = do_backup()
+            try:
+                return self._send_stream(200, tmp, size, "application/zip")
+            finally:
+                tmp.close()
         if path == "/setup" and method == "POST":
-            return self._send(200, do_setup(self._body(MAX_UPLOAD), q.get("replace")))
+            tmp = self._body_to_spool(MAX_UPLOAD)
+            try:
+                return self._send(200, do_setup(tmp, q.get("replace")))
+            finally:
+                tmp.close()
         if path == "/stat" and method == "GET":
             return self._send(200, stat_info(root, q.get("path")))
         if path == "/glob" and method == "GET":
