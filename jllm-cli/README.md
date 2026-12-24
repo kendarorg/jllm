@@ -163,7 +163,8 @@ for the rest of the chat (sub-agents included), anything else rejects.
 While a run is active, a line that is a known command (`/cancel`, `/followup <text>`, ...) runs it, and any other
 line **steers** the agent: it is applied after the current tool calls (printed as `[queued steer]`, then
 `[applied]`). `/followup <text>` is applied only when the agent would otherwise finish. `/cancel` clears both
-queues. Ctrl+C cancels the run and exits. `/exit` or `/quit` leaves.
+queues. Ctrl+C cancels the run and exits; pressed three times in a row (or again while the
+process is stopping) it kills the process at once. `/exit` or `/quit` leaves.
 
 ### Screen and keys
 

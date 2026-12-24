@@ -7,7 +7,7 @@ Web application for testing on one trusted machine. Start it with `Web Safe Appl
 |---|---|
 | `server.address` | `127.0.0.1` (loopback only) |
 | `jllm.web.use-real-password` | `true`: no default passwords. Each user without a password gets a random one at start. Only the administrators' passwords are logged, once (WARN line `Generated password for administrator ...`); copy it, then change it |
-| `JLLM_TOKEN_KEY` | environment variable, required (real passwords make the server "exposed"): base64 of 32 random bytes (`openssl rand -base64 32`). Without it the start is refused; there is no clear-text override here |
+| `JLLM_TOKEN_KEY` | environment variable, required (real passwords make the server "exposed"): base64 of 32 random bytes (`openssl rand -base64 32`). Without it the start is refused; in a terminal `run-web` first shows a note, waits for Enter and starts with a key generated for that run only. There is no clear-text override here |
 | `jllm.store` | `file`: users, roles and stored settings under `webauth/`, the configuration under `config/` |
 | `jllm.chats-dir` | `tmp/chats` |
 | Roles | `admin` and `user`, both with a `docker-isolated` sandbox (no network, container per user) and approval `ask`. Docker must be installed: without it a chat reports the error and runs nothing locally |

@@ -27,6 +27,23 @@ $pd = Join-Path $root 'target\plugins'
 if (Test-Path $pd) { $opts += "--jllm.plugin-dir=$pd" }
 if ($cfg -eq 'unsafe') { [Console]::Error.WriteLine('WARNING: unsafe configuration: local shell with full host access, default passwords. Development and testing only.') }
 Write-Host "GraalJS $gver from $dir, configuration $cfg"
+if ($cfg -eq 'webSafe' -and -not $env:JLLM_TOKEN_KEY -and -not [Console]::IsInputRedirected) {
+  $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+  $key = [Convert]::ToBase64String($b)
+  Write-Host @"
+
+NOTE: JLLM_TOKEN_KEY is not set. webSafe needs it to encrypt the stored OAuth tokens and does not start without it.
+A new key was generated for this run only. To keep it, run this once and open a new terminal:
+
+  [Environment]::SetEnvironmentVariable('JLLM_TOKEN_KEY', '$key', 'User')
+
+Without the same key at the next start, the tokens stored in this run cannot be read.
+The administrator password is written once to the startup log ("Generated password for administrator"): copy it.
+
+"@
+  Read-Host 'Press Enter to start with this key, Ctrl+C to stop' | Out-Null
+  $env:JLLM_TOKEN_KEY = $key
+}
 Set-Location $tmp
 & java "-Dloader.path=$($jars -join ',')" "-Djllm.graal.dir=$dir" -jar $jar @opts @rest
 exit $LASTEXITCODE

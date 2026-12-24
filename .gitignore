@@ -79,6 +79,9 @@ wizards/**/*.log
 configs/*/tmp/*
 !configs/*/tmp/.gitignore
 !configs/*/tmp/.gitkeep
+configs/*/webauth/stored-settings.json
+configs/*/webauth/audit/
+configs/*/config/plugin-data/
 # personal configurations (see configs/local/README.md)
 configs/local/*
 !configs/local/README.md

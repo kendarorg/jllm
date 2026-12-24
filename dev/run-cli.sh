@@ -15,9 +15,9 @@ dir="$root/.downloaded-libs/graal/$gver"
 version=$(sed -n 's:.*<revision>\(.*\)</revision>.*:\1:p' "$root/pom.xml" | head -1)
 jar="$root/jllm-cli/target/jllm-cli-$version.jar"
 [ -f "$jar" ] || { echo "missing $jar: run mvn -DskipTests package" >&2; exit 1; }
-sep=:; win=0; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) win=1; sep=";";; esac
+win=0; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) win=1;; esac
 cp="$jar"
-while IFS= read -r j; do cp="$cp$sep$j"; done < <(find "$dir/repo" -name '*.jar' | sort)
+while IFS= read -r j; do cp="$cp:$j"; done < <(find "$dir/repo" -name '*.jar' | sort)
 if [ "$win" = 1 ]; then cp=$(cygpath -wp "$cp" 2>/dev/null || echo "$cp"); dir=$(cygpath -w "$dir"); settings=$(cygpath -w "$settings"); fi
 opts=(--settings "$settings")
 [ "$cfg" = cliSafe ] && opts+=(--mode default --sandbox docker)

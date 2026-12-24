@@ -1,3 +1,8 @@
 {
-  "sandbox": { "docker": { "allowInsecure": true } }
+  "sandbox": { "docker": { "allowInsecure": true } },
+  "plugins": {
+    "js":   { "enabled": true },
+    "pdf":  { "enabled": true },
+    "docs": { "enabled": true }
+  }
 }
