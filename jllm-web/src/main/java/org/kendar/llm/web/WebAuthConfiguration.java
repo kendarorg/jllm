@@ -79,6 +79,15 @@ public class WebAuthConfiguration {
                 harness, users, cluster);
     }
 
+    /** The settings of the plugins: global, per role and per user. After the bean that sets the variables a secret may name. */
+    @Bean
+    public org.kendar.llm.web.commons.plugins.PluginSettingsApi pluginSettingsApi(ConfigAdminApi unused,
+            ObjectProvider<ConfigProvider> config, SettingsSink sink, AgentHarness harness, Permissions permissions,
+            org.kendar.llm.cluster.Cluster cluster, JllmProperties jllm) {
+        return new org.kendar.llm.web.commons.plugins.PluginSettingsApi((VirtualConfigProvider) config.getObject(), sink,
+                harness, permissions, cluster, org.kendar.llm.web.commons.LoginRequirements.of(harness, jllm));
+    }
+
     /** Random passwords instead of the default ones when {@code jllm.web.use-real-password=true}. */
     @Bean
     public RealPasswordInitializer realPasswordInitializer(UserRepository users, JllmProperties jllm) {

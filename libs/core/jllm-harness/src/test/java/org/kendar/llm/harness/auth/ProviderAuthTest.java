@@ -62,7 +62,7 @@ class ProviderAuthTest {
 
     @Test
     void tokenLoginStoresTheKeyWithoutRefreshOrExpiry() {
-        OAuthLogin login = new ProviderTokenLogin("work", k -> ProviderTokenLogin.header("openai", k));
+        OAuthLogin login = new ProviderTokenLogin("provider:work", "work", k -> ProviderTokenLogin.header("openai", k));
         List<String> prompts = new ArrayList<>();
         OAuthToken t = login.login(answering(" sk-1 ", prompts));
         assertEquals("sk-1", t.access());
@@ -73,7 +73,7 @@ class ProviderAuthTest {
 
     @Test
     void tokenLoginFailsWhenNoKeyCanBeAsked() {
-        OAuthLogin login = new ProviderTokenLogin("work", k -> Map.of());
+        OAuthLogin login = new ProviderTokenLogin("provider:work", "work", k -> Map.of());
         assertEquals("unsupported",
                 assertThrows(OAuthException.class, () -> login.login(answering(null, new ArrayList<>()))).code());
         assertEquals("invalid_request",

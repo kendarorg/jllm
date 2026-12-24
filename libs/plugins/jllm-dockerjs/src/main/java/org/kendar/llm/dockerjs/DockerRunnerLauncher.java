@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,6 +37,12 @@ final class DockerRunnerLauncher implements RunnerLauncher {
     private final Supplier<String> image;
     /** Images checked to have the programs (a reference names the same content for as long as the container lives). */
     private final Set<String> verified = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The image each running script was started in (empty: the chat's container): the setting may change meanwhile, and a
+     * kill must reach the container the script is in.
+     */
+    private final Map<String, Optional<String>> running = new ConcurrentHashMap<>();
 
     /** @param image the dedicated image, read at each use; null or blank: the chat's sandbox container */
     DockerRunnerLauncher(Supplier<Optional<ContainerExec>> containers, Supplier<String> image) {
@@ -82,13 +89,23 @@ final class DockerRunnerLauncher implements RunnerLauncher {
         String img = image();
         if (img != null) verify(c, chatId, img);
         ContainerExec.Exec exec = c.start(chatId, img, RUN_USER, List.of(RUN_COMMAND));
-        return new ProcessChannel(exec.process(), maxLineBytes, exec::close);
+        running.put(runId, Optional.ofNullable(img));
+        return new ProcessChannel(exec.process(), maxLineBytes, () -> {
+            running.remove(runId);
+            exec.close();
+        });
+    }
+
+    /** The image the run was started in; the one in force for a run that is over. */
+    private String imageOf(String runId) throws IOException {
+        Optional<String> started = running.get(runId);
+        return started != null ? started.orElse(null) : image();
     }
 
     @Override
     public boolean kill(String chatId, String runId, Duration wait) {
         try {
-            var r = containers().run(chatId, image(), RUN_USER, List.of(KILL_COMMAND, runId), wait);
+            var r = containers().run(chatId, imageOf(runId), RUN_USER, List.of(KILL_COMMAND, runId), wait);
             return !r.timedOut() && r.exitCode() == 0;
         } catch (IOException e) {
             LOG.warn("Could not ask the container to kill run {}: {}", runId, e.getMessage());
@@ -97,9 +114,9 @@ final class DockerRunnerLauncher implements RunnerLauncher {
     }
 
     @Override
-    public void restartContainer(String chatId) {
+    public void restartContainer(String chatId, String runId) {
         try {
-            containers().restart(chatId, image());
+            containers().restart(chatId, imageOf(runId));
         } catch (IOException e) {
             LOG.warn("Could not restart the container of chat {}: {}", chatId, e.getMessage());
         }

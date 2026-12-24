@@ -1,10 +1,7 @@
 package org.kendar.llm.js;
 
-import org.kendar.llm.harness.auth.CallerRoles;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.slf4j.LoggerFactory;
-
-import java.util.Set;
 
 /**
  * Registers {@code run_js} when at least one strategy can run: an in-process engine (GraalJS present, the strategy not
@@ -41,11 +38,9 @@ final class JsInstaller {
                     inProcess.describe());
         }
         registrar.toolNameCheck(ToolLibrary::checkNames);
-        var services = registrar.services();
-        EngineSelector selector = new EngineSelector(settings, inProcess, reason, ScriptEngines.shared(),
-                ctx -> services == null ? Set.of() : services.lookup(CallerRoles.class)
-                        .map(c -> c.rolesOf(ctx)).orElse(Set.of()));
-        registrar.tool(RunJsTool.create(selector, settings, registrar.catalog(), status(caps, inProcess, reason)));
+        EngineSelector selector = new EngineSelector(settings, inProcess, reason, ScriptEngines.shared());
+        registrar.tool(RunJsTool.create(selector, registrar.pluginSettings(), registrar.catalog(),
+                status(caps, inProcess, reason)));
     }
 
     /** Edition and profile as the administrator's tool picker shows them. */

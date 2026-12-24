@@ -18,19 +18,24 @@ import SkillsPanel from './components/SkillsPanel.js';
 import FlowsPanel from './components/FlowsPanel.js';
 import TasksPanel from './components/TasksPanel.js';
 import LegalPanel from './components/LegalPanel.js';
+import PluginPage from './components/PluginPage.js';
 import {initWorkflows, workflows} from './workflows.js';
 
 const TABS = [['chat', 'Chat'], ['files', 'Files'], ['history', 'History']];
 
 export default {
   components: { ForcedPassword, SignIn, SessionList, ChatToolbar, MessageStream, ChatComposer, ApprovalDialog, FilesPanel, HistoryPanel,
-    SettingsPanel, AdminPanel, WorkflowsPanel, SkillsPanel, FlowsPanel, TasksPanel, LegalPanel },
+    SettingsPanel, AdminPanel, WorkflowsPanel, SkillsPanel, FlowsPanel, TasksPanel, LegalPanel, PluginPage },
   setup() {
     // undefined: checking; null: signed out (show the picker); otherwise the signed-in user
     const me = ref(undefined);
-    // chat | settings | skills | flows | tasks | runs | admin; the chat view stays mounted underneath
+    // chat | settings | skills | flows | tasks | runs | admin | plugin:<id>; the chat view stays mounted underneath
     const view = ref('chat');
     const focusRun = ref(null);
+    // the pages of the loaded plugins, each with an entry in the navigation: {id, label, icon, url}
+    const pluginPages = ref([]);
+    const pluginPage = computed(() => pluginPages.value.find(p => view.value === 'plugin:' + p.id) || null);
+    const loadPluginPages = async () => { try { pluginPages.value = await api('/api/plugins'); } catch (e) { pluginPages.value = []; } };
     // the maintenance mode, polled: a banner for everyone while it is entering or on
     const maint = ref(null);
     let maintTimer = null;
@@ -94,6 +99,7 @@ export default {
       if (legalAccept.value) return;
       await init();
       initWorkflows();
+      loadPluginPages();
     }
     function show(v) { view.value = view.value === v ? 'chat' : v; }
     function onStarted(run) {
@@ -117,7 +123,7 @@ export default {
       store.tab = TABS[(n + TABS.length) % TABS.length][0];
       e.preventDefault();
     }
-    return { contentWarningText, dismissContentWarnings, dismissToast, focusRun, onStarted, workflows, store, TABS, onKey, continueOffer, dismissOffer, newChat, shortId, me, onSignedIn, signOut, view, show,
+    return { pluginPages, pluginPage, contentWarningText, dismissContentWarnings, dismissToast, focusRun, onStarted, workflows, store, TABS, onKey, continueOffer, dismissOffer, newChat, shortId, me, onSignedIn, signOut, view, show,
       onPasswordChanged, forced, maint, abuse, legal, legalAccept, legalOpen, onLegalAccepted, signOutLegal: signOut, fb, sendFeedback };
   },
   template: `
@@ -135,6 +141,8 @@ export default {
       <button v-if="workflows.available" class="btn-sm" :class="{ active: view === 'runs' }"
               @click="focusRun = null; show('runs')">Runs<span v-if="workflows.count" class="wf-badge"
               :aria-label="workflows.count + ' waiting'">{{ workflows.count }}</span></button>
+      <button v-for="p in pluginPages" :key="p.id" class="btn-sm" :class="{ active: view === 'plugin:' + p.id }"
+              @click="show('plugin:' + p.id)"><span v-if="p.icon" class="plugin-icon" aria-hidden="true">{{ p.icon }}</span>{{ p.label }}</button>
       <button v-if="me.role === 'admin'" class="btn-sm" :class="{ active: view === 'admin' }"
               @click="show('admin')">Administration</button>
       <button class="btn-sm" @click="signOut">Sign out</button></span>
@@ -155,6 +163,7 @@ export default {
   <FlowsPanel v-if="me && workflows.available && view === 'flows'" :me="me" @started="onStarted" />
   <TasksPanel v-if="me && workflows.available && view === 'tasks'" :me="me" @started="onStarted" />
   <WorkflowsPanel v-if="me && workflows.available && view === 'runs'" :me="me" :focus-run="focusRun" />
+  <PluginPage v-if="me && pluginPage" :key="pluginPage.id" :page="pluginPage" />
   <div v-if="me" v-show="view === 'chat'" class="chat-layout">
     <SessionList />
     <section class="chat-main" aria-label="Workspace">

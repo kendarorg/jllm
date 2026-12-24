@@ -70,6 +70,14 @@ class RefundThroughEndpointsTest {
             return this;
         }
 
+        public org.kendar.llm.harness.plugin.PluginSettings pluginSettings() {
+            return null;
+        }
+
+        public org.kendar.llm.harness.plugin.PluginConnections connections() {
+            return null;
+        }
+
         public ServiceRegistry services() {
             return services;
         }

@@ -2,12 +2,13 @@ import {onMounted, reactive, ref} from '../vendor/vue.esm-browser.prod.js';
 import {api, del, post, put} from '../api.js';
 import {connectSource, toast} from '../store.js';
 import ToolPicker from './ToolPicker.js';
+import PluginLevelPanel from './PluginLevelPanel.js';
 
-const TABS = [['password', 'Password'], ['tools', 'Tools'], ['sandbox', 'Sandbox'], ['connections', 'Connections']];
+const TABS = [['password', 'Password'], ['tools', 'Tools'], ['sandbox', 'Sandbox'], ['connections', 'Connections'], ['plugins', 'Plugins']];
 
 /** The signed-in user's own settings. Every change applies to all their chats from the next turn. */
 export default {
-  components: {ToolPicker},
+  components: {ToolPicker, PluginLevelPanel},
   props: {me: {type: Object, required: true}},
   emits: ['password-changed'],
   setup(props, {emit}) {
@@ -84,7 +85,7 @@ export default {
     }
     const backupUrl = () => '/api/me/sandbox/backup?chat=' + encodeURIComponent(chosenChat.value);
 
-    // connections: OAuth logins of REST APIs and MCP servers (never a token here)
+    // connections: logins and tokens of REST APIs, MCP servers, providers and plugins (never shown here)
     const connections = ref(null);
     async function loadConnections() {
       try { connections.value = await api('/api/oauth'); } catch (e) { toast(e.message, 'error'); }
@@ -103,16 +104,20 @@ export default {
     const resets = iso => iso ? new Date(iso).toLocaleDateString() : '';
     const expires = s => s ? new Date(s * 1000).toLocaleString() : '';
 
-    // per-user API keys of LLM providers: write-only, the key is cleared from the form once sent
+    // one account of a plugin for every user: only an administrator connects it
+    const shared = c => !!c.plugin && !c.perUser;
+    const managed = c => shared(c) && props.me.role !== 'admin';
+
+    // API keys of LLM providers and tokens of plugins: write-only, the key is cleared from the form once sent
     const keys = reactive({});
     const tests = reactive({});
     async function saveKey(c) {
       const key = (keys[c.source] || '').trim();
       if (!key) return;
+      keys[c.source] = '';
       try {
-        await put('/api/oauth/' + encodeURIComponent(c.source) + '/token', {key});
-        keys[c.source] = '';
-        toast('Key saved', 'success');
+        await put('/api/oauth/' + encodeURIComponent(c.source) + '/token' + (shared(c) ? '?shared=true' : ''), {key});
+        toast(c.plugin ? 'Token saved' : 'Key saved', 'success');
         await loadConnections();
       } catch (e) { toast(e.message, 'error'); }
     }
@@ -138,7 +143,7 @@ export default {
       e.preventDefault();
     }
     return {sandbox, chats, chosenChat, backupNote, pickScope, backupNow, backupUrl, TABS, tab, select, onKey, pw, changePassword, catalog, disabled, toolsDirty, onTools, saveTools,
-      connections, loadConnections, connect, disconnect, expires, usd, resets, keys, tests, saveKey, testKey,
+      connections, loadConnections, connect, disconnect, expires, usd, resets, keys, tests, shared, managed, saveKey, testKey,
       me: props.me};
   },
   template: `
@@ -211,14 +216,15 @@ export default {
       </div>
 
       <div v-if="tab === 'connections'" role="tabpanel">
-        <p>Your logins to the REST APIs and MCP servers that need one. Each call of your chats uses your own login.
+        <p>Your logins to the REST APIs, MCP servers and plugins that need one. Each call of your chats uses your own login.
           After connecting, resend your message or steer the chat with "retry".</p>
         <template v-if="connections">
           <table class="grid">
             <thead><tr><th>Source</th><th>State</th><th></th></tr></thead>
             <tbody>
               <tr v-for="c in connections.sources" :key="c.source">
-                <td><code>{{ c.source }}</code></td>
+                <td><template v-if="c.plugin">{{ c.label }} <small class="muted">plugin <code>{{ c.plugin }}</code></small></template>
+                  <code v-else>{{ c.source }}</code></td>
                 <td>
                   <span v-if="c.serviceAccount" class="muted">service account (no login)</span>
                   <template v-else>
@@ -230,19 +236,20 @@ export default {
                     <span v-if="c.budget" class="muted"> · spent {{ usd(c.budget.spent) }}<template v-if="c.budget.max !== null"> of {{ usd(c.budget.max) }} ({{ usd(c.budget.remaining) }} left<template v-if="c.budget.resetsAt">, resets {{ resets(c.budget.resetsAt) }}</template>)</template></span>
                     <span v-if="c.kind === 'token' && tests[c.source]" class="muted"> · {{ tests[c.source] }}</span>
                     <span v-if="!c.perUser" class="badge">shared</span>
-                    <span v-if="c.perUser && me.role === 'admin'" class="muted"> · shared login: {{ c.sharedConnected ? 'connected' : 'none' }}</span>
+                    <span v-if="c.perUser && !c.plugin && me.role === 'admin'" class="muted"> · shared login: {{ c.sharedConnected ? 'connected' : 'none' }}</span>
                   </template>
                 </td>
                 <td class="row-actions">
-                  <template v-if="c.kind === 'token'">
+                  <span v-if="managed(c)" class="muted">connected by the administrator</span>
+                  <template v-else-if="c.kind === 'token'">
                     <template v-if="c.canSetToken">
-                      <input type="password" v-model="keys[c.source]" autocomplete="off" placeholder="API key"
-                        :aria-label="'API key for ' + c.source" @keyup.enter="saveKey(c)" />
+                      <input type="password" v-model="keys[c.source]" autocomplete="off" :placeholder="c.plugin ? 'Token' : 'API key'"
+                        :aria-label="c.plugin ? 'Token for ' + c.label : 'API key for ' + c.source" @keyup.enter="saveKey(c)" />
                       <button class="btn-sm btn-primary" :disabled="!(keys[c.source] || '').trim()" @click="saveKey(c)">{{ c.connected ? 'Replace' : 'Save' }}</button>
                     </template>
-                    <span v-else class="muted">your role cannot set its own key</span>
-                    <button v-if="c.connected || c.usesSharedCredential" class="btn-sm" @click="testKey(c)">Test</button>
-                    <button v-if="c.connected" class="btn-danger" @click="disconnect(c)">Remove</button>
+                    <span v-else class="muted">{{ c.plugin ? 'you cannot set this token' : 'your role cannot set its own key' }}</span>
+                    <button v-if="!c.plugin && (c.connected || c.usesSharedCredential)" class="btn-sm" @click="testKey(c)">Test</button>
+                    <button v-if="c.connected" class="btn-danger" @click="disconnect(c, shared(c))">Remove</button>
                   </template>
                   <template v-else-if="!c.serviceAccount">
                     <button class="btn-sm btn-primary" @click="connect(c, !c.perUser)">{{ c.connected ? 'Reconnect' : 'Connect' }}</button>
@@ -257,6 +264,11 @@ export default {
           <div class="row-actions"><button class="btn-sm" @click="loadConnections">Refresh</button></div>
         </template>
         <div v-else class="spinner"></div>
+      </div>
+
+      <div v-if="tab === 'plugins'" role="tabpanel">
+        <p>Your own values of the plugin settings. They apply to all your chats from the next call.</p>
+        <PluginLevelPanel base="/api/me/plugins" level="USER" empty="No plugin has a setting you can change." />
       </div>
     </div>
   </section>

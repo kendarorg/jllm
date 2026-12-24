@@ -156,6 +156,25 @@ public final class DraftService {
         setup.writeRun(run);
     }
 
+    /** The public URL of jllm-web: the one of the OIDC sign-in, else the one given in group 2; null when not given. */
+    public synchronized String publicUrl() {
+        String signIn = signInPublicUrl();
+        return signIn != null ? signIn : setup.publicUrl().orElse(null);
+    }
+
+    /** The public URL group 0 asks for the OIDC sign-in; null without it. */
+    public synchronized String signInPublicUrl() {
+        WizardChoices c = setup.choices().orElse(WizardChoices.NONE);
+        boolean oidc = c.oidc() != null && c.authMode() != null && !"password".equals(c.authMode());
+        return oidc ? c.oidc().publicUrl() : null;
+    }
+
+    /** Saves the public URL of group 2: it goes into the start command, so the draft stays applied. */
+    public synchronized void savePublicUrl(String publicUrl) {
+        requireDraft();
+        setup.writePublicUrl(publicUrl);
+    }
+
     public synchronized void saveChoices(WizardChoices choices) {
         requireDraft();
         setup.writeChoices(choices);

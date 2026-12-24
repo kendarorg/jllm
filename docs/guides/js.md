@@ -101,26 +101,31 @@ directory and enable it in the settings file:
 
 or in code: `new AgentHarnessBuilder().plugin(new JsPlugin())`.
 
+In the web UI the same settings are in Admin > Plugins, and `strategy` also in Admin > Roles.
+
 | Setting | Default | Meaning |
 |---|---|---|
-| `engine` | `isolated` | `isolated`: the GraalJS isolate (`SandboxPolicy.ISOLATED`); without one the tool is disabled with a message naming the artifact of the installed edition (Community `js-isolate-community`, Oracle `js-isolate`): fail closed, never a silent downgrade. `constrained`: explicit opt-in for trusted single-user setups, logs a WARN, no security boundary. Both editions work; the release fetches the matching isolate |
-| `policy` | `isolated` | sandbox policy of the isolated profile: `isolated` or `untrusted` (the web application defaults to `untrusted`) |
+| `engine` (restart) | `isolated` | `isolated`: the GraalJS isolate (`SandboxPolicy.ISOLATED`); without one the tool is disabled with a message naming the artifact of the installed edition (Community `js-isolate-community`, Oracle `js-isolate`): fail closed, never a silent downgrade. `constrained`: explicit opt-in for trusted single-user setups, logs a WARN, no security boundary. Both editions work; the release fetches the matching isolate |
+| `policy` (restart) | `isolated` | sandbox policy of the isolated profile: `isolated` or `untrusted` (the web application defaults to `untrusted`) |
 | `statementLimit` | 1000000 | statements per run (constrained profile; the isolate relies on the CPU limit) |
 | `maxTimeoutSeconds` | 120 | ceiling of the per-call `timeoutSeconds` (default 30); the clock stands still during tool calls |
 | `maxWallSeconds` | 300 | total time of a script, tool calls included; never paused |
 | `gracefulSeconds` | 10 | after a user stop, how long the script has to finish before it is killed |
 | `maxInnerCalls` | 200 | tool calls one script may make |
-| `maxConcurrentRuns` | 4 | scripts running at once (0 = unlimited); a script waits briefly for a slot, then fails with "Too many scripts are running" |
-| `maxHeapMemory` | 256MB | script heap (isolated profile, or constrained where the runtime counts heap) |
-| `maxIsolateMemory` | 1GB | the whole isolate |
+| `maxConcurrentRuns` (restart) | 4 | scripts running at once (0 = unlimited); a script waits briefly for a slot, then fails with "Too many scripts are running" |
+| `maxHeapMemory` (restart) | 256MB | script heap (isolated profile, or constrained where the runtime counts heap) |
+| `maxIsolateMemory` (restart) | 1GB | the whole isolate |
 | `maxStackFrames` | 2000 | script call depth |
-| `maxAstDepth` | 1000 | nesting depth of the parsed script |
+| `maxAstDepth` (restart) | 1000 | nesting depth of the parsed script |
 | `maxRunAllocatedBytes` | 1GB | allocation budget of one run (memory watchdog of the constrained profile) |
-| `heapKillRatio` | 0.85 | share of the JVM old generation, after a collection, above which the watchdog kills the biggest allocator |
+| `heapKillRatio` (restart) | 0.85 | share of the JVM old generation, after a collection, above which the watchdog kills the biggest allocator |
 | `fileJail` | `true` | root of the file access of scripts, see below |
 
 Sizes are a number of bytes or text with a unit (`256MB`, `1GB`). An unknown value of `engine` or `policy`, or a
 number that is not positive, fails the plugin install with a message naming the key (`plugins.js.settings.<key>`).
+A setting marked "restart" configures an engine, which is opened once: a change applies after a restart. The others are read
+at each call, so a change made in the web UI applies from the next one, on every node and with every engine, the container
+included. An invalid value fails the call and no script runs.
 The turn budget is set by `loop.innerCallsPerTurn` (default 10), see Limits.
 
 ### Container strategy
@@ -131,18 +136,17 @@ unchanged; the CLI, local mode and setups without Docker use it.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `strategy` | `in-process` | strategy for roles with no entry in `roleStrategies`: `in-process` (the `engine` setting decides the profile) or `container` |
-| `roleStrategies` | `{}` | role name to strategy id; wins over `strategy`. When a user's roles select several, a contributed strategy (`container`) beats `in-process` |
-| `inProcessAllowed` | `true` | administrator switch: `false` forbids every in-process strategy (`in-process`, `isolated`, `constrained`) even when GraalJS is installed; a run that selects one fails closed. Set `strategy` to `container` too, or every role fails |
+| `strategy` | `in-process` | which engine runs the scripts: `in-process` (the `engine` setting decides the profile), `isolated`, `constrained`, or the id a plugin contributes, such as `container`. Can be set per role |
+| `inProcessAllowed` (restart) | `true` | administrator switch: `false` forbids every in-process strategy (`in-process`, `isolated`, `constrained`) even when GraalJS is installed; a run that selects one fails closed. Set `strategy` to `container` too, or every role fails |
 
 ```json
-{ "plugins": { "js": { "settings": { "strategy": "in-process", "roleStrategies": { "untrusted": "container" } } } } }
+{ "plugins": { "js": { "settings": { "strategy": "container" } } } }
 ```
 
-
-- **Role source**: `roleStrategies` matches the roles of the user behind each call, read per call from the chat's
-  principal (the harness publishes `CallerRoles`). In the web host these are the user's roles. The CLI has no users or
-  roles, so only the global `strategy` applies there.
+- **Per role**: the settings file holds the value for everybody. In the web UI an administrator sets another one for the
+  users of a role (Admin > Roles, the role, Plugins). It wins over the global value and applies from the next call. For a
+  user with several roles that set it, the first role in the order the administrator defined wins, whatever the strategy:
+  put the roles that must use `container` first. The CLI has no users or roles, so only the global `strategy` applies there.
 - **When `run_js` exists**: it is installed if an in-process engine is usable (GraalJS, Community or Oracle, on the class
   path and not blocked by `inProcessAllowed=false`) or a container provider (`jllm-dockerjs`) is present. A server
   without GraalJS can therefore run `container` only; the plugin classes load without GraalJS and the in-process
@@ -169,9 +173,9 @@ unchanged; the CLI, local mode and setups without Docker use it.
   container, which must then contain `/opt/jllm/jsrunner/jsrun` and `jskill`. Set, scripts run in a dedicated container
   started from that image, so the sandbox image stays free of the runner. In the web UI: Administration, Images, field
   *Script image* (stored with the allowed images, admin only; a bare tag shows a warning, pin it with `@sha256:...`;
-  `GET`/`PUT /api/admin/sandbox/images`, field `scriptImage`, `null` or empty clears it). Without the web UI, or as the
-  initial value, the plugin setting `{ "plugins": { "dockerjs": { "enabled": true, "settings": { "image": "..." } } } }`; the
-  stored UI value wins while it is set. Changes apply to the next script; an idle container of the old image is replaced,
+  `GET`/`PUT /api/admin/sandbox/images`, field `scriptImage`, `null` or empty clears it). Without that value,
+  the plugin setting `{ "plugins": { "dockerjs": { "enabled": true, "settings": { "image": "..." } } } }`; the
+  *Script image* value wins while it is set. Changes apply to the next script; an idle container of the old image is replaced,
   a busy one first finishes its scripts.
   - The dedicated container is started by the same registry as the sandbox container, so it has the same scope (one per
     chat, or one per user shared by that user's chats), docker host, limits and hardened profile (`--network none` unless

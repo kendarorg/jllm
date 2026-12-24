@@ -9,6 +9,7 @@ import org.kendar.llm.harness.settings.FileSettingsSink;
 import org.kendar.llm.setup.draft.DraftService;
 import org.kendar.llm.setup.draft.WizardChoices;
 import org.kendar.llm.setup.group.IntegrationGroup;
+import org.kendar.llm.setup.group.PluginFolder;
 import org.kendar.llm.setup.group.Secrets;
 import org.kendar.llm.web.commons.admin.ImageSettings;
 import org.kendar.llm.web.commons.auth.PasswordHasher;
@@ -96,7 +97,15 @@ public final class Review {
         warnings(drafts).forEach(w -> warnings.addObject()
                 .put("id", w.id())
                 .put("message", w.message()));
-        out.set("notes", MAPPER.valueToTree(notes(sections, target)));
+        List<String> notes = notes(sections, target);
+        if (target.web() && drafts.publicUrl() == null) {
+            List<String> redirecting = PluginFolder.of(drafts).needingPublicUrl(sections.get("plugins"));
+            if (!redirecting.isEmpty()) {
+                notes.add("Apply is refused until group 2 (Plugins) has the public URL of jllm: plugins "
+                        + String.join(", ", redirecting) + " log every user in through a browser redirect.");
+            }
+        }
+        out.set("notes", MAPPER.valueToTree(notes));
         return out;
     }
 
@@ -159,8 +168,24 @@ public final class Review {
         WizardChoices choices = drafts.choices().orElse(null);
         Target target = Target.of(choices);
         List<User> users = target.web() ? drafts.users().all() : List.of();
-        return warnings(choices.level(), choices.authMode(), target.web(), drafts.sections(),
+        List<Warning> out = warnings(choices.level(), choices.authMode(), target.web(), drafts.sections(),
                 draftRoles(drafts, target), users);
+        pluginWarnings(PluginFolder.of(drafts), drafts.sections().get("plugins"), target.web(), out);
+        return out;
+    }
+
+    private static void pluginWarnings(PluginFolder folder, JsonNode plugins, boolean web, List<Warning> out) {
+        for (String id : PluginFolder.enabled(plugins)) {
+            String problem = folder.problem(id, PluginFolder.settings(plugins.get(id)));
+            if (problem != null) {
+                out.add(new Warning("plugin-settings:" + id, problem + ". The value is written as it is."));
+            }
+        }
+        List<String> tokens = web ? folder.needingTokenKey(plugins) : List.of();
+        if (!tokens.isEmpty()) {
+            out.add(new Warning("plugin-token-key", "Plugins " + String.join(", ", tokens) + " keep a token for each "
+                    + "user: " + RunCommand.TOKEN_KEY_NOTE));
+        }
     }
 
     private static Map<String, JsonNode> draftRoles(DraftService drafts, Target target) {

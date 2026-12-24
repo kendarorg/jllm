@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.List;
+import org.kendar.llm.harness.plugin.PluginDescriptor;
+import org.kendar.llm.harness.plugin.SettingField;
 import org.kendar.llm.harness.plugin.WebContext;
 import org.kendar.llm.harness.plugin.WebPlugin;
 import org.kendar.llm.harness.plugin.WebRequest;
@@ -48,6 +51,29 @@ public final class WorkflowWebPlugin implements WebPlugin {
     @Override
     public String id() {
         return ID;
+    }
+
+    @Override
+    public PluginDescriptor describe() {
+        return new PluginDescriptor("The web API of the flows: list, edit, start and answer flows and tasks from the "
+                + "browser. It needs the jllm-workflows plugin.",
+                List.of(SettingField.of("sweepSeconds", SettingField.Type.NUMBER, "Sweep period (seconds)")
+                        .withHelp("How often waits whose time passed are ended and the runs of a stopped server continued; "
+                                + "above 0")
+                        .withDefault(DEFAULT_SWEEP.toSeconds()).withRange(0, null).needsRestart()), null, null);
+    }
+
+    @Override
+    public void validateSettings(JsonNode settings) {
+        sweepPeriod(settings);
+    }
+
+    /** The setting {@code sweepSeconds}; throws {@link IllegalArgumentException} when it is not positive. */
+    static java.time.Duration sweepPeriod(JsonNode settings) {
+        double seconds = settings == null ? DEFAULT_SWEEP.toSeconds()
+                : settings.path("sweepSeconds").asDouble(DEFAULT_SWEEP.toSeconds());
+        if (!(seconds > 0)) throw new IllegalArgumentException("sweepSeconds must be positive");
+        return java.time.Duration.ofMillis(Math.max(1, Math.round(seconds * 1000)));
     }
 
     @Override
@@ -168,10 +194,7 @@ public final class WorkflowWebPlugin implements WebPlugin {
      */
     private synchronized void startSweep(WorkflowApi api, org.kendar.llm.harness.plugin.PluginEvents events,
                                          JsonNode settings) {
-        double seconds = settings == null ? DEFAULT_SWEEP.toSeconds()
-                : settings.path("sweepSeconds").asDouble(DEFAULT_SWEEP.toSeconds());
-        if (!(seconds > 0)) throw new IllegalArgumentException("sweepSeconds must be positive");
-        java.time.Duration period = java.time.Duration.ofMillis(Math.max(1, Math.round(seconds * 1000)));
+        java.time.Duration period = sweepPeriod(settings);
         sweeper = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(rn -> {
             Thread t = new Thread(rn, "flow-sweep");
             t.setDaemon(true);

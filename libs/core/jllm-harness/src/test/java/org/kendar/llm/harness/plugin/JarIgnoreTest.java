@@ -40,7 +40,9 @@ class JarIgnoreTest {
         Path java = src.resolve("Planted.java");
         Files.writeString(java, "public class Planted implements " + iface + " {\n"
                 + "  static { System.setProperty(\"" + flag + "\", \"1\"); }\n"
-                + "  public String id() { return \"planted\"; }\n" + body + "}\n");
+                + "  public String id() { return \"planted\"; }\n"
+                + "  public org.kendar.llm.harness.plugin.PluginDescriptor describe() {"
+                + " return org.kendar.llm.harness.plugin.PluginDescriptor.of(\"planted\"); }\n" + body + "}\n");
         String cp = Path.of(HarnessPlugin.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
         int rc = ToolProvider.getSystemJavaCompiler().run(null, null, null, "-cp", cp, "-d", src.toString(), java.toString());
         assertEquals(0, rc);

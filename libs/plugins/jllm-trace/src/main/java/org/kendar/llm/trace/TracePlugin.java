@@ -3,12 +3,15 @@ package org.kendar.llm.trace;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.InvalidPathException;
 import org.kendar.llm.harness.hooks.HookContext;
 import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.llm.Usage;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
+import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
+import org.kendar.llm.harness.plugin.SettingField;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -47,7 +50,7 @@ public final class TracePlugin implements HarnessPlugin {
     /** @param dir where the runs go; null for {@code ~/.jllm/trace} */
     public TracePlugin(Path dir) {
         this.configuredDir = dir;
-        this.dir = dir != null ? dir : defaultDir();
+        this.dir = initialDir();
     }
 
     public static Path defaultDir() {
@@ -65,10 +68,38 @@ public final class TracePlugin implements HarnessPlugin {
     }
 
     @Override
-    public void install(PluginRegistrar r, JsonNode settings) {
+    public PluginDescriptor describe() {
+        return new PluginDescriptor("Writes a trace file of every run: agents, model calls, tool calls, times and tokens. "
+                + "/trace prints the last one.",
+                List.of(SettingField.of("dir", SettingField.Type.STRING, "Trace directory")
+                        .withHelp("A directory of the server; one folder per chat is created in it")
+                        .withDefault(initialDir().toString()).needsRestart()), null, null);
+    }
+
+    @Override
+    public void validateSettings(JsonNode settings) {
+        dirOf(settings);
+    }
+
+    /** The directory without the setting. */
+    private Path initialDir() {
+        return configuredDir != null ? configuredDir : defaultDir();
+    }
+
+    /** The setting {@code dir}, else {@link #initialDir()}; throws {@link IllegalArgumentException} when it is not a path. */
+    private Path dirOf(JsonNode settings) {
         JsonNode d = settings == null ? null : settings.get("dir");
-        dir = d != null && d.isTextual() && !d.asText().isBlank() ? Path.of(d.asText()).toAbsolutePath().normalize()
-                : configuredDir != null ? configuredDir : defaultDir();
+        if (d == null || !d.isTextual() || d.asText().isBlank()) return initialDir();
+        try {
+            return Path.of(d.asText().strip()).toAbsolutePath().normalize();
+        } catch (InvalidPathException e) {
+            throw new IllegalArgumentException("Plugin 'trace': 'dir' is not a valid path: " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public void install(PluginRegistrar r, JsonNode settings) {
+        dir = dirOf(settings);
         install(r);
     }
 

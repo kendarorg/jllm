@@ -304,7 +304,7 @@ class LiteLlmWebTest {
         var api = new OAuthApi(f.harness, new JllmProperties(null, null, null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null), id -> true, keys, org.kendar.llm.cluster.Cluster.memory());
         var user = new Rita();
-        ApiException e = assertThrows(ApiException.class, () -> api.setToken("provider:litellm", "sk-mine", user));
+        ApiException e = assertThrows(ApiException.class, () -> api.setToken("provider:litellm", "sk-mine", null, user));
         assertEquals(403, e.status());
         assertNull(tokenOf("rita"));
         @SuppressWarnings("unchecked")

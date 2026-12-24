@@ -42,6 +42,7 @@
         // Plugins
         'plugins.Folder with plugin jars': 'Folder jllm scans for plugin jar files. The jars found are listed below to enable one by one.',
         'plugins.Enabled': 'Whether jllm loads this plugin.',
+        'plugins.Public URL of jllm': 'Address users reach jllm at. A login of a plugin sends the browser back to it, so it must match the redirect registered at that service.',
         'plugins.Description': 'One line telling the model when to use the skill.',
         'plugins.Skill file': 'Markdown file holding the skill instructions.',
 

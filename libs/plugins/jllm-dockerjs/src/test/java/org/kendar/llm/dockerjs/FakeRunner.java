@@ -209,7 +209,7 @@ final class FakeRunner implements RunnerLauncher {
     }
 
     @Override
-    public void restartContainer(String chatId) {
+    public void restartContainer(String chatId, String runId) {
         restarts.incrementAndGet();
         for (Runner r : runners) r.thread.interrupt();
     }

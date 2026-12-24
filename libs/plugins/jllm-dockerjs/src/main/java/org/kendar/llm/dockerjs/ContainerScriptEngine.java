@@ -107,6 +107,7 @@ public final class ContainerScriptEngine implements ScriptEngine {
     /** One run; used by one thread. */
     private final class Run {
         final ScriptRequest req;
+        final JsSettings limits;
         final String run = "r-" + Wire.random(12);
         final String token = Wire.random(32);
         final int timeoutSeconds;
@@ -121,7 +122,8 @@ public final class ContainerScriptEngine implements ScriptEngine {
 
         Run(ScriptRequest req) {
             this.req = req;
-            this.timeoutSeconds = Math.max(1, Math.min(req.timeoutSeconds(), settings.maxTimeoutSeconds()));
+            this.limits = req.limitsOr(settings);
+            this.timeoutSeconds = Math.max(1, Math.min(req.timeoutSeconds(), limits.maxTimeoutSeconds()));
         }
 
         JsResult execute() {
@@ -162,16 +164,16 @@ public final class ContainerScriptEngine implements ScriptEngine {
             m.put("code", req.code());
             ObjectNode l = m.putObject("limits");
             l.put("timeoutMs", timeoutSeconds * 1000L);
-            l.put("wallMs", settings.maxWallSeconds() * 1000L);
-            l.put("statementLimit", settings.statementLimit());
+            l.put("wallMs", limits.maxWallSeconds() * 1000L);
+            l.put("statementLimit", limits.statementLimit());
             l.put("heapBytes", settings.maxHeapMemory());
-            l.put("maxCalls", settings.maxInnerCalls());
+            l.put("maxCalls", limits.maxInnerCalls());
             l.put("consoleBytes", tuning.consoleBytes());
             l.put("resultBytes", tuning.resultBytes());
             l.put("messageBytes", tuning.messageBytes());
             l.put("silenceMs", tuning.silenceMs());
             l.put("heartbeatMs", tuning.heartbeatMs());
-            l.put("maxStackFrames", settings.maxStackFrames());
+            l.put("maxStackFrames", limits.maxStackFrames());
             l.put("maxAstDepth", settings.maxAstDepth());
             ArrayNode tools = m.putArray("tools");
             ScriptPolicy policy = req.policy();
@@ -194,7 +196,7 @@ public final class ContainerScriptEngine implements ScriptEngine {
             long lastTick = t0, lastHeartbeat = t0, lastRunnerMsg = t0;
             long scriptNanos = 0;
             long timeoutNs = timeoutSeconds * 1_000_000_000L;
-            long wallNs = settings.maxWallSeconds() * 1_000_000_000L;
+            long wallNs = limits.maxWallSeconds() * 1_000_000_000L;
             BooleanSupplier cancelled = req.cancelled(), killNow = req.killNow();
             try {
                 channel.send(start);
@@ -208,7 +210,7 @@ public final class ContainerScriptEngine implements ScriptEngine {
                 if (killNow != null && killNow.getAsBoolean()) return forceKill("cancel_now", "Cancelled by the user");
                 if (cancelled != null && !cancelSent && cancelled.getAsBoolean()) {
                     cancelSent = true;
-                    long grace = settings.gracefulSeconds() * 1000L;
+                    long grace = limits.gracefulSeconds() * 1000L;
                     cancelDeadline = now + grace * 1_000_000L;
                     if (!trySend(kill("cancel", grace))) return forceKill("cancel", "Cancelled by the user");
                 }
@@ -217,7 +219,7 @@ public final class ContainerScriptEngine implements ScriptEngine {
                     return forceKill("timeout", "Timeout: the script ran longer than " + timeoutSeconds + " seconds");
                 }
                 if (now - t0 > wallNs) {
-                    return forceKill("wall", "Timeout: the script ran longer than " + settings.maxWallSeconds()
+                    return forceKill("wall", "Timeout: the script ran longer than " + limits.maxWallSeconds()
                             + " seconds in total, tool calls included");
                 }
                 if (state == State.STARTING && (now - t0) / 1_000_000 > tuning.startMs()) {
@@ -457,7 +459,7 @@ public final class ContainerScriptEngine implements ScriptEngine {
             if (!killed) {
                 LOG.warn("The container daemon did not kill run {}: restarting the container", run);
                 try {
-                    launcher.restartContainer(req.chatId());
+                    launcher.restartContainer(req.chatId(), run);
                 } catch (RuntimeException e) { // boundary: nothing more can be done
                     LOG.warn("Restarting the container for run {} failed: {}", run, e.toString());
                 }

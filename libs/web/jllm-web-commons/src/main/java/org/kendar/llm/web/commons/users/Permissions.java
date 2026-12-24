@@ -31,6 +31,7 @@ public final class Permissions {
     private static final UserPolicy NOTHING = UserPolicy.NONE;
 
     private final RoleRepository roles;
+    private final List<java.util.function.Consumer<String>> cleanups = new java.util.concurrent.CopyOnWriteArrayList<>();
     private volatile InstructionRepository instructions = InstructionRepository.NONE;
 
     public Permissions(RoleRepository roles) {
@@ -81,9 +82,17 @@ public final class Permissions {
         return role(role.name()).orElseThrow();
     }
 
+    /** Removes the role, after what is kept under its name elsewhere ({@link #onDelete}). */
     public boolean delete(String name) {
         if (User.ADMIN_ROLE.equals(name)) throw new IllegalArgumentException("The admin role cannot be deleted");
-        return validName(name) && roles.delete(name);
+        if (!validName(name)) return false;
+        cleanups.forEach(c -> c.accept(name));
+        return roles.delete(name);
+    }
+
+    /** Run before a role is removed: a step that fails keeps the role, so that the removal can be tried again. */
+    public void onDelete(java.util.function.Consumer<String> cleanup) {
+        cleanups.add(cleanup);
     }
 
     /**

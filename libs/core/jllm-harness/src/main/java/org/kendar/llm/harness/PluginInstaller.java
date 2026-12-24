@@ -1,12 +1,18 @@
 package org.kendar.llm.harness;
 
+import org.kendar.llm.harness.auth.PluginConnection;
 import org.kendar.llm.harness.commands.CustomCommand;
 import org.kendar.llm.harness.hooks.Hook;
 import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.Hooks;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
+import org.kendar.llm.harness.plugin.PluginCatalog;
+import org.kendar.llm.harness.plugin.PluginConnections;
+import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginLoader;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
+import org.kendar.llm.harness.plugin.PluginServices;
+import org.kendar.llm.harness.plugin.PluginSettings;
 import org.kendar.llm.harness.plugin.ServiceRegistry;
 import org.kendar.llm.harness.settings.HarnessSettings;
 import org.kendar.llm.harness.tools.DocumentReader;
@@ -45,6 +51,8 @@ final class PluginInstaller {
     final List<CommandSpec> commands = new ArrayList<>();
     final DocumentReaders documentReaders = new DocumentReaders();
     ServiceRegistry services = new ServiceRegistry();
+    /** The connections of the installed plugins that are configured. */
+    final List<PluginConnection> connections = new ArrayList<>();
 
     /** Resolves the plugins against the settings, logs what was decided and installs them. */
     PluginLoader.Result install(List<HarnessPlugin> explicitPlugins, boolean discover, Path pluginDir,
@@ -59,11 +67,20 @@ final class PluginInstaller {
         warnings.forEach(w -> LOG.warn(w));
         r.infos().forEach(i -> LOG.info(i));
         if (discover || !explicit.isEmpty()) LOG.info(r.summary());
-        for (PluginLoader.Install i : r.install()) i.plugin().install(registrar(), i.settings());
+        PluginCatalog catalog = PluginCatalog.of(services);
+        found.forEach(c -> catalog.add(c.plugin(), c.source()));
+        explicit.forEach(c -> catalog.add(c.plugin(), c.source()));
+        for (PluginLoader.Install i : r.install()) {
+            String id = i.plugin().id();
+            PluginDescriptor descriptor = i.plugin().describe();
+            connections.addAll(PluginServices.configured(id, descriptor, i.settings(), System::getenv, LOG::warn));
+            i.plugin().install(registrar(new PluginServices(id, descriptor, i.settings(), services)), i.settings());
+            catalog.loaded(id);
+        }
         return r;
     }
 
-    private PluginRegistrar registrar() {
+    private PluginRegistrar registrar(PluginServices own) {
         return new PluginRegistrar() {
             @Override
             public PluginRegistrar tool(HarnessTool tool) {
@@ -94,6 +111,16 @@ final class PluginInstaller {
                 removedTools.add(toolName);
                 replacedTools.add(toolName);
                 return this;
+            }
+
+            @Override
+            public PluginSettings pluginSettings() {
+                return own;
+            }
+
+            @Override
+            public PluginConnections connections() {
+                return own;
             }
 
             @Override

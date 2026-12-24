@@ -10,7 +10,8 @@ import java.io.IOException;
 
 /**
  * Adds {@code Content-Security-Policy}, {@code X-Content-Type-Options} and {@code Referrer-Policy} to every response
- * (static files, API, SSE). Headers a handler already set are left alone.
+ * (static files, API, SSE). Headers a handler already set are left alone; the files of a plugin
+ * page replace the policy with their own, whatever is configured here ({@link PluginPageController}).
  *
  * <p>The default policy matches the bundled UI: same-origin scripts, styles, fetch and EventSource; inline styles
  * ({@code style=""} attributes in templates); {@code 'unsafe-eval'} because Vue compiles its string templates in the

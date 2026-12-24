@@ -13,6 +13,8 @@ public interface ScriptEngineProvider {
     /**
      * Opens the engine; called lazily on first use of the strategy, the result is kept until the selector closes.
      *
+     * @param settings the settings at the start, for what the engine is built with; the limits of a run come with
+     *                 {@link ScriptRequest#limits()}
      * @throws ScriptEngineUnavailableException when the engine cannot run now (no Docker, no container): the run then
      *                                          fails, it never falls back to another strategy
      */

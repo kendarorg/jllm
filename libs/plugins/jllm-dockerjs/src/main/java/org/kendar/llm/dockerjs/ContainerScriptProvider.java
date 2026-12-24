@@ -32,7 +32,7 @@ public final class ContainerScriptProvider implements ScriptEngineProvider {
     /**
      * @param containers the host's container access, looked up at each use (the sandbox is built after the plugins)
      * @param image      the dedicated image of the scripts, read at each use; null or blank: the chat's container. May
-     *                   throw {@link IllegalStateException} for an invalid setting: the scripts then fail
+     *                   throw {@link IllegalArgumentException} for an invalid setting: the scripts then fail
      */
     public ContainerScriptProvider(Supplier<Optional<ContainerExec>> containers, Supplier<String> image) {
         this.containers = containers;

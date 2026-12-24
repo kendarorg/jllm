@@ -7,6 +7,7 @@ import org.kendar.llm.harness.identity.Role;
 import org.kendar.llm.setup.SetupException;
 import org.kendar.llm.setup.draft.DraftService;
 import org.kendar.llm.setup.draft.WizardChoices;
+import org.kendar.llm.setup.group.Secrets;
 import org.kendar.llm.snapshot.SnapshotSettings;
 import org.kendar.llm.web.commons.admin.SnapshotStoreSettings;
 import org.kendar.llm.web.sql.Database;
@@ -290,6 +291,8 @@ public final class DockerBundle {
                 refs.add(m.group(1));
             }
         }
+        Secrets.envNames(drafts.sections().get("plugins")).stream().filter(name -> !OWN_ENV.contains(name))
+                .forEach(refs::add);
         if (!refs.isEmpty()) {
             notes.add("Fill in .env the variables the configuration references: " + String.join(", ", refs) + ".");
         }
@@ -297,10 +300,12 @@ public final class DockerBundle {
         WizardChoices.Oidc oidc = "password".equals(mode) ? null : choices.oidc();
         String host = "localhost";
         String publicUrl = "https://localhost";
-        if (oidc != null && oidc.publicUrl() != null) {
-            publicUrl = oidc.publicUrl();
+        if (drafts.publicUrl() != null) {
+            publicUrl = drafts.publicUrl();
             String h = URI.create(publicUrl).getHost();
             host = h == null ? host : h;
+        }
+        if (oidc != null) {
             notes.add("Set " + RunCommand.OIDC_SECRET_ENV + " in .env to the OIDC client secret.");
         }
         if (options.nodes() > 1) {

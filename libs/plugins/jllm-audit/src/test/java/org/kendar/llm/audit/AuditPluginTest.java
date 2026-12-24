@@ -156,6 +156,16 @@ class AuditPluginTest {
         }
 
         @Override
+        public org.kendar.llm.harness.plugin.PluginSettings pluginSettings() {
+            return null;
+        }
+
+        @Override
+        public org.kendar.llm.harness.plugin.PluginConnections connections() {
+            return null;
+        }
+
+        @Override
         public org.kendar.llm.harness.plugin.ServiceRegistry services() {
             return services;
         }
@@ -387,6 +397,14 @@ class AuditPluginTest {
             while (store.records.size() < 2 && System.nanoTime() < end) Thread.sleep(20);
             Thread.sleep(300); // several more intervals: the head is the anchor, nothing is added
             assertEquals(List.of("role.save", AuditHead.ANCHOR), store.records.stream().map(AuditRecord::action).toList());
+        }
+    }
+
+    @Test
+    void describesItselfWithoutSettings() throws Exception {
+        try (AuditPlugin plugin = new AuditPlugin(new MemoryStore(null), AuditPlugin.Options.defaults())) {
+            assertFalse(plugin.describe().description().isBlank());
+            assertTrue(plugin.describe().fields().isEmpty());
         }
     }
 }

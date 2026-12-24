@@ -177,7 +177,7 @@ class ContainerScriptEngineDockerScenariosIT {
 
     private static org.kendar.llm.js.ScriptRequest request(Fixtures.Run run, String chat, String code) {
         return new org.kendar.llm.js.ScriptRequest("run", chat, code, 30, tools("write_file", "read_file"), run.policy,
-                null, null);
+                null, null, null);
     }
 
     // ── dedicated script image ───────────────────────────────────────────────

@@ -14,8 +14,10 @@ import BackupPanel from './BackupPanel.js';
 import SafetyPanel from './SafetyPanel.js';
 import UsagePanel from './UsagePanel.js';
 import FeedbackPanel from './FeedbackPanel.js';
+import PluginsPanel from './PluginsPanel.js';
+import PluginLevelPanel from './PluginLevelPanel.js';
 
-const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers'], ['limits', 'Limits'], ['spend', 'Spend'], ['hosts', 'Docker hosts'], ['snapshots', 'Snapshots'], ['images', 'Images'], ['backup', 'Backup and maintenance'], ['safety', 'Safety'], ['usage', 'Usage'], ['feedback', 'Feedback']];
+const TABS = [['users', 'Users'], ['roles', 'Roles'], ['mapping', 'Role mapping'], ['config', 'Instructions and agents'], ['providers', 'Providers'], ['plugins', 'Plugins'], ['limits', 'Limits'], ['spend', 'Spend'], ['hosts', 'Docker hosts'], ['snapshots', 'Snapshots'], ['images', 'Images'], ['backup', 'Backup and maintenance'], ['safety', 'Safety'], ['usage', 'Usage'], ['feedback', 'Feedback']];
 const enc = encodeURIComponent;
 
 /**
@@ -23,7 +25,7 @@ const enc = encodeURIComponent;
  * (skills live in the Skills screen).
  */
 export default {
-  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel, LimitsPanel, DockerHostsPanel, SnapshotsPanel, ImagesPanel, SpendPanel, BackupPanel, SafetyPanel, UsagePanel, FeedbackPanel},
+  components: {RoleEditor, RoleMappingPanel, ConfigPanel, ProvidersPanel, LimitsPanel, DockerHostsPanel, SnapshotsPanel, ImagesPanel, SpendPanel, BackupPanel, SafetyPanel, UsagePanel, FeedbackPanel, PluginsPanel, PluginLevelPanel},
   props: {me: {type: Object, required: true}},
   setup(props) {
     const tab = ref('users');
@@ -166,6 +168,7 @@ export default {
 
     // roles
     const current = ref(null);   // selected role name
+    const roleTab = ref('role');  // role | plugins: what is edited of the selected role
     const newRole = ref('');
     const selectedRole = computed(() => roles.value.find(r => r.name === current.value) || null);
     const pick = name => { current.value = name; if (!catalog.value) loadCatalog(); };
@@ -212,7 +215,7 @@ export default {
     onMounted(() => select('users'));
 
     return {enc, sandboxImages, hostNames, setDockerHost, TABS, tab, select, onKey, users, roles, catalog, nu, createUser, setRole, rename, setEmail, setExpiry,
-      pwFor, pwValue, setPassword, limFor, limGlobal, limForm, openLimits, saveLimits, spendOf, resetSpend, hasLimits, temp, unlock, removeUser, lastAdmin, current, newRole, selectedRole, pick, createRole, saveRole,
+      pwFor, pwValue, setPassword, limFor, limGlobal, limForm, openLimits, saveLimits, spendOf, resetSpend, hasLimits, temp, unlock, removeUser, lastAdmin, current, roleTab, newRole, selectedRole, pick, createRole, saveRole,
       deleteRole, mappingEnabled, loadMapping};
   },
   template: `
@@ -345,10 +348,20 @@ export default {
           </form>
         </aside>
         <div class="role-main">
-          <RoleEditor v-if="selectedRole && catalog" :role="selectedRole" :catalog="catalog"
+          <div v-if="selectedRole" class="row-actions role-tabs" role="group" :aria-label="'Settings of the role ' + current">
+            <button type="button" class="btn-sm" :aria-pressed="roleTab === 'role'" :class="{ 'btn-primary': roleTab === 'role' }" @click="roleTab = 'role'">Role</button>
+            <button type="button" class="btn-sm" :aria-pressed="roleTab === 'plugins'" :class="{ 'btn-primary': roleTab === 'plugins' }" @click="roleTab = 'plugins'">Plugins</button>
+          </div>
+          <template v-if="selectedRole && roleTab === 'plugins'">
+            <p>The plugin settings of the users of the role <code>{{ current }}</code>. They win over the values for everybody
+              (Plugins tab) and apply from the next call.</p>
+            <PluginLevelPanel :base="'/api/admin/roles/' + enc(current) + '/plugins'" level="ROLE"
+                              empty="No plugin has a setting for roles." />
+          </template>
+          <RoleEditor v-if="selectedRole && catalog" v-show="roleTab === 'role'" :role="selectedRole" :catalog="catalog"
                       :mapping-enabled="mappingEnabled" :images="sandboxImages" @save="saveRole" @delete="deleteRole" />
-          <p v-else-if="selectedRole" class="spinner"></p>
-          <p v-else class="empty">Select a role.</p>
+          <p v-else-if="selectedRole && roleTab === 'role'" class="spinner"></p>
+          <p v-else-if="!selectedRole" class="empty">Select a role.</p>
         </div>
       </div>
 
@@ -360,6 +373,9 @@ export default {
       </div>
       <div v-if="tab === 'providers'" role="tabpanel">
         <ProvidersPanel />
+      </div>
+      <div v-if="tab === 'plugins'" role="tabpanel">
+        <PluginsPanel />
       </div>
       <div v-if="tab === 'hosts'" role="tabpanel">
         <DockerHostsPanel @changed="loadUsers" />

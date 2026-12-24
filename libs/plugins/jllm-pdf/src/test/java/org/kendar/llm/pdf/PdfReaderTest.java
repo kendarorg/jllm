@@ -124,4 +124,11 @@ class PdfReaderTest {
     void pluginIsDiscoverable() {
         assertTrue(ServiceLoader.load(HarnessPlugin.class).stream().anyMatch(p -> p.type() == PdfPlugin.class));
     }
+
+    @Test
+    void describesItselfWithoutSettings() {
+        var d = new PdfPlugin().describe();
+        assertFalse(d.description().isBlank());
+        assertTrue(d.fields().isEmpty());
+    }
 }

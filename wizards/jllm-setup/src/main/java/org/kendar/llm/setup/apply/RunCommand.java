@@ -8,6 +8,8 @@ import org.kendar.llm.setup.SetupException;
 import org.kendar.llm.setup.draft.DraftService;
 import org.kendar.llm.setup.draft.SetupFile;
 import org.kendar.llm.setup.draft.WizardChoices;
+import org.kendar.llm.setup.group.PluginFolder;
+import org.kendar.llm.setup.group.Secrets;
 
 import java.io.File;
 import java.io.IOException;
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -48,6 +51,10 @@ public final class RunCommand {
     static final String ALLOW_MISSING_BWRAP = "--jllm.web.allow-missing-bwrap=true";
     /** Stands for the settings file beside the bundle's script; needs no quoting, so the scripts hold it as is. */
     static final String BUNDLE_SETTINGS = "@BUNDLE_SETTINGS@";
+
+    /** What to do about the token key when a plugin keeps a token for each user. */
+    static final String TOKEN_KEY_NOTE = "set the environment variable JLLM_TOKEN_KEY (openssl rand -base64 32) before "
+            + "starting jllm-web and keep the key. Without it the start is refused, or a SQL store holds the tokens in clear.";
 
     private RunCommand() {
     }
@@ -107,8 +114,8 @@ public final class RunCommand {
         saved.put("trustProject", options.trustProject());
         out.put("setupFile", drafts.setupFile().toString());
         out.set("commands", commands);
-        commands.add(target.web() ? web(choices, target, options, webJar, sharedLocalRole(drafts))
-                : cli(choices, options, cliJar, target.root().resolve(target.settingsName()).toString()));
+        commands.add(target.web() ? web(drafts, choices, target, options, webJar)
+                : cli(drafts, choices, options, cliJar, target.root().resolve(target.settingsName()).toString()));
         return out;
     }
 
@@ -125,10 +132,10 @@ public final class RunCommand {
         Path setupDir = drafts.setupFile().getParent();
         if (target.web()) {
             WizardChoices sql = choices.withStore(new WizardChoices.Store("sql", null, null));
-            return web(sql, new Target(true, null, true), options,
-                    jar(choices.webJar(), drafts.workdir(), setupDir, "jllm-web"), sharedLocalRole(drafts));
+            return web(drafts, sql, new Target(true, null, true), options,
+                    jar(choices.webJar(), drafts.workdir(), setupDir, "jllm-web"));
         }
-        ObjectNode entry = cli(choices, options, jar(choices.cliJar(), drafts.workdir(), setupDir, "jllm-cli"),
+        ObjectNode entry = cli(drafts, choices, options, jar(choices.cliJar(), drafts.workdir(), setupDir, "jllm-cli"),
                 BUNDLE_SETTINGS);
         ObjectNode scripts = (ObjectNode) entry.get("scripts");
         scripts.put("sh", scripts.get("sh").asText().replace(BUNDLE_SETTINGS, "\"$(dirname \"$0\")/settings.json\""));
@@ -177,8 +184,17 @@ public final class RunCommand {
         }
     }
 
-    private static ObjectNode web(WizardChoices choices, Target target, Options options, String webJar,
-                                  boolean sharedLocal) {
+    /** The variables the plugin settings name as {@code env:NAME}. */
+    private static void pluginVariables(DraftService drafts, List<String> notes) {
+        Set<String> names = Secrets.envNames(drafts.sections().get("plugins"));
+        if (!names.isEmpty()) {
+            notes.add("Set the environment variables the plugin settings name before starting: "
+                    + String.join(", ", names) + ".");
+        }
+    }
+
+    private static ObjectNode web(DraftService drafts, WizardChoices choices, Target target, Options options,
+                                  String webJar) {
         List<String> args = new ArrayList<>();
         List<String> notes = new ArrayList<>();
         args.add("java");
@@ -218,24 +234,33 @@ public final class RunCommand {
         }
         String mode = choices.authMode() == null ? "password" : choices.authMode();
         args.add("--jllm.auth.mode=" + mode);
-        if (sharedLocal && !LINUX) {
+        if (!LINUX && sharedLocalRole(drafts)) {
             args.add(ALLOW_MISSING_BWRAP);
             notes.add("A role uses the shared-local sandbox: there is no bwrap on this system, so its commands run "
                     + "unconfined as the server user on the host network. Trusted users only, never on a shared host.");
         }
+        String publicUrl = drafts.publicUrl();
+        if (publicUrl != null) {
+            args.add("--jllm.web.public-url=" + publicUrl);
+        }
         if (!"password".equals(mode) && choices.oidc() != null) {
             WizardChoices.Oidc oidc = choices.oidc();
-            args.add("--jllm.web.public-url=" + oidc.publicUrl());
             args.add("--jllm.auth.oidc.issuer=" + oidc.issuer());
             args.add("--jllm.auth.oidc.client-id=" + oidc.clientId());
             args.add("--jllm.auth.oidc.client-secret=env:" + OIDC_SECRET_ENV);
             notes.add("Set the environment variable " + OIDC_SECRET_ENV + " to the OIDC client secret before starting.");
         }
+        List<String> tokens = PluginFolder.of(drafts).needingTokenKey(drafts.sections().get("plugins"));
+        if (!tokens.isEmpty()) {
+            notes.add("Plugins " + String.join(", ", tokens) + " keep a token for each user: " + TOKEN_KEY_NOTE);
+        }
+        pluginVariables(drafts, notes);
         notes.add("Set the environment variable of every provider API key named by a ${ENV_VAR} reference before starting.");
         return entry("web", args, notes);
     }
 
-    private static ObjectNode cli(WizardChoices choices, Options options, String cliJar, String settings) {
+    private static ObjectNode cli(DraftService drafts, WizardChoices choices, Options options, String cliJar,
+                                  String settings) {
         List<String> notes = new ArrayList<>();
         List<String> args = new ArrayList<>(List.of("java"));
         Path libExt = libExt(cliJar, notes);
@@ -258,6 +283,7 @@ public final class RunCommand {
         if (options.trustProject()) {
             args.add("--trust-project");
         }
+        pluginVariables(drafts, notes);
         notes.add("Set the environment variable of every provider API key named by a ${ENV_VAR} reference before starting.");
         return entry("cli", args, notes);
     }

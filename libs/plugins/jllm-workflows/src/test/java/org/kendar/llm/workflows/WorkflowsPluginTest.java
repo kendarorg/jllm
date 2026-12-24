@@ -7,9 +7,11 @@ import org.kendar.llm.harness.commands.CustomCommand;
 import org.kendar.llm.harness.hooks.Hook;
 import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.plugin.MemoryPluginStorage;
+import org.kendar.llm.harness.plugin.PluginMerge;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.kendar.llm.harness.plugin.PluginStorages;
 import org.kendar.llm.harness.plugin.ServiceRegistry;
+import org.kendar.llm.harness.plugin.SettingField;
 import org.kendar.llm.harness.tools.DocumentReader;
 import org.kendar.llm.harness.tools.HarnessTool;
 import org.kendar.llm.harness.workflows.WorkflowApi;
@@ -57,6 +59,14 @@ class WorkflowsPluginTest {
 
         public PluginRegistrar toolNameCheck(Consumer<Collection<String>> c) {
             return this;
+        }
+
+        public org.kendar.llm.harness.plugin.PluginSettings pluginSettings() {
+            return null;
+        }
+
+        public org.kendar.llm.harness.plugin.PluginConnections connections() {
+            return null;
         }
 
         public ServiceRegistry services() {
@@ -118,5 +128,25 @@ class WorkflowsPluginTest {
         Recorder r = new Recorder();
         new WorkflowsPlugin().install(r, settings());
         assertThrows(IllegalStateException.class, () -> new WorkflowsPlugin().install(r, settings()));
+    }
+
+    @Test
+    void everySettingIsDeclaredWithTheDefaultOfTheCode() {
+        var d = new WorkflowsPlugin().describe();
+        assertEquals(Set.of("dir", "adminRole", "chatUser", "chatRoles", "commandRoles", "taskTimeoutSeconds"),
+                d.fields().stream().map(SettingField::key).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(WorkflowsPlugin.Settings.from(null),
+                WorkflowsPlugin.Settings.from(PluginMerge.merge(d, null, java.util.List.of())));
+        assertTrue(d.fields().stream().allMatch(SettingField::restart), "all are read when the plugin is installed");
+    }
+
+    @Test
+    void theSettingsCheckRefusesATimeoutThatIsNotPositiveAndAnInvalidPath() {
+        WorkflowsPlugin p = new WorkflowsPlugin();
+        p.validateSettings(j("{'taskTimeoutSeconds':0.5}"));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> p.validateSettings(j("{'taskTimeoutSeconds':0}")))
+                .getMessage().contains("taskTimeoutSeconds"));
+        assertThrows(IllegalArgumentException.class, () -> p.validateSettings(
+                com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode().put("dir", "a\0b")));
     }
 }

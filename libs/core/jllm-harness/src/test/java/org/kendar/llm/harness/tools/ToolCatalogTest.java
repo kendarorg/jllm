@@ -35,6 +35,11 @@ class ToolCatalogTest {
             }
 
             @Override
+            public org.kendar.llm.harness.plugin.PluginDescriptor describe() {
+                return org.kendar.llm.harness.plugin.PluginDescriptor.of("test");
+            }
+
+            @Override
             public void install(PluginRegistrar r) {
                 ToolCatalog catalog = r.catalog();
                 r.tool(tool("run_js", "Js", ToolKind.READ_ONLY, (ctx, in) -> {
@@ -187,6 +192,11 @@ class ToolCatalogTest {
             @Override
             public String id() {
                 return "twice";
+            }
+
+            @Override
+            public org.kendar.llm.harness.plugin.PluginDescriptor describe() {
+                return org.kendar.llm.harness.plugin.PluginDescriptor.of("test");
             }
 
             @Override

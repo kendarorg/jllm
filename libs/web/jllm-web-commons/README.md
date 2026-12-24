@@ -52,6 +52,10 @@ Package `org.kendar.llm.web.commons`, with sub-packages `auth`, `me`, `admin`, `
 | `FilesApi` | file explorer over a chat's work directory, local or in a remote sandbox (remote part: `RemoteFs` in jllm-harness) |
 | `OAuthApi` | OAuth logins of REST APIs and MCP servers through the browser: list, start, logout and the redirect target; routes `/login` typed in a chat through the same start; `check()` refuses to start per-user sources without an encrypted token store or `jllm.web.public-url` ([jllm-web](../../../jllm-web/README.md#oauth-logins)) |
 | `plugins.PluginApi` | web plugins under `/api/plugins/<id>/**` and their event stream |
+| `plugins.PluginPages` | the pages of the loaded plugins: the list for the navigation, their static files with the content type and the `Content-Security-Policy` that keeps them isolated |
+| `plugins.PluginSettingsApi` | the settings of the plugins: the switch, the global values, the locks and the values of the roles for administrators, the own values of a user; checks each value before it stores it |
+| `plugins.StoredPluginValues` | where those values are kept and how they go together (settings files, properties, stored values, roles, user); read at each call |
+| `LoginRequirements` | what the logins of the users need from this server (token key, public URL): the check of `OAuthApi` at the start and of `PluginSettingsApi` before a plugin is enabled |
 | `auth.AuthApi`, `auth.OidcApi` | password sign-in (throttled) and OpenID Connect sign-in, ending in the same session cookie |
 | `me.MeApi` | the user's own password, tools and skills |
 | `admin.AdminApi`, `admin.ToolCatalogView` | users, roles and global skills, the catalog a role can be granted |

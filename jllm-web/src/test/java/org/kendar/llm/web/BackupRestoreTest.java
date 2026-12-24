@@ -19,6 +19,7 @@ import org.kendar.llm.harness.settings.InstructionRepository;
 import org.kendar.llm.harness.settings.SettingsSink;
 import org.kendar.llm.web.RealHttpApp.Client;
 import org.kendar.llm.web.commons.auth.PasswordHasher;
+import org.kendar.llm.web.commons.plugins.StoredPluginValues;
 import org.kendar.llm.web.commons.users.Permissions;
 import org.springframework.context.ConfigurableApplicationContext;
 
@@ -108,6 +109,11 @@ class BackupRestoreTest {
         var storage = harness.services().lookup(PluginStorages.class).orElseThrow().forPlugin("e1test");
         storage.put("alice", "docs", "d1", RealHttpApp.JSON.createObjectNode().put("owner", "alice"));
         storage.put(org.kendar.llm.harness.plugin.PluginStorage.GLOBAL, "docs", "g1", RealHttpApp.JSON.createObjectNode().put("shared", true));
+        sink.put(StoredPluginValues.SECTION, RealHttpApp.JSON.readTree("{\"absent\":{\"settings\":{\"a\":1}}}"));
+        sink.put(StoredPluginValues.HOST_SECTION, RealHttpApp.JSON.readTree("{\"locks\":{\"absent\":[\"b\"]},"
+                + "\"roles\":{\"auditor\":{\"absent\":{\"a\":2}}},\"roleOrder\":[\"auditor\"]}"));
+        config.pluginStorages().forPlugin(StoredPluginValues.AREA).put("alice", "absent", "settings",
+                RealHttpApp.JSON.createObjectNode().put("b", 3));
         harness.auth().tokenStore().put("alice", "api:svc", new OAuthToken("access-token-SECRET", "refresh-SECRET", 12345, Map.of("scope", "x")));
 
         ChatSessionData chat = harness.sessions().create("alice chat", "alice");
@@ -260,6 +266,13 @@ class BackupRestoreTest {
             var storage = harness.services().lookup(PluginStorages.class).orElseThrow().forPlugin("e1test");
             assertEquals("alice", storage.get("alice", "docs", "d1").orElseThrow().path("owner").asText());
             assertTrue(storage.get(org.kendar.llm.harness.plugin.PluginStorage.GLOBAL, "docs", "g1").isPresent());
+            SettingsSink stored = c.getBean(SettingsSink.class);
+            assertEquals(1, stored.get(StoredPluginValues.SECTION).orElseThrow().at("/absent/settings/a").asInt());
+            JsonNode roles = stored.get(StoredPluginValues.HOST_SECTION).orElseThrow();
+            assertEquals(2, roles.at("/roles/auditor/absent/a").asInt());
+            assertEquals("b", roles.at("/locks/absent/0").asText());
+            assertEquals(3, c.getBean(ConfigProvider.class).pluginStorages().forPlugin(StoredPluginValues.AREA)
+                    .get("alice", "absent", "settings").orElseThrow().path("b").asInt(), "the settings of a user");
             OAuthToken token = harness.auth().tokenStore().get("alice", "api:svc").orElseThrow();
             assertEquals("access-token-SECRET", token.access());
             assertEquals("refresh-SECRET", token.refresh());

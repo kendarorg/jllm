@@ -1,6 +1,13 @@
 # jllm-dockerjs
 
-Container script engine for `run_js` (see `docs/guides/js.md`, `PROTOCOL.md`).
+Container script engine for `run_js` (see `docs/guides/js.md`, `PROTOCOL.md`): the `container` strategy of the js plugin.
+Set the js setting `strategy` to `container`, for everybody or for a role in the web UI.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `image` | empty | empty: scripts run in the sandbox container of the chat. An image reference: in a dedicated container of that image. Read at each script; the *Script image* stored with the allowed sandbox images wins over it. A value that is not an image reference is refused, and in a settings file it fails every script |
+
+The limits of a script (times, statements, tool calls, call depth) are those of the js plugin at the moment of the call.
 
 ## Real-Docker integration tests
 

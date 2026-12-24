@@ -474,6 +474,7 @@ public final class AgentHarnessBuilder {
         AuthAssembler.Sources authSources = AuthAssembler.sources(settings, tokenStore, tokenStoreDir, multiUser,
                 mapper);
         authSources.oauth().resolver().callerRequired(multiUser);
+        authSources.oauth().addPlugins(plugins.connections);
         ModelAssembler.Models models = ModelAssembler.assemble(settings, cfg, mapper, modelClient, fastClient,
                 activeProvider, sessionProvider, authSources.oauth().resolver(), metrics, noProviderMessage);
         SandboxExecutor box = sandbox != null ? sandbox : LocalSandboxExecutor.of(cfg);
@@ -487,12 +488,11 @@ public final class AgentHarnessBuilder {
                 .map(org.kendar.llm.harness.tools.HarnessTool::name).toList());
         AuthAssembler.Auth auth = AuthAssembler.assemble(authSources, credentials, userPolicies, principalDirectory,
                 sessions, budgetGuard);
-        if (plugins.services.lookup(org.kendar.llm.harness.auth.CallerRoles.class).isEmpty()) {
-            var identity = auth.identity();
-            plugins.services.publish(org.kendar.llm.harness.auth.CallerRoles.class, ctx -> {
-                var principal = ctx == null ? null : identity.principalOf(ctx.chatId());
-                return principal == null ? java.util.Set.of() : principal.roles();
-            });
+        if (plugins.services.lookup(org.kendar.llm.harness.auth.ChatPrincipals.class).isEmpty()) {
+            plugins.services.publish(org.kendar.llm.harness.auth.ChatPrincipals.class, auth.identity()::principalOf);
+        }
+        if (plugins.services.lookup(org.kendar.llm.harness.auth.OAuthSources.class).isEmpty()) {
+            plugins.services.publish(org.kendar.llm.harness.auth.OAuthSources.class, auth.oauth());
         }
         ExternalSources sources = new ExternalSources(tools.registry(), settings, auth.http(), mapper,
                 auth.identity(), auth.tokenStore(), auth.oauth()::specHeaders);

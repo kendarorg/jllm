@@ -20,9 +20,10 @@ Add `org.kendar.llm:jllm-web-spring-starter`. Its auto-configuration (`JllmWebAu
 | `WebAuthentication`, `ChatAccess`, `HarnessIdentity` | defaults (`@ConditionalOnMissingBean`): nobody signs in, no chat is visible, no tool is allowed |
 | `Gate`, `WebConfig` | the `/api/**` and `/api/admin/**` interceptors, delegating to `Gate`. `ApiInterceptor` strips the context path, takes the chat id from the matched handler pattern variable (`/api/chat/{id}/...`), and while a user is on the default password answers `403 password_change_required` (loopback exemption only when `server.address` is a loopback address and `jllm.web.enforce-password-change-on-loopback` is not true) |
 | `SecurityHeadersFilter` | `Content-Security-Policy` (`jllm.web.content-security-policy`: blank = built-in, `off` = none), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` |
-| `ChatApi`, `FilesApi`, `OAuthApi`, `PluginApi` | the handlers |
+| `ChatApi`, `FilesApi`, `OAuthApi`, `PluginApi`, `PluginPages` | the handlers |
 | `ChatController`, `FilesController`, `OAuthController`, `PluginController` | `/api/chat/**`, `/api/chat/{id}/fs/**`, OAuth, `/api/plugins/**` |
-| `AuthController`, `OidcController`, `MeController`, `AdminController` | mounted when the application defines the matching `AuthApi`, `OidcApi`, `MeApi` or `AdminApi` bean (they need the user, role and skill repositories, which the application chooses) |
+| `PluginPageController` | `GET /api/plugins` and the static files of the plugin pages, `/plugins/{id}/ui/**`: public, with a policy of their own (sandboxed, framed by the web UI only) that `jllm.web.content-security-policy` does not change |
+| `AuthController`, `OidcController`, `MeController`, `AdminController`, `PluginSettingsController` | mounted when the application defines the matching `AuthApi`, `OidcApi`, `MeApi`, `AdminApi` or `PluginSettingsApi` bean (they need the user, role and skill repositories, which the application chooses) |
 
 ## SQL store
 

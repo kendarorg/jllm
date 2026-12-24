@@ -125,4 +125,11 @@ class OtelPluginTest {
         assertTrue(ServiceLoader.load(HarnessPlugin.class).stream().anyMatch(p -> p.type() == OtelPlugin.class));
         assertEquals(List.of("otel"), List.of(new OtelPlugin().id()));
     }
+
+    @Test
+    void describesItselfWithoutSettings() {
+        var d = new OtelPlugin().describe();
+        assertFalse(d.description().isBlank());
+        assertTrue(d.fields().isEmpty());
+    }
 }

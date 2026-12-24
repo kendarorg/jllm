@@ -53,7 +53,7 @@ final class EngineChecks {
     }
 
     private static void evaluate(JsProfile p) {
-        try (p; Context c = p.newContext(new ByteArrayOutputStream(), 10_000)) {
+        try (p; Context c = p.newContext(new ByteArrayOutputStream(), 10_000, JsSettings.defaults())) {
             if (c.eval("js", "1 + 1").asInt() != 2) throw new IllegalStateException("unexpected result");
             if (!c.eval("js", "/a+b/.test('aab')").asBoolean()) throw new IllegalStateException("regex failed");
         }

@@ -12,6 +12,7 @@ import org.kendar.llm.harness.hooks.HookEvent;
 import org.kendar.llm.harness.hooks.HookResult;
 import org.kendar.llm.harness.llm.Usage;
 import org.kendar.llm.harness.plugin.HarnessPlugin;
+import org.kendar.llm.harness.plugin.PluginDescriptor;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 
 import java.time.Duration;
@@ -58,6 +59,12 @@ public final class MicrometerPlugin implements HarnessPlugin {
     @Override
     public String id() {
         return "micrometer";
+    }
+
+    @Override
+    public PluginDescriptor describe() {
+        return PluginDescriptor.of("Publishes Micrometer metrics: model and tool calls, tokens, cost, errors, "
+                + "limits and the audit trail.");
     }
 
     @Override

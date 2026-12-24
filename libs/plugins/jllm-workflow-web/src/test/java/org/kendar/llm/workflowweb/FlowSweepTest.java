@@ -10,6 +10,7 @@ import org.kendar.llm.harness.plugin.MemoryPluginStorage;
 import org.kendar.llm.harness.plugin.PluginRegistrar;
 import org.kendar.llm.harness.plugin.PluginStorages;
 import org.kendar.llm.harness.plugin.ServiceRegistry;
+import org.kendar.llm.harness.plugin.SettingField;
 import org.kendar.llm.harness.plugin.WebPluginHost;
 import org.kendar.llm.harness.tools.DocumentReader;
 import org.kendar.llm.harness.tools.HarnessTool;
@@ -58,6 +59,14 @@ class FlowSweepTest {
 
         public PluginRegistrar toolNameCheck(Consumer<Collection<String>> c) {
             return this;
+        }
+
+        public org.kendar.llm.harness.plugin.PluginSettings pluginSettings() {
+            return null;
+        }
+
+        public org.kendar.llm.harness.plugin.PluginConnections connections() {
+            return null;
         }
 
         public ServiceRegistry services() {
@@ -159,5 +168,17 @@ class FlowSweepTest {
         h.load(List.of(new WorkflowWebPlugin()));
         assertTrue(h.loaded().isEmpty());
         assertTrue(h.warnings().toString().contains("sweepSeconds"), h.warnings().toString());
+    }
+
+    @Test
+    void theSweepPeriodIsDeclaredWithTheDefaultOfTheCodeAndChecked() throws Exception {
+        WorkflowWebPlugin p = new WorkflowWebPlugin();
+        var fields = p.describe().fields();
+        assertEquals(List.of("sweepSeconds"), fields.stream().map(SettingField::key).toList());
+        assertTrue(fields.get(0).restart());
+        assertEquals(WorkflowWebPlugin.DEFAULT_SWEEP.toSeconds(), fields.get(0).defaultValue().asLong());
+        assertEquals(WorkflowWebPlugin.DEFAULT_SWEEP, WorkflowWebPlugin.sweepPeriod(null));
+        p.validateSettings(j("{'sweepSeconds':0.5}"));
+        assertThrows(IllegalArgumentException.class, () -> p.validateSettings(j("{'sweepSeconds':0}")));
     }
 }

@@ -192,6 +192,11 @@ class HooksTest {
     private record TestPlugin(String id, java.util.function.Consumer<org.kendar.llm.harness.plugin.PluginRegistrar> body)
             implements HarnessPlugin {
         @Override
+        public org.kendar.llm.harness.plugin.PluginDescriptor describe() {
+            return org.kendar.llm.harness.plugin.PluginDescriptor.of("test");
+        }
+
+        @Override
         public void install(org.kendar.llm.harness.plugin.PluginRegistrar registrar) {
             body.accept(registrar);
         }

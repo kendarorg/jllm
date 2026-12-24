@@ -1,10 +1,24 @@
 package org.kendar.llm.js;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.kendar.llm.harness.AgentHarness;
 import org.kendar.llm.harness.AgentHarnessBuilder;
 import org.kendar.llm.harness.agent.AgentEvent;
+import org.kendar.llm.harness.auth.ChatPrincipals;
+import org.kendar.llm.harness.auth.HarnessPrincipal;
+import org.kendar.llm.harness.plugin.PluginServices;
+import org.kendar.llm.harness.plugin.PluginValues;
+import org.kendar.llm.harness.plugin.ServiceRegistry;
+import org.kendar.llm.harness.plugin.SettingField;
+import org.kendar.llm.harness.tools.HarnessTool;
+import org.kendar.llm.harness.tools.ToolCatalog;
+import org.kendar.llm.harness.tools.ToolContext;
 
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -30,6 +44,7 @@ class ScriptEngineSelectionTest {
     public static final class FakeEngine implements ScriptEngine {
         final String id;
         int runs;
+        ScriptRequest last;
         boolean closed;
 
         FakeEngine(String id) {
@@ -49,6 +64,7 @@ class ScriptEngineSelectionTest {
         @Override
         public JsResult run(ScriptRequest request) {
             runs++;
+            last = request;
             return new JsResult(true, "\"" + id + "\"", "", null, false, null);
         }
 
@@ -86,7 +102,7 @@ class ScriptEngineSelectionTest {
     }
 
     private static EngineSelector selector(JsSettings s, ScriptEngine inProcess, ScriptEngines reg) {
-        return new EngineSelector(s, inProcess, "no GraalJS", reg, ctx -> Set.of());
+        return new EngineSelector(s, inProcess, "no GraalJS", reg);
     }
 
     private static JsSettings settings(String json) throws Exception {
@@ -138,25 +154,8 @@ class ScriptEngineSelectionTest {
         FakeEngine inProcess = new FakeEngine("isolated");
         EngineSelector sel = selector(settings("{}"), inProcess, new ScriptEngines());
 
-        assertSame(inProcess, sel.engine(sel.strategyFor(Set.of("anyone"))));
+        assertSame(inProcess, sel.engine(JsSettings.defaults().strategy()));
         assertSame(inProcess, sel.engine("isolated"));
-    }
-
-    @Test
-    void aRoleCanSelectAContributedStrategyOthersKeepInProcess() throws Exception {
-        FakeEngine inProcess = new FakeEngine("isolated");
-        FakeEngine container = new FakeEngine("container");
-        ScriptEngines reg = new ScriptEngines();
-        reg.register(provider("container", container));
-        EngineSelector sel = selector(settings("{\"roleStrategies\":{\"ops\":\"container\"}}"), inProcess, reg);
-
-        assertEquals("container", sel.strategyFor(Set.of("ops")));
-        assertEquals("in-process", sel.strategyFor(Set.of("dev")));
-        assertSame(container, sel.engine(sel.strategyFor(Set.of("ops"))));
-        assertSame(inProcess, sel.engine(sel.strategyFor(Set.of("dev"))));
-        assertEquals("container", sel.strategyFor(Set.of("dev", "ops")), "the stricter strategy wins");
-        sel.close();
-        assertTrue(container.closed);
     }
 
     @Test
@@ -165,7 +164,7 @@ class ScriptEngineSelectionTest {
         EngineSelector sel = selector(settings("{\"strategy\":\"container\"}"), inProcess, new ScriptEngines());
 
         ScriptEngineUnavailableException e = assertThrows(ScriptEngineUnavailableException.class,
-                () -> sel.engine(sel.strategyFor(Set.of())));
+                () -> sel.engine("container"));
 
         assertTrue(e.getMessage().contains("container") && e.getMessage().contains("no installed plugin"), e.getMessage());
         assertEquals(0, inProcess.runs, "no fallback");
@@ -194,28 +193,6 @@ class ScriptEngineSelectionTest {
     }
 
     @Test
-    void theRoleLookupSelectsThePerRoleStrategyPerCall() throws Exception {
-        FakeEngine inProcess = new FakeEngine("isolated");
-        FakeEngine container = new FakeEngine("container");
-        ScriptEngines reg = new ScriptEngines();
-        reg.register(provider("container", container));
-        EngineSelector sel = new EngineSelector(settings("{\"roleStrategies\":{\"ops\":\"container\"}}"), inProcess,
-                "none", reg, ctx -> "ops-chat".equals(ctx.chatId()) ? Set.of("ops") : Set.of("dev"));
-
-        assertSame(container, sel.engineFor(new org.kendar.llm.harness.tools.ToolContext("ops-chat", base)));
-        assertSame(inProcess, sel.engineFor(new org.kendar.llm.harness.tools.ToolContext("other", base)));
-    }
-
-    @Test
-    void aRoleWithAContainerStrategyFailsClosedWhenNoProviderIsThere() throws Exception {
-        EngineSelector sel = new EngineSelector(settings("{\"roleStrategies\":{\"ops\":\"container\"}}"),
-                new FakeEngine("isolated"), "none", new ScriptEngines(), ctx -> Set.of("ops"));
-
-        assertThrows(ScriptEngineUnavailableException.class,
-                () -> sel.engineFor(new org.kendar.llm.harness.tools.ToolContext("c", base)));
-    }
-
-    @Test
     void theAdministratorCanBlockEveryInProcessStrategy() throws Exception {
         FakeEngine inProcess = new FakeEngine("isolated");
         FakeEngine container = new FakeEngine("container");
@@ -237,16 +214,106 @@ class ScriptEngineSelectionTest {
         FakeEngine container = new FakeEngine("container");
         ScriptEngines reg = new ScriptEngines();
         reg.register(provider("container", container));
-        EngineSelector sel = new EngineSelector(settings("{}"), null, "GraalJS is not on the class path", reg,
-                ctx -> Set.of());
+        EngineSelector sel = new EngineSelector(settings("{}"), null, "GraalJS is not on the class path", reg);
 
         ScriptEngineUnavailableException e = assertThrows(ScriptEngineUnavailableException.class,
-                () -> sel.engineFor(new org.kendar.llm.harness.tools.ToolContext("c", base)));
+                () -> sel.engine("in-process"));
 
         assertTrue(e.getMessage().contains("GraalJS is not on the class path"), e.getMessage());
         assertEquals(0, container.runs);
     }
 
+
+    // ---- the settings of each call ----------------------------------------------------------------------------
+
+    /** The settings service of the harness over values a test changes, and run_js over two recording engines. */
+    private final class PerCall {
+        final FakeEngine inProcess = new FakeEngine("isolated");
+        final FakeEngine container = new FakeEngine("container");
+        final ObjectNode global = MAPPER.createObjectNode();
+        final Map<String, String> strategyOfRole = new HashMap<>();
+        final HarnessTool tool;
+
+        PerCall() {
+            ServiceRegistry services = new ServiceRegistry();
+            services.publish(ChatPrincipals.class, chat -> new HarnessPrincipal("u-" + chat, Set.of(chat), Map.of()));
+            services.publish(PluginValues.class, new PluginValues() {
+                @Override
+                public JsonNode global(String pluginId) {
+                    return global;
+                }
+
+                @Override
+                public List<Layer> overrides(String pluginId, String user, Set<String> roles) {
+                    return roles.stream().filter(strategyOfRole::containsKey).map(r -> new Layer(SettingField.Level.ROLE,
+                            MAPPER.createObjectNode().put("strategy", strategyOfRole.get(r))
+                                    .put("maxInnerCalls", 7))).toList();
+                }
+            });
+            ScriptEngines reg = new ScriptEngines();
+            reg.register(provider("container", container));
+            var installed = MAPPER.createObjectNode();
+            tool = RunJsTool.create(new EngineSelector(JsSettings.from(installed), inProcess, "none", reg),
+                    new PluginServices("js", new JsPlugin().describe(), installed, services), catalog(), "");
+        }
+
+        /** The chat's user has one role, named as the chat. */
+        String run(String role) throws Exception {
+            return tool.execute(new ToolContext(role, base), MAPPER.createObjectNode().put("code", "return 1"));
+        }
+    }
+
+    private static ToolCatalog catalog() {
+        return (ToolCatalog) Proxy.newProxyInstance(ToolCatalog.class.getClassLoader(), new Class<?>[]{ToolCatalog.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "tools" -> List.of();
+                    case "jail" -> a[0];
+                    default -> null;
+                });
+    }
+
+    @Test
+    void theStrategyOfARoleAppliesToItsUsersFromTheNextCall() throws Exception {
+        PerCall c = new PerCall();
+        assertTrue(c.run("ops").contains("isolated"));
+
+        c.strategyOfRole.put("ops", "container");
+
+        assertTrue(c.run("ops").contains("container"));
+        assertTrue(c.run("dev").contains("isolated"), "another role keeps the global strategy");
+        c.strategyOfRole.clear();
+        assertTrue(c.run("ops").contains("isolated"), "reset: the global strategy again");
+        c.global.put("strategy", "container");
+        assertTrue(c.run("dev").contains("container"));
+    }
+
+    @Test
+    void aStrategyThatCannotRunOrIsNotValidFailsTheCallAndNoEngineRuns() throws Exception {
+        PerCall c = new PerCall();
+        for (String bad : List.of("nobody", "Not An Id")) {
+            c.strategyOfRole.put("ops", bad);
+            String out = c.run("ops");
+            assertTrue(out.startsWith("ok: false"), out);
+        }
+        assertEquals(0, c.inProcess.runs + c.container.runs, "no fallback");
+    }
+
+    @Test
+    void theLimitsOfACallReachEveryEngineAndTheEngineSettingsStayThoseOfTheStart() throws Exception {
+        PerCall c = new PerCall();
+        c.global.put("maxWallSeconds", 42).put("engine", "constrained").put("inProcessAllowed", false);
+        c.strategyOfRole.put("ops", "container");
+
+        c.run("dev");
+        c.run("ops");
+
+        for (FakeEngine e : List.of(c.inProcess, c.container)) {
+            assertEquals(42, e.last.limits().maxWallSeconds(), e.id);
+            assertEquals(JsSettings.EngineChoice.ISOLATED, e.last.limits().engine(), e.id);
+            assertTrue(e.last.limits().inProcessAllowed(), e.id);
+            assertEquals(200, e.last.limits().maxInnerCalls(), "a role cannot set a field that is global only");
+        }
+    }
 
     // ---- end to end through the tool --------------------------------------------------------------------------
 

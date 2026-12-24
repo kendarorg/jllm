@@ -127,7 +127,7 @@ class TransportTest {
         assertEquals(List.of("jsrunner|/opt/jllm/jsrunner/jskill r-abc"), c.ran);
         c.exit = 1;
         assertFalse(l.kill("chat-9", "r-abc", Duration.ofSeconds(1)));
-        l.restartContainer("chat-9");
+        l.restartContainer("chat-9", "r-abc");
         assertTrue(c.restarted);
     }
 
@@ -148,7 +148,7 @@ class TransportTest {
         DockerRunnerLauncher l = new DockerRunnerLauncher(() -> Optional.of(c), () -> "  ");
         l.open("chat-1", "r-1", 1024).close();
         l.kill("chat-1", "r-1", Duration.ofSeconds(1));
-        l.restartContainer("chat-1");
+        l.restartContainer("chat-1", "r-1");
         assertEquals(List.of("start:null", "run:null", "restart:null"), c.images);
     }
 
@@ -159,9 +159,28 @@ class TransportTest {
         l.open("chat-1", "r-1", 1024).close();
         l.open("chat-1", "r-2", 1024).close();
         l.kill("chat-1", "r-2", Duration.ofSeconds(1));
-        l.restartContainer("chat-1");
+        l.restartContainer("chat-1", "r-1");
         assertEquals(List.of("run:js:1", "start:js:1", "start:js:1", "run:js:1", "restart:js:1"), c.images);
         assertEquals("jsrunner|sh -c test -x /opt/jllm/jsrunner/jsrun && test -x /opt/jllm/jsrunner/jskill", c.ran.get(0));
+    }
+
+    @Test
+    void aKillReachesTheContainerTheRunStartedInWhenTheImageChangesMeanwhile() throws Exception {
+        FakeContainers c = new FakeContainers();
+        String[] image = {null};
+        DockerRunnerLauncher l = new DockerRunnerLauncher(() -> Optional.of(c), () -> image[0]);
+        RunnerChannel inChat = l.open("chat-1", "r-1", 1024);
+        image[0] = "js:1";
+        RunnerChannel inOne = l.open("chat-1", "r-2", 1024);
+        image[0] = "js:2";
+        c.images.clear();
+        l.kill("chat-1", "r-1", Duration.ofSeconds(1));
+        l.restartContainer("chat-1", "r-1");
+        l.kill("chat-1", "r-2", Duration.ofSeconds(1));
+        l.restartContainer("chat-1", "r-2");
+        assertEquals(List.of("run:null", "restart:null", "run:js:1", "restart:js:1"), c.images);
+        inChat.close();
+        inOne.close();
     }
 
     @Test

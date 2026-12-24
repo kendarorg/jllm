@@ -2,6 +2,7 @@ package org.kendar.llm.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.kendar.llm.harness.plugin.HarnessPlugin;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -37,6 +38,12 @@ final class RealHttpApp {
 
     /** As above, with environment variables ({@code JLLM_TOKEN_KEY}) read from {@code env} instead of the process. */
     static ConfigurableApplicationContext start(Path home, String work, Function<String, String> env, String... extra) {
+        return start(home, work, env, List.of(), extra);
+    }
+
+    /** As above, with plugins passed by the application. */
+    static ConfigurableApplicationContext start(Path home, String work, Function<String, String> env,
+                                                List<HarnessPlugin> plugins, String... extra) {
         List<String> args = new ArrayList<>(List.of("--server.port=0", "--server.address=127.0.0.1", "--jllm.provider=ollama",
                 "--jllm.chats-dir=" + slashes(home.resolve(work)),
                 "--spring.main.banner-mode=off"));
@@ -48,6 +55,9 @@ final class RealHttpApp {
         SpringApplicationBuilder b = new SpringApplicationBuilder(JllmWebApplication.class).web(WebApplicationType.SERVLET);
         if (env != null) {
             b.initializers(ctx -> ((GenericApplicationContext) ctx).registerBean("jllmSqlEnv", Function.class, () -> env));
+        }
+        for (HarnessPlugin p : plugins) {
+            b.initializers(ctx -> ((GenericApplicationContext) ctx).registerBean("plugin-" + p.id(), HarnessPlugin.class, () -> p));
         }
         return b.run(args.toArray(String[]::new));
     }

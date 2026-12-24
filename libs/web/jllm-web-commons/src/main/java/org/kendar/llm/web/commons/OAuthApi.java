@@ -3,7 +3,6 @@ package org.kendar.llm.web.commons;
 import org.kendar.llm.harness.identity.Principal;
 
 import org.kendar.llm.harness.AgentHarness;
-import org.kendar.llm.harness.auth.FileTokenStore;
 import org.kendar.llm.harness.auth.CallerScope;
 import org.kendar.llm.harness.auth.HarnessPrincipal;
 import org.kendar.llm.harness.auth.LoginRequiredException;
@@ -32,7 +31,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 
 /**
- * OAuth logins of REST APIs and MCP servers through the browser, with the redirect sent to this server:
+ * OAuth logins of REST APIs, MCP servers and plugin connections through the browser, with the redirect sent to this server:
  * <ul>
  *   <li>{@code POST /api/oauth/{source}/start}: starts the login of the signed-in user, returns the URL to open;</li>
  *   <li>{@code GET /oauth/callback}: where the authorization server sends the browser back; the {@code state} is
@@ -75,6 +74,7 @@ public class OAuthApi {
 
     private final AgentHarness harness;
     private final String publicUrl;
+    private final LoginRequirements requirements;
     private final org.kendar.llm.cluster.Cluster cluster;
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
 
@@ -108,30 +108,21 @@ public class OAuthApi {
                 "oauth-logins", org.kendar.llm.harness.identity.UserLifecycle.Phase.REVOKE, this::forgetUser));
         this.harness = harness;
         this.mayOwnProviderKey = mayOwnProviderKey;
-        String url = props.web() == null ? null : props.web().publicUrl();
-        this.publicUrl = url == null || url.isBlank() ? null : url.strip().replaceAll("/+$", "");
+        this.publicUrl = LoginRequirements.publicUrl(props);
+        this.requirements = LoginRequirements.of(harness, props);
     }
 
     /**
      * Refuses to start, naming the source, when a per-user source cannot work: tokens of several users in an
-     * unencrypted store, or an authorization code login without a public URL to redirect to.
+     * unencrypted store, or an authorization code login without a public URL to redirect to. Runs once every plugin is
+     * loaded: their connections are sources too.
      */
     public void check() {
-        if (!harness.auth().multiUser()) {
-            harness.commands().webLogin(this::startFromChat);
-            return;
-        }
         for (String source : harness.auth().oauth().names()) {
             if (!harness.auth().oauth().perUser(source)) continue;
-            if (harness.auth().tokenStore() instanceof FileTokenStore f && !f.encrypted()) {
-                throw new IllegalStateException(source + " keeps a token per user: set JLLM_TOKEN_KEY (32 bytes, "
-                        + "base64) to encrypt the token files, or tokenStore.encrypt; the users' tokens must not be "
-                        + "readable from backups and volumes");
-            }
-            if (publicUrl == null && harness.auth().oauth().needsRedirect(source)) {
-                throw new IllegalStateException(source + " logs every user in through a browser redirect: set "
-                        + "jllm.web.public-url (the externally visible base URL of this server)");
-            }
+            requirements.problem(source, true, harness.auth().oauth().needsRedirect(source)).ifPresent(why -> {
+                throw new IllegalStateException(why);
+            });
         }
         harness.commands().webLogin(this::startFromChat);
     }
@@ -164,6 +155,10 @@ public class OAuthApi {
     /** The store key of the user's login: their id for a per-user source; the shared login only for the admin. */
     private String keyFor(Principal user, String source, boolean shared) {
         if (!shared && harness.auth().oauth().perUser(source)) return user.id();
+        var plugin = harness.auth().oauth().plugin(source);
+        if (shared && plugin != null && plugin.connection().perUser()) {
+            throw new ApiException(400, source + " has no shared login: every user connects their own account");
+        }
         if (!user.admin()) {
             throw new ApiException(403, source + " has one login shared by every user: only the "
                     + "administrator can change it");
@@ -455,6 +450,14 @@ public class OAuthApi {
             m.put("source", source);
             m.put("perUser", perUser);
             m.put("serviceAccount", service);
+            var plugin = harness.auth().oauth().plugin(source);
+            if (plugin != null) {
+                boolean token = plugin.connection().kind() == org.kendar.llm.harness.plugin.UserConnection.Kind.TOKEN;
+                m.put("plugin", plugin.pluginId());
+                m.put("label", plugin.connection().label());
+                m.put("kind", token ? "token" : "oauth");
+                if (token) m.put("canSetToken", true); // the shared ones are listed to the administrator only
+            }
             String kind = harness.auth().oauth().providerKind(source);
             if (kind != null) {
                 m.put("kind", kind);
@@ -483,7 +486,7 @@ public class OAuthApi {
                 Optional<OAuthToken> t = harness.auth().tokenStore().get(perUser ? user.id() : null, source);
                 m.put("connected", t.isPresent());
                 t.filter(x -> x.expiresAt() != 0).ifPresent(x -> m.put("expiresAt", x.expiresAt()));
-                if (perUser && user.admin()) {
+                if (perUser && user.admin() && plugin == null) {
                     m.put("sharedConnected", harness.auth().tokenStore().get(null, source).isPresent());
                 }
             }
@@ -496,29 +499,35 @@ public class OAuthApi {
         return user.admin() || mayOwnProviderKey.test(user.id());
     }
 
-    /** The provider source of a per-user key, or an error: unknown source, not a key provider, or not allowed. */
-    private String tokenSource(String source, Principal user) {
-        if (user == null) throw new ApiException(401, "Sign in first");
+    /** Refuses a key for an unknown source, one that takes no key, or a provider key the user may not enter. */
+    private void checkTakesKey(String source, Principal user) {
+        var plugin = harness.auth().oauth().plugin(source);
+        if (plugin != null && plugin.oauth() == null) return;
         if (!"token".equals(harness.auth().oauth().providerKind(source))) {
             throw new ApiException(404, source + " does not take a key");
         }
         if (!mayOwn(user)) throw new ApiException(403, "Your role cannot enter its own provider key");
-        return source;
-    }
-
-    /**
-     * {@code PUT /api/oauth/provider:<name>/token}: stores the key of the signed-in user. Write-only: the key is never
-     * echoed, logged or listed.
-     */
-    public void setToken(String source, String key, Principal user) {
-        tokenSource(source, user);
         var settings = harness.providers().find(harness.auth().oauth().providerName(source));
         if (settings != null && settings.isProvisioned()) {
             throw new ApiException(403, "The key of this provider is made by the server: it cannot be entered");
         }
+    }
+
+    /**
+     * {@code PUT /api/oauth/{source}/token}: stores the key of the signed-in user for a provider or a plugin
+     * connection. Write-only: the key is never echoed, logged or listed.
+     *
+     * @param shared the key of a plugin connection every user shares; administrator only
+     */
+    public void setToken(String source, String key, Boolean shared, Principal user) {
+        if (user == null) throw new ApiException(401, "Sign in first");
+        checkTakesKey(source, user);
+        boolean provider = harness.auth().oauth().isProvider(source);
+        if (provider && Boolean.TRUE.equals(shared)) throw new ApiException(400, source + " has no shared key to enter here");
+        String owner = keyFor(user, source, Boolean.TRUE.equals(shared));
         if (key == null || key.isBlank()) throw new ApiException(400, "No key given");
         if (key.length() > 4096 || key.chars().anyMatch(Character::isISOControl)) throw new ApiException(400, "Not a valid key");
-        harness.auth().saveLogin(user.id(), source, ProviderTokenLogin.token(key.strip()));
+        harness.auth().saveLogin(owner, source, ProviderTokenLogin.token(key.strip()));
     }
 
     /**

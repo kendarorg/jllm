@@ -41,8 +41,8 @@ source, add the driver jar yourself: `java -cp "jllm-setup.jar:<driver>.jar" org
 
 What jllm's own settings do not hold is kept in `setup.json` next to the setup jar (in the release, the folder with
 `jllm-web.jar` and `jllm-cli.jar`), so each installation remembers its own: the draft folder, the group 0 choices
-(interface, store target, level, auth mode, OIDC issuer / client id / public URL), the plugin folder, the chosen jars,
-the run options of group 8 (port, `--small-model`, `--trust-project`) and the JDBC URL of the last SQL apply (never user
+(interface, store target, level, auth mode, OIDC issuer / client id / public URL), the plugin folder and the public URL
+given with the plugins, the chosen jars, the run options of group 8 (port, `--small-model`, `--trust-project`) and the JDBC URL of the last SQL apply (never user
 or password). The wizard starts from these values, also after choosing a new start source.
 
 A path inside the folder of `setup.json` is written relative to it, so the release folder can be moved; a relative path
@@ -59,7 +59,7 @@ other local pages cannot drive the wizard. The server is never reachable from th
 |---|---|---|---|
 | 0. Start | start source, store, interface, security level, sandbox cleanup, auth mode | yes | yes |
 | 1. Models | providers (several, one default), each with a connection test; the form starts on `fake`, the offline echo model that needs no key | yes | yes |
-| 2. Plugins | plugins found in the plugin folder you pick, global skills | yes | yes |
+| 2. Plugins | plugins found in the plugin folder you pick and their settings ([Plugins](#plugins)), global skills | yes | yes |
 | 3. APIs and MCP | OpenAPI URLs and MCP servers, each with a reachability test | yes | yes |
 | 4. Image catalog | the Docker images roles may use (name, reference, digest, mode) | yes | no |
 | 5. Roles | tool patterns, sandbox kind, cost budget and rate/usage limits per role | loop | one `default` role |
@@ -86,6 +86,32 @@ Both web setups use password sign-in and create the users `admin` / `admin123`, 
 
 Every change is saved to the draft at once, so closing the browser loses nothing; reopening offers to resume. Nothing
 outside the draft folder is written before the review in group 7 is confirmed.
+
+## Plugins
+
+**Scan folder** lists the harness and web plugins of the folder (a harness and a web plugin with one id are one plugin),
+with the description, settings and connections each declares. Scanning runs code of the plugin jars, without installing
+them: choose only a folder you trust. The wizard reads no other folder; it reads the saved one again when a plugin is
+changed, and in the review, apply and run command steps. Jars listed in `.jarignore` are not opened. A plugin that cannot
+describe itself is a warning.
+
+Each enabled plugin that declares settings gets a form:
+
+- Only the values for everybody are asked. Values per role and per user are set in jllm-web.
+- Only what you set is stored, under `plugins.<id>.settings`; an empty field, or **Reset**, removes the key and the
+  default applies.
+- A value is checked against its field and by the plugin before it is stored; when it is refused, the message is shown and
+  the draft does not change. A secret is given as `env:NAME`, never as its value.
+- Settings of an imported configuration are kept: those without a field, and those of plugins that are not in the folder
+  (these are not checked). An imported value the plugin refuses stays in the draft, and the review asks to confirm it.
+
+Plugins can connect to other systems with a login or a token for each user. The users connect in jllm-web after signing
+in; for the web interface the wizard asks for what the server needs:
+
+| An enabled plugin has | Needed | Where |
+|---|---|---|
+| a connection per user (for a login: with its issuer or token URL set) | `JLLM_TOKEN_KEY` | the review asks to confirm it, the run command lists it, the Docker Compose bundle generates it |
+| such a login through a browser redirect (flow `authorization_code`) | the public URL of jllm | the plugin step asks for it, unless the OIDC sign-in already has it; without it the plugin cannot be enabled, and apply and the exports are refused |
 
 ## Security level
 
@@ -116,10 +142,11 @@ or the run command.
 ## Run command
 
 Group 8 composes the start command: the web one passes `--jllm.webauth-dir`, `--jllm.plugin-dir`, the auth mode and, for
-SQL, `jllm.sql.url` with `jllm.sql.seed=false`; the CLI one passes `--plugin-dir` and the chosen flags. Pick the jars
+SQL, `jllm.sql.url` with `jllm.sql.seed=false`, and `--jllm.web.public-url` when a public URL was given; the CLI one passes `--plugin-dir` and the chosen flags. Pick the jars
 with Browse (kept in `setup.json`), or the wizard looks for `jllm-web.jar` / `jllm-cli.jar` (release) or
 `jllm-web-*.jar` / `jllm-cli-*.jar` under `<name>/target`, in the folder it runs in, then next to `setup.json`. A jar
-found this way is not saved, so a newer build is picked up at the next run.
+found this way is not saved, so a newer build is picked up at the next run. The notes list the environment variables to
+set first, those named by plugin settings (`env:NAME`) included.
 
 When a `lib-ext/` folder sits next to the chosen jar (the release layout), the command loads GraalJS from it, so
 `run_js` works: the web one with `-Dloader.path=lib-ext` (plus `lib-ext/sql`, the SQL store jars, for a SQL target; the
@@ -149,7 +176,7 @@ secrets), and the file manager opens on it. Unzip it, check `.env`, then `docker
 | `web/` | Dockerfile, the chosen `jllm-web` jar, its `lib-ext` (SQL store jars, GraalJS, fetched drivers; not `cluster/`, not the macOS / Windows GraalJS isolates) and the plugin folder |
 | `db/` | PostgreSQL or MySQL: an image that runs the wizard's SQL script on the first start of an empty volume |
 | `proxy/` | Caddy with the Caddyfile: TLS, the only service that publishes ports (80, 443) |
-| `docker-compose.yml`, `.env`, `README.md` | the stack; `.env` holds a generated `JLLM_TOKEN_KEY` and database passwords, the host name, and an empty line for every `${VAR}` the configuration references |
+| `docker-compose.yml`, `.env`, `README.md` | the stack; `.env` holds a generated `JLLM_TOKEN_KEY` and database passwords, the host name, and an empty line for every variable the configuration references (`${VAR}`, and `env:NAME` in plugin settings) |
 
 - Database: the select of the card. SQLite has no database service: the seed file is copied to the `/data` volume at
   the first start. MySQL downloads Connector/J at build time unless it is in `lib-ext`: set
@@ -235,6 +262,8 @@ What was checked, what changed, and what stays as it is.
 
 ### Remaining (accepted or outside the wizard)
 
+- **Plugin folder**: reading what plugins declare runs code of their jars with the rights of the wizard's user, as jllm
+  does at its start.
 - **Local administrator tool**: whoever holds the token can list folders, read files it names (skills, prompt files,
   OpenAPI files), run an MCP command for its check, and reach any address with the connection tests (with the wizard's
   environment expanded into `${VAR}` references). That is the job of the tool; keep the token private, and do not run

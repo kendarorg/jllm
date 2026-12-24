@@ -8,6 +8,9 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -18,10 +21,37 @@ public final class Secrets {
 
     static final String MASK = "***";
     private static final Pattern ENV_REF = Pattern.compile("\\$\\{[A-Za-z_][A-Za-z0-9_]*}");
+    /** {@code env:NAME}, how plugin settings name a variable: the name is not a secret. */
+    private static final Pattern ENV_NAME = Pattern.compile("env:([A-Za-z_][A-Za-z0-9_]*)");
     private static final Pattern SECRET_NAME = Pattern.compile(
             "(?i)(secret|password|passwd|api[-_]?key|token$|^authorization$|^cookie$)");
 
     private Secrets() {
+    }
+
+    private static boolean reference(String value) {
+        return ENV_REF.matcher(value).find() || ENV_NAME.matcher(value).matches();
+    }
+
+    /** Whether a value is still the mask of a secret instead of the secret. */
+    static boolean hidden(String name, JsonNode value) {
+        return value.isTextual() && isSecretName(name) && MASK.equals(value.asText());
+    }
+
+    /** The variables named by {@code env:NAME} values, at any depth, sorted. */
+    public static Set<String> envNames(JsonNode node) {
+        Set<String> out = new TreeSet<>();
+        if (node == null) {
+            return out;
+        }
+        if (node.isTextual()) {
+            Matcher m = ENV_NAME.matcher(node.asText());
+            if (m.matches()) {
+                out.add(m.group(1));
+            }
+        }
+        node.forEach(child -> out.addAll(envNames(child)));
+        return out;
     }
 
     static boolean isSecretName(String name) {
@@ -108,7 +138,7 @@ public final class Secrets {
             if (value.isObject()) {
                 out.addAll(literals(value, path));
             } else if (value.isTextual() && isSecretName(entry.getKey()) && !value.asText().isBlank()
-                    && !ENV_REF.matcher(value.asText()).find()) {
+                    && !reference(value.asText())) {
                 out.add(path);
             }
         });
@@ -127,7 +157,7 @@ public final class Secrets {
             if (value.isObject()) {
                 entry.setValue(masked(value));
             } else if (value.isTextual() && isSecretName(entry.getKey())
-                    && !ENV_REF.matcher(value.asText()).find()) {
+                    && !reference(value.asText())) {
                 entry.setValue(out.textNode(MASK));
             }
         }

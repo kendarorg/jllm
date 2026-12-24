@@ -33,6 +33,11 @@ class WebPluginHostTest {
             return id;
         }
 
+        @Override
+        public PluginDescriptor describe() {
+            return PluginDescriptor.of("test");
+        }
+
         public List<String> requires() {
             return requires;
         }
@@ -114,6 +119,11 @@ class WebPluginHostTest {
         h.load(List.of(new WebPlugin() {
             public String id() {
                 return "bad1";
+            }
+
+            @Override
+            public PluginDescriptor describe() {
+                return PluginDescriptor.of("test");
             }
 
             public void install(WebContext c) {

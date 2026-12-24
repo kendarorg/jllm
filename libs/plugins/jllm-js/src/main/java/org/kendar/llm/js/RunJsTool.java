@@ -4,6 +4,7 @@ import org.kendar.llm.harness.error.ToolInputException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.kendar.llm.harness.plugin.PluginSettings;
 import org.kendar.llm.harness.tools.HarnessTool;
 import org.kendar.llm.harness.tools.SimpleTool;
 import org.kendar.llm.harness.tools.ToolCatalog;
@@ -46,12 +47,13 @@ final class RunJsTool implements HarnessTool {
     /** Tools a script never gets, whatever the engine: no shell, sub-agents, nested scripts or tool-group requests. */
     static final Set<String> SCRIPT_REFUSED = Set.of("run_js", "bash", "sub_agent", "request_tool_group");
 
-    static HarnessTool create(EngineSelector selector, JsSettings settings, ToolCatalog catalog, String status) {
+    /** @param values the settings of the plugin, read at each call for the user of the chat */
+    static HarnessTool create(EngineSelector selector, PluginSettings values, ToolCatalog catalog, String status) {
         return new RunJsTool(new SimpleTool("run_js", DESCRIPTION,
                 SimpleTool.schema("code", "JavaScript function body",
                         "timeoutSeconds:integer?", "Time limit in seconds (default 30)"),
                 "Js", ToolKind.OTHER,
-                (ctx, in) -> run(selector, settings, catalog, ctx, in),
+                (ctx, in) -> run(selector, values, catalog, ctx, in),
                 (ctx, in) -> in.path("code").asText()), status);
     }
 
@@ -100,12 +102,14 @@ final class RunJsTool implements HarnessTool {
         return tool.preview(ctx, input);
     }
 
-    private static String run(EngineSelector selector, JsSettings settings, ToolCatalog catalog, ToolContext ctx,
+    private static String run(EngineSelector selector, PluginSettings values, ToolCatalog catalog, ToolContext ctx,
                               JsonNode in) {
+        JsSettings settings;
         ScriptEngine engine;
         try {
-            engine = selector.engineFor(ctx);
-        } catch (ScriptEngineUnavailableException e) { // fail closed: no other engine is tried
+            settings = JsSettings.from(values.effective(ctx));
+            engine = selector.engine(settings.strategy());
+        } catch (ScriptEngineUnavailableException | IllegalArgumentException e) { // fail closed: no other engine is tried
             return format(new JsResult(false, null, "", e.getMessage(), false, null));
         }
         boolean jail = settings.fileJail();
@@ -129,7 +133,7 @@ final class RunJsTool implements HarnessTool {
                 in.path("timeoutSeconds").asInt(JsSandbox.DEFAULT_TIMEOUT_SECONDS), tools, policy,
                 ctx.run() == null ? null : ctx.run().cancelled(),
                 ctx.run() != null && ctx.run().cancelled() instanceof org.kendar.llm.harness.llm.CancelToken ct
-                        ? ct::isKillRequested : null);
+                        ? ct::isKillRequested : null, settings);
         JsResult r = engine.run(request);
         return format(new JsResult(r.ok(), r.value(), r.console(), r.error(), r.truncated(), fileRoot(ctx, jailed)));
     }

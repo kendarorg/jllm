@@ -1,17 +1,13 @@
 package org.kendar.llm.js;
 
-import org.kendar.llm.harness.tools.ToolContext;
-
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 
 /**
- * Picks the engine of one run from the settings ({@code strategy}, {@code roleStrategies}) and the roles of the caller.
- * Fails closed: a strategy that nothing provides, that the administrator blocked ({@code inProcessAllowed=false}), or
- * whose engine cannot be opened, ends the run with an error and never falls back to another strategy.
+ * Opens and keeps the engine of each strategy; the {@code strategy} setting of a run names the one it uses. Fails
+ * closed: a strategy that nothing provides, that the administrator blocked ({@code inProcessAllowed=false}), or whose
+ * engine cannot be opened, ends the run with an error and never falls back to another strategy.
  */
 final class EngineSelector implements AutoCloseable {
 
@@ -21,40 +17,18 @@ final class EngineSelector implements AutoCloseable {
     private final ScriptEngine inProcess;
     private final String inProcessReason;
     private final ScriptEngines registry;
-    private final Function<ToolContext, Set<String>> roles;
     private final Map<String, ScriptEngine> opened = new ConcurrentHashMap<>();
 
     /**
+     * @param settings        the settings at the start: what an engine is opened with
      * @param inProcess       the engine of the {@code engine} setting, already open; null when there is none
      * @param inProcessReason why there is none (reported to a run that selects an in-process strategy)
-     * @param roles           the roles of the user behind a call; empty where there are no users (the command line)
      */
-    EngineSelector(JsSettings settings, ScriptEngine inProcess, String inProcessReason, ScriptEngines registry,
-                   Function<ToolContext, Set<String>> roles) {
+    EngineSelector(JsSettings settings, ScriptEngine inProcess, String inProcessReason, ScriptEngines registry) {
         this.settings = settings;
         this.inProcess = inProcess;
         this.inProcessReason = inProcessReason;
         this.registry = registry;
-        this.roles = roles;
-    }
-
-    /** The strategy id a run of a user with these roles uses. */
-    String strategyFor(Set<String> roles) {
-        Set<String> picked = new HashSet<>();
-        for (String role : roles) {
-            String s = settings.roleStrategies().get(role);
-            if (s != null) picked.add(s);
-        }
-        if (picked.isEmpty()) return settings.strategy();
-        // a contributed strategy beats every in-process one (in-process, isolated, constrained)
-        if (picked.stream().anyMatch(s -> !IN_PROCESS_IDS.contains(s))) picked.removeAll(IN_PROCESS_IDS);
-        if (picked.size() > 1) picked.remove(JsSettings.IN_PROCESS);
-        return picked.stream().sorted().findFirst().orElse(settings.strategy());
-    }
-
-    ScriptEngine engineFor(ToolContext ctx) {
-        Set<String> r = roles.apply(ctx);
-        return engine(strategyFor(r == null ? Set.of() : r));
     }
 
     /** @throws ScriptEngineUnavailableException when the strategy cannot run */
@@ -65,7 +39,7 @@ final class EngineSelector implements AutoCloseable {
         ScriptEngineProvider p = registry.find(strategy).orElseThrow(() -> new ScriptEngineUnavailableException(
                 "run_js is disabled for this role: it selects the '" + strategy + "' script strategy and no installed "
                         + "plugin provides it. Install the plugin that provides it or change the js plugin settings "
-                        + "(strategy / roleStrategies). run_js does not fall back to another strategy."));
+                        + "(strategy). run_js does not fall back to another strategy."));
         try {
             ScriptEngine fresh = p.open(settings);
             ScriptEngine prev = opened.putIfAbsent(strategy, fresh);
