@@ -3,9 +3,13 @@ package org.kendar.llm.evalrunner.swe;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.kendar.llm.evalrunner.agent.AgentRun;
+import org.kendar.llm.evalrunner.agent.Agents;
 import org.kendar.llm.evalrunner.docker.Container;
 import org.kendar.llm.evalrunner.docker.ContainerError;
 import org.kendar.llm.evalrunner.docker.DockerCli;
+import org.kendar.llm.evalrunner.docker.Downloads;
 import org.kendar.llm.evalrunner.docker.Exec;
 import org.kendar.llm.evalrunner.docker.Jre;
 import org.kendar.llm.evalrunner.docker.Processes;
@@ -96,11 +100,22 @@ public final class SweRunner {
         }
     }
 
-    public record Attempt(Prediction prediction, JllmResult result, String stderr, long patchBytes, long patchFiles) {
+    /**
+     * @param result measured: the runner's time and, with the model proxy, its turns, tokens and cost
+     *               ({@link AgentRun#measured})
+     * @param own    the agent's own result (its usage figures kept beside the proxy's)
+     * @param proxy  the proxy's summary; null without one (fake, setup failure)
+     */
+    public record Attempt(Prediction prediction, JllmResult result, JllmResult own, JsonNode proxy, String stderr, long patchBytes,
+                          long patchFiles) {
         static Attempt failed(Instance inst, RunSpec spec, String outcome, String error) {
-            return new Attempt(new Prediction(inst.instanceId(), modelName(spec), ""), JllmResult.of(outcome, error), "", 0, 0);
+            JllmResult r = JllmResult.of(outcome, error);
+            return new Attempt(new Prediction(inst.instanceId(), modelName(spec), ""), r, r, null, "", 0, 0);
         }
     }
+
+    /** The PATH of the agent's commands in an instance container: the testbed's conda first. */
+    static final String AGENT_PATH = "/opt/miniconda3/envs/testbed/bin:/opt/miniconda3/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
     /**
      * What is shared by every instance of a session.
@@ -109,9 +124,11 @@ public final class SweRunner {
      * @param keys             name -> value, from the environment of the runner; never written anywhere
      * @param hostEnv          environment of host processes (git, java: host backend)
      * @param pruneAfterAgent  remove the instance image once its agent run ended (not when scoring follows)
+     * @param opencode         the opencode release archive ({@code --agent opencode}), else null
+     * @param miniBundle       the mini-SWE-agent bundle: mini, and the Python of the model proxy; null for a fake run
      */
     public record Env(Path jar, Path settings, DockerCli docker, Jre jre, Map<String, String> keys, Map<String, String> hostEnv,
-                      boolean pruneAfterAgent) {
+                      boolean pruneAfterAgent, Path opencode, Path miniBundle) {
     }
 
     /** Runs one instance: never throws for a failing agent run (the failure is in the result). */
@@ -200,12 +217,7 @@ public final class SweRunner {
         if (!result.completed() && result.error() == null) {
             result = result.withOutcome(result.outcome(), JllmResult.exitCodeMeaning(rc));
         }
-        if (result.deniedCount() != 0) {
-            List<String> tools = result.denied().stream().map(JllmResult.Denial::tool).distinct()
-                    .sorted(PyFmt.CODE_POINT_ORDER).toList();
-            result = result.withOutcome("setup_error", result.deniedCount() + " denied call(s) ("
-                    + (tools.isEmpty() ? "?" : String.join(", ", tools)) + "): profile too narrow");
-        }
+        // denied calls keep the outcome (the patch is still scored); the count is recorded in the Denied column
         return result;
     }
 
@@ -218,69 +230,34 @@ public final class SweRunner {
         Files.writeString(instDir.resolve("patch.diff"), patch, StandardCharsets.UTF_8);
     }
 
-    static Map<String, String> envForCli(RunSpec spec, Map<String, String> keys) {
-        Map<String, String> env = new LinkedHashMap<>();
-        env.put("PATH", CONDA_PATH + ":" + BASE_PATH);
-        env.put("HOME", JLLM_DIR + "/home");
-        env.put("LANG", "C.UTF-8");
-        env.put("CONDA_DEFAULT_ENV", "testbed");
-        env.put("PYTHONDONTWRITEBYTECODE", "1");
-        env.put("GIT_TERMINAL_PROMPT", "0");
-        for (String name : keyEnvNames(spec.provider(), spec.keyEnv())) {
-            if (keys.containsKey(name)) {
-                env.put(name, keys.get(name));
-            }
-        }
-        return env;
+    /** The agent runs of a run ({@link AgentRun}), the same as harness-bench's. */
+    static AgentRun.Setup setup(RunSpec spec, Env env, Map<String, Double> pricing) {
+        return new AgentRun.Setup(spec.agent(), env.jar(), env.settings(), env.jre(), env.opencode(), env.keys(), spec.provider(),
+                spec.model(), spec.baseUrl(), spec.tuning(), spec.xmx(), spec.fake() != null, pricing,
+                spec.systemPromptFile() == null ? null : Path.of(spec.systemPromptFile()));
     }
 
     /**
-     * The CLI call inside the container. The prompt is read from {@code promptFile} into one argument (exactly, a final
-     * newline included), so it never passes through the docker command line.
+     * The agent in the instance container, as in harness-bench ({@link AgentRun}): the history stripped (as root), then
+     * {@code /testbed} and the testbed environment given to user 1000, the agent behind the model proxy; the patch is
+     * taken also after a crash or a timeout.
      */
-    public static String cliScript(List<String> javaCommand, String promptFile) {
-        return "p=\"$(cat " + promptFile + "; printf x)\"; p=\"${p%x}\"; exec " + Container.join(javaCommand) + " --prompt \"$p\"";
-    }
-
-    static Attempt runInContainer(Instance inst, RunSpec spec, JllmParams params, Env env, Path instDir, int trial, String prompt)
-            throws IOException {
+    static Attempt runInContainer(Instance inst, RunSpec spec, Env env, Path instDir, int trial, String prompt,
+                                  Map<String, Double> pricing) throws IOException {
         String image = ensureImage(env.docker(), inst.instanceId());
-        Map<String, String> labels = Map.of("jllm-swe", "1");
         Container c = new Container(env.docker(), new DockerCli.ContainerSpec(image,
                 Container.safeName("jllm-swe", instDir.getParent().getParent().getParent().getFileName().toString(), "t" + trial,
-                        inst.instanceId()), spec.memory(), spec.cpus(), 4096, spec.containerNetwork(), labels));
+                        inst.instanceId()), spec.memory(), spec.cpus(), 4096, spec.containerNetwork(), Map.of("jllm-swe", "1")));
         ACTIVE.add(c);
-        Exec ran;
-        byte[] resultJson;
+        AgentRun.Outcome o;
         String patch;
         try {
             c.start();
-            Tar tar = new Tar().dir("jllm").dir("jllm/out").dir("jllm/home")
-                    .file("jllm/jllm-cli.jar", env.jar())
-                    .file("jllm/settings.json", env.settings())
-                    .file("jllm/prompt.txt", prompt.getBytes(StandardCharsets.UTF_8));
-            if (spec.systemPromptFile() != null) {
-                tar.file("jllm/system-prompt.md", Path.of(spec.systemPromptFile()));
-            }
-            env.jre().addTo(tar, "jllm");
-            c.put(tar);
-            env.jre().install(c, "jllm");
             History.Git git = History.containerGit(c, REPO_DIR);
             String anchor = History.strip(git);
             History.check(git, inst.baseCommit());
-
-            List<String> cmd = new ArrayList<>(List.of(JLLM_DIR + "/jre/bin/java", "-Xmx" + spec.xmx(),
-                    "-Djllm.home=" + JLLM_DIR + "/home", "-Duser.home=" + JLLM_DIR + "/home",
-                    "-jar", JLLM_DIR + "/jllm-cli.jar", "--trust-project"));
-            cmd.addAll(params.cliArgs(REPO_DIR, OUT_DIR + "/result.json"));
-            // the hard stop is slightly above the CLI's own --timeout, which should fire first
-            ran = c.sh(cliScript(cmd, JLLM_DIR + "/prompt.txt"), envForCli(spec, env.keys()), Duration.ofSeconds(spec.timeout() + 60L),
-                    JLLM_DIR, "root");
-            if (ran.rc() == null) {
-                c.sh("pkill -f jllm-cli.jar; sleep 2; pkill -9 -f jllm-cli.jar; true", Duration.ofSeconds(60));
-            }
-            resultJson = c.read(OUT_DIR + "/result.json");
-            // the patch is taken also after a crash or a timeout
+            o = AgentRun.run(setup(spec, env, pricing), new AgentRun.Place(REPO_DIR, List.of(REPO_DIR, "/opt/miniconda3/envs/testbed"),
+                    Agents.BUNDLE_PYTHON, env.miniBundle(), AGENT_PATH), c, prompt, spec.timeout(), instDir);
             patch = History.diff(git, anchor);
         } finally {
             ACTIVE.remove(c);
@@ -289,10 +266,14 @@ public final class SweRunner {
                 env.docker().removeImage(imageKey(inst.instanceId()));
             }
         }
-        writeOutputs(instDir, resultJson, ran.out(), ran.err(), patch);
-        JllmResult result = finish(JllmResult.read(instDir.resolve("jllm-result.json")), ran.rc(), params.pricing());
+        Files.writeString(instDir.resolve("patch.diff"), patch, StandardCharsets.UTF_8);
+        if (o.error() != null) {
+            return new Attempt(new Prediction(inst.instanceId(), modelName(spec), ""), JllmResult.of("setup_error", o.error()), o.cli(),
+                    o.proxy(), o.stderr(), 0, 0);
+        }
         long[] stats = History.patchStats(patch);
-        return new Attempt(new Prediction(inst.instanceId(), modelName(spec), patch), result, ran.err(), stats[0], stats[1]);
+        return new Attempt(new Prediction(inst.instanceId(), modelName(spec), patch), AgentRun.measured(o.cli(), o.agentMs(), o.proxy(),
+                pricing), o.cli(), o.proxy(), o.stderr(), stats[0], stats[1]);
     }
 
     /** Fake smoke runs on a local fixture only: the real-model path never gets here (see {@link RunSpec}). */
@@ -313,7 +294,7 @@ public final class SweRunner {
         writeOutputs(instDir, null, out, err, patch);
         JllmResult result = finish(JllmResult.read(instDir.resolve("jllm-result.json")), p.exit(), params.pricing());
         long[] stats = History.patchStats(patch);
-        return new Attempt(new Prediction(inst.instanceId(), modelName(spec), patch), result, err, stats[0], stats[1]);
+        return new Attempt(new Prediction(inst.instanceId(), modelName(spec), patch), result, result, null, err, stats[0], stats[1]);
     }
 
     /** Never throws for a failing agent run: failure is in the result. Setup problems come back as {@code setup_failed}. */
@@ -329,8 +310,7 @@ public final class SweRunner {
             if ("host".equals(spec.backend())) {
                 return runOnHost(inst, spec, params(spec, env.settings().toString(), pricing, spec.systemPromptFile()), env, instDir, prompt);
             }
-            return runInContainer(inst, spec, params(spec, JLLM_DIR + "/settings.json", pricing,
-                    spec.systemPromptFile() != null ? JLLM_DIR + "/system-prompt.md" : null), env, instDir, trial, prompt);
+            return runInContainer(inst, spec, env, instDir, trial, prompt, pricing);
         } catch (RuntimeException | IOException e) { // ContainerError is a RuntimeException
             String msg = e.getMessage() == null ? e.toString() : e.getMessage();
             try {
@@ -385,6 +365,14 @@ public final class SweRunner {
         o.put("tokens_out", res.usage().output());
         o.put("cache_read", res.usage().cacheRead());
         o.put("cache_write", res.usage().cacheCreation());
+        JsonNode p = a.proxy();
+        o.put("thinking", p == null ? 0 : p.path("thinking").asLong(0));
+        o.put("thinking_source", AgentRun.tokenSource(p));
+        o.put("calls", p == null ? 0 : p.path("calls").asLong(0));
+        o.put("calls_with_usage", p == null ? 0 : p.path("calls_with_usage").asLong(0));
+        JllmResult.Usage own = a.own().usage();
+        o.putObject("harness_usage").put("input", own.input()).put("output", own.output()).put("thinking", own.thinking())
+                .put("cache_read", own.cacheRead()).put("cache_write", own.cacheCreation());
         o.putNull("resolution");
         return o;
     }
@@ -426,7 +414,6 @@ public final class SweRunner {
         d.set("limits", spec.limits().toJson());
         d.put("provider", spec.fake() != null ? "fake" : spec.provider());
         d.put("model", spec.fake() != null ? null : spec.model());
-        d.put("thinking", spec.thinking() == null || spec.thinking().isEmpty() ? "provider default" : spec.thinking());
         d.put("fake", spec.fake() == null || spec.fake().isEmpty() ? "no" : spec.fake());
         d.put("backend", spec.backend());
         d.put("network", spec.networkMode());
@@ -437,8 +424,29 @@ public final class SweRunner {
         } else {
             d.put("container", "host");
         }
+        d.put("agent", spec.agent());
         d.put("subagents", "denied (task tool)");
         ObjectNode sha = d.putObject("sha256");
+        ObjectNode tuning = d.putObject("tuning");
+        tuning.put("thinking", spec.thinking());
+        tuning.put("max_output", spec.maxOutput());
+        tuning.put("context", spec.context());
+        tuning.put("temperature", spec.temperature());
+        ObjectNode server = d.putObject("server");
+        server.put("model_version", spec.modelVersion());
+        server.put("reasoning_parser", spec.reasoningParser());
+        server.put("thinking_default", spec.serverThinking());
+        server.put("max_model_len", spec.maxModelLen());
+        if (env.miniBundle() != null) {
+            sha.put("mini_bundle", Downloads.sha256(env.miniBundle()));
+        }
+        if (!"jllm".equals(spec.agent())) {
+            d.put("agent_version", spec.agentVersion());
+            if (env.opencode() != null) {
+                sha.put("opencode", Downloads.sha256(env.opencode()));
+            }
+            return d;
+        }
         sha.put("settings", Profile.sha256(env.settings()));
         sha.put("jar", Profile.sha256(env.jar()));
         sha.put("system_prompt", Profile.systemPromptSha256(env.jar(), spec.systemPromptFile() == null ? null : Path.of(spec.systemPromptFile())));
@@ -454,6 +462,7 @@ public final class SweRunner {
         ObjectNode info = JsonNodeFactory.instance.objectNode();
         info.put("date", ISO_SECONDS.format(LocalDateTime.now()));
         info.put("commit", commit);
+        info.put("harness", spec.agent());
         info.set("params", infoParams(spec, env, workers));
         RunState state = new RunState(runDir.resolve("run.json"), spec, info, List.of(), false);
         state.save();

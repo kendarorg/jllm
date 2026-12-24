@@ -675,13 +675,13 @@ only holds the default SQLite file).
 | `jllm.store` | `sql` or `file` (anything else stops the start); default: `sql` with the starter, else `file` |
 | `jllm.sql.url` | JDBC url; its scheme alone picks the database: `jdbc:sqlite:`, `jdbc:mysql:` or `jdbc:postgresql:` (others rejected). Default: SQLite `<jllm.webauth-dir>/jllm.db`, else `data/jllm.db` |
 | `jllm.sql.user`, `jllm.sql.password`, `jllm.sql.pool` | credentials (use `${ENV}`), pool size (SQLite 1, others 10) |
-| `jllm.sql.seed` | default true: a new database gets the users admin, poweru, guest (as `scripts/release/template/webauth`) |
+| `jllm.sql.seed` | default true: a new database gets the users admin, poweru, guest (as `dist/template/webauth`) |
 | `jllm.sql.driver-dir` | folder of the MySQL/PostgreSQL driver jar; default `lib-ext`, then `.downloaded-libs/<db>/<version>` |
 | `JLLM_TOKEN_KEY` (environment) | encrypts stored OAuth tokens; unset = in clear |
 
 MySQL and PostgreSQL drivers are not bundled: run
-`scripts/setup/setup` (checkout) or `setup` / `fetch-sql-driver` (release); see the
-[starter README](../../frameworks/jllm-sql-spring-starter/README.md). Plain JDBC: no JPA, Hibernate or Spring Data.
+`dev/setup` (checkout) or `setup` / `fetch-sql-driver` (release); see the
+[starter README](../../libs/frameworks/jllm-sql-spring-starter/README.md). Plain JDBC: no JPA, Hibernate or Spring Data.
 
 ### Front-end contract
 

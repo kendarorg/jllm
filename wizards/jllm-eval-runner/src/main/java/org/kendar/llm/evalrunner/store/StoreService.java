@@ -214,7 +214,8 @@ public final class StoreService {
         }
     }
 
-    private static void deleteTree(Path p) {
+    /** Deletes a file or a folder with everything in it (links are not followed); nothing when it is not there. */
+    public static void deleteTree(Path p) {
         if (!Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             return;
         }

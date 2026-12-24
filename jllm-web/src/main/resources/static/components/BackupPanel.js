@@ -82,7 +82,7 @@ export default {
       toast('Maintenance ' + (on ? 'entering' : 'off'), 'success');
     });
     const hasSection = n => report.value && report.value.sections.some(s => s.section === n);
-    onMounted(() => { refresh(); timer = setInterval(() => { poll(); loadMaint().catch(() => {}); }, 2000); });
+    onMounted(() => { refresh().catch(() => {}); timer = setInterval(() => { poll().catch(() => {}); loadMaint().catch(() => {}); }, 2000); });
     onUnmounted(() => clearInterval(timer));
     return {SECTIONS, opts, maint, maintMessage, list, source, report, task, restoreOpts, busy, secretsOk, needsPassphrase, download, keepOnServer, removeBackup,
       validateServer, validateUpload, restore, setMaint, refresh, size, hasSection, enc};

@@ -1,5 +1,5 @@
 # jllm-web image: non-root, read-only root file system (writable: /data volume and /tmp tmpfs), no secrets baked in.
-# Build with scripts/tools/build-web-image.sh (stages the jar and the SQL store jars in the build context, here
+# Build with docker/build-web-image.sh (stages the jar and the SQL store jars in the build context, here
 # target/web-image). Base pinned by digest (eclipse-temurin 21.0.9_10-jre-noble); update tag and digest together.
 ARG BASE=eclipse-temurin:21.0.9_10-jre-noble@sha256:d3eb69add1874bc785382d6282db53a67841f602a1139dee6c4a1221d8c56568
 

@@ -120,11 +120,12 @@ public final class MiniScore {
         }
         Map<String, String> env = new LinkedHashMap<>();
         env.put("PYTHONUTF8", "1");
-        if (windows) { // swebench 4.x imports the POSIX-only `resource`
-            String shim = repo.resolve("eval").resolve("jllm-swe").resolve("winshim").toString();
-            String old = System.getenv("PYTHONPATH");
-            env.put("PYTHONPATH", shim + File.pathSeparator + (old == null ? "" : old));
-        }
+        // harnessfix: test output that is not UTF-8 is scored instead of crashing (and, on Windows, LF scripts);
+        // winshim, Windows only: swebench 4.x imports the POSIX-only `resource`
+        Path swe = repo.resolve("eval").resolve("jllm-swe");
+        String old = System.getenv("PYTHONPATH");
+        env.put("PYTHONPATH", swe.resolve("harnessfix") + File.pathSeparator + (windows ? swe.resolve("winshim") + File.pathSeparator : "")
+                + (old == null ? "" : old));
         return new HarnessCall(cmd, env, abs.getParent());
     }
 

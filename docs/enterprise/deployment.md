@@ -58,7 +58,7 @@ sessions:
 
 - Chat, sub-agent and state stores are ports (`ChatSessionStore`, `SubAgentRunLog`, `StateStore`).
 - Users, roles, skills and login sessions have repository interfaces in `jllm-harness`. `jllm-sql-spring-starter`
-  ([README](../../frameworks/jllm-sql-spring-starter/README.md)) implements them, and the chat, state, settings, trust and token
+  ([README](../../libs/frameworks/jllm-sql-spring-starter/README.md)) implements them, and the chat, state, settings, trust and token
   stores, in SQL: SQLite (default, bundled), MySQL or PostgreSQL,
   chosen by the scheme of `jllm.sql.url` alone; plain JDBC, no JPA/Hibernate/Spring Data. The release ships it in
   `lib-ext/sql` (SQL by default; `jllm.store=file` keeps the files). The MySQL (GPL) and PostgreSQL drivers are not
@@ -87,15 +87,17 @@ sessions:
   tools (shell commands, file edits, outside calls) for the same turn, on the same workspace. The first node stops its
   run only when it reaches Redis again. The chat history is not overwritten: each chat row carries a version and every
   save is conditional on it, and a run's history save is refused once another writer changed the log the run started
-  from. The refused node logs an error and its run ends with an error event; the history the taking-over node saved
-  is kept. What the stale run did outside the history (tool effects, workspace changes, spend) is not undone. Keep
+  from: the first of the two saves wins. The refused node logs an error and its run ends with an error event. Either
+  node may save first: the taking-over node restarts the turn from its last finished step, so a cut-off node that is
+  near the end of the turn finishes first and its history is the one kept, while the taking-over run ends with the
+  error (the [multi-node test](open-test-recipes.md#multi-node-test) shows this case). What the stale run did outside the history (tool effects, workspace changes, spend) is not undone. Keep
   the network between the nodes and Redis reliable (Redis next to the nodes, a highly available Redis, alerting on
   `/api/health/ready` and on the Redis errors of the admin health detail) so this window stays rare; jllm does not
   fence the stale node's tool calls.
 - Flows survive restarts: a waiting run resumes without repeating finished steps, and a run that was walking when its node stopped goes on when that node starts again, or on another node once the node is no longer alive ([Runs, history and resume](../guides/workflow.md#12-runs-history-and-resume)).
 - Cluster coordination: `jllm.cluster=memory` (default) keeps sign-in handshakes, sign-in locks, rate-limit counters,
   sweep leadership and settings change signals in one process. `jllm.cluster=redis` shares them through Redis 6.2 or
-  later ([jllm-cluster-redis-spring-starter](../../frameworks/jllm-cluster-redis-spring-starter/README.md), shipped in
+  later ([jllm-cluster-redis-spring-starter](../../libs/frameworks/jllm-cluster-redis-spring-starter/README.md), shipped in
   `lib-ext/cluster`): an OIDC or OAuth callback may reach any node, a sign-in lock and a rate limit hold over every node,
   the user expiry sweep and the scheduled backup run on one node per period, and a settings change (kill switches,
   maintenance, disabled users, providers) reaches every node at once. It needs `jllm.store=sql`; the start fails
@@ -119,8 +121,8 @@ sessions:
   available too.
 - Each node exports its own metrics ([Observability](observability.md)): runs in progress on it, its containers per
   docker host, snapshot size and lag, failovers it took, its Redis errors and fail-open count.
-- Two-node test: `scripts/test/cluster_nodes.py` runs two nodes on one Redis, PostgreSQL, MinIO and Docker host and
-  kills nodes on purpose ([Two-node test](open-test-recipes.md#two-node-test)).
+- Multi-node test: `test/stack/cluster_nodes.py` runs three nodes on one Redis, PostgreSQL, MinIO and Docker host and
+  kills nodes and cuts services on purpose ([Multi-node test](open-test-recipes.md#multi-node-test)).
 
 ## Health probes
 
@@ -191,7 +193,7 @@ schema upgrades itself at start (versioned `Schema` steps; a database newer than
 - The SQL schema has a version (table `schema_version`, one row). `schema.sql` creates a new database at the current
   version; an older database is brought up by the migration steps above its version, in order, under the schema lock, so
   several nodes may start together. Each step is idempotent: one interrupted half way runs again at the next start. The
-  steps are listed in `Schema.STEPS` (`core/jllm-sql`); each release's notes say the version range.
+  steps are listed in `Schema.STEPS` (`libs/core/jllm-sql`); each release's notes say the version range.
 - Steps only go forward. A server refuses a database newer than itself (`The database schema is version N, newer than
   this server`): that is how a rollback without a database restore shows up.
 - Tested: `AbstractSqlStoresTest` sets a database back to versions 6, 7 and 9 and checks that the start reaches the
@@ -217,7 +219,7 @@ target before step 1.
 
 ## Container image and compose
 
-`docker/web/Dockerfile` builds the `jllm-web` image; `scripts/tools/build-web-image.sh [tag] [--skip-maven]` packages the
+`docker/web/Dockerfile` builds the `jllm-web` image; `docker/build-web-image.sh [tag] [--skip-maven]` packages the
 jar, stages it with the SQL store jars and the PostgreSQL driver manifest, and runs `docker build` (tag `jllm-web:<version>`).
 
 | Property | How |
@@ -231,6 +233,21 @@ jar, stages it with the SQL store jars and the PostgreSQL driver manifest, and r
 | Not in the image | GraalJS (`run_js`: mount a `lib-ext` folder and extend `-Dloader.path`) and the Docker CLI: the Docker sandbox needs a Docker host reachable by the CLI, which this image does not carry, so roles with `docker-isolated` or `docker-open` are not usable in it. Build a derived image with the Docker CLI and `DOCKER_HOST` (TLS, [SANDBOX](../guides/sandbox.md)) for that |
 
 Compose example: `deploy/compose/` (`compose.yaml`, `Caddyfile`, `.env.example`, `postgres-init/`, `litellm-config.yaml`).
+It takes its whole configuration from the environment and starts with the default settings; the administrator
+configures the rest in the admin screens.
+
+For a stack that starts already configured, the [guided setup](../getting-started/setup-wizard.md#docker-compose-bundle-web)
+writes a Docker Compose zip from its draft: the image with the jar, `lib-ext` and plugins, the database filled with the
+settings, roles and users of the wizard, the same proxy and hardening as here, a `.env` with generated secrets and,
+for 2 to 8 nodes, Redis and a MinIO snapshot store. It has no LiteLLM or Keycloak profile.
+
+The compose images (PostgreSQL, Caddy, LiteLLM, Keycloak) are pinned by `tag@sha256:digest` (the multi-arch index digest). To
+update one, change tag and digest together: `docker buildx imagetools inspect <image:tag>` prints `Digest:`, or without Docker
+`curl -sI -H "Accept: application/vnd.oci.image.index.v1+json" https://<registry>/v2/<repo>/manifests/<tag>` and read
+`Docker-Content-Digest` (ghcr.io needs an anonymous token from `https://ghcr.io/token?scope=repository:<repo>:pull`). The
+Docker bundle of the guided setup (`DockerBundle`) pins the same base, PostgreSQL and Caddy images, and a test of
+`jllm-setup` fails when they differ from `docker/web/Dockerfile` and `compose.yaml`: update both. LiteLLM and
+Keycloak no longer take `LITELLM_TAG` / `KEYCLOAK_TAG`.
 
 The compose images (PostgreSQL, Caddy, LiteLLM, Keycloak) are pinned by `tag@sha256:digest` (the multi-arch index digest). To
 update one, change tag and digest together: `docker buildx imagetools inspect <image:tag>` prints `Digest:`, or without Docker
@@ -239,7 +256,7 @@ update one, change tag and digest together: `docker buildx imagetools inspect <i
 Keycloak no longer take `LITELLM_TAG` / `KEYCLOAK_TAG`.
 
 ```sh
-scripts/tools/build-web-image.sh
+docker/build-web-image.sh
 cd deploy/compose
 cp .env.example .env          # set JLLM_TOKEN_KEY and POSTGRES_PASSWORD (openssl rand -base64 32), JLLM_HOST, JLLM_PUBLIC_URL
 docker compose up -d          # jllm-web + postgres + caddy

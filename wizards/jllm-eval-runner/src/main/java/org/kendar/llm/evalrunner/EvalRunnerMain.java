@@ -18,6 +18,8 @@ import java.util.concurrent.CountDownLatch;
  */
 public final class EvalRunnerMain {
 
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     private EvalRunnerMain() {
     }
 
@@ -80,7 +82,7 @@ public final class EvalRunnerMain {
 
     private static String newToken() {
         byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
+        RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }

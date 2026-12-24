@@ -446,3 +446,33 @@ textarea {
     content: "▸ ";
     color: var(--muted);
 }
+
+.info {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-left: 6px;
+    padding: 0;
+    border: 1px solid var(--muted);
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    font: italic 700 11px/1 serif;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.info:hover, .info:focus-visible {
+    color: var(--card);
+    background: var(--muted);
+}
+
+.help-dialog {
+    max-width: 480px;
+}
+
+.help-dialog p {
+    white-space: pre-wrap;
+}

@@ -15,7 +15,6 @@ import java.util.stream.Stream;
  * The images, built on the daemon from a context tar on stdin (nothing is bind-mounted), once per tag.
  * <pre>
  *     agent   python 3.12 with upstream's task toolchain + git + sqlite3 + node 22 + ripgrep; the jar and the JRE are put into each container
- *     mini    the agent image + mini-swe-agent
  *     grader  upstream's docker/grader/Dockerfile unchanged, context = only the files it COPYs; tagged with the upstream commit
  * </pre>
  */
@@ -34,8 +33,6 @@ public final class Images {
             COPY --from=node /usr/local/bin/node /usr/local/bin/node
             ENV PYTHONDONTWRITEBYTECODE=1 GIT_TERMINAL_PROMPT=0
             """;
-    public static final String MINI_TAG = "jllm-hb-mini:2";
-    static final String MINI_DOCKERFILE = "FROM " + AGENT_TAG + "\nARG MINI_VERSION=\nRUN pip install --no-cache-dir \"mini-swe-agent${MINI_VERSION}\"\n";
     static final List<String> GRADER_FILES = List.of("docker/grader/Dockerfile", "docker/grader/requirements.lock",
             "docker/grader/grade_entrypoint.py", "src/harnessbench/__init__.py");
     static final String GRADER_DOCKERFILE = "docker/grader/Dockerfile";
@@ -57,14 +54,6 @@ public final class Images {
             build(docker, AGENT_TAG, "Dockerfile", new Tar().file("Dockerfile", AGENT_DOCKERFILE.getBytes(StandardCharsets.UTF_8)), log);
         }
         return AGENT_TAG;
-    }
-
-    public static String ensureMini(DockerCli docker, Consumer<String> log) {
-        ensureAgent(docker, log);
-        if (!docker.imageExists(MINI_TAG)) {
-            build(docker, MINI_TAG, "Dockerfile", new Tar().file("Dockerfile", MINI_DOCKERFILE.getBytes(StandardCharsets.UTF_8)), log);
-        }
-        return MINI_TAG;
     }
 
     /** The grader context: {@link #GRADER_FILES} and every file of {@code src/harnessbench/grading} (no caches). */

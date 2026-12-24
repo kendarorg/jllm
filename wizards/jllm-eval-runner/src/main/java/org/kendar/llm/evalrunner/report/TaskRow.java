@@ -12,11 +12,13 @@ import java.util.List;
  * @param calls model calls seen by the trial's proxy
  * @param callsWithUsage of those, the calls that came back with usage data
  * @param harness the token figures the harness reported itself, for comparison; null when there are none
+ * @param level the harness-bench level of the task ({@code base}, {@code lev1}, {@code lev2}); null elsewhere and in runs
+ *              from before the levels
  */
 public record TaskRow(String taskId, Boolean passed, String outcome, long turns, double costUsd, long durationMs,
                       List<String> overCap, String error, long trial, long denied, Long patchBytes, Long patchFiles,
                       long tokensIn, long tokensOut, long cacheRead, long cacheWrite, long thinking, String thinkingSource,
-                      long calls, long callsWithUsage, HarnessUsage harness) {
+                      long calls, long callsWithUsage, HarnessUsage harness, String level) {
 
     /**
      * The token figures of a harness, each part as the harness reports it.
@@ -32,7 +34,7 @@ public record TaskRow(String taskId, Boolean passed, String outcome, long turns,
 
     /** A row with the defaults of the Python dataclass for everything after the outcome. */
     public static TaskRow of(String taskId, Boolean passed, String outcome) {
-        return new TaskRow(taskId, passed, outcome, 0, 0.0, 0, List.of(), null, 1, 0, null, null, 0, 0, 0, 0, 0, null, 0, 0, null);
+        return new TaskRow(taskId, passed, outcome, 0, 0.0, 0, List.of(), null, 1, 0, null, null, 0, 0, 0, 0, 0, null, 0, 0, null, null);
     }
 
     public long tokens() {

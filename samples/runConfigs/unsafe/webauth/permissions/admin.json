@@ -1,8 +1,0 @@
-{
-  "tools" : [ "*" ],
-  "approval" : "off",
-  "readOnly" : false,
-  "sandbox" : {
-    "kind" : "docker-open"
-  }
-}

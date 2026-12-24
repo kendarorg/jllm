@@ -243,7 +243,8 @@ features. Model streaming moved out of `FUTURE.md` (since removed; see `docs/ent
   loop was rewritten with cancellation support.
 - **Web settings:** system-prompt files (append or replace), plugin enable/disable, and prices for cost estimates.
 - **Module layout:** the library split into `core/` (`jllm-commons`, `jllm-harness`, `jllm-fs`, `jllm-webbrowse`,
-  `jllm-apimcp`, `jllm-test-support`) and `plugins/` (`jllm-pdf`, `jllm-docs`, `jllm-js`). Version `1.1.0-jllm`.
+  `jllm-apimcp`, `jllm-test-support`) and `plugins/` (`jllm-pdf`, `jllm-docs`, `jllm-js`), both under `libs/` since
+  section 35. Version `1.1.0-jllm`.
 
 ## 14. OAuth for MCP servers and REST APIs
 Authorization code, device code and client credentials, shared or per user. The browser flow runs through `/api/oauth`
@@ -281,7 +282,7 @@ SQL, can be plugged in without touching controllers or the harness. File impleme
 - Docs: `guides/workflow.md`.
 
 ## 17. Distribution and documentation
-- **Release:** `scripts/release/release.sh` and `release.ps1` build a distribution from `scripts/release/template` (run scripts,
+- **Release:** `dist/release.sh` and `release.ps1` build a distribution from `dist/template` (run scripts,
   sample settings, users, roles and an example flow). Poms carry the metadata for Maven Central, and signing and
   publishing live in the `deploy` profile (`docs/sign_and_distribute.md`).
 - **Docs reorganized** into `getting-started/`, `guides/`, `reference/`, `enterprise/` and `comparisons/`, with
@@ -515,7 +516,7 @@ Branch `15-litellm-integration` (two commits, `eb0b7e8a` and `9b8b7d94`). No bac
 - **Health:** `HealthApi` and `HealthChecks` with a `HealthController` in the Spring starter. An alerting recipe lists
   the log and endpoint signals and marks the gaps (`enterprise/alerting.md`).
 - **Fake provider:** `jllm-harness-llm-fake` (provider `fake`, model `echo`): offline and deterministic, scripted
-  replies, tool calls and latency. Used for permission-matrix, robustness and safety tests and for the `samples/fakeLlm`
+  replies, tool calls and latency. Used for permission-matrix, robustness and safety tests and for the `deploy/demo`
   Docker demo (with a fake OpenAI server). The chat id is now passed through to the calls that need it.
 - **Errors:** a `HarnessException` / `HarnessFailure` hierarchy replaces ad-hoc exceptions
   (`LoginRequiredException`, `TokenCipher` and others); `CONTRIBUTING.md` states the rule.
@@ -539,7 +540,7 @@ Branch `15-litellm-integration` (two commits, `eb0b7e8a` and `9b8b7d94`). No bac
   `jllm-trace` (per-run JSONL trace), with the Spring starters `jllm-otel-spring-starter` and
   `jllm-micrometer-spring-starter`; `jllm-audit-siem` forwards the audit trail to a SIEM.
 - **Supply chain and tests:** `docker/web/Dockerfile` for the web image; Trivy scans of the sandbox and web images in
-  `.github/workflows/supply-chain.yml`; `scripts/test` (`zap_baseline.py`, `load_test.py`, `litellm_smoke.py`,
+  `.github/workflows/supply-chain.yml`; `test/stack` (`zap_baseline.py`, `load_test.py`, `litellm_smoke.py`,
   `stack.py`); issue template `.github/ISSUE_TEMPLATE/pilot-feedback.yml`.
 - **Atomic budget admission:** `SpendingManager` replaces `UserSpendRepository` (`FileSpendingManager`, `SqlSpendingManager`): a turn is
   begun before the model call (admitted while the spend, turns in flight included, is below the limit; one turn more is
@@ -645,8 +646,8 @@ compatibility was kept.
   `jllm.snapshot.size|added|duration{reason}`, `jllm.snapshot.lag{outcome}`, and in `MicrometerPlugin`
   `jllm.cluster.errors` (`Cluster.errorCount`, counted by `RedisBackend` and the stream and signal readers) and
   `jllm.cluster.fail.open`. Every node exports its own values.
-- **Two-node test:** `deploy/compose/test/compose.cluster.yaml` (Redis, PostgreSQL, MinIO on loopback; test only) and
-  `scripts/test/cluster_nodes.py` run two node processes of the jar on the `fake` provider and kill nodes on purpose:
+- **Two-node test:** `test/compose/compose.cluster.yaml` (Redis, PostgreSQL, MinIO on loopback; test only) and
+  `test/stack/cluster_nodes.py` run two node processes of the jar on the `fake` provider and kill nodes on purpose:
   shared sessions, provider, snapshot store and kill switch; lockout across nodes; a run watched from the other node;
   kill mid-run (takeover, catch-up from the last event id, restart under the same id); kill while holding a container
   (the other node reaches it); Redis stopped and back; sweep leader change; a deleted user leaves no container. 40 of 40
@@ -746,6 +747,37 @@ path. Checked against the code, these were changed:
 
 Two points of the review did not hold against the code: web fetch already blocks local addresses by default
 (`web.blockLocalHost`), and the backup snapshot already had a unique id before the record was written.
+
+## 35. Docker Compose bundle and the `libs/` folder
+- **Docker Compose bundle:** the guided setup writes, for the web, a zip that starts the configured jllm-web with
+  `docker compose up -d --build` (`DockerBundle`): the image with the jar, `lib-ext` (GraalJS without the macOS and
+  Windows isolates) and plugins; the database filled from the draft (PostgreSQL or MySQL through an init image, SQLite
+  as a seed copied to the data volume); a Caddy TLS proxy; a `.env` with a generated token key and passwords. Files are
+  built into images, never bind-mounted, so a remote Docker host works. The zip goes to the draft folder and the file
+  manager opens on it. The host Docker socket is mounted only on request, with the Docker CLI in the image.
+- **Several nodes:** 2 to 8 nodes add Redis and MinIO; the snapshot store pointing at MinIO is seeded into the
+  database, so every node shares it from the first start. Checked on a two-node stack: sessions on both nodes, a
+  stopped node skipped by the proxy.
+- **Found by running the bundles:** the token key must be standard base64, SQLite JDBC and GraalJS load native
+  libraries from `/tmp` (the tmpfs needs `exec`), GraalJS needs a writable resource cache, and in a container the
+  `shared-local` sandbox cannot run commands (no bwrap).
+- **Layout:** `core/`, `plugins/`, `web/`, `frameworks/` and `jacoco/` moved under `libs/`; the front ends, wizards,
+  eval, docker, deploy, samples and scripts stay at the root.
+
+## 36. Failure and disaster recovery drills
+- **Multi-node test:** `test/stack/cluster_nodes.py` runs three nodes. PostgreSQL and MinIO sit behind a TCP gate of the
+  script, and one node reaches Redis through its own, so an outage is a cut that keeps the services' data. New checks:
+  PostgreSQL cut and back, the snapshot store cut (a sandbox run still finishes, snapshots resume), and a node cut from
+  Redis with a run in flight (another node takes it over; the cut-off node is ready again once it reaches Redis).
+  `--report FILE` writes the evidence as JSON (commit, jar SHA-256, checks with times, measured times).
+- **Disaster recovery drill:** `test/stack/dr_drill.py` loses a whole two-node site and rebuilds it twice, from a
+  PostgreSQL dump and from the jllm archive, and measures each recovery time; runbook in
+  [Disaster recovery](../enterprise/disaster-recovery.md). `.github/workflows/cluster-drills.yml` runs both on release tags.
+- **Found by the drills:** the dry run compared a sandbox workspace snapshot by its zip size against the snapshot's
+  workspace size, so it always said `replaced`; it now compares the bytes of the files. During a partial partition the
+  cut-off node can save the chat first, and then the taking-over run is the one refused: the docs said the opposite.
+  The stream watcher of the test replayed earlier runs and matched their results; it now reads only its own run, and
+  answers the tool confirmation the injection guard asks for once a chat holds tool output.
 
 ## Overall direction
 - **Where it lives:** an embedded component, then a standalone library with a CLI, then a web front end, then a

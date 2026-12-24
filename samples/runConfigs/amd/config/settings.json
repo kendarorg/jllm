@@ -1,4 +1,0 @@
-{
-  "sandbox": { "docker": { "allowInsecure": true } },
-  "execution": { "maxParallel": 4 }
-}

@@ -25,7 +25,7 @@
             control = h('input', attrs);
         }
         return h('label', { class: 'field' + (o.wide ? ' wide' : '') }, [
-            h('span', { class: 'label' }, label),
+            h('span', { class: 'label' }, [label, S.help.button(label, o.help)]),
             o.hint ? h('span', { class: 'hint' }, o.hint) : null,
             control
         ]);
@@ -34,7 +34,7 @@
     function select(label, value, options, onChange, opts) {
         const o = opts || {};
         return h('label', { class: 'field' + (o.wide ? ' wide' : '') }, [
-            h('span', { class: 'label' }, label),
+            h('span', { class: 'label' }, [label, S.help.button(label, o.help)]),
             o.hint ? h('span', { class: 'hint' }, o.hint) : null,
             h('select', {
                 value: value == null ? '' : value,
@@ -54,6 +54,7 @@
                 onChange: (e) => onChange(e.target.checked)
             }),
             h('span', label),
+            S.help.button(label, o.help),
             o.hint ? h('span', { class: 'hint' }, o.hint) : null
         ]);
     }
@@ -112,7 +113,7 @@
         picker.suffix = opts.suffix || null;
         picker.onPick = onPick;
         picker.error = '';
-        listFolder(current || '');
+        listFolder(current || '').catch(e => { picker.error = e.message; });
     }
 
     function pick(path) {
@@ -136,13 +137,13 @@
                     h('input', {
                         value: picker.typed,
                         onInput: (e) => { picker.typed = e.target.value; },
-                        onKeydown: (e) => { if (e.key === 'Enter') { listFolder(picker.typed); } }
+                        onKeydown: (e) => { if (e.key === 'Enter') { listFolder(picker.typed).catch(e => { picker.error = e.message; }); } }
                     }),
                     button('Go', () => listFolder(picker.typed)),
                     button('Up', () => listFolder(picker.parent), { disabled: !picker.parent }),
                     picker.roots.length > 1 ? h('select', {
                         value: '',
-                        onChange: (e) => { if (e.target.value) { listFolder(e.target.value); } }
+                        onChange: (e) => { if (e.target.value) { listFolder(e.target.value).catch(e => { picker.error = e.message; }); } }
                     }, [h('option', { value: '' }, 'Drive…')].concat(picker.roots.map((r) => h('option', { value: r, key: r }, r)))) : null
                 ]),
                 notice('error', picker.error),
@@ -181,7 +182,7 @@
             attrs.onChange = (e) => o.onChange(e.target.value);
         }
         return h('label', { class: 'field' + (o.wide === false ? '' : ' wide') }, [
-            h('span', { class: 'label' }, label),
+            h('span', { class: 'label' }, [label, S.help.button(label, o.help)]),
             o.hint ? h('span', { class: 'hint' }, o.hint) : null,
             h('div', { class: 'path-row' }, [
                 h('input', attrs),

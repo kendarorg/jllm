@@ -53,7 +53,8 @@ public record RunReport(RunInfo info, List<TaskRow> rows) {
                     nullableLong(x.get("patch_files")), x.path("tokens_in").asLong(0), x.path("tokens_out").asLong(0),
                     x.path("cache_read").asLong(0), x.path("cache_write").asLong(0), x.path("thinking").asLong(0),
                     x.hasNonNull("thinking_source") ? x.get("thinking_source").asText() : null, x.path("calls").asLong(0),
-                    x.path("calls_with_usage").asLong(0), harnessUsage(x.get("harness_usage"))));
+                    x.path("calls_with_usage").asLong(0), harnessUsage(x.get("harness_usage")),
+                    x.hasNonNull("level") ? x.get("level").asText() : null));
         }
         return new RunReport(info, rows);
     }

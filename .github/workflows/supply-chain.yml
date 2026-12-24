@@ -45,13 +45,13 @@ jobs:
             .downloaded-libs/graal
             .downloaded-libs/mysql
             .downloaded-libs/postgres
-          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'dev/setup*', 'dist/template/fetch-sql-driver*', 'dist/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
           restore-keys: |
             setup-libs-${{ runner.os }}-
       # License check: report only (no failing policy yet); the third-party list is uploaded as an artifact.
       - name: License report
         run: |
-          scripts/setup/setup.sh --accept-license --no-build
+          dev/setup.sh --accept-license --no-build
           mvn -B -ntp -DskipTests install org.codehaus.mojo:license-maven-plugin:2.4.0:aggregate-add-third-party -Dlicense.outputDirectory=target/licenses
       - uses: actions/upload-artifact@v4
         with:
@@ -107,13 +107,13 @@ jobs:
             .downloaded-libs/graal
             .downloaded-libs/mysql
             .downloaded-libs/postgres
-          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'scripts/setup/*', 'scripts/release/graaljs/*', 'core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+          key: setup-libs-${{ runner.os }}-${{ hashFiles('pom.xml', 'dev/setup*', 'dist/template/fetch-sql-driver*', 'dist/graaljs/*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
           restore-keys: |
             setup-libs-${{ runner.os }}-
       - name: Set up GraalJS (build prerequisite)
-        run: scripts/setup/setup.sh --accept-license --no-build
+        run: dev/setup.sh --accept-license --no-build
       - name: Build web image
-        run: scripts/tools/build-web-image.sh jllm-web:scan
+        run: docker/build-web-image.sh jllm-web:scan
       - name: Trivy scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:

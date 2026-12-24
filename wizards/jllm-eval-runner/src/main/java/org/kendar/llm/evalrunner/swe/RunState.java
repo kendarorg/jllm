@@ -86,7 +86,7 @@ public final class RunState {
     }
 
     public synchronized RunInfo runInfo() {
-        return new RunInfo("swe", path.getParent().getFileName().toString(), info.path("date").asText(), SweRunner.modelName(spec), "jllm",
+        return new RunInfo("swe", path.getParent().getFileName().toString(), info.path("date").asText(), SweRunner.modelName(spec), "mini".equals(spec.agent()) ? "mini-swe-agent" : spec.agent(),
                 info.path("commit").asText(), info.get("params"), scored ? "Resolved" : "Patch", unfinishedLocked(), spec.capped(),
                 spec.fake() != null, null);
     }
@@ -137,6 +137,11 @@ public final class RunState {
         save();
     }
 
+    private static TaskRow.HarnessUsage harness(com.fasterxml.jackson.databind.JsonNode u) {
+        return u == null || !u.isObject() ? null : new TaskRow.HarnessUsage(u.path("input").asLong(0), u.path("output").asLong(0),
+                u.path("thinking").asLong(0), u.path("cache_read").asLong(0), u.path("cache_write").asLong(0));
+    }
+
     synchronized List<TaskRow> taskRows() {
         List<TaskRow> out = new ArrayList<>();
         for (ObjectNode r : rows) {
@@ -153,7 +158,9 @@ public final class RunState {
                     r.hasNonNull("patch_bytes") ? r.get("patch_bytes").asLong() : null,
                     r.hasNonNull("patch_files") ? r.get("patch_files").asLong() : null,
                     r.path("tokens_in").asLong(0), r.path("tokens_out").asLong(0), r.path("cache_read").asLong(0),
-                    r.path("cache_write").asLong(0), 0, null, 0, 0, null));
+                    r.path("cache_write").asLong(0), r.path("thinking").asLong(0),
+                    r.hasNonNull("thinking_source") ? r.get("thinking_source").asText() : null, r.path("calls").asLong(0),
+                    r.path("calls_with_usage").asLong(0), harness(r.get("harness_usage")), null));
         }
         return out;
     }

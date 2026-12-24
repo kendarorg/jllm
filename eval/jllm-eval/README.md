@@ -12,16 +12,19 @@ The **jllm-eval** page of [jllm-eval-runner](../../wizards/jllm-eval-runner/READ
 model (target) and a judge that each pick their own provider, model, endpoint and key. The fast model is the target.
 
 ```
-.\wizards\run-eval-runner.ps1        # Windows
-wizards/run-eval-runner.sh           # Linux, macOS
+.\dev\run-eval-runner.ps1        # Windows
+dev/run-eval-runner.sh           # Linux, macOS
 ```
 
-On the page: a preset (or `none`), then the `TARGET_*`, `JUDGE_*` and run settings below as form fields. A field wins
-over the preset; a blank field shows the preset's value. The page shows the Maven command before it starts. The
+On the page: the `TARGET_*`, `JUDGE_*` and run settings below as form fields, filled from the runner's active preset
+(chosen on the Environment page, shared by every bench). The page shows the Maven command before it starts. The
 runner checks that each endpoint answers and serves the model before starting Maven. The output goes to the job log
 (Jobs page, `eval/results/_runner/<job>.log`).
 
 Without a model: `mvn -Peval -pl eval/jllm-eval -am test -Dgroups=unit`.
+
+Without the runner: `mvn -Peval -pl eval/jllm-eval -am test` plus the properties and environment the page shows in its
+Maven command (the GraalJS set of `dev/setup.sh` must be in `.downloaded-libs`).
 
 ### Providers
 
@@ -36,10 +39,10 @@ Without a model: `mvn -Peval -pl eval/jllm-eval -am test -Dgroups=unit`.
 model and refuses to start naming the missing one. `*_BASE` is the machine address only (`scheme://host[:port]`); the
 runner adds the API path `/v1`.
 
-### Presets (`presets/*.env`)
+### Presets (`../presets/*.env`, shared by every eval)
 
-A preset is a file of `NAME=VALUE` lines with the settings below (`#` starts a comment). A form field wins over the
-preset. Presets must not contain keys: the runner refuses any `*API_KEY*` line.
+A preset is a file of `NAME=VALUE` lines with the settings below (`#` starts a comment). Choosing it as the active preset
+fills the forms; a value changed in the form wins. Presets must not contain keys: the runner ignores any `*API_KEY*` line.
 
 | Preset | Target | Judge |
 |---|---|---|
@@ -167,7 +170,7 @@ not converted: the loader fails with a message, delete them.
   (description, checks, thresholds and the configuration after the case customisation; code in a case harness
   callback cannot be hashed, the commit and diff hash cover it) and the run metadata.
 - the k list, the dirty-tree policy, and the run_js engine found (`isolated` or `constrained`, edition, version, the
-  `jllm.graal.dir` folder (`.downloaded-libs/graal/<version>`, set by `scripts/setup/setup`)).
+  `jllm.graal.dir` folder (`.downloaded-libs/graal/<version>`, set by `dev/setup`)).
 
 `eval.dirtyTree` (`DIRTY_TREE` on the runner page): `refuse` stops before the warm-up call and lists the changed
 files; `warn` (default) runs, logs a banner and marks `run.json`, `summary.json` and the report; `allow` runs without a
@@ -180,7 +183,8 @@ dirty marker, the version and the short settings hash; the merged report adds a 
    deploy it from the runner's **llama.cpp server** page (action `up`, model `strong`, the docker host): it checks the
    remote docker host and GPU, loads the model, waits for it and prints the settings to use (see
    [Guided server setup](#guided-server-setup)).
-2. Pick or write a preset in `presets/` and start the run from the runner's **jllm-eval** page (see
+2. Pick or write a preset in `presets/`, make it the active preset on the runner's Environment page and start the run
+   from the **jllm-eval** page (see
    [Running](#running)).
 
 `TEST_GROUPS` selects the test groups: `smoke`, `full`, `strategy` or `compaction` (the long sessions that force
@@ -361,7 +365,7 @@ chosen with `LLM_ENV`), follow all the points:
    (`http://192.168.1.96:8080`, no `/v1`), `TARGET_MODEL` to that id and `TARGET_CTX_TOKENS` not larger than `n_ctx`.
 6. The judge is Sonnet 5.5 through the Anthropic API: set `JUDGE_API_KEY` or `ANTHROPIC_API_KEY` on the runner's
    Environment page (or in the shell the runner starts from). The target key is always `none`.
-7. On the runner's jllm-eval page choose the preset and run with the **Test groups** field set, in this order, so a
+7. Make that preset the active one on the runner's Environment page, then on the jllm-eval page run with the **Test groups** field set, in this order, so a
    setup mistake costs little: `unit`, then `smoke`, then `full`, then `strategy`.
 
    The runner checks the endpoint first; if it stops, the log names the role and the address: unreachable

@@ -621,8 +621,8 @@ under. There is no global cap: reaping is by role policy only.
 | `idleMinutes` | inactivity before the action; `0` = never |
 | `action` | `stop`, `backup-remove` (back up, then remove; restored on next use) or `remove` |
 | `retentionDays` | how long a backup is kept |
-| `maxWorkspaceBytes` | quota of the workspace volume (default 1 GiB, `0` = no limit), checked at backup and by the sweep; a backup over it is refused and the container kept. Docker has no portable volume quota: it is enforced by these checks, not by the filesystem. File tools refuse writes over the quota; shell commands are not blocked (documented limit, by decision) |
-| `maxImageBytes` | largest `docker commit` image kept (default 2 GiB, `0` = no limit); over it the image is removed and only the workspace zip is kept |
+| `maxWorkspaceBytes` | quota of the workspace volume (default 1 GiB, `0` = no limit), checked at backup and by the sweep; a backup over it is refused and the container kept. Docker has no portable volume quota: it is enforced by these checks, not by the filesystem. File tools refuse writes over the quota; shell commands are not blocked (documented limit, by decision). The daemon's own upload limit (`JLLM_MAX_UPLOAD`, restore and file-write size) is set from this value at container creation, so a workspace a backup is allowed to save is never one a restore then refuses. Set globally (`sandbox.docker.cleanup.maxWorkspaceBytes`, as MB in the setup wizard) or per role (Administration, Roles, Sandbox) |
+| `maxImageBytes` | largest `docker commit` image kept (default 2 GiB, `0` = no limit); over it the image is removed and only the workspace zip is kept. Set globally (`sandbox.docker.cleanup.maxImageBytes`, as MB in the setup wizard) or per role (Administration, Roles, Sandbox) |
 | `keepImages` | backup images kept besides the newest one (default `0`, at most 100). Each backup commits a new image (`jllm-backup/<kind>-<owner>:g<generation>`); once its record is stored, the owner's older images on that docker host beyond this number are removed. Only the newest is used to start a container: older ones are for manual recovery. Set globally (`sandbox.docker.cleanup.keepImages`, also in the setup wizard) or per role (Administration, Roles, Sandbox) |
 
 A workspace found over `maxWorkspaceBytes` (by the sweep, or after a scope migration) is flagged: the file tools refuse
@@ -671,7 +671,7 @@ memory, and deleted once stored.
 ### Workspace snapshot store
 
 Where the workspaces of the web containers are kept when no container holds them, shared by every node
-(`core/jllm-snapshot`, port `WorkspaceSnapshotStore`: `save`, `restore`, `list`, `latest`, `owners`, `delete`,
+(`libs/core/jllm-snapshot`, port `WorkspaceSnapshotStore`: `save`, `restore`, `list`, `latest`, `owners`, `delete`,
 `deleteOwner`, `applyRetention`, `ping`). It stores files only; which conversation step a snapshot belongs to is a row of
 `workspace_snapshots` in SQL (`SqlSnapshotLinks`: chat, step, reason, owner, snapshot id, backend, time, size, bytes
 added, duration; in memory with the file store).
@@ -937,7 +937,7 @@ A real-container integration test, `DockerWslIntegrationTest`, runs only on requ
 distribution: `mvn test -DargLine="-Djllm.it.wsl=Ubuntu"`. It uses remote mode (Windows paths cannot be bind-mounted into
 WSL's docker) and removes the containers it creates.
 
-The Python tests (`python -m unittest core/jllm-harness-sandbox-docker/src/test/python/test_sandbox_agent.py`) cover the token, the
+The Python tests (`python -m unittest libs/core/jllm-harness-sandbox-docker/src/test/python/test_sandbox_agent.py`) cover the token, the
 environment, execution, the jail and the endpoints; they need `python` and `sh`.
 
 ### Web application: file explorer
@@ -983,7 +983,7 @@ network of its own. It runs in an embedded GraalJS engine and its only view of t
   file tools). The tool calls of a script go through the chat's runner (`RunJsTool.run` calls the catalog with the chat's
   context), never a runner of their own; there is no setting for it.
 - Limits: per-call and total wall time, tool calls per script, concurrent runs, heap, isolate memory, allocation budget.
-- GraalJS is not shipped in the jars; it is fetched by `scripts/setup/setup` / `fetch-graaljs` into `lib-ext/`. Without it the
+- GraalJS is not shipped in the jars; it is fetched by `dev/setup` / `fetch-graaljs` into `lib-ext/`. Without it the
   plugin registers nothing and `run_js` is absent.
 
 It does not remove `bash`: a role that has `bash` still has the host (local runner) or the container. A role with `run_js`

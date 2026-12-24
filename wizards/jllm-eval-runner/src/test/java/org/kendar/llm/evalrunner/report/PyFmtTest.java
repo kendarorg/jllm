@@ -11,6 +11,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class PyFmtTest {
     @Test
+    void costIsADashWhenUnknownOrUnpriced() {
+        assertEquals("-", PyFmt.cost(null, 10L, 2));
+        assertEquals("-", PyFmt.cost(0.0, 10L, 2));
+        assertEquals("0.00", PyFmt.cost(0.0, 0L, 2));
+        assertEquals("0.00", PyFmt.cost(0.0, null, 2));
+        assertEquals("1.2500", PyFmt.cost(1.25, 10L, 4));
+    }
+
+    @Test
     void fixedRoundsTheBinaryValueHalfEven() {
         assertEquals("0.12", PyFmt.fixed(0.125, 2));
         assertEquals("2.67", PyFmt.fixed(2.675, 2));

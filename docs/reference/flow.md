@@ -1,6 +1,6 @@
 # jllm-harness: flow
 
-Source of truth: `src/main/java/org/kendar/llm/harness` (modules `core/jllm-harness` and `core/jllm-commons`). Class names below are real; line-level details can drift, re-check against code when changing behavior.
+Source of truth: `src/main/java/org/kendar/llm/harness` (modules `libs/core/jllm-harness` and `libs/core/jllm-commons`). Class names below are real; line-level details can drift, re-check against code when changing behavior.
 
 ## 1. Components
 

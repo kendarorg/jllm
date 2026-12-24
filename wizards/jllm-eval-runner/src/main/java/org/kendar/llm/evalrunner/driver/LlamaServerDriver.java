@@ -45,7 +45,7 @@ final class LlamaServerDriver implements Driver {
         if (!Files.isRegularFile(envFile)) {
             throw RunnerException.badRequest(context.workspace().relative(envFile) + " not found");
         }
-        Map<String, String> cfg = new LinkedHashMap<>(JllmEvalDriver.readPreset(envFile));
+        Map<String, String> cfg = new LinkedHashMap<>(JllmEvalDriver.readEnvFile(envFile));
         Map<String, String> form = Map.of("MODELS_DIR", c.value("modelsDir"), "CACHE_DIR", c.value("cacheDir"),
                 "LLAMA_PORT", c.value("port"));
         for (String name : OVERRIDES) {

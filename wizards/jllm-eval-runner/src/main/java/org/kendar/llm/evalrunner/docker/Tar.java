@@ -96,6 +96,24 @@ public final class Tar {
         return out.toByteArray();
     }
 
+    /**
+     * Writes the first regular file of a tar stream to {@code target}, without holding it in memory; false when the
+     * stream has none.
+     */
+    public static boolean firstFileTo(InputStream in, Path target) throws IOException {
+        TarArchiveInputStream tar = new TarArchiveInputStream(in);
+        TarArchiveEntry e;
+        while ((e = tar.getNextEntry()) != null) {
+            if (e.isFile()) {
+                try (OutputStream out = Files.newOutputStream(target)) {
+                    tar.transferTo(out);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The content of the first regular file of a tar stream ({@code docker cp NAME:PATH -}); empty when it has none. */
     public static byte[] firstFile(InputStream in) throws IOException {
         TarArchiveInputStream tar = new TarArchiveInputStream(in);

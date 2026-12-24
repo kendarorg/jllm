@@ -26,6 +26,10 @@ body {
     background: var(--card);
     border-right: 1px solid var(--line);
     padding: 16px 10px;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -48,7 +52,7 @@ body {
 .sidebar button.nav:hover { background: var(--paper); }
 .sidebar button.nav.active { background: #e7edfa; color: var(--accent); font-weight: 600; }
 
-.jobbox { margin-top: auto; padding: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.jobbox { margin-top: auto; position: sticky; bottom: -16px; background: var(--card); padding: 10px; border-top: 1px solid var(--line); font-size: 13px; }
 
 main { padding: 20px 28px; min-width: 0; }
 main h2 { margin: 0 0 4px; font-size: 20px; }
@@ -68,6 +72,11 @@ main h2 { margin: 0 0 4px; font-size: 20px; }
 label.field { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 label.field > span { font-weight: 600; }
 label.check { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; padding-top: 18px; }
+div.field { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+div.field > span { font-weight: 600; }
+div.field.wide { grid-column: 1 / -1; }
+.checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.checks label.check { padding-top: 0; }
 
 input, select, textarea {
     font: inherit;
@@ -160,3 +169,21 @@ details > summary { cursor: pointer; color: var(--accent); font-size: 13px; marg
 .dialog-back { position: fixed; inset: 0; background: rgba(20, 25, 35, .45); display: flex; align-items: center; justify-content: center; z-index: 10; }
 .dialog { background: #fff; border-radius: 10px; padding: 18px 20px; width: min(860px, 92vw); max-height: 88vh; overflow: auto; }
 .dialog h3 { margin-top: 0; }
+
+.info {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 16px; height: 16px; margin-left: 6px; padding: 0;
+    border: 1px solid var(--muted); border-radius: 50%;
+    background: transparent; color: var(--muted);
+    font: italic 700 11px/1 serif; cursor: pointer; vertical-align: middle;
+}
+.info:hover, .info:focus-visible { color: var(--card); background: var(--muted); }
+.overlay {
+    position: fixed; inset: 0; background: rgba(29, 35, 48, 0.45);
+    display: flex; align-items: center; justify-content: center; z-index: 10;
+}
+.help-dialog {
+    background: var(--card); border-radius: 8px; padding: 16px 20px;
+    max-width: 480px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+}
+.help-dialog p { white-space: pre-wrap; }

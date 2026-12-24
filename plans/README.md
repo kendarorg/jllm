@@ -1,12 +1,10 @@
 # New issues (drafts)
 
-- `25-rbac.md`: text for the existing GitHub issue #25 (empty body).
 - `local/`: local-only issues taken from the old plans. Each file is one issue to create. Title is the first line.
   Goal: delete the plans and track everything as issues.
 
 | File | Origin |
 |---|---|
-| local/02-provider-subscription-logins.md | P2.2 |
 | local/04-litellm-pilot-verification.md | B5 |
 | local/05-docker-remote-host-and-isolation.md | H6.2, H6.5-H6.7, E14, E15, E23 |
 | local/06-kubernetes-sandbox-backend.md | H6.8 |

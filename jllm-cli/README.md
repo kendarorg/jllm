@@ -1,6 +1,6 @@
 # jllm-cli
 
-Terminal front end for [jllm-harness](../core/jllm-harness/README.md): an interactive chat, or a single `--prompt`, over the
+Terminal front end for [jllm-harness](../libs/core/jllm-harness/README.md): an interactive chat, or a single `--prompt`, over the
 standard tools. Entry point `org.kendar.llm.cli.Main`, packaged as a shaded runnable jar.
 
 ![Session with untrusted tool output and inline host and write approvals](../docs/images/chat_cli.png)
@@ -9,7 +9,7 @@ standard tools. Entry point `org.kendar.llm.cli.Main`, packaged as a shaded runn
 
 ```sh
 mvn -pl jllm-cli -am package
-java -jar jllm-cli/target/jllm-cli-3.0.0-jllm.jar --provider anthropic --mode edit
+java -jar jllm-cli/target/jllm-cli-3.1.0-jllm.jar --provider anthropic --mode edit
 ```
 
 The API key comes from `--api-key` or the `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GROK_API_KEY` / `QWEN_API_KEY` environment variable.
@@ -34,7 +34,7 @@ Main [--provider anthropic|openai|openaiGpt62|gemini|grok|qwen|llamacpp|ollama] 
 | `--model` | per provider (`claude-sonnet-5-5`, `gpt-4.1`, `gpt-6.2-sol`, `gemini-2.5-pro`, `grok-4`, `qwen3-coder-plus`, `local`, `llama3.1`) | model name; overrides the named provider for this session only |
 | `--base-url` | per provider | endpoint (OpenAI-compatible URLs include `/v1`; `gemini` uses the native API under `/v1beta`) |
 | `--api-key` | `<PROVIDER>_API_KEY` env var | `ASK_TOKEN` asks for it on startup |
-| `--mode` | `default` | initial [permission mode](../core/jllm-harness/README.md#modes-working-directory-and-scratch-directory) |
+| `--mode` | `default` | initial [permission mode](../libs/core/jllm-harness/README.md#modes-working-directory-and-scratch-directory) |
 | `--workdir` | current directory | project directory; the file tools are confined to it |
 | `--prompt` | none | run one turn non-interactively, then exit with the code of its outcome (see [Headless runs](#headless-runs)) |
 | `--timeout` | none | with `--prompt`: seconds (whole, positive) after which the run is cancelled; outcome `cancelled`, exit code 4 |
@@ -228,7 +228,7 @@ java -jar jllm-cli.jar --provider llamacpp --base-url http://localhost:8080/v1 -
 Ollama's OpenAI endpoint cannot set the context size per request. Raise it on the Ollama side
 (`OLLAMA_CONTEXT_LENGTH` or `num_ctx` in a Modelfile) and keep `--context-tokens` below it. Model calls are serialized
 by default (`execution.maxParallel`), which suits one local GPU. `--small-model` is described in the
-[harness README](../core/jllm-harness/README.md#embedding).
+[harness README](../libs/core/jllm-harness/README.md#embedding).
 
 ## Wiring
 

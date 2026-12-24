@@ -20,7 +20,7 @@ and an IDE run (tick "include dependencies with provided scope") see the same se
   working). An empty `lib-ext/` starts normally with `run_js` off. To swap or restore the set run `fetch-graaljs`
   (`.sh`, `.cmd`, `.ps1`) with `community` or `oracle`: it empties `lib-ext/*.jar`, downloads from Maven Central,
   verifies the SHA-256 of each jar against `lib-ext/manifests/` and deletes the file and fails on a mismatch.
-- **Source checkout**: run `scripts/setup/setup` once (`.sh`, `.ps1`, `.cmd`). It reads `graalvm.version` from the root pom,
+- **Source checkout**: run `dev/setup` once (`.sh`, `.cmd`, `.ps1`). It reads `graalvm.version` from the root pom,
   downloads the set into the git-ignored `.downloaded-libs/graal/<version>/repo` (a Maven layout holding the gate artifact
   `org.kendar.llm.graal:jllm-graal-set`) with a manifest of SHA-256 sums next to it, deletes the folders of other
   versions and runs `mvn -DskipTests install` (`--no-build` skips it). The default edition is commercial: setup shows the
@@ -28,12 +28,12 @@ and an IDE run (tick "include dependencies with provided scope") see the same se
   accepts silently; without a terminal and without the flag it fails). `--edition community` needs no terms and is never
   offered in the prompt. Every module then sees the set as a `provided` dependency, with no profile and no flag; the
   build stops at `validate` with a "not set up" message when the set of the current version is missing, so run setup
-  again after a `graalvm.version` change. `scripts/run/run-cli`, `scripts/run/run-web` and `scripts/run/run-eval` use it too.
-The SQL drivers (MySQL, PostgreSQL; SQLite is bundled) follow the same pattern in the same folders: `scripts/setup/setup` also
+  again after a `graalvm.version` change. `dev/run-cli` and `dev/run-web` use it too.
+The SQL drivers (MySQL, PostgreSQL; SQLite is bundled) follow the same pattern in the same folders: `dev/setup` also
 fetches them (`--sql mysql|postgres|all|none`, default all) into `.downloaded-libs/<db>/<version>/`, and the release
 `setup` / `fetch-sql-driver` put them into `lib-ext/` with their manifests in `lib-ext/manifests/`; each fetch leaves the
 other set alone. MySQL asks to accept its GPL terms. See the
-[SQL starter README](../../frameworks/jllm-sql-spring-starter/README.md#jdbc-drivers).
+[SQL starter README](../../libs/frameworks/jllm-sql-spring-starter/README.md#jdbc-drivers).
 
 Layouts. The release:
 
@@ -54,7 +54,7 @@ setup.sh, setup.ps1                        ├── fetch-graaljs.sh/.cmd/.ps1,
 A source checkout:
 
 ```
-Source checkout (after scripts/setup/setup)
+Source checkout (after dev/setup)
 .downloaded-libs/graal/                                    git-ignored
 └── <graalvm.version>/
     ├── graaljs-<edition>.manifest         edition, version, SHA-256 of every jar
@@ -78,16 +78,16 @@ the licence each pom declares, listed in `NOTICE` and the manifests. From GraalJ
 UPL and MIT and `js-community` is a deprecated alias of it; earlier `js` poms pulled an enterprise artifact under
 Oracle terms. The isolate add-on exists in two flavours: `js-isolate-community` (UPL, MIT) and `js-isolate`, whose pom
 declares the GraalVM Free Terms and Conditions. `fetch-graaljs oracle` refuses to run until the operator passes
-`--accept-oracle-terms`; `scripts/setup/setup` asks for them (or takes `--accept-license`) in the default commercial
+`--accept-oracle-terms`; `dev/setup` asks for them (or takes `--accept-license`) in the default commercial
 edition: accepting is the operator's decision, not jllm's. The community isolate is weaker (no hard memory separation).
 
 Having the downloaded Graal files in `.downloaded-libs/graal/` is the evidence that the license was accepted: the project does not ship
-them in the repository, so anyone who has them downloaded them with `scripts/setup/setup` and accepted the terms of the chosen
+them in the repository, so anyone who has them downloaded them with `dev/setup` and accepted the terms of the chosen
 edition. No marker file, no setting.
 
 The GraalJS libraries are not in this repository. If they are present in `.downloaded-libs/graal/`, you downloaded them with
-`scripts/setup/setup` and accepted the license terms of the chosen edition. After a `graalvm.version` change, run
-`scripts/setup/setup` again.
+`dev/setup` and accepted the license terms of the chosen edition. After a `graalvm.version` change, run
+`dev/setup` again.
  The release scripts fail on any resolved pom that declares a licence other than UPL,
 MIT, Apache, BSD or Unicode/ICU (the shaded ICU4J), and on a front-end jar that contains GraalJS.
 
@@ -149,8 +149,8 @@ unchanged; the CLI, local mode and setups without Docker use it.
   strategies then fail closed with the reason. Selecting an unavailable or blocked strategy never falls back to another.
 - **Container-only operator**: `"strategy": "container", "inProcessAllowed": false`. GraalJS may stay installed; the
   server will not use it.
-- **Docker tests**: `mvn -Pdocker-it -pl plugins/jllm-dockerjs -am verify` runs the real-Docker ITs and builds the image when
-  missing (see `plugins/jllm-dockerjs/README.md`).
+- **Docker tests**: `mvn -Pdocker-it -pl libs/plugins/jllm-dockerjs -am verify` runs the real-Docker ITs and builds the image when
+  missing (see `libs/plugins/jllm-dockerjs/README.md`).
 - **Fail closed**: a role on `container` with the plugin missing, Docker off, or the container or daemon unavailable
   gets a `run_js` error. It never runs in-process.
 - **Runner is untrusted**: a small GraalJS Community runner in the image only proposes tool calls (JSON lines over a
@@ -164,7 +164,7 @@ unchanged; the CLI, local mode and setups without Docker use it.
   the runner's process group, then the container if the daemon is silent. The runner exits by itself when the server
   goes silent; heartbeats keep a run waiting for approval alive.
 - **Image**: pin it by digest, scan it in CI, verify the deployed digest. The runner protocol is versioned
-  (`plugins/jllm-dockerjs/PROTOCOL.md`) and a mismatch fails closed.
+  (`libs/plugins/jllm-dockerjs/PROTOCOL.md`) and a mismatch fails closed.
 - **Dedicated script image** (`dockerjs.image`): empty (the default) runs scripts in the chat's (or user's) normal sandbox
   container, which must then contain `/opt/jllm/jsrunner/jsrun` and `jskill`. Set, scripts run in a dedicated container
   started from that image, so the sandbox image stays free of the runner. In the web UI: Administration, Images, field

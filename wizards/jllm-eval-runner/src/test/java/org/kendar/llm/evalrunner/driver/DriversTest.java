@@ -114,7 +114,7 @@ class DriversTest {
             }
         }
         Files.createDirectories(root.resolve("eval/jllm-swe"));
-        Files.createDirectories(root.resolve("eval/jllm-eval/presets"));
+        Files.createDirectories(root.resolve("eval/presets"));
         Files.createDirectories(root.resolve("eval/jllm-eval/docker"));
         Files.writeString(root.resolve("eval/jllm-eval/docker/strong.env"), "LLAMA_IMAGE=img\nLLAMA_PORT=8080\n"
                 + "MODELS_DIR=/m\nCACHE_DIR=/m/cache\nMODEL_FILE=q.gguf\nMODEL_ALIAS=q\nCTX_TOKENS=1000\n");
@@ -156,15 +156,19 @@ class DriversTest {
     }
 
     @Test
-    void sweJllmRunsInBatchesOfTheWorkers() throws Exception {
-        Recorder r = run(plan("swe-jllm", Map.of("limit", "3", "workers", "2")), c -> 0, ids("a", "b", "c"));
+    void sweJllmRunsInBatchesAndWritesThePlan() throws Exception {
+        Recorder r = run(plan("swe-bench", Map.of("limit", "3", "workers", "2", "batchSize", "2")), c -> 0, ids("a", "b", "c"));
         String s = stamp();
         assertEquals(List.of(
-                "jllm-swe --run-id " + s + "-b01 --id a --id b --provider anthropic --model claude-haiku-5-5 --net closed --workers 2",
-                "jllm-swe --run-id " + s + "-b02 --id c --provider anthropic --model claude-haiku-5-5 --net closed --workers 2"),
+                "jllm-swe --run-id " + s + "-b01 --id a --id b --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --workers 2",
+                "jllm-swe --run-id " + s + "-b02 --id c --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --workers 2"),
                 r.commands);
         assertEquals("tcp://d:2375", r.envs.get(0).get("DOCKER_HOST"));
         assertTrue(r.log.contains("exit 0"));
+        com.fasterxml.jackson.databind.JsonNode plan = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readTree(root.resolve("eval/results/swe/" + s + "/run.json").toFile());
+        assertEquals(2, plan.get("batches").size());
+        assertEquals(s + "-b02", plan.get("batches").get(1).get("run").asText());
         // the total is written by the runner itself; nothing was scored, so nothing is recorded
         assertTrue(Files.isRegularFile(root.resolve("eval/results/swe/" + s + "-total.md")));
         assertTrue(r.log.stream().anyMatch(l -> l.contains("not recorded")), r.log.toString());
@@ -172,84 +176,61 @@ class DriversTest {
 
     @Test
     void sweJllmResumesAFailedBatchOnceAndStopsOnUsageLimit() throws Exception {
-        Recorder failed = run(plan("swe-jllm", Map.of("limit", "1")), c -> c.startsWith("jllm-swe") ? 1 : 0, ids("a"));
-        assertTrue(failed.commands.contains("jllm-swe --resume " + stamp() + "-b01"));
+        Recorder failed = run(plan("swe-bench", Map.of("limit", "1")), c -> c.startsWith("jllm-swe") ? 1 : 0, ids("a"));
+        assertTrue(failed.commands.contains("jllm-swe --resume " + stamp() + "-b01"), failed.commands.toString());
         assertTrue(failed.log.contains("exit 1"));
 
-        Recorder quota = run(plan("swe-jllm", Map.of("limit", "2", "batchSize", "1")), c -> c.contains("--run-id") ? 75 : 0, ids("a", "b"));
-        assertEquals(List.of("jllm-swe --run-id " + stamp() + "-b01 --id a --provider anthropic --model claude-haiku-5-5 --net closed"),
+        Recorder quota = run(plan("swe-bench", Map.of("limit", "2", "batchSize", "1")), c -> c.contains("--run-id") ? 75 : 0, ids("a", "b"));
+        assertEquals(List.of("jllm-swe --run-id " + stamp() + "-b01 --id a --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed"),
                 quota.commands); // the second batch never starts
         assertTrue(quota.log.contains("exit 75"));
     }
 
     @Test
     void sweJllmSingleRunForFakeIdsResumeAndBatchZero() throws Exception {
-        Recorder fake = run(plan("swe-jllm", Map.of("fake", "gold", "limit", "3")), c -> 0, c -> "");
-        assertEquals(List.of(
-                "jllm-swe --provider anthropic --model claude-haiku-5-5 --fake gold --limit 3 --net closed"), fake.commands);
-        Recorder zero = run(plan("swe-jllm", Map.of("all", "true", "batchSize", "0")), c -> 0, ids("a", "b"));
-        assertEquals(List.of(
-                "jllm-swe --provider anthropic --model claude-haiku-5-5 --net closed --id a --id b"), zero.commands);
+        Recorder fake = run(plan("swe-bench", Map.of("run", "reference", "limit", "3", "trials", "2")), c -> 0, ids("a", "b", "c"));
+        assertEquals(List.of("jllm-swe --run-id " + stamp()
+                + " --id a --id b --id c --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --fake gold"), fake.commands);
+        Recorder zero = run(plan("swe-bench", Map.of("all", "true", "batchSize", "0")), c -> 0, ids("a", "b"));
+        assertEquals(List.of("jllm-swe --run-id " + stamp()
+                + " --id a --id b --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed"), zero.commands);
     }
 
     @Test
-    void miniNeedsTheKeyWritesItsOverridesAndScoresEachBatch() throws Exception {
-        RunnerException missing = assertThrows(RunnerException.class, () -> plan("swe-mini", Map.of("limit", "2")));
-        assertTrue(missing.getMessage().contains("ANTHROPIC_API_KEY"));
-        env.put("ANTHROPIC_API_KEY", "k");
-        Path out = root.resolve("eval/results/mini/" + stamp());
-        // the agent writes preds.json, the official harness its report: simulated by the recorder
-        Function<String, Integer> fakeTools = c -> {
-            try {
-                for (String batch : List.of("batch-01", "batch-02")) {
-                    Path dir = out.resolve(batch);
-                    String id = "batch-01".equals(batch) ? "a" : "b";
-                    if (c.contains("mini-extra") && c.endsWith(dir.toString())) {
-                        Files.writeString(dir.resolve("preds.json"), "{\"" + id + "\":{\"model_patch\":\"diff\"}}");
-                    }
-                    if (c.contains("run_evaluation") && c.contains(dir.resolve("predictions.jsonl").toString())) {
-                        Files.writeString(dir.resolve("anthropic__claude-haiku-5-5." + stamp() + "-" + batch + ".json"),
-                                "batch-01".equals(batch) ? "{\"resolved_ids\":[\"a\"]}" : "{\"resolved_ids\":[]}");
-                    }
-                }
-            } catch (IOException e) {
-                throw new java.io.UncheckedIOException(e);
-            }
-            return 0;
-        };
-        Recorder r = run(plan("swe-mini", Map.of("limit", "2", "workers", "1", "maxTurns", "7")), fakeTools, ids("a", "b"));
-        assertTrue(Files.readString(out.resolve("overrides.yaml")).contains("step_limit: 7"));
-        assertTrue(r.commands.contains("uv tool run --from mini-swe-agent mini-extra swebench --subset "
-                + "MariusHobbhahn/swe-bench-verified-mini --split test --filter ^(a)$ -c swebench.yaml -c "
-                + out.resolve("overrides.yaml") + " -m anthropic/claude-haiku-5-5 -w 1 -o " + out.resolve("batch-01")));
-        assertTrue(r.commands.stream().anyMatch(c -> c.contains("-m swebench.harness.run_evaluation") && c.contains("--instance_ids b")),
-                r.commands.toString());
-        assertTrue(r.commands.stream().anyMatch(c -> c.startsWith("docker rmi")), r.commands.toString());
-        assertTrue(Files.readString(out.resolve("batch-01/summary.md")).contains("Resolved: 1/1"));
-        assertTrue(Files.readString(out.resolve("batch-02/summary.md")).contains("Resolved: 0/1"), Files.readString(out.resolve("batch-02/summary.md")));
-        assertTrue(Files.readString(out.resolve("total.md")).contains("TOTAL resolved: 1/2"));
-        assertEquals("ignore_errors", r.envs.get(r.envs.size() - 1).get("MSWEA_COST_TRACKING"));
+    void sweBenchRunsEveryCheckedBoxInTurn() throws Exception {
+        String s = stamp();
+        Recorder r = run(plan("swe-bench", Map.of("run", "jllm,fake", "limit", "1")), c -> 0, ids("a"));
+        assertEquals(List.of(
+                "jllm-swe --run-id " + s + "-jllm-b01 --id a --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed",
+                "jllm-swe --run-id " + s + "-fake --id a --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --fake noop"),
+                r.commands);
+        assertTrue(r.log.contains("=== jllm: 1 test scenarios, 1 batches of 5") && r.log.contains("=== fake: 1 test scenarios, one run "
+                + s + "-fake"), r.log.toString());
+        // a stop for the usage limit ends the job before the next box
+        Recorder quota = run(plan("swe-bench", Map.of("run", "jllm,reference", "limit", "1")), c -> c.contains("-jllm-") ? 75 : 0, ids("a"));
+        assertEquals(1, quota.commands.size(), quota.commands.toString());
+        assertTrue(quota.log.contains("exit 75"));
+        // opencode and mini run through the same runner
+        Recorder agents = run(plan("swe-bench", Map.of("run", "opencode,mini", "limit", "1")), c -> 0, ids("a"));
+        assertEquals(List.of(
+                "jllm-swe --run-id " + s + "-opencode-b01 --id a --agent opencode --provider anthropic --model claude-haiku-5-5 --thinking high --net closed",
+                "jllm-swe --run-id " + s + "-mini-b01 --id a --agent mini --provider anthropic --model claude-haiku-5-5 --thinking high --net closed"),
+                agents.commands);
     }
 
     @Test
-    void agentBatchesWithASummaryAreSkippedOnResume() throws Exception {
-        Path run = Files.createDirectories(root.resolve("eval/results/opencode/20261201-000000/batch-01"));
-        Files.writeString(run.resolve("summary.md"), "# done");
-        ids("a", "b"); // batch-01 is done, batch-02 runs
-        Recorder r = run(plan("swe-opencode", Map.of("resume", "20261201-000000", "model", "m", "baseUrl", "http://h/v1",
-                        "workers", "1", "score", "false")), c -> 0,
-                c -> "");
-        long agentRuns = r.commands.stream().filter(c -> c.contains("opencode-swe")).count();
-        assertEquals(1, agentRuns);
-        String agent = r.commands.stream().filter(c -> c.contains("opencode-swe")).findFirst().orElseThrow();
-        assertTrue(agent.contains("--id b --dataset"), agent);
-        assertTrue(agent.contains("--network bridge --context 131072 --max-output 16384 --version latest/download"), agent);
-        int at = r.commands.indexOf(agent);
-        assertEquals("tcp://d:2375", r.envs.get(at).get("DOCKER_HOST"));
-        // the agent left no preds.json in batch-02: no scoring, no pruning, the job fails
-        assertTrue(r.log.stream().anyMatch(l -> l.contains("preds.json") && l.contains("missing")), r.log.toString());
-        assertFalse(r.commands.stream().anyMatch(c -> c.contains("run_evaluation") || c.startsWith("docker rmi")));
-        assertTrue(r.log.contains("exit 1"));
+    void sweResumeOfAPlanSkipsTheFinishedBatches() throws Exception {
+        Path bench = root.resolve("eval/results/swe");
+        String s = "20261201-000000";
+        Files.createDirectories(bench.resolve(s));
+        Files.writeString(bench.resolve(s).resolve("run.json"), "{\"spec\":{\"agent\":\"opencode\",\"args\":"
+                + "[\"--agent\",\"opencode\",\"--model\",\"m\",\"--base-url\",\"http://h/v1\"]},\"batches\":["
+                + "{\"run\":\"" + s + "-b01\",\"units\":[[1,\"a\"]]},{\"run\":\"" + s + "-b02\",\"units\":[[1,\"b\"]]}]}");
+        runJson(bench.resolve(s + "-b01"), "p/m", 0, false, false, 0.5);
+        Recorder r = run(plan("swe-bench", Map.of("resume", s)), c -> 0, c -> "");
+        assertEquals(List.of("jllm-swe --run-id " + s + "-b02 --id b --agent opencode --model m --base-url http://h/v1"), r.commands);
+        assertEquals("tcp://d:2375", r.envs.get(0).get("DOCKER_HOST"));
+        assertTrue(r.log.stream().anyMatch(l -> l.contains(s + "-b01 finished, skipped")), r.log.toString());
     }
 
     /** A run.json with a report of {@code model}: one row per cost. */
@@ -273,7 +254,7 @@ class DriversTest {
         Path leaf = root.resolve("eval/results/harness-bench/" + stamp());
         runJson(leaf, "fake", 0, false, true, 0.0);
         Recorder r = run(plan("harness-bench", Map.of("limit", "1", "run", "fake")), c -> 0, c -> "");
-        assertEquals(List.of("jllm-harness-bench --run-id " + stamp() + " --id A-1 --provider anthropic --model claude-haiku-5-5 --fake"),
+        assertEquals(List.of("jllm-harness-bench --run-id " + stamp() + " --id A-1 --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --level base --fake"),
                 r.commands);
         assertEquals("tcp://d:2375", r.envs.get(0).get("DOCKER_HOST"));
         assertTrue(Files.readString(leaf.resolve("summary.md")).contains("Passed: 1/1"));
@@ -297,8 +278,8 @@ class DriversTest {
             }
             return 0;
         };
-        Recorder r = run(plan("harness-bench", Map.of("all", "true", "trials", "2", "domain", "D")), leaf, c -> "");
-        String opts = " --agent jllm --provider anthropic --model claude-haiku-5-5 --trials 2 --domain D";
+        Recorder r = run(plan("harness-bench", Map.of("all", "true", "trials", "2", "levels", "lev1")), leaf, c -> "");
+        String opts = " --agent jllm --provider anthropic --model claude-haiku-5-5 --thinking high --net closed --trials 2 --level lev1";
         assertEquals(List.of("jllm-harness-bench --run-id " + s + "-b01 --id D-1 --id D-2 --id D-3 --id D-4 --id D-5" + opts,
                 "jllm-harness-bench --run-id " + s + "-b02 --id D-6 --id D-7" + opts), r.commands);
         com.fasterxml.jackson.databind.JsonNode plan = new com.fasterxml.jackson.databind.ObjectMapper()
@@ -309,6 +290,7 @@ class DriversTest {
         assertEquals(4, plan.get("batches").get(1).get("units").size());
         assertEquals("[1,\"D-6\"]", plan.get("batches").get(1).get("units").get(0).toString());
         assertEquals("claude-haiku-5-5", plan.get("spec").get("model").asText());
+        assertEquals("[\"lev1\"]", plan.get("spec").get("levels").toString());
         assertTrue(r.log.stream().anyMatch(l -> l.contains("recorded in eval/data")), r.log.toString());
         assertTrue(Files.isRegularFile(root.resolve("eval/data/harness-bench.jsonl")));
         assertTrue(Files.isRegularFile(bench.resolve(s + "-total.md")));
@@ -365,11 +347,11 @@ class DriversTest {
 
     @Test
     void harnessBenchBatchPlanning() {
-        List<HarnessBenchDriver.Batch> batches = HarnessBenchDriver.planBatches("S", List.of("a", "b", "c", "d", "e", "f"), 5);
-        assertEquals(List.of(new HarnessBenchDriver.Batch("S-b01", List.of("a", "b", "c", "d", "e")),
-                new HarnessBenchDriver.Batch("S-b02", List.of("f"))), batches);
+        List<BatchPlan.Batch> batches = BatchPlan.plan("S", List.of("a", "b", "c", "d", "e", "f"), 5);
+        assertEquals(List.of(new BatchPlan.Batch("S-b01", List.of("a", "b", "c", "d", "e")),
+                new BatchPlan.Batch("S-b02", List.of("f"))), batches);
         assertEquals(List.of("--agent", "jllm", "--trials", "2"),
-                HarnessBenchDriver.withoutSelection(List.of("--limit", "3", "--agent", "jllm", "--id", "x", "--trials", "2")));
+                BatchPlan.withoutSelection(List.of("--limit", "3", "--agent", "jllm", "--id", "x", "--trials", "2")));
     }
 
     @Test
@@ -390,7 +372,7 @@ class DriversTest {
         // the plan: 2 tasks x 3 trials
         String display = plan("harness-bench", Map.of("limit", "2", "trials", "3")).display();
         assertTrue(display.contains("# estimate: ~3.00 USD for 6 task trial(s)"), display);
-        String swe = plan("swe-jllm", Map.of("limit", "2")).display();
+        String swe = plan("swe-bench", Map.of("limit", "2")).display();
         assertTrue(swe.contains("# estimate: no earlier run of this model (anthropic/claude-haiku-5-5)"), swe);
     }
 
@@ -409,14 +391,17 @@ class DriversTest {
         server.start();
         try {
             String base = "http://127.0.0.1:" + server.getAddress().getPort();
-            Files.writeString(root.resolve("eval/jllm-eval/presets/p.env"), "# comment\nTARGET_PROVIDER=anthropic\n"
-                    + "TARGET_MODEL=haiku\nTARGET_BASE=" + base + "/\nJUDGE_MODEL=sonnet\nJUDGE_BASE=" + base + "\nTARGET_THINKING=\n");
+            // the form as the active preset fills it
+            Map<String, String> form = Map.of("TARGET_PROVIDER", "anthropic", "TARGET_MODEL", "haiku", "TARGET_BASE", base + "/",
+                    "JUDGE_MODEL", "sonnet", "JUDGE_BASE", base, "TARGET_THINKING", "");
 
-            RunnerException noKey = assertThrows(RunnerException.class, () -> plan("jllm-eval", Map.of("preset", "p.env")));
+            RunnerException noKey = assertThrows(RunnerException.class, () -> plan("jllm-eval", form));
             assertTrue(noKey.getMessage().contains("ANTHROPIC_API_KEY"));
             env.put("ANTHROPIC_API_KEY", "sk-test");
 
-            Driver.Plan plan = plan("jllm-eval", Map.of("preset", "p.env", "TEST_GROUPS", "unit", "TRIALS", "3"));
+            Map<String, String> unit = new java.util.HashMap<>(form);
+            unit.putAll(Map.of("TEST_GROUPS", "unit", "TRIALS", "3"));
+            Driver.Plan plan = plan("jllm-eval", unit);
             assertFalse(plan.display().contains("sk-test"));
             Recorder r = run(plan, c -> 0, c -> "");
             assertEquals(List.of("sk-test", "sk-test"), keys);
@@ -427,11 +412,13 @@ class DriversTest {
             assertTrue(mvn.contains("-Deval.judge.anthropic.model=sonnet"), mvn);
             assertTrue(mvn.contains("-Drun.parallelism=20"), mvn);
             assertTrue(mvn.contains("-Deval.trials=3"), mvn);
-            assertFalse(mvn.contains("thinking"), mvn);
+            assertTrue(mvn.contains("-Deval.anthropic.thinking=high"), mvn);
             assertEquals("sk-test", r.envs.get(0).get("EVAL_ANTHROPIC_APIKEY"));
             assertEquals("sk-test", r.envs.get(0).get("EVAL_JUDGE_ANTHROPIC_APIKEY"));
 
-            Recorder wrongModel = run(plan("jllm-eval", Map.of("preset", "p.env", "TARGET_MODEL", "opus")), c -> 0, c -> "");
+            Map<String, String> opus = new java.util.HashMap<>(form);
+            opus.put("TARGET_MODEL", "opus");
+            Recorder wrongModel = run(plan("jllm-eval", opus), c -> 0, c -> "");
             assertTrue(wrongModel.commands.isEmpty());
             assertTrue(wrongModel.log.contains("exit 1"));
         } finally {
@@ -440,11 +427,9 @@ class DriversTest {
     }
 
     @Test
-    void jllmEvalRefusesKeysInPresetsAndMissingModels() throws IOException {
-        Files.writeString(root.resolve("eval/jllm-eval/presets/k.env"), "ANTHROPIC_API_KEY=x\n");
-        assertThrows(RunnerException.class, () -> plan("jllm-eval", Map.of("preset", "k.env")));
+    void jllmEvalRefusesAMissingModel() {
         env.put("ANTHROPIC_API_KEY", "k");
-        RunnerException e = assertThrows(RunnerException.class, () -> plan("jllm-eval", Map.of("preset", "none")));
+        RunnerException e = assertThrows(RunnerException.class, () -> plan("jllm-eval", Map.of()));
         assertTrue(e.getMessage().contains("TARGET_MODEL"));
     }
 

@@ -45,6 +45,17 @@ public record StoredRun(String id, String date, String harness, String model, Li
         status = status == null ? "" : status;
     }
 
+    /** The thinking level of the run: its thinking parameter, else the tuning's; empty when none was recorded. */
+    public String thinkingLevel() {
+        String v = params.path("thinking").asText("");
+        return v.isEmpty() ? params.path("tuning").path("thinking").asText("") : v;
+    }
+
+    /** The requested levels of a harness-bench run; {@code base} for runs from before the levels. */
+    public String levels() {
+        return params.path("levels").asText("base");
+    }
+
     public boolean isFinal() {
         return "final".equals(status);
     }

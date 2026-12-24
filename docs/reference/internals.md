@@ -3,7 +3,7 @@
 How the harness is put together and how a turn runs. Context management (compaction, mnemonic, prompt-cache layout)
 is not covered here: see [CACHES](caches.md). Step-by-step diagrams of every pipeline are in [FLOW](flow.md).
 
-Source root: `src/main/java/org/kendar/llm/harness` in `core/jllm-harness` and `core/jllm-commons` (shared types such as `HarnessConfig`, `HarnessTool`, `SimpleTool`, `HookEvent`, `TokenStore`).
+Source root: `src/main/java/org/kendar/llm/harness` in `libs/core/jllm-harness` and `libs/core/jllm-commons` (shared types such as `HarnessConfig`, `HarnessTool`, `SimpleTool`, `HookEvent`, `TokenStore`).
 
 ## 1. Packages
 

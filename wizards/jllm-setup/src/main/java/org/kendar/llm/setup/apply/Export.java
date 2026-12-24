@@ -1,5 +1,6 @@
 package org.kendar.llm.setup.apply;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.kendar.llm.setup.SetupException;
@@ -8,6 +9,7 @@ import org.kendar.llm.setup.draft.WizardChoices;
 import org.kendar.llm.web.sql.Database;
 import org.kendar.llm.web.sql.Dialect;
 import org.kendar.llm.web.sql.SqlConfig;
+import org.kendar.llm.web.sql.SqlSettingsSink;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -60,7 +62,7 @@ public final class Export {
         if (target.web()) {
             Dialect d = dialect(dialect);
             folder = "jllm-web-" + d.dir();
-            files.put("jllm-" + d.dir() + ".sql", sql(drafts, choices, d));
+            files.put("jllm-" + d.dir() + ".sql", sql(drafts, choices, d, Map.of()));
         } else {
             folder = "jllm-cli";
             files.put(Target.CLI_SETTINGS, settings(drafts, target, choices));
@@ -83,18 +85,47 @@ public final class Export {
         }
     }
 
-    /** The rows come from a scratch SQLite store that apply's own SQL write fills, so they are what apply would store. */
-    private static String sql(DraftService drafts, WizardChoices choices, Dialect target) {
+    /**
+     * The rows come from a scratch SQLite store that apply's own SQL write fills, so they are what apply would store.
+     *
+     * @param sections settings sections stored on top of the draft (the Docker bundle's snapshot store)
+     */
+    static String sql(DraftService drafts, WizardChoices choices, Dialect target, Map<String, JsonNode> sections) {
         Path stage = new Applier(drafts).stageChecked(new Target(true, null, true), choices);
         try {
-            String url = "jdbc:sqlite:" + stage.resolve("export.db").toAbsolutePath().toString().replace('\\', '/');
-            try (Database db = Database.open(new SqlConfig(url, null, null, 1, null))) {
-                Applier.replaceSql(db, stage, true);
+            try (Database db = Database.open(sqlite(fill(stage, sections)))) {
                 return script(db, target);
             }
         } finally {
             Applier.deleteTree(stage);
         }
+    }
+
+    /** A SQLite database file with the jllm schema, filled as apply's SQL write fills a store. */
+    static byte[] sqliteDatabase(DraftService drafts, WizardChoices choices, Map<String, JsonNode> sections) {
+        Path stage = new Applier(drafts).stageChecked(new Target(true, null, true), choices);
+        try {
+            return Files.readAllBytes(fill(stage, sections));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read the SQLite database", e);
+        } finally {
+            Applier.deleteTree(stage);
+        }
+    }
+
+    /** Fills {@code export.db} in the stage from the staged tree and closes it; returns the file. */
+    private static Path fill(Path stage, Map<String, JsonNode> sections) {
+        Path file = stage.resolve("export.db");
+        try (Database db = Database.open(sqlite(file))) {
+            Applier.replaceSql(db, stage, true);
+            SqlSettingsSink sink = new SqlSettingsSink(db);
+            sections.forEach(sink::put);
+        }
+        return file;
+    }
+
+    private static SqlConfig sqlite(Path file) {
+        return new SqlConfig("jdbc:sqlite:" + file.toAbsolutePath().toString().replace('\\', '/'), null, null, 1, null);
     }
 
     private static byte[] zip(String folder, Map<String, String> files) {

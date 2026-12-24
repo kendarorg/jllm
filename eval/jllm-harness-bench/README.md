@@ -1,8 +1,8 @@
 # jllm-harness-bench
 
 Runner for [Qihoo360/harness-bench](https://github.com/Qihoo360/harness-bench) (pin in `UPSTREAM`) with the unchanged
-jllm harness as one more harness image. Scope: the **Software Engineering** domain (88 of the 274 general tasks, 71 of them
-runnable here). Other agents for the same tasks: `--agent opencode`, `--agent mini`. On the page, **What to run** has
+jllm harness as one more harness image. Scope: the 274 general tasks, by level (`multimodal-tasks/` is not in the
+catalog). Other agents for the same tasks: `--agent opencode`, `--agent mini`. On the page, **What to run** has
 one checkbox per agent plus `reference` and `fake`; each checked box is one run over the same tasks.
 
 **Status:** trials, batches (planned by the eval runner) with a total file, usage-limit stop (exit 75), resume, the model
@@ -17,6 +17,20 @@ options below. The eval runner lists the selected tasks from the upstream catalo
 estimate and runs each batch as the step `jllm-harness-bench --run-id <stamp>-bNN --id ... <options>` in the job's
 process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one run (`--resume`).
 
+- **Levels:** `--level L` (repeatable; `base` when absent). Every catalog task is in one level or left out:
+
+  | Level | Tasks | What |
+  |---|---|---|
+  | `base` | 71 | Software Engineering, no hook, no own Dockerfile |
+  | `lev1` | 95 | every other domain, same kind of task |
+  | `lev2` | 27 | a hook (`hooks_module`), an own `environment/Dockerfile`, or both: not runnable yet |
+  | left out | 79 | a semantic judge |
+  | left out | 2 | images, video or sound in the seed workspace or the required artifacts (051 png, 272 mp4) |
+
+  The tasks of the requested levels run together as one list sorted by id, with one summary. Each task row records its
+  level; the summary has a Levels line, a Level column and, with more than one level, the pass rate and statistics of
+  each level. `--id` accepts only tasks of the requested levels; `--limit` takes the first N of the joined list. A resume
+  keeps the run's levels (runs from before the levels are `base`). Pass rates compare only between runs of the same levels.
 - **Size:** `--limit N` or `--id ID` (repeatable), one of them required. No questions: the eval runner page is the UI
   (size, all tasks, batch size, the cost estimate from earlier final runs of the same model).
 - **Trials:** `--trials N` (fake runs: 1). Summary has mean, pass@k and pass^k.
@@ -24,7 +38,8 @@ process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one 
 - **Reference:** `--reference`, no model and no agent: the task's seed with its `tests/reference` laid over it (without
   `setup_reference.py`) is graded as the final workspace. Every task is expected to pass; a failure points to the runner.
 - **Compare:** Reports page, action `compare`: check two or more harness-bench runs; the result
-  (`eval/results/harness-bench/_compare/`) separates the tasks that fail in every run from those that fail in some.
+  (`eval/results/harness-bench/_compare/`) separates the tasks that fail in every run from those that fail in some. Only
+  tasks present in every run are compared; runs of different levels are marked as not comparable by pass rate.
 - **Settings, the same for every agent:** `--max-turns` (150 model calls), `--max-output` (32768 tokens per call),
   `--context` (200000), `--temperature` (1.0), `--thinking` (high; Qwen and Gemma: the chat template switch),
   `--max-model-len` (default: the context). `--model-version`, `--reasoning-parser`, `--server-thinking on|off` describe
@@ -44,6 +59,13 @@ process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one 
   `mini-traj.json`), `workspace.tar`, `grade.json`. Each row keeps the proxy's figures (tokens, thinking, `calls`,
   `calls_with_usage`) and, in `harness_usage`, the harness's own (input, output, thinking, cache read, cache write) as
   the harness reports them: whether a harness's output includes its thinking differs between harnesses.
+- **Agents:** `--agent jllm|opencode|mini`, `--agent-version` (opencode: `latest/download` or `download/vX.Y.Z`; mini:
+  `latest` or a mini-swe-agent version). The agent run is shared with [jllm-swe](../jllm-swe/README.md)
+  (`org.kendar.llm.evalrunner.agent.AgentRun`): user 1000, the proxy, the settings. mini comes as a bundle (a
+  self-contained Python with mini-swe-agent, built once into `eval/results/_cache/`, extracted into `/mini`).
+- **Network:** `--net closed` (default: an internal Docker network, `--network`, where only the model endpoint is
+  reachable) or `--net open` (`bridge` or `--network`; the run is not isolated). Fake and reference runs have no network.
+- **Keys:** the provider's key variable, and `--key-env NAME` (repeatable) for more variables handed to the agent.
 - **Workers:** `--workers N` task containers (default 2).
   `--score-workers N` caps the grader containers running at once.
 - **Caps:** `--max-task-cost`, `--max-run-cost`, opt-in. A capped run is marked and is never a benchmark result.
@@ -55,7 +77,7 @@ process; its **Resume run** list resumes a whole batched run (`<stamp>`) or one 
 - **Daemon:** the `DOCKER_HOST` the eval runner selects, through the docker CLI; it must be x86_64 (the benchmark images are).
   Not implemented: a requests-per-minute pacer in front of the model endpoint (use fewer workers for a rate-limited key).
 - **Images:** `jllm-hb-agent:2` (Python with upstream's task toolchain, git, node, ripgrep; the jar and the JRE are copied into each container),
-  `jllm-hb-mini:2` (plus mini-SWE-agent), `jllm-hb-grader:<commit>` (upstream's `docker/grader/Dockerfile` unchanged),
+  `jllm-hb-grader:<commit>` (upstream's `docker/grader/Dockerfile` unchanged),
   built once with `docker build` from a context on stdin.
 - **Grading:** the final workspace and the agent's `/runtime` go to named volumes; upstream's grader runs read-only, without network or
   capabilities. The mutation report (protected paths, undeclared changes) is upstream's `oracle_contract`, run in the

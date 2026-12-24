@@ -10,7 +10,7 @@ same path. The model's answers are not deterministic.
 ![A flow in the jllm-web editor: plan, implement, review, gate, test, with rework loops](../images/flows_web.png)
 
 This page is the practical guide.
-Class names below are real; re-check against `plugins/jllm-workflows` when changing behavior.
+Class names below are real; re-check against `libs/plugins/jllm-workflows` when changing behavior.
 
 ## 1. Modules and installation
 
@@ -540,7 +540,7 @@ overrides) and returns `{command, exitCode, timedOut, durationMs, tail}` as the 
 
 The command runs as the user of the jllm process, with no sandbox: only use it in flows whose authors you trust.
 
-The sample flow `samples/runConfigs/unsafe/flows/develop-app.json` uses both: the review task answers `{approved, issues}` and a gate
+The sample flow `configs/unsafe/flows/develop-app.json` uses both: the review task answers `{approved, issues}` and a gate
 reads `approved`; after the test task, `runtests` runs `input.testCommand` in `input.projectDir`, a gate reads
 `exitCode`, and `fixtests` gets the real output tail. The flow reaches `done` only after a real exit code 0.
 

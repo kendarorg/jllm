@@ -8,7 +8,7 @@ on an application that embeds the library.
 
 ## Dependency footprint
 
-The harness core is deliberately small: Jackson, the JDK `HttpClient`, jsoup, json-schema-validator, swagger-parser (with its transitive libraries) and `slf4j-api` (full list: `mvn dependency:tree -pl core/jllm-harness`). No
+The harness core is deliberately small: Jackson, the JDK `HttpClient`, jsoup, json-schema-validator, swagger-parser (with its transitive libraries) and `slf4j-api` (full list: `mvn dependency:tree -pl libs/core/jllm-harness`). No
 Spring, JPA or Micrometer in the library. Plugins bring their own dependencies only when you install them (`jllm-pdf`,
 `jllm-docs`: document readers; `jllm-workflows`; `jllm-otel`: OpenTelemetry API; `jllm-micrometer`: Micrometer; `jllm-trace`: none). `jllm-web` adds Spring Boot.
 
@@ -21,20 +21,20 @@ BSD or Unicode/ICU (the ICU4J shaded in GraalJS), and fail if a front-end jar co
 from GraalJS 25.1 the central `js` pom declares UPL and MIT and `js-community` is a deprecated alias; earlier `js` poms
 pulled an enterprise artifact under Oracle terms. At the pinned version the non-community isolate (`js-isolate`) still
 declares the GraalVM Free Terms and Conditions: the shipped set uses `js-isolate-community`, and whoever installs the
-`oracle` set (`fetch-graaljs oracle`, or `scripts/setup/setup` in a source checkout) accepts those terms. Who accepts the Oracle terms is the operator.
+`oracle` set (`fetch-graaljs oracle`, or `dev/setup` in a source checkout) accepts those terms. Who accepts the Oracle terms is the operator.
 The JDBC drivers of MySQL (GPLv2 with the Universal FOSS Exception) and PostgreSQL (BSD-2-Clause) are not bundled or
-shipped either: `scripts/setup/setup` / `fetch-sql-driver` download them from Maven Central into `.downloaded-libs/` (checkout)
+shipped either: `dev/setup` / `fetch-sql-driver` download them from Maven Central into `.downloaded-libs/` (checkout)
 or `lib-ext/` (release), check a pinned SHA-256, and ask to accept the MySQL terms (`--accept-license`). SQLite
 (sqlite-jdbc, Apache-2.0) is bundled.
 
-The GraalJS libraries are not in this repository. If they are present in `.downloaded-libs/graal/`, you downloaded them with `scripts/setup/setup`
-and accepted the license terms of the chosen edition. After a `graalvm.version` change, run `scripts/setup/setup` again. Details:
+The GraalJS libraries are not in this repository. If they are present in `.downloaded-libs/graal/`, you downloaded them with `dev/setup`
+and accepted the license terms of the chosen edition. After a `graalvm.version` change, run `dev/setup` again. Details:
 [js guide](../guides/js.md#licensing), [NOTICE](../../NOTICE).
 
 Generate the authoritative list for your build and feed it to your scanner:
 
 ```sh
-mvn -pl core/jllm-harness dependency:tree
+mvn -pl libs/core/jllm-harness dependency:tree
 ```
 
 ## Data handling

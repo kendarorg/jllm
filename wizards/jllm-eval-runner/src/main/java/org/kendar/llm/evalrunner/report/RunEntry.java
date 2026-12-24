@@ -10,7 +10,8 @@ package org.kendar.llm.evalrunner.report;
  * @param complete every expected batch has a result
  * @param isFinal  complete and every batch final
  * @param recorded already a line of {@code eval/results.json}
+ * @param levels   the requested levels of a harness-bench run ({@code base} for runs from before the levels); null elsewhere
  */
 public record RunEntry(String bench, String harness, String stamp, boolean batched, int batches, Integer planned,
-                       int scored, boolean complete, boolean isFinal, boolean recorded) {
+                       int scored, boolean complete, boolean isFinal, boolean recorded, String levels) {
 }

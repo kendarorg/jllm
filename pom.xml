@@ -45,22 +45,22 @@
     </distributionManagement>
 
     <modules>
-        <module>core</module>
-        <module>plugins</module>
+        <module>libs/core</module>
+        <module>libs/plugins</module>
         <module>jllm-cli</module>
         <module>wizards/jllm-setup</module>
-        <module>web</module>
-        <module>frameworks</module>
+        <module>libs/web</module>
+        <module>libs/frameworks</module>
         <module>jllm-web</module>
     </modules>
 
     <properties>
-        <revision>3.0.0-jllm</revision>
+        <revision>3.1.0-jllm</revision>
         <central-publish.skip>false</central-publish.skip>
         <!-- -DskipTests also skips the coverage gates (jacoco-check): without a test run they would read stale data -->
         <skipTests>false</skipTests>
         <graalvm.version>25.5.5.0.3</graalvm.version>
-        <!-- JDBC drivers (MySQL: GPLv2 + FOSS exception; PostgreSQL: BSD): pinned here, never bundled; fetched by scripts/setup/setup (fetch-sql-driver) into .downloaded-libs/ and verified against core/jllm-sql/.../db/drivers/<db>.manifest. SQLite is bundled. -->
+        <!-- JDBC drivers (MySQL: GPLv2 + FOSS exception; PostgreSQL: BSD): pinned here, never bundled; fetched by dev/setup (fetch-sql-driver) into .downloaded-libs/ and verified against libs/core/jllm-sql/.../db/drivers/<db>.manifest. SQLite is bundled. -->
         <mysql.version>9.2.0</mysql.version>
         <postgresql.version>42.7.12</postgresql.version>
         <maven.compiler.source>21</maven.compiler.source>
@@ -89,7 +89,7 @@
     </properties>
 
     <repositories>
-        <!-- GraalJS set downloaded by scripts/setup/setup (git-ignored); the gate artifact org.kendar.llm.graal:jllm-graal-set lives here -->
+        <!-- GraalJS set downloaded by dev/setup (git-ignored); the gate artifact org.kendar.llm.graal:jllm-graal-set lives here -->
         <repository>
             <id>graal-local</id>
             <url>file://${maven.multiModuleProjectDirectory}/.downloaded-libs/graal/${graalvm.version}/repo</url>
@@ -303,7 +303,7 @@
                                     <files>
                                         <file>${maven.multiModuleProjectDirectory}/.downloaded-libs/graal/${graalvm.version}/repo/org/kendar/llm/graal/jllm-graal-set/${graalvm.version}/jllm-graal-set-${graalvm.version}.pom</file>
                                     </files>
-                                    <message>GraalJS ${graalvm.version} is not set up: run scripts/setup/setup.sh (Windows: scripts\setup\setup.ps1). Run it again after a graalvm.version change.</message>
+                                    <message>GraalJS ${graalvm.version} is not set up: run dev/setup.sh (Windows: dev\setup.ps1). Run it again after a graalvm.version change.</message>
                                 </requireFilesExist>
                             </rules>
                         </configuration>
@@ -360,23 +360,34 @@
     </build>
 
     <profiles>
-        <!-- coverage aggregation: part of the default build, NOT of -Pdeploy (activeByDefault is switched off by any explicitly activated profile). Never published. -->
-        <profile>
-            <id>coverage</id>
-            <activation><activeByDefault>true</activeByDefault></activation>
-            <modules>
-                <module>jacoco</module>
-            </modules>
-        </profile>
         <!-- jllm-eval: real-model evaluation, never part of the default build. Use: mvn -Peval -pl eval/jllm-eval -am test
              jllm-eval-report: the reports of the jllm-eval runs, rebuilt from eval-results (used by jllm-eval and jllm-eval-runner)
-             jllm-eval-runner: local web page that runs the evals and benchmarks. Use: wizards/run-eval-runner.ps1 (or .sh) -->
+             jllm-eval-runner: local web page that runs the evals and benchmarks. Use: dev/run-eval-runner.ps1 (or .sh) -->
         <profile>
             <id>eval</id>
             <modules>
                 <module>eval/jllm-eval-report</module>
                 <module>eval/jllm-eval</module>
                 <module>wizards/jllm-eval-runner</module>
+            </modules>
+        </profile>
+        <!-- Standalone helper projects (no parent, never part of a jllm artifact), never part of the default build.
+             Use: mvn -Ptools -pl docker/sandbox/jsrunner package (or test/fake-openai)
+             jsrunner: the runner of the sandbox image (the image build compiles it itself)
+             fake-openai: TEST ONLY deterministic OpenAI-compatible upstream of test/compose and test/stack -->
+        <profile>
+            <id>tools</id>
+            <modules>
+                <module>docker/sandbox/jsrunner</module>
+                <module>test/fake-openai</module>
+            </modules>
+        </profile>
+        <!-- coverage aggregation: part of the default build, NOT of -Pdeploy (activeByDefault is switched off by any explicitly activated profile). Never published. Declared after eval and tools so that the report is built last in the reactor. -->
+        <profile>
+            <id>coverage</id>
+            <activation><activeByDefault>true</activeByDefault></activation>
+            <modules>
+                <module>libs/jacoco</module>
             </modules>
         </profile>
         <!-- Dependency scan, never part of the default build. Use: mvn -Powasp verify (see CONTRIBUTING.md).
@@ -433,7 +444,7 @@
                                     <executable>${java.home}/bin/java</executable>
                                     <workingDirectory>${maven.multiModuleProjectDirectory}</workingDirectory>
                                     <arguments>
-                                        <argument>scripts/tools/OwaspReport.java</argument>
+                                        <argument>dev/OwaspReport.java</argument>
                                         <argument>${project.build.directory}/dependency-check-report.json</argument>
                                         <argument>docs/owasp_dc.md</argument>
                                     </arguments>

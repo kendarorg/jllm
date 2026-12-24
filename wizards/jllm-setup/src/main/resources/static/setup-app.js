@@ -140,7 +140,7 @@
                         source.value === 'directory' ? h('div', { class: 'grid' }, [
                             pathField('Folder', directory.value, (v) => { directory.value = v; }, {
                                 placeholder: '/path/to/project/.jllm or /path/to/server/webauth',
-                                hint: directories.map((d) => d.path + (d.hasSettings ? ' (settings found)' : ' (none)')).join(' Â· ')
+                                hint: directories.map((d) => d.path + (d.hasSettings ? ' (settings found)' : ' (none)')).join(' · ')
                             })
                         ]) : null,
                         h('label', { class: 'radio-line' }, [
@@ -228,7 +228,7 @@
                     h('h1', 'jllm setup'),
                     STEPS.map((step) => {
                         const status = S.status[step.key];
-                        const mark = status === 'done' ? 'âœ“' : status === 'warn' ? '!' : '';
+                        const mark = status === 'done' ? '✓' : status === 'warn' ? '!' : '';
                         return h('button', {
                             key: step.key,
                             type: 'button',
@@ -252,6 +252,7 @@
                 const component = step.later ? LaterStep : S.components[step.key];
                 const props = step.later ? { title: step.title, note: step.later } : {};
                 const index = STEPS.indexOf(step);
+                S.help.setScope(step.key);
                 return h('main', [
                     h(KeepAlive, null, {
                         default: () => h(component, Object.assign({ key: step.key }, props))
@@ -265,12 +266,13 @@
 
             function page() {
                 if (loading.value) {
-                    return h('p', { class: 'pad' }, 'Loadingâ€¦');
+                    return h('p', { class: 'pad' }, 'Loading…');
                 }
                 if (error.value) {
                     return h('div', { class: 'pad' }, [notice('error', error.value)]);
                 }
                 if (!draft.value || !draft.value.exists || choosing.value) {
+                    S.help.setScope('source');
                     return h('div', { class: 'start-wrap' }, [
                         h(StartScreen, { onStarted: started })
                     ]);
@@ -278,7 +280,7 @@
                 return h('div', { class: 'shell' }, [sidebar(), stepView()]);
             }
 
-            return () => h('div', [page(), pickerDialog()]);
+            return () => h('div', [page(), pickerDialog(), S.help.dialog()]);
         }
     });
 

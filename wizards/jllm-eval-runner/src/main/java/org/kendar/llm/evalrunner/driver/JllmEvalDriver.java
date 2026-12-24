@@ -23,8 +23,7 @@ import java.util.regex.Pattern;
 
 /**
  * jllm-eval through Maven with a tested model (target) and a judge, each with its own provider, model, endpoint and
- * key. Every setting comes from the form, else from the preset (a {@code NAME=VALUE} file of the presets folder), else
- * from the provider default. The model ids and the addresses are never assumed. Keys come from the environment:
+ * key. Every setting comes from the form (filled from the active preset of the runner), else from the provider default. The model ids and the addresses are never assumed. Keys come from the environment:
  * {@code TARGET_API_KEY} / {@code JUDGE_API_KEY}, then the provider's own ({@code ANTHROPIC_API_KEY},
  * {@code NVIDIA_API_KEY}); a judge on the target's provider shares the target key. Ollama and llama.cpp use the key
  * {@code none}. Both endpoints are checked (they answer and serve the model) before Maven starts. The keys reach the
@@ -37,52 +36,33 @@ final class JllmEvalDriver implements Driver {
     }
 
     static final Map<String, ProviderDefaults> PROVIDERS = Map.of(
-            "anthropic", new ProviderDefaults("200000", "300", "", "20", "ANTHROPIC_API_KEY"),
-            "nvidia", new ProviderDefaults("16000", "10", "", "2", "NVIDIA_API_KEY"),
-            "ollama", new ProviderDefaults("16000", "0", "minimal", "1", null),
-            "llamacpp", new ProviderDefaults("16000", "0", "", "1", null));
+            "anthropic", new ProviderDefaults("200000", "300", "high", "20", "ANTHROPIC_API_KEY"),
+            "nvidia", new ProviderDefaults("16000", "10", "high", "2", "NVIDIA_API_KEY"),
+            "ollama", new ProviderDefaults("16000", "0", "high", "1", null),
+            "llamacpp", new ProviderDefaults("16000", "0", "high", "1", null));
     static final String NVIDIA_EXTRA = "Call tools only through the structured tool-calling interface with JSON arguments. "
             + "Never write a tool call as plain text or inside your reasoning.";
     private static final Pattern LINE = Pattern.compile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$");
     private static final Pattern QUOTED = Pattern.compile("^\"(.*)\"$|^'(.*)'$");
 
-    /** The settings: form value, else preset value, else default. */
-    static final class Settings {
-        private final Map<String, String> form;
-        private final Map<String, String> preset;
-
-        Settings(Map<String, String> form, Map<String, String> preset) {
-            this.form = form;
-            this.preset = preset;
-        }
-
+    /** The settings: form value, else default. */
+    record Settings(Map<String, String> form) {
         String get(String name, String otherwise) {
-            return get(name, otherwise, false);
-        }
-
-        /** {@code allowEmpty}: an empty preset value counts (e.g. TARGET_THINKING= turns the default off). */
-        String get(String name, String otherwise, boolean allowEmpty) {
             String v = form.get(name);
-            if (v != null && !v.isEmpty()) {
-                return v;
-            }
-            if (preset.containsKey(name) && (!preset.get(name).isEmpty() || allowEmpty)) {
-                return preset.get(name);
-            }
-            return otherwise;
+            return v != null && !v.isEmpty() ? v : otherwise;
         }
 
         String required(String name) {
             String v = get(name, "");
             if (v.isEmpty()) {
-                throw RunnerException.badRequest(name + " is not set: give it in the form or in the preset");
+                throw RunnerException.badRequest(name + " is not set: give it in the form (or choose a preset that sets it)");
             }
             return v;
         }
     }
 
-    /** The {@code NAME=VALUE} lines of a preset; keys are refused. */
-    static Map<String, String> readPreset(Path file) {
+    /** The {@code NAME=VALUE} lines of an env file; keys are refused. */
+    static Map<String, String> readEnvFile(Path file) {
         Map<String, String> out = new LinkedHashMap<>();
         List<String> lines;
         try {
@@ -119,11 +99,7 @@ final class JllmEvalDriver implements Driver {
     @Override
     public Plan plan(Bench bench, CommandBuilder.Command command, Context context) {
         String mvn = Steps.tool("mvn", context.env());
-        Bench.Field presetField = bench.fields().stream().filter(f -> "preset".equals(f.type())).findFirst().orElseThrow();
-        String presetName = command.value(presetField.key());
-        Map<String, String> preset = presetName.isEmpty() || "none".equals(presetName) ? Map.of()
-                : readPreset(context.workspace().resolve(presetField.presetDir()).resolve(presetName));
-        Settings s = new Settings(command.values(), preset);
+        Settings s = new Settings(command.values());
         Map<String, String> env = context.env();
 
         String targetProvider = provider("TARGET_PROVIDER", s.get("TARGET_PROVIDER", "anthropic"));
@@ -146,10 +122,10 @@ final class JllmEvalDriver implements Driver {
         }
         Role target = new Role("target", targetProvider, s.required("TARGET_MODEL"), trimSlash(s.required("TARGET_BASE")),
                 s.get("TARGET_CTX_TOKENS", td.ctx()), s.get("TARGET_RPM", td.rpm()),
-                s.get("TARGET_THINKING", td.thinking(), true), s.get("TARGET_MODEL_NAME", ""), targetKey);
+                s.get("TARGET_THINKING", td.thinking()), s.get("TARGET_MODEL_NAME", ""), targetKey);
         Role judge = new Role("judge", judgeProvider, s.required("JUDGE_MODEL"), trimSlash(s.required("JUDGE_BASE")),
                 s.get("JUDGE_CTX_TOKENS", jd.ctx()), s.get("JUDGE_RPM", jd.rpm()),
-                s.get("JUDGE_THINKING", jd.thinking(), true), s.get("JUDGE_MODEL_NAME", ""), judgeKey);
+                s.get("JUDGE_THINKING", jd.thinking()), s.get("JUDGE_MODEL_NAME", ""), judgeKey);
 
         String timeout = s.get("TIMEOUT_SECONDS", "300");
         String caseTimeout = s.get("CASE_TIMEOUT_SECONDS", timeout);
@@ -164,7 +140,7 @@ final class JllmEvalDriver implements Driver {
         if (!List.of("refuse", "warn", "allow").contains(dirtyTree)) {
             throw RunnerException.badRequest("DIRTY_TREE must be refuse, warn or allow (got '" + dirtyTree + "')");
         }
-        String passK = s.get("PASS_K", "", true);
+        String passK = s.get("PASS_K", "");
         String maxTrials = s.get("MAX_TRIALS", "2");
         boolean updateBaseline = "1".equals(s.get("UPDATE_BASELINE", "0"));
         boolean ignoreFailures = "1".equals(s.get("IGNORE_TEST_FAILURES", "1"));
@@ -242,7 +218,6 @@ final class JllmEvalDriver implements Driver {
 
         String javaHome = env.getOrDefault("JAVA_HOME", Tools.javaHome().toString());
         String summary = Steps.lines(
-                "# preset: " + (preset.isEmpty() ? "none" : presetName),
                 "# target: " + describe(target) + "   judge: " + describe(judge) + "   key: "
                         + (jd.keyEnv() == null ? "none" : sameProvider && judgeKey.equals(targetKey) ? "shared" : "own"),
                 "# groups: " + groups + "  tests: " + (tests.isEmpty() ? "all" : tests) + "  trials: " + trials

@@ -1,6 +1,6 @@
 # Authentication and authorization documentation (remaining)
 
-Page `docs/enterprise/authn-and-authz.md`: sections 1-5, 10 and the SAML broker part are written. Every statement must
+Page `docs/enterprise/authn-and-authz.md`. Every statement must
 be checked against code; bugs found are fixed in code first.
 
 - [ ] Inventory of decision points and precedence tests (generated precedence table: role allow + global deny, role deny + per-chat grant, `auto` + classifier, `approval: off` + `ask` rule, read-only role + write tool, narrowed tool).
@@ -8,7 +8,7 @@ be checked against code; bugs found are fixed in code first.
 - [ ] Section 8 scenarios, each backed by a small test with fake IdP and fake LiteLLM proxy; section 9 troubleshooting; section 11 pilot checklist.
 - [ ] Test scanning the page for `jllm.*` keys and role/setting names; fails on keys missing in code.
 - [ ] Review by someone who did not write the code, completing the Keycloak (OIDC and SAML broker) setup from the page alone.
-- [ ] Trim `identity-and-access.md`, `securing-and-enterprise-setup.md`, `roadmap-and-limits.md`; update `docs/index.md` and `security-model.md`.
+- [ ] Trim `identity-and-access.md`, `securing-and-enterprise-setup.md`, `roadmap-and-limits.md`.
 
 ## Goal and decisions
 
@@ -25,7 +25,7 @@ key-scan test), documenting a bug (found in the inventory), overlong page.
 - 8. Worked scenarios, each ending with a table (authn result, role, effective tools, approvals, model limits, cost owner): SAML guest via Keycloak broker (role from mapped group) asks for `bash`; user removed from an IdP group mid-session; Keycloak OIDC `poweru` in `auto` mode with deny on `rm`; admin with `approval: off`; role changed or user deleted mid-chat/run; LiteLLM budget exhausted in an unattended flow; local break-glass admin with IdP down.
 - 9. Troubleshooting (symptom, cause, fix): `authError` codes, unknown_user, domain refused, broker redirect URI mismatch behind a proxy, 403 vs 404 on chats, tool missing (role vs chat group vs user switch-off), "connect your account", role not changing at sign-in (claim missing, `no_role`).
 - 11. Pilot checklist: ordered, copyable, linking to exact settings.
-- Section 10 (known gaps) is the single source replacing the gap lists in `roadmap-and-limits.md`, `identity-and-access.md`, `securing-and-enterprise-setup.md`.
+- Section 10 (known gaps) must be the single source replacing the gap lists in `roadmap-and-limits.md`, `identity-and-access.md`, `securing-and-enterprise-setup.md`.
 
 ## Method (the page must be true)
 
@@ -38,14 +38,12 @@ key-scan test), documenting a bug (found in the inventory), overlong page.
 ## Edits to existing docs
 
 Shorten `identity-and-access.md` to interfaces and sample implementation; keep settings in
-`securing-and-enterprise-setup.md` section 2 and link its "Known gaps" here; link from `security-model.md` ("Tool
-control", "Web application") and update its threat mapping; point the identity row of `roadmap-and-limits.md` here;
-link from `jllm-web/README.md` sign-in sections; add to `docs/index.md`; reword "No SAML or SCIM" to the broker
-approach and the sign-in-only role limit.
+`securing-and-enterprise-setup.md` section 2 and link its "Known gaps" here; point the identity row of
+`roadmap-and-limits.md` here; link from `jllm-web/README.md` sign-in sections.
 
 ## Code starting points
 
-`web/jllm-web-commons/.../auth/{AuthApi,OidcApi,OidcClient,OidcProperties,LoginThrottle,CookieAuthentication,PasswordHasher}`,
-`Gate`, `users/{Permissions,UserCredentialResolver}`, `admin/AdminApi`, `me/MeApi`; `core/jllm-harness`:
-`identity/{Role,LoginSessionRepository}`, `agent/ToolSelector`, `auth/OAuthCredentialResolver`; `core/jllm-commons`:
-`permission/ToolApprovalPolicy`, `auth/{UserPolicy,UserPolicyResolver,TokenStore}`; LiteLLM: `core/jllm-harness-llm-litellm`.
+`libs/web/jllm-web-commons/.../auth/{AuthApi,OidcApi,OidcClient,OidcProperties,LoginThrottle,CookieAuthentication,PasswordHasher}`,
+`Gate`, `users/{Permissions,UserCredentialResolver}`, `admin/AdminApi`, `me/MeApi`; `libs/core/jllm-harness`:
+`identity/{Role,LoginSessionRepository}`, `agent/ToolSelector`, `auth/OAuthCredentialResolver`; `libs/core/jllm-commons`:
+`permission/ToolApprovalPolicy`, `auth/{UserPolicy,UserPolicyResolver,TokenStore}`; LiteLLM: `libs/core/jllm-harness-llm-litellm`.

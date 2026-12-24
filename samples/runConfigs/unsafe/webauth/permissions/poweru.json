@@ -1,8 +1,0 @@
-{
-  "tools" : [ "run_js", "bash", "read_file", "write_file", "edit_file", "ls", "glob", "grep", "grep_code", "web_search", "wikipedia_search", "web_fetch", "web_download", "web_allowed" ],
-  "readOnly" : false,
-  "approval" : "ask",
-  "sandbox" : {
-    "kind" : "docker-open"
-  }
-}

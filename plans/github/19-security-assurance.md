@@ -10,20 +10,19 @@ misuse stays in #18; dependency suppressions in #23.
 
 - [ ] Complete `SECURITY.md`: 7-day response target, advisory and CVE on fix, reporter credit, scope and out-of-scope
       (demo defaults), link to `docs/enterprise/security-model.md`
-- [ ] Enable GitHub private vulnerability reporting and link it from `SECURITY.md`
-- [ ] Enable Dependabot alerts and security updates, and secret scanning with push protection
+- [ ] Link GitHub private vulnerability reporting from `SECURITY.md`
+- [ ] Enable Dependabot alerts and security updates
 - [ ] Publish advisories for the #12 findings that affect released versions once they are fixed
 
 ## P1: CI and continuous scanning
 
-- [ ] `ci.yml` already runs `mvn verify`; add the JaCoCo report as an artifact
-- [ ] Pin every action by full commit SHA; set `permissions: read-all` and widen per job only when needed
-- [ ] CodeQL for Java (`security-extended` query suite)
-- [ ] OWASP Dependency-Check failing on CVSS >= 7 (reviewed suppression file exists, see #23)
+- [ ] Add the JaCoCo report as a CI artifact
+- [ ] Pin every action by full commit SHA
+- [ ] CodeQL: switch from the default to the `security-extended` query suite; triage the open alerts
 - [ ] OpenSSF Scorecard action plus badge
-- [ ] SonarQube Cloud (free for public repos, SAST only), optional
-- [ ] Branch protection on `main`: required checks, no force push
-- [ ] Release workflow: publish to Maven Central from CI only, with signed artifacts and SBOM (CycloneDX)
+- [ ] SonarQube Cloud: fix the check failing on `main`; triage the open alerts
+- [ ] Branch protection on `main`: required status checks
+- [ ] Release workflow: publish to Maven Central from CI only, with signed artifacts
 
 ## P2: AI-assisted audit (after #12 P0)
 
@@ -33,7 +32,7 @@ validated instead of left as `needs_validation`.
 
 | Target | Focus |
 |---|---|
-| `core/jllm-harness` | path jail, permissions, taint, hooks, SSRF guard, flows |
+| `libs/core/jllm-harness` | path jail, permissions, taint, hooks, SSRF guard, flows |
 | sandbox agent and `ContainerRegistry` | container escape, mounts, env leakage |
 | `jllm-web` auth | OIDC, sessions, CSRF, login throttling, admin API |
 | MCP and REST/OpenAPI clients | injection, credential handling, untrusted tool output |

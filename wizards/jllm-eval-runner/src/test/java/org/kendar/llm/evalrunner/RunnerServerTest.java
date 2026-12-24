@@ -58,11 +58,23 @@ class RunnerServerTest {
     }
 
     @Test
+    void presetFilesAreGlobalPresetsWithoutKeys() throws Exception {
+        Files.createDirectories(root.resolve("eval/presets"));
+        Files.writeString(root.resolve("eval/presets/p.env"), "# comment\nTARGET_MODEL=m\nANTHROPIC_API_KEY=secret\n");
+        try (RunnerServer server = server()) {
+            HttpResponse<String> models = get(server.port(), "/api/models", "tok");
+            assertEquals(200, models.statusCode());
+            assertTrue(models.body().contains("\"p\":{\"TARGET_MODEL\":\"m\",\"thinking\":\"high\",\"TARGET_THINKING\":\"high\"}"), models.body());
+            assertFalse(models.body().contains("secret"), models.body());
+        }
+    }
+
+    @Test
     void stateAndFiles() throws Exception {
         try (RunnerServer server = server()) {
             HttpResponse<String> state = get(server.port(), "/api/state", "tok");
             assertEquals(200, state.statusCode());
-            assertTrue(state.body().contains("\"swe-jllm\""));
+            assertTrue(state.body().contains("\"swe-bench\""));
             assertTrue(state.body().contains("\"eval/README.md\""));
             assertEquals(200, get(server.port(), "/api/files?path=eval%2FREADME.md", "tok").statusCode());
             assertEquals(400, get(server.port(), "/api/files?path=eval%2F..%2Fsettings.json", "tok").statusCode());

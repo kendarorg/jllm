@@ -12,7 +12,8 @@ import java.util.TreeMap;
 
 /**
  * Runs compared task by task: which tasks fail in every run (a setup or environment cause) and which fail only in some
- * (a model or harness difference).
+ * (a model or harness difference). Only the tasks present in every run are compared; runs of different level
+ * combinations are marked as not comparable by pass rate.
  */
 public final class RunCompare {
 
@@ -29,6 +30,7 @@ public final class RunCompare {
             throw new IllegalArgumentException("choose at least two runs to compare");
         }
         List<String> labels = new ArrayList<>();
+        List<String> levels = new ArrayList<>();
         List<Map<String, List<TaskRow>>> results = new ArrayList<>();
         TreeMap<String, Boolean> tasks = new TreeMap<>(PyFmt.CODE_POINT_ORDER);
         for (String run : runs) {
@@ -55,7 +57,8 @@ public final class RunCompare {
             if (info == null || byTask.isEmpty()) {
                 throw new IllegalArgumentException("no results for run " + run);
             }
-            labels.add(run + " (" + info.harness() + ", " + info.model() + ")");
+            labels.add(run + " (" + info.harness() + ", " + info.model() + ", " + SummaryRenderer.levels(info) + ")");
+            levels.add(SummaryRenderer.levels(info));
             results.add(byTask);
         }
         List<String> everywhere = new ArrayList<>();
@@ -64,16 +67,14 @@ public final class RunCompare {
         List<String> partial = new ArrayList<>();
         List<String> table = new ArrayList<>();
         for (String task : tasks.keySet()) {
+            if (results.stream().anyMatch(run -> !run.containsKey(task))) {
+                partial.add(task);
+                continue;
+            }
             List<String> cells = new ArrayList<>();
-            int present = 0;
             int failing = 0;
             for (Map<String, List<TaskRow>> run : results) {
                 List<TaskRow> rows = run.get(task);
-                if (rows == null) {
-                    cells.add("-");
-                    continue;
-                }
-                present++;
                 long passed = rows.stream().filter(TaskRow::countedPass).count();
                 if (passed == 0) {
                     failing++;
@@ -85,9 +86,7 @@ public final class RunCompare {
                 }
             }
             table.add("| " + PyFmt.cell(task) + " | " + String.join(" | ", cells) + " |");
-            if (present < results.size()) {
-                partial.add(task);
-            } else if (failing == results.size()) {
+            if (failing == results.size()) {
                 everywhere.add(task);
             } else if (failing > 0) {
                 some.add(task);
@@ -97,10 +96,14 @@ public final class RunCompare {
         }
         List<String> out = new ArrayList<>(List.of("# harness-bench: runs compared task by task", ""));
         labels.forEach(l -> out.add("- " + l));
+        if (levels.stream().distinct().count() > 1) {
+            out.addAll(List.of("", "The runs have different level combinations (" + String.join("; ", levels.stream().distinct().toList())
+                    + "): their pass rates are not comparable. Only the tasks present in every run are compared."));
+        }
         section(out, "Fail in every run (setup or environment)", everywhere);
         section(out, "Fail only in some runs (model or harness)", some);
         section(out, "Pass in every run", never);
-        section(out, "Not in every run", partial);
+        section(out, "Not in every run (not compared)", partial);
         out.addAll(List.of("", "## Tasks", "",
                 "| Task | " + String.join(" | ", labels.stream().map(PyFmt::cell).toList()) + " |",
                 "|---" + "|---".repeat(labels.size()) + "|"));

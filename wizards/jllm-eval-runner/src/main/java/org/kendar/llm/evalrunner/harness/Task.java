@@ -6,12 +6,17 @@ import org.kendar.llm.evalrunner.report.PyFmt;
 import org.kendar.llm.evalrunner.report.PyJson;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * A task package of the upstream checkout ({@code tasks/<id>/task.yaml} and its files): prompt, seed workspace, grader
@@ -78,16 +83,48 @@ public record Task(String taskId, String title, String domain, String difficulty
         return truthy(v) ? str(v) : "";
     }
 
-    /** Why this task cannot run with this runner; null when it can. */
-    public String unsupported() {
-        if (truthy(get("hooks_module"))) {
-            return "hook module (state or services built by the upstream controller)";
+    /** File types of images, video and sound: a task with one in its input or required output is left out. */
+    static final Set<String> MEDIA = Set.of("png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff", "svg", "ico", "heic",
+            "mp3", "wav", "flac", "ogg", "m4a", "aac", "opus", "mp4", "mov", "avi", "mkv", "webm", "m4v", "wmv", "mpg", "mpeg");
+
+    public boolean hook() {
+        return truthy(get("hooks_module"));
+    }
+
+    public boolean ownDockerfile() {
+        return Files.isRegularFile(dir.resolve("environment").resolve("Dockerfile"));
+    }
+
+    /** The media file types of the seed workspace and of the required artifacts, sorted. */
+    public List<String> media() {
+        Set<String> found = new TreeSet<>();
+        Path seed = seedDir();
+        if (seed != null) {
+            try (Stream<Path> files = Files.walk(seed)) {
+                files.filter(Files::isRegularFile).map(p -> extension(p.getFileName().toString())).filter(MEDIA::contains)
+                        .forEach(found::add);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
-        if (Files.isRegularFile(dir.resolve("environment").resolve("Dockerfile"))) {
-            return "environment Dockerfile overlay";
-        }
+        requiredArtifacts().stream().map(Task::extension).filter(MEDIA::contains).forEach(found::add);
+        return List.copyOf(found);
+    }
+
+    private static String extension(String name) {
+        int dot = name.lastIndexOf('.');
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        return dot > slash ? name.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+    }
+
+    /** Why this task is in no level; null when it is in one. */
+    public String leftOut() {
         if (get("semantic_judge") != null && !get("semantic_judge").isNull()) {
-            return "semantic judge (needs an OpenAI-compatible endpoint with a fixed key)";
+            return "semantic judge";
+        }
+        List<String> media = media();
+        if (!media.isEmpty()) {
+            return "images, video or sound (" + String.join(", ", media) + ")";
         }
         if (truthy(get("oracle_module")) || truthy(get("oracle_spec"))) {
             return "legacy oracle";
@@ -99,6 +136,17 @@ public record Task(String taskId, String title, String domain, String difficulty
             return "no outcome test";
         }
         return null;
+    }
+
+    /** The level of this task ({@link Levels}); null when it is left out. */
+    public String level() {
+        if (leftOut() != null) {
+            return null;
+        }
+        if (hook() || ownDockerfile()) {
+            return Levels.LEV2;
+        }
+        return Levels.BASE_DOMAIN.equals(domain) ? Levels.BASE : Levels.LEV1;
     }
 
     /** The cases file as compact JSON (non-ASCII kept), as the grader reads it from its environment. */

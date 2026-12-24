@@ -2,7 +2,7 @@
 # user) and keycloak (OIDC broker). Configuration only through the environment: copy .env.example to .env.
 #   docker compose up -d                                 web + postgres + caddy
 #   docker compose --profile litellm --profile keycloak up -d
-# Build the image first: scripts/tools/build-web-image.sh (tag jllm-web:<version>, or set JLLM_IMAGE).
+# Build the image first: docker/build-web-image.sh (tag jllm-web:<version>, or set JLLM_IMAGE).
 # The profile secrets are not required by compose (it expands every service); an empty one fails at start: set them.
 # Only the proxy publishes ports. Every container drops all capabilities and has a read-only root file system.
 name: jllm
@@ -15,7 +15,7 @@ x-hardening: &hardening
 services:
   jllm-web:
     <<: *hardening
-    image: ${JLLM_IMAGE:-jllm-web:3.0.0-jllm}
+    image: ${JLLM_IMAGE:-jllm-web:3.1.0-jllm}
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }

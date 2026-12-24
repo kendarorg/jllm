@@ -169,7 +169,7 @@ public final class JobManager {
             // the worker writes its pid first: wait for it, or for the worker to fail
             Path pid = logDir.resolve(id + ".pid");
             for (int i = 0; i < 200 && !Files.exists(pid) && !Files.exists(record(id)) && process.isAlive(); i++) {
-                Thread.sleep(50);
+                process.waitFor(50, TimeUnit.MILLISECONDS); // keeps the monitor: no second job may start meanwhile
             }
             if (!Files.exists(pid) && !Files.exists(record(id))) {
                 if (process.isAlive()) {

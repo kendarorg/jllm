@@ -27,6 +27,14 @@ public final class PyFmt {
     }
 
     /** {@code f"{v:.Nf}"}: the exact binary value rounded half-even, as Python does. */
+    /**
+     * A cost in USD, or {@code -} when unknown: null, or 0 with tokens used (the run had no price, {@code PRICE_*} unset;
+     * not a free run).
+     */
+    public static String cost(Double usd, Long tokens, int decimals) {
+        return usd == null || usd == 0 && tokens != null && tokens > 0 ? "-" : fixed(usd, decimals);
+    }
+
     public static String fixed(double v, int decimals) {
         if (Double.isNaN(v)) {
             return "nan";

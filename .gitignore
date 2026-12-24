@@ -25,7 +25,7 @@ target/
 ### NetBeans ###
 /nbproject/private/
 /nbbuild/
-/dist/
+
 /nbdist/
 /.nb-gradle/
 build/
@@ -60,7 +60,7 @@ __pycache__/
 *.pyc
 
 
-# SQL drivers fetched by scripts/setup/fetch-sql-driver
+# SQL drivers fetched by dist/template/fetch-sql-driver
 .downloaded-libs/
 
 ### eval ###
@@ -69,17 +69,26 @@ eval/results/**
 eval/**/.venv/
 eval/**/*.egg-info/
 eval/**/.pytest_cache/
+eval/**/*.log
+
+### wizards ###
+wizards/**/*.log
 
 ### jllm runtime state ###
 /.lock
-samples/runConfigs/*/tmp/*
-!samples/runConfigs/*/tmp/.gitignore
-!samples/runConfigs/*/tmp/.gitkeep
+configs/*/tmp/*
+!configs/*/tmp/.gitignore
+!configs/*/tmp/.gitkeep
+# personal configurations (see configs/local/README.md)
+configs/local/*
+!configs/local/README.md
 **/.jllm/plugin-data/
 
 ### Crash dumps ###
 grep.exe.stackdump
 *.stackdump
+hs_err_pid*.log
+replay_pid*.log
 dependency-reduced-pom.xml
 /issue/
 /jllm-web/webauth/backups/uploads/upload-03d7f4e6-99ab-4c7d-9f93-4caf3c316ea4.zip

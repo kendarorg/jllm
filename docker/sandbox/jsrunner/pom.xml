@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Builds the runner jar and copies its runtime dependencies to target/libs; the Dockerfile compiles them with
-     native-image. Deliberately standalone (not part of the jllm reactor): it is built inside the image build only. -->
+     native-image. Standalone (no parent; in the reactor only with -Ptools): the image build compiles it itself. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
@@ -14,7 +14,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- Community Edition GraalJS from Maven Central; must equal graalvm.version of the root pom (the in-process engine) and match the builder image (native-image-community 25i5 = 25.0.5.0.3) -->
         <graaljs.version>25.5.5.0.3</graaljs.version>
-        <jackson.version>2.18.2</jackson.version>
+        <!-- must equal the jackson-bom version of the root pom -->
+        <jackson.version>2.21.9</jackson.version>
     </properties>
 
     <dependencies>

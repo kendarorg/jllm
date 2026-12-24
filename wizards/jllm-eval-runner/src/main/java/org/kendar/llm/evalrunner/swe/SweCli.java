@@ -1,6 +1,9 @@
 package org.kendar.llm.evalrunner.swe;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.kendar.llm.evalrunner.agent.Agents;
+import org.kendar.llm.evalrunner.agent.ModelProxy;
+import org.kendar.llm.evalrunner.agent.Tuning;
 import org.kendar.llm.evalrunner.docker.ContainerError;
 import org.kendar.llm.evalrunner.docker.DockerCli;
 import org.kendar.llm.evalrunner.docker.Jre;
@@ -43,7 +46,8 @@ public final class SweCli implements JobManager.Step {
     /** Options that fix the result of a run: a resume may repeat them but not change them. */
     static final List<String> RESUME_FIXED = List.of("dataset", "split", "trials", "provider", "model", "base_url", "thinking",
             "max_turns", "timeout", "max_task_cost", "max_run_cost", "fake", "backend", "source", "net", "network", "memory",
-            "cpus", "xmx", "system_prompt_file");
+            "cpus", "xmx", "system_prompt_file", "agent", "agent_version", "max_output", "context", "temperature", "max_model_len",
+            "model_version", "reasoning_parser", "server_thinking");
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
     /** An end of the run with its exit code (the message is logged). */
@@ -101,6 +105,15 @@ public final class SweCli implements JobManager.Step {
         String source;
         boolean noScore;
         boolean score;
+        String agent;
+        String agentVersion;
+        Integer context;
+        Integer maxOutput;
+        Double temperature;
+        Integer maxModelLen;
+        String modelVersion;
+        String reasoningParser;
+        String serverThinking;
 
         /** The value of a {@link #RESUME_FIXED} option, as the spec field. */
         Object fixed(String name) {
@@ -125,6 +138,15 @@ public final class SweCli implements JobManager.Step {
                 case "cpus" -> cpus;
                 case "xmx" -> xmx;
                 case "system_prompt_file" -> systemPromptFile;
+                case "agent" -> agent;
+                case "agent_version" -> agentVersion;
+                case "context" -> context;
+                case "max_output" -> maxOutput;
+                case "temperature" -> temperature;
+                case "max_model_len" -> maxModelLen;
+                case "model_version" -> modelVersion;
+                case "reasoning_parser" -> reasoningParser;
+                case "server_thinking" -> serverThinking;
                 default -> throw new IllegalArgumentException(name);
             };
         }
@@ -249,7 +271,7 @@ public final class SweCli implements JobManager.Step {
                 case "--base-url" -> o.baseUrl = v;
                 case "--key-env" -> o.keyEnv.add(v);
                 case "--thinking" -> {
-                    if (!RunSpec.THINKING_LEVELS.contains(v)) {
+                    if (!Tuning.THINKING_LEVELS.contains(v)) {
                         throw new Exit(2, "error: argument --thinking: invalid choice: '" + v + "'");
                     }
                     o.thinking = v;
@@ -278,6 +300,26 @@ public final class SweCli implements JobManager.Step {
                     o.backend = v;
                 }
                 case "--source" -> o.source = v;
+                case "--agent" -> {
+                    if (!RunSpec.AGENTS.contains(v)) {
+                        throw new Exit(2, "error: argument --agent: invalid choice: '" + v + "' (choose from "
+                                + String.join(", ", RunSpec.AGENTS) + ")");
+                    }
+                    o.agent = v;
+                }
+                case "--agent-version" -> o.agentVersion = v;
+                case "--context" -> o.context = Integer.valueOf(v);
+                case "--max-output" -> o.maxOutput = Integer.valueOf(v);
+                case "--temperature" -> o.temperature = Double.valueOf(v);
+                case "--max-model-len" -> o.maxModelLen = Integer.valueOf(v);
+                case "--model-version" -> o.modelVersion = v;
+                case "--reasoning-parser" -> o.reasoningParser = v;
+                case "--server-thinking" -> {
+                    if (!List.of("on", "off").contains(v)) {
+                        throw new Exit(2, "error: argument --server-thinking: invalid choice: '" + v + "'");
+                    }
+                    o.serverThinking = v;
+                }
                 default -> throw new Exit(2, "error: unrecognized arguments: " + name);
             }
         } catch (NumberFormatException e) {
@@ -313,6 +355,15 @@ public final class SweCli implements JobManager.Step {
         current.put("cpus", spec.cpus());
         current.put("xmx", spec.xmx());
         current.put("system_prompt_file", spec.systemPromptFile());
+        current.put("agent", spec.agent());
+        current.put("agent_version", spec.agentVersion());
+        current.put("max_output", spec.maxOutput());
+        current.put("context", spec.context());
+        current.put("temperature", spec.temperature());
+        current.put("max_model_len", spec.maxModelLen());
+        current.put("model_version", spec.modelVersion());
+        current.put("reasoning_parser", spec.reasoningParser());
+        current.put("server_thinking", spec.serverThinking());
         for (String n : RESUME_FIXED) {
             Object given = a.fixed(n);
             if (given != null && !given.equals(current.get(n))) {
@@ -349,11 +400,15 @@ public final class SweCli implements JobManager.Step {
         return out;
     }
 
-    private static void ask(String url) throws Exception {
+    /**
+     * Any answer below 500 means the server is up: a hosted API answers 401 or 404 to an unauthenticated {@code /models}
+     * (Anthropic's is {@code /v1/models}, behind the key). A 5xx (llama.cpp loading a model: 503) or no answer is waited for.
+     */
+    static void ask(String url) throws Exception {
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).followRedirects(HttpClient.Redirect.NORMAL).build();
         HttpResponse<Void> r = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).build(),
                 HttpResponse.BodyHandlers.discarding());
-        if (r.statusCode() >= 400) {
+        if (r.statusCode() >= 500) {
             throw new IOException("HTTP Error " + r.statusCode());
         }
     }
@@ -385,17 +440,33 @@ public final class SweCli implements JobManager.Step {
     }
 
     RunSpec specOf(Options a, List<String> ids, int trials) throws IOException {
-        if (a.fake == null && (a.provider == null || a.provider.isEmpty())) {
-            throw new Exit(1, "ERROR: give --provider (and --model), or --fake for a run without a model");
+        if (a.fake == null && (a.provider == null || a.provider.isEmpty() || a.model == null || a.model.isEmpty())) {
+            throw new Exit(1, "ERROR: --provider and --model are required (there is no default model), or --fake for a run without a model");
         }
+        String agent = or(a.agent, "jllm");
+        if (a.fake == null) {
+            try {
+                ModelProxy.upstream(a.provider, a.baseUrl);
+            } catch (IllegalArgumentException e) {
+                throw new Exit(1, "ERROR: " + e.getMessage());
+            }
+        }
+        int context = a.context == null || a.context == 0 ? Tuning.DEFAULT_CONTEXT : a.context;
         try {
             return new RunSpec(ids, or(a.dataset, RunSpec.DEFAULT_DATASET), or(a.split, RunSpec.DEFAULT_SPLIT), trials, a.provider,
-                    a.model, a.baseUrl, a.thinking, a.maxTurns == null || a.maxTurns == 0 ? RunSpec.DEFAULT_MAX_TURNS : a.maxTurns,
+                    a.model, a.baseUrl, or(a.thinking, Tuning.DEFAULT_THINKING),
+                    a.maxTurns == null || a.maxTurns == 0 ? RunSpec.DEFAULT_MAX_TURNS : a.maxTurns,
                     a.timeout == null || a.timeout == 0 ? RunSpec.DEFAULT_TIMEOUT : a.timeout, a.maxTaskCost, a.maxRunCost, a.fake,
                     a.backend != null ? a.backend : "edits".equals(a.fake) ? "host" : "container", or(a.source, RunSpec.DEFAULT_SOURCE),
                     a.network, or(a.net, "closed"), or(a.memory, "4g"), a.cpus == null || a.cpus == 0 ? 2.0 : a.cpus, or(a.xmx, "1g"),
                     a.systemPromptFile == null ? null : Path.of(a.systemPromptFile).toAbsolutePath().normalize().toString(),
-                    a.systemPromptFile == null ? null : Profile.sha256(Path.of(a.systemPromptFile)), a.keyEnv);
+                    a.systemPromptFile == null ? null : Profile.sha256(Path.of(a.systemPromptFile)), a.keyEnv, agent,
+                    "jllm".equals(agent) ? null : or(a.agentVersion, "opencode".equals(agent) ? Agents.DEFAULT_OPENCODE_VERSION
+                            : Agents.DEFAULT_MINI_VERSION),
+                    a.maxOutput == null || a.maxOutput == 0 ? Tuning.DEFAULT_MAX_OUTPUT : a.maxOutput, context,
+                    a.temperature == null ? Tuning.DEFAULT_TEMPERATURE : a.temperature,
+                    a.maxModelLen == null || a.maxModelLen == 0 ? context : a.maxModelLen, or(a.modelVersion, "unknown"),
+                    or(a.reasoningParser, "unknown"), or(a.serverThinking, "unknown"));
         } catch (IllegalArgumentException e) {
             throw new Exit(1, "ERROR: " + e.getMessage());
         }
@@ -486,7 +557,7 @@ public final class SweCli implements JobManager.Step {
                 throw new Exit(1, "ERROR: no instances selected");
             }
             spec = specOf(a, instances.stream().map(Instance::instanceId).toList(), size[1]);
-            runId = a.runId != null ? a.runId : STAMP.format(LocalDateTime.now()) + (spec.fake() != null ? "-fake" : "");
+            runId = a.runId != null ? a.runId : STAMP.format(LocalDateTime.now());
             runDir = results.resolve("swe").resolve(runId);
             if (Files.exists(runDir)) {
                 throw new Exit(1, "ERROR: run folder exists (use --resume): " + runDir);
@@ -536,18 +607,31 @@ public final class SweCli implements JobManager.Step {
             }
         }
         log.accept("run " + runId + (remaining != null ? " (resume: " + remaining + " to run)" : "") + ": " + spec.instanceIds().size()
-                + " instance(s) x " + spec.trials() + " trial(s), model " + SweRunner.modelName(spec) + ", network " + spec.networkMode()
+                + " instance(s) x " + spec.trials() + " trial(s), agent " + spec.agent() + ", model " + SweRunner.modelName(spec) + ", network " + spec.networkMode()
                 + ", " + workers[0] + " worker(s)" + (spec.capped() ? ", capped: not a benchmark result" : ""));
 
         Path jar;
         Jre jre;
+        Path opencode = null;
+        Path miniBundle = null;
         try {
-            jar = RunEnv.findJar(repo, env);
-            jre = "container".equals(spec.backend()) ? Jre.ensure(results.resolve("_cache")) : null;
+            Path cache = results.resolve("_cache");
+            boolean jllm = "jllm".equals(spec.agent());
+            jar = jllm ? RunEnv.findJar(repo, env) : null;
+            jre = jllm && "container".equals(spec.backend()) ? Jre.ensure(cache) : null;
+            if ("opencode".equals(spec.agent())) {
+                opencode = Agents.ensureOpencode(cache, spec.agentVersion());
+            }
+            // the instance images have no Python of their own for the proxy (theirs is the code under test): the bundle's
+            if ("container".equals(spec.backend()) && (spec.fake() == null || "mini".equals(spec.agent()))) {
+                miniBundle = Agents.ensureMiniBundle(cache, "mini".equals(spec.agent()) ? spec.agentVersion() : Agents.DEFAULT_MINI_VERSION,
+                        docker, SweRunner.ensureImage(docker, spec.instanceIds().get(0)), log);
+            }
         } catch (IOException | ContainerError e) {
             throw new Exit(1, "ERROR: " + e.getMessage());
         }
-        SweRunner.Env runEnv = new SweRunner.Env(jar, Profile.settingsFile(repo), docker, jre, keys, env, a.pruneImages && !willScore);
+        SweRunner.Env runEnv = new SweRunner.Env(jar, Profile.settingsFile(repo), docker, jre, keys, env, a.pruneImages && !willScore,
+                opencode, miniBundle);
         if (state == null) {
             state = SweRunner.startState(runDir, spec, runEnv, workers[0], RunEnv.gitCommit(repo, env));
             Instance.write(instances, runDir.resolve("instances.jsonl"));

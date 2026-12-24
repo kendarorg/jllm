@@ -1,8 +1,11 @@
 package org.kendar.llm.evalrunner.docker;
 
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
@@ -59,16 +62,37 @@ public final class Container {
         return docker;
     }
 
-    /** Removes a leftover container of the same name, then creates and starts this one. */
+    /**
+     * Removes a leftover container of the same name, then creates and starts this one with {@link #JLLM_DIR} (the
+     * working folder of {@link #sh(String, Duration)}) and {@link #outDir()} in place.
+     */
     public void start() {
         docker.removeContainer(spec.name());
         started = true;
         docker.runDetached(spec);
+        Set<String> paths = new LinkedHashSet<>();
+        for (String dir : List.of(JLLM_DIR, outDir)) {
+            StringBuilder path = new StringBuilder();
+            for (String part : dir.split("/")) {
+                if (!part.isEmpty()) {
+                    path.append(path.length() == 0 ? "" : "/").append(part);
+                    paths.add(path.toString());
+                }
+            }
+        }
+        Tar dirs = new Tar();
+        paths.forEach(dirs::dir);
+        put(dirs);
     }
 
     /** Extracts a tar at {@code /}. */
     public void put(Tar tar) {
         docker.put(spec.name(), tar);
+    }
+
+    /** A file of the container written to {@code target}, streamed; false when it does not exist. */
+    public boolean copyOut(String path, Path target) {
+        return docker.copyOut(spec.name(), path, target);
     }
 
     /** A file of the container, null when it does not exist. */

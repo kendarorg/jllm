@@ -18,8 +18,26 @@ class RunStatsTest {
     Path tmp;
 
     private static TaskRow row(String id, Boolean passed, String outcome, long ms, long output, long thinking, String source) {
+        return leveled(id, passed, outcome, ms, output, thinking, source, null);
+    }
+
+    private static TaskRow leveled(String id, Boolean passed, String outcome, long ms, long output, long thinking, String source,
+                                   String level) {
         return new TaskRow(id, passed, outcome, 5, 0.25, ms, List.of(), null, 1, 0, null, null, 100, output, 0, 0, thinking,
-                source, 4, 3, null);
+                source, 4, 3, null, level);
+    }
+
+    @Test
+    void severalLevelsGetTheirOwnPassRateAndStatistics() {
+        String md = String.join("\n", RunStats.lines(List.of(leveled("a", true, "completed", 10_000, 1, 0, null, "base"),
+                leveled("b", false, "completed", 20_000, 1, 0, null, "base"),
+                leveled("c", true, "completed", 40_000, 1, 0, null, "lev1"))));
+        assertTrue(md.contains("### Level base\n\nPassed: 1/2 (50.0%); not scored (errors): 0"), md);
+        assertTrue(md.contains("### Level lev1\n\nPassed: 1/1 (100.0%)"), md);
+        assertTrue(md.contains("#### Level lev1: all tasks"), md);
+        assertTrue(md.contains("| Duration s | 1 | 40 | 40 | 40 (c) | 40 (c) |"), md);
+        String one = String.join("\n", RunStats.lines(List.of(leveled("a", true, "completed", 0, 1, 0, null, "base"))));
+        assertTrue(!one.contains("### Level"), "one level: no per-level section");
     }
 
     @Test

@@ -1,7 +1,7 @@
 # LiteLLM smoke, load and ZAP baseline (test stack)
 
 > **The upstream model is a FAKE.** These tests run a real LiteLLM proxy, but its only model is
-> `samples/fakeLlm-openai`, a deterministic OpenAI-compatible server that echoes the prompt. They verify the JLLM to
+> `test/fake-openai`, a deterministic OpenAI-compatible server that echoes the prompt. They verify the JLLM to
 > LiteLLM **integration** (keys, limits, spend, errors, kill switch), not a real provider, answer quality, real token
 > counts or real prices (the fake reports tokens as `ceil(chars/4)`; LiteLLM is configured with made-up prices so spend
 > accrues). Pilot acceptance on the pilot's own proxy and model stays an owner task.
@@ -12,19 +12,19 @@ Nothing here is part of a jllm artifact, the web image or the default `deploy/co
 
 | Path | What |
 |---|---|
-| `samples/fakeLlm-openai/` | Standalone Maven project (not a module of the root pom), JDK only. `POST /v1/chat/completions` (also `stream=true` SSE, usage chunk with `stream_options.include_usage`), `GET /v1/models`, `GET /health`. Reply `FAKE-REPLY: <last user text>`. Markers in the user text: `[pad:N]` adds N words (inflates tokens, for TPM), `[fail:STATUS]` answers that HTTP status. Unit-tested (`mvn -f samples/fakeLlm-openai/pom.xml test`). |
-| `deploy/compose/test/compose.litellm-fake.yaml` | Override of `deploy/compose/compose.yaml` (profile `litellm`): adds the fake, points LiteLLM at it (`litellm-fake-config.yaml`), publishes LiteLLM on `127.0.0.1:14000` (test only). |
-| `scripts/test/stack.py` | Compose lifecycle (project `jllm-smoke`, random secrets in a private temp dir, ports 18080/18443) and a small API client. |
-| `scripts/test/litellm_smoke.py` | E10/E21 smoke. |
-| `scripts/test/load_test.py` | E32 minimal load test. |
-| `scripts/test/zap_baseline.py` | E28 automated half (OWASP ZAP baseline). |
+| `test/fake-openai/` | Standalone Maven project (not a module of the root pom), JDK only. `POST /v1/chat/completions` (also `stream=true` SSE, usage chunk with `stream_options.include_usage`), `GET /v1/models`, `GET /health`. Reply `FAKE-REPLY: <last user text>`. Markers in the user text: `[pad:N]` adds N words (inflates tokens, for TPM), `[fail:STATUS]` answers that HTTP status. Unit-tested (`mvn -f test/fake-openai/pom.xml test`). |
+| `test/compose/compose.litellm-fake.yaml` | Override of `deploy/compose/compose.yaml` (profile `litellm`): adds the fake, points LiteLLM at it (`litellm-fake-config.yaml`), publishes LiteLLM on `127.0.0.1:14000` (test only). |
+| `test/stack/stack.py` | Compose lifecycle (project `jllm-smoke`, random secrets in a private temp dir, ports 18080/18443) and a small API client. |
+| `test/stack/litellm_smoke.py` | E10/E21 smoke. |
+| `test/stack/load_test.py` | E32 minimal load test. |
+| `test/stack/zap_baseline.py` | E28 automated half (OWASP ZAP baseline). |
 
 Needs docker with compose, python3 (standard library only), mvn (once, for the fake) and the image `jllm-web:smoke`
-(`scripts/tools/build-web-image.sh jllm-web:smoke`; the scripts build it when missing; `JLLM_IMAGE` overrides the tag).
+(`docker/build-web-image.sh jllm-web:smoke`; the scripts build it when missing; `JLLM_IMAGE` overrides the tag).
 Each script brings the stack up, runs, and tears down containers, volumes and networks (`--keep` leaves it up;
 `docker compose -p jllm-smoke down -v` removes it).
 
-## Smoke (`scripts/test/litellm_smoke.py`)
+## Smoke (`test/stack/litellm_smoke.py`)
 
 Checks, each printed PASS or FAIL (exit code 1 on any FAIL):
 
@@ -39,16 +39,16 @@ Checks, each printed PASS or FAIL (exit code 1 on any FAIL):
 8. User delete removes the LiteLLM key; other users keep theirs.
 
 Not covered: streaming usage from a real vendor, tool calls through the proxy, `/key/delete` for an unknown alias,
-several nodes (see the [two-node test](open-test-recipes.md#two-node-test), which uses the offline fake provider), a real model's behaviour.
+several nodes (see the [multi-node test](open-test-recipes.md#multi-node-test), which uses the offline fake provider), a real model's behaviour.
 
-## Load (`scripts/test/load_test.py`)
+## Load (`test/stack/load_test.py`)
 
 `--users N --runs R --sse S --hold SECONDS`: N users do R runs each, S extra SSE connections are held open through Caddy.
 Reports run latency (p50/p95/max), errors and SSE connections that stayed up. By default the server runs **one chat run at a
 time per node** (`execution.maxParallel = 1`), so latency includes queue wait. Sandbox creation rate is not covered (the
 test roles have no sandbox).
 
-## ZAP baseline (`scripts/test/zap_baseline.py`)
+## ZAP baseline (`test/stack/zap_baseline.py`)
 
 Unauthenticated passive scan plus spider (`zap-baseline.py`) through the proxy; reports in `--out`. Not a penetration test.
 Results are in the section below.

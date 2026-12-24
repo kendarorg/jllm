@@ -8,6 +8,7 @@ import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.parser.core.models.AuthorizationValue;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
+import org.kendar.llm.harness.llm.ProviderNames;
 import org.kendar.llm.harness.llm.ProviderSettings;
 import org.kendar.llm.harness.integration.McpHttpClient;
 import org.kendar.llm.harness.integration.McpStdioClient;
@@ -135,6 +136,9 @@ public final class Probes {
             String type = settings.effectiveType();
             if (!ProviderGroup.TYPES.contains(type)) {
                 return fail("There is no connection test for the type '" + type + "' yet");
+            }
+            if (ProviderNames.FAKE.equals(type)) {
+                return new Probe(true, "offline fake provider, no connection needed", null);
             }
             boolean typedKey = testKey != null && !testKey.isBlank();
             String key = typedKey ? testKey.trim() : settings.apiKey() == null ? null : expand(settings.apiKey());
@@ -273,7 +277,7 @@ public final class Probes {
                     s.group(), s.allowedPaths(), s.enabled(), s.denyPaths(), s.oauth());
             List<ToolEntry> out = new ArrayList<>();
             for (RestApiToolProvider.ApiOperation op : RestApiToolProvider.operations(expanded, Map.of())) {
-                String path = op.path().replaceAll("^/+|/+$", "");
+                String path = op.path().replaceAll("(^/+)|(/+$)", "");
                 out.add(new ToolEntry((path.isEmpty() ? "" : path + "/") + op.method(), op.tool(),
                         op.summary() == null ? "" : firstLine(op.summary())));
             }

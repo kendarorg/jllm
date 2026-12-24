@@ -56,13 +56,38 @@ export JAVA_HOME=<path of a JDK 21+>       # PowerShell: $env:JAVA_HOME = "<path
 # jenv (PowerShell): $env:JAVA_HOME = (jenv getjava).Trim()
 ```
 
+## Repository layout
+
+| Folder | What |
+|---|---|
+| `libs/core/` | the harness and its domain modules (`jllm-harness`, `jllm-commons`, `jllm-fs`, `jllm-sql`, the model clients, the sandboxes, MCP, REST, test support) |
+| `libs/plugins/` | optional plugins (`jllm-js`, `jllm-dockerjs`, `jllm-pdf`, `jllm-docs`, `jllm-workflows`, `jllm-audit`, tracing, Redis cluster) |
+| `libs/web/` | framework-free web modules (`jllm-web-commons`, `jllm-web-backup`) |
+| `libs/frameworks/` | Spring Boot starters (web, harness, SQL, Redis cluster, OpenTelemetry, Micrometer) |
+| `libs/jacoco/` | the JaCoCo aggregate report (profile with coverage) |
+| `jllm-cli/`, `jllm-web/` | the two front ends |
+| `wizards/` | `jllm-setup` (guided setup) and `jllm-eval-runner` |
+| `eval/` | evaluation modules (Maven profile `eval`), result store and benchmarks |
+| `configs/` | the named run configurations (`webSafe`, `cliSafe`, `unsafe`) used by `dev/`, `.run/`, the release and the demo; `configs/local/` is git-ignored, for personal ones |
+| `dev/` | scripts run from a source checkout (below) |
+| `dist/` | release packaging and everything shipped in or next to the zip (below) |
+| `docker/` | image sources: `sandbox/` (the image of the Docker sandboxes), `web/` (the jllm-web image of `deploy/compose`) and their build scripts |
+| `deploy/` | `compose/` (Caddy, PostgreSQL, LiteLLM and Keycloak profiles) and `demo/` (offline demo on the `fake` model) |
+| `test/` | verification only: `stack/` (smoke, load, cluster and ZAP scripts), `compose/` (test overrides of `deploy/compose`), `fake-openai/` (fake OpenAI-compatible upstream) |
+| `docs/` | documentation |
+
+Maven takes module paths from the root: `mvn -pl libs/core/jllm-harness -am test`.
+
 ## Scripts layout
 
-- `scripts/setup/`: `setup.*` (GraalJS set, SQL drivers, first build) and `fetch-sql-driver.*`; `.sh`, `.ps1` and `.cmd` variants.
-- `scripts/run/`: `run-cli.*`, `run-web.*`, `run-eval.*` run the apps from a source checkout with the configurations of `samples/runConfigs/`.
-- `scripts/tools/`: `build-sandbox-image.sh`, `OwaspReport.java`.
-- `scripts/release/`: `release.sh` / `release.ps1` build the release zip from `template/`, `samples/runConfigs/` and `graaljs/`; `setup/` holds the `setup` files released next to the zip.
-- Every script finds the repository root two levels above its own folder.
+- `dev/`: `setup.*` (GraalJS set, SQL drivers, first build); `run-cli.*`, `run-web.*` run the apps from a source checkout
+  with the configurations of `configs/`; `run-setup.*`, `run-eval-runner.*` start the two wizards; `OwaspReport.java`.
+  The evaluation without the wizard: `mvn -Peval -pl eval/jllm-eval -am test`.
+- `docker/`: `build-web-image.*`, `build-sandbox-image.*`.
+- `dist/`: `release.sh` / `release.ps1` build the release zip from `template/` (including `fetch-sql-driver.*`, also used
+  from a checkout), `configs/` and `graaljs/`; `installer/` holds the `setup` files released next to the zip.
+- `.sh`, `.ps1` and `.cmd` variants (the `.cmd` starts the `.ps1`). A script finds the repository root from its own folder
+  (one level up in `dev/`, `dist/`, `docker/`; two in `dist/graaljs/`, `dist/template/`).
 
 ## Dependency scan (OWASP dependency-check)
 
@@ -75,14 +100,14 @@ mvn -Powasp verify -DskipTests
 
 - The key comes from the environment variable `NVD_API_KEY` (free, request one at https://nvd.nist.gov/developers/request-an-api-key).
   Without it the first database download is very slow and can be rate limited.
-- The scan always writes `target/dependency-check-report.json`; `scripts/tools/OwaspReport.java` (JDK 21 source launcher, run
+- The scan always writes `target/dependency-check-report.json`; `dev/OwaspReport.java` (JDK 21 source launcher, run
   by `exec-maven-plugin`) converts it to [docs/owasp_dc.md](docs/owasp_dc.md), which is committed.
 - The build fails when a vulnerability has CVSS 7.0 or higher. The Markdown file is written before that check, so it is
   up to date even when the build fails.
 - False positives go in [owasp-suppressions.xml](owasp-suppressions.xml): one entry per package and CVE, with the
   review notes and an expiry date. Review it at every release.
 - Run the profile on the build server for every release.
-- Convert a report by hand: `java scripts/tools/OwaspReport.java target/dependency-check-report.json docs/owasp_dc.md`.
+- Convert a report by hand: `java dev/OwaspReport.java target/dependency-check-report.json docs/owasp_dc.md`.
 
 ## CI
 

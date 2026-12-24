@@ -38,6 +38,8 @@ public final class RunnerApi {
     }
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final TypeReference<Map<String, Map<String, String>>> MODELS = new TypeReference<>() {
+    };
     private static final TypeReference<Map<String, String>> STRINGS = new TypeReference<>() {
     };
 
@@ -82,6 +84,21 @@ public final class RunnerApi {
             case "PUT /api/env":
                 settings.setEnvironment(parse(body, STRINGS));
                 return ok(env());
+            case "GET /api/models":
+                return ok(presets());
+            case "PUT /api/models":
+                settings.setModels(parse(body, MODELS));
+                return ok(presets());
+            case "GET /api/active-preset":
+                return ok(MAPPER.createObjectNode().put("name", activePreset()));
+            case "PUT /api/active-preset": {
+                String name = parse(body, STRINGS).get("name");
+                if (name != null && !name.isBlank() && !allPresets().containsKey(name.strip())) {
+                    throw RunnerException.badRequest("No preset named '" + name + "'");
+                }
+                settings.setActivePreset(name);
+                return ok(MAPPER.createObjectNode().put("name", activePreset()));
+            }
             case "GET /api/checks":
                 return ok(MAPPER.valueToTree(checks.all(jobEnv())));
             case "POST /api/build-cli":
@@ -111,6 +128,10 @@ public final class RunnerApi {
         if (parts.length >= 5 && "store".equals(parts[2])) {
             return store(method, parts, body);
         }
+        // /api/results/{bench}/{stamp}/delete: GET what an unfinished run's delete removes, POST deletes it
+        if (parts.length == 6 && "results".equals(parts[2]) && "delete".equals(parts[5])) {
+            return deleteUnfinished(method, parts[3], parts[4]);
+        }
         // /api/benches/{id}/{action}
         if (parts.length == 5 && "benches".equals(parts[2])) {
             Bench bench = catalog.get(parts[3]);
@@ -121,13 +142,62 @@ public final class RunnerApi {
                     return ok(command(bench, values(bench, body)));
                 case "POST start":
                     return ok(MAPPER.valueToTree(start(bench, values(bench, body))));
-                case "GET preset":
-                    return ok(MAPPER.createObjectNode().put("text", preset(bench, params.get("field"), params.get("name"))));
                 default:
                     break;
             }
         }
         return error(404, "not_found", "No such endpoint");
+    }
+
+    /** The saved presets, over the {@code *.env} files of {@link Workspace#PRESET_DIR} (the file name without .env). */
+    private Map<String, Map<String, String>> allPresets() {
+        Map<String, Map<String, String>> out = new java.util.TreeMap<>(filePresets());
+        out.putAll(settings.models());
+        // thinking is mandatory: a saved configuration without a level gets high
+        for (Map<String, String> values : out.values()) {
+            for (String key : List.of("thinking", "TARGET_THINKING")) {
+                if (values.get(key) == null || values.get(key).isBlank()) {
+                    values.put(key, "high");
+                }
+            }
+            if (values.containsKey("JUDGE_THINKING") || values.containsKey("JUDGE_MODEL")) {
+                if (values.get("JUDGE_THINKING") == null || values.get("JUDGE_THINKING").isBlank()) {
+                    values.put("JUDGE_THINKING", "high");
+                }
+            }
+        }
+        return out;
+    }
+
+    private Map<String, Map<String, String>> filePresets() {
+        Map<String, Map<String, String>> out = new java.util.TreeMap<>();
+        java.util.regex.Pattern line = java.util.regex.Pattern.compile("^\\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$");
+        for (String file : workspace.presets()) {
+            Map<String, String> values = new java.util.LinkedHashMap<>();
+            for (String l : workspace.preset(file).split("\\R")) {
+                java.util.regex.Matcher m = line.matcher(l);
+                // a key in a preset file is never sent to the page
+                if (m.matches() && !m.group(1).contains("API_KEY")) {
+                    values.put(m.group(1), m.group(2).strip().replaceAll("^\"(.*)\"$|^'(.*)'$", "$1$2"));
+                }
+            }
+            out.put(file.substring(0, file.length() - ".env".length()), values);
+        }
+        return out;
+    }
+
+    private String activePreset() {
+        String name = settings.activePreset();
+        return allPresets().containsKey(name) ? name : "";
+    }
+
+    /** {presets: name to values, files: the names that are only a file (read-only, copied when saved over)}. */
+    private ObjectNode presets() {
+        ObjectNode out = MAPPER.createObjectNode();
+        out.set("presets", MAPPER.valueToTree(allPresets()));
+        java.util.Set<String> saved = settings.models().keySet();
+        out.set("files", MAPPER.valueToTree(filePresets().keySet().stream().filter(n -> !saved.contains(n)).toList()));
+        return out;
     }
 
     private ObjectNode state() {
@@ -141,9 +211,6 @@ public final class RunnerApi {
         for (Bench bench : catalog.all()) {
             ObjectNode node = MAPPER.valueToTree(bench);
             node.set("values", MAPPER.valueToTree(CommandBuilder.effective(bench, settings.values(bench.id()))));
-            ObjectNode presets = node.putObject("presets");
-            bench.fields().stream().filter(f -> "preset".equals(f.type()))
-                    .forEach(f -> presets.set(f.key(), MAPPER.valueToTree(workspace.presets(f))));
             benches.add(node);
         }
         ArrayNode indexes = out.putArray("indexes");
@@ -256,6 +323,28 @@ public final class RunnerApi {
     }
 
     /** The runs of {@code eval/results}: batches, scored, final, recorded. */
+    private Response deleteUnfinished(String method, String bench, String stamp) {
+        Reports reports = new Reports(workspace.resolve("eval/results"));
+        try {
+            if ("GET".equals(method)) {
+                return ok(MAPPER.createObjectNode().put("bench", bench).put("stamp", stamp)
+                        .set("files", MAPPER.valueToTree(reports.unfinishedFiles(bench, stamp))));
+            }
+            if (!"POST".equals(method)) {
+                return error(404, "not_found", "No such endpoint");
+            }
+            if (jobs.running()) {
+                throw RunnerException.conflict("A job is running: the results can be changed when it ends.");
+            }
+            reports.deleteUnfinished(bench, stamp);
+            return ok(reportRuns());
+        } catch (IllegalArgumentException e) {
+            throw RunnerException.notFound(e.getMessage());
+        } catch (IllegalStateException e) {
+            throw RunnerException.conflict(e.getMessage());
+        }
+    }
+
     private ArrayNode reportRuns() {
         ArrayNode out = MAPPER.createArrayNode();
         for (RunEntry run : new Reports(workspace.resolve("eval/results")).findRuns()) {
@@ -265,6 +354,9 @@ public final class RunnerApi {
                     .put("recorded", run.recorded());
             if (run.planned() != null) {
                 node.put("planned", run.planned());
+            }
+            if (run.levels() != null) {
+                node.put("levels", run.levels());
             }
         }
         return out;
@@ -285,9 +377,12 @@ public final class RunnerApi {
             runs.sort((a, b) -> b.id().compareTo(a.id()));
             for (StoredRun r : runs) {
                 ObjectNode n = list.addObject().put("id", r.id()).put("date", r.date()).put("harness", r.harness())
-                        .put("model", r.model()).put("status", r.status()).put("label", r.label())
+                        .put("model", r.model()).put("thinking", r.thinkingLevel()).put("status", r.status()).put("label", r.label())
                         .put("passed", r.totals().passed()).put("tasks", r.totals().tasks())
                         .put("detail", r.detail()).put("rawPresent", StoreImport.rawPresent(workspace.root(), r));
+                if ("harness-bench".equals(eval)) {
+                    n.put("levels", r.levels());
+                }
                 if (r.totals().costUsd() != null) {
                     n.put("costUsd", r.totals().costUsd());
                 }
@@ -360,13 +455,6 @@ public final class RunnerApi {
         }
     }
 
-    private String preset(Bench bench, String fieldKey, String name) {
-        Bench.Field field = bench.field(fieldKey == null ? "" : fieldKey);
-        if (field == null || !"preset".equals(field.type())) {
-            throw RunnerException.badRequest("No preset field '" + fieldKey + "'");
-        }
-        return workspace.preset(field, name);
-    }
 
     private static Map<String, String> params(String query) {
         Map<String, String> out = new HashMap<>();

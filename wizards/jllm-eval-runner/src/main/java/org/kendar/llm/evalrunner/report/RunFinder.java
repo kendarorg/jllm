@@ -3,12 +3,14 @@ package org.kendar.llm.evalrunner.report;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 
@@ -88,15 +90,33 @@ final class RunFinder {
                 int scored = (int) states.stream().filter(s -> s[0]).count();
                 boolean complete = scored == expected;
                 runs.add(new RunEntry(name, harness, stamp, true, g.getValue().size(), plan, scored, complete,
-                        complete && states.stream().allMatch(s -> s[1]), recorded.test(name, stamp)));
+                        complete && states.stream().allMatch(s -> s[1]), recorded.test(name, stamp), levels(name, g.getValue())));
             }
             for (Path s : singles) {
                 boolean[] st = batchState(s);
                 String stamp = s.getParent().getFileName().toString();
                 runs.add(new RunEntry(name, harness, stamp, false, 0, null, st[0] ? 1 : 0, st[0], st[1],
-                        recorded.test(name, stamp)));
+                        recorded.test(name, stamp), levels(name, List.of(s))));
             }
         }
         return runs;
+    }
+
+    /** The requested levels of a harness-bench run, from the report of its first readable batch; null for other benches. */
+    static String levels(String bench, List<Path> summaries) {
+        if (!"harness-bench".equals(bench)) {
+            return null;
+        }
+        for (Path s : summaries) {
+            try {
+                Optional<RunReport> r = RunReport.read(s.getParent());
+                if (r.isPresent()) {
+                    return SummaryRenderer.levels(r.get().info());
+                }
+            } catch (UncheckedIOException e) {
+                // an unreadable batch: try the next one
+            }
+        }
+        return "base";
     }
 }

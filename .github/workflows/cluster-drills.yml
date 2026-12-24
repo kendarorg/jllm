@@ -1,0 +1,42 @@
+name: Cluster and disaster recovery drills
+
+# The multi-node failure test (acceptance criterion 13) and the disaster recovery drill (criterion 12) on the build
+# of a release tag, or on demand. The JSON reports are the evidence: attach them to the release record.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  drills:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Cache JDBC drivers
+        uses: actions/cache@v4
+        with:
+          path: .downloaded-libs/postgres
+          key: pg-driver-${{ runner.os }}-${{ hashFiles('pom.xml', 'dist/template/fetch-sql-driver*', 'libs/core/jllm-sql/src/main/resources/db/drivers/*.manifest') }}
+      - name: Fetch the PostgreSQL driver
+        run: dist/template/fetch-sql-driver.sh postgres
+      - name: Multi-node failure test
+        run: python3 test/stack/cluster_nodes.py --build --report drill-reports/cluster-nodes.json
+      - name: Disaster recovery drill
+        if: ${{ !cancelled() }}
+        run: python3 test/stack/dr_drill.py --report drill-reports/dr-drill.json
+      - name: Upload the reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: drill-reports-${{ github.ref_name }}-${{ github.sha }}
+          path: drill-reports/
+          retention-days: 400

@@ -16,7 +16,6 @@ import org.kendar.llm.evalrunner.run.RunBudget;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -60,10 +59,19 @@ class SweTest {
     @Test
     void runJsonOfPythonRunsRoundTripsByteForByte() throws IOException {
         // written by the Python runner (fake gold, scored)
+        // its spec is completed with the settings it lacks (their defaults), the rest kept as written
         Path dir = fixture("run.json", "pybase");
-        byte[] before = Files.readAllBytes(dir.resolve("run.json"));
+        JsonNode written = PyJson.read(dir.resolve("run.json"));
         RunState.load(dir).save();
-        assertEquals(new String(before, StandardCharsets.UTF_8), Files.readString(dir.resolve("run.json")));
+        JsonNode completed = PyJson.read(dir.resolve("run.json"));
+        assertEquals("high", completed.get("spec").get("thinking").asText());
+        assertEquals("jllm", completed.get("spec").get("agent").asText());
+        ((ObjectNode) written.get("spec")).setAll((ObjectNode) completed.get("spec").deepCopy());
+        assertEquals(written, completed);
+        // from then on it round-trips byte for byte
+        String before = Files.readString(dir.resolve("run.json"));
+        RunState.load(dir).save();
+        assertEquals(before, Files.readString(dir.resolve("run.json")));
         assertTrue(RunReport.read(dir).isPresent());
 
         // an older run of eval/results/swe without the report object: kept as it is, the report added
@@ -72,6 +80,7 @@ class SweTest {
         RunState.load(old).save();
         ObjectNode saved = (ObjectNode) PyJson.read(old.resolve("run.json"));
         assertEquals("Resolved", saved.remove("report").get("label").asText());
+        ((ObjectNode) original.get("spec")).setAll((ObjectNode) saved.get("spec").deepCopy()); // completed, as above
         assertEquals(original, saved);
         assertEquals(3, RunReport.read(old).orElseThrow().rows().size());
         RunState state = RunState.load(tmp.resolve("swe/pybase"));
@@ -82,23 +91,28 @@ class SweTest {
 
     @Test
     void specRulesAndMismatches() {
-        assertThrows(IllegalArgumentException.class, () -> new RunSpec(List.of("a"), "d", "s", 2, null, null, null, null, 50, 1800,
-                null, null, "gold", "container", RunSpec.DEFAULT_SOURCE, null, "closed", "4g", 2.0, "1g", null, null, List.of()));
+        assertThrows(IllegalArgumentException.class, () -> new RunSpec(List.of("a"), "d", "s", 2, null, null, null, "high", 50, 1800,
+                null, null, "gold", "container", RunSpec.DEFAULT_SOURCE, null, "closed", "4g", 2.0, "1g", null, null, List.of(),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown"));
         IllegalArgumentException closed = assertThrows(IllegalArgumentException.class, () -> new RunSpec(List.of("a"), "d", "s", 1,
-                "anthropic", "m", null, null, 50, 1800, null, null, null, "container", RunSpec.DEFAULT_SOURCE, null, "closed", "4g",
-                2.0, "1g", null, null, List.of()));
+                "anthropic", "m", null, "high", 50, 1800, null, null, null, "container", RunSpec.DEFAULT_SOURCE, null, "closed", "4g",
+                2.0, "1g", null, null, List.of(),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown"));
         assertTrue(closed.getMessage().contains("--network"));
-        assertThrows(IllegalArgumentException.class, () -> new RunSpec(List.of("a"), "d", "s", 1, "anthropic", "m", null, null, 50,
-                1800, null, null, null, "host", RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null, null, List.of()));
-        RunSpec open = new RunSpec(List.of("a"), "d", "s", 1, "anthropic", "m", null, null, 50, 1800, null, null, null, "container",
-                RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null, null, List.of());
+        assertThrows(IllegalArgumentException.class, () -> new RunSpec(List.of("a"), "d", "s", 1, "anthropic", "m", null, "high", 50,
+                1800, null, null, null, "host", RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null, null, List.of(),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown"));
+        RunSpec open = new RunSpec(List.of("a"), "d", "s", 1, "anthropic", "m", null, "high", 50, 1800, null, null, null, "container",
+                RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null, null, List.of(),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown");
         assertEquals("bridge", open.containerNetwork());
         assertEquals("open (internet reachable, not isolated)", open.networkMode());
         assertNull(RunSpec.of(List.of("a"), "gold").containerNetwork());
         assertEquals(open, RunSpec.fromJson(open.toJson()));
         assertEquals(List.of("fake", "net"), RunSpec.of(List.of("a"), "gold").mismatches(
-                new RunSpec(List.of("a"), RunSpec.DEFAULT_DATASET, "test", 1, null, null, null, null, 50, 1800, null, null, "noop",
-                        "container", RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null, null, List.of())));
+                new RunSpec(List.of("a"), RunSpec.DEFAULT_DATASET, "test", 1, null, null, null, "high", RunSpec.DEFAULT_MAX_TURNS, 1800, null, null, "noop",
+                        "container", RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null, null, List.of(),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown")));
     }
 
     // ---- prompts, results, caps
@@ -128,8 +142,9 @@ class SweTest {
         JllmResult r = JllmResult.read(f);
         assertEquals(2, r.deniedCount());
         JllmResult done = SweRunner.finish(r, 1, Map.of("input", 2.0));
-        assertEquals("setup_error", done.outcome());
-        assertEquals("2 denied call(s) (bash, web_fetch): profile too narrow", done.error());
+        assertEquals("failed", done.outcome());
+        assertEquals("failed/refused", done.error());
+        assertEquals(2, done.deniedCount());
         assertEquals(2.0, done.costUsd(), 1e-9);
         assertEquals("timeout", SweRunner.finish(JllmResult.missing("x"), null, Map.of()).outcome());
         assertEquals("stuck", SweRunner.finish(JllmResult.of("stuck", null), 2, Map.of()).error());
@@ -153,14 +168,12 @@ class SweTest {
     @Test
     void cliArgumentsAndTheContainerScript() {
         JllmParams p = SweRunner.params(RunSpec.of(List.of("a"), "gold"), "/jllm/settings.json", Map.of("input", 0.1), null);
-        assertEquals(List.of("--mode", "auto", "--sandbox", "none", "--workdir", "/testbed", "--provider", "fake", "--settings",
-                "/jllm/settings.json", "--pricing.input-per-million", "0.1", "--max-turns", "50", "--timeout", "1800", "--json-result",
+        assertEquals(List.of("--mode", "auto", "--sandbox", "none", "--workdir", "/testbed", "--provider", "fake", "--thinking", "high", "--settings",
+                "/jllm/settings.json", "--pricing.input-per-million", "0.1", "--max-turns", "150", "--timeout", "1800", "--json-result",
                 "/jllm/out/result.json"), p.cliArgs("/testbed", "/jllm/out/result.json"));
-        String script = SweRunner.cliScript(List.of("/jllm/jre/bin/java", "-jar", "/jllm/jllm-cli.jar"), "/jllm/prompt.txt");
-        assertEquals("p=\"$(cat /jllm/prompt.txt; printf x)\"; p=\"${p%x}\"; exec /jllm/jre/bin/java -jar /jllm/jllm-cli.jar --prompt \"$p\"",
-                script);
-        Map<String, String> env = SweRunner.envForCli(new RunSpec(List.of("a"), "d", "s", 1, "anthropic", "m", null, null, 50, 1800,
-                null, null, null, "container", RunSpec.DEFAULT_SOURCE, "n", "closed", "4g", 2.0, "1g", null, null, List.of("PROXY_KEY")),
+        Map<String, String> env = SweCli.checkKeys(new RunSpec(List.of("a"), "d", "s", 1, "anthropic", "m", null, "high", 50, 1800,
+                null, null, null, "container", RunSpec.DEFAULT_SOURCE, "n", "closed", "4g", 2.0, "1g", null, null, List.of("PROXY_KEY"),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown"),
                 Map.of("ANTHROPIC_API_KEY", "k", "PROXY_KEY", "p", "OTHER", "o"));
         assertEquals("k", env.get("ANTHROPIC_API_KEY"));
         assertEquals("p", env.get("PROXY_KEY"));
@@ -233,7 +246,8 @@ class SweTest {
     // ---- execute and scoring
 
     private SweRunner.Env env() {
-        return new SweRunner.Env(tmp.resolve("jar"), tmp.resolve("settings.json"), null, null, Map.of(), System.getenv(), false);
+        return new SweRunner.Env(tmp.resolve("jar"), tmp.resolve("settings.json"), null, null, Map.of(), System.getenv(), false, null,
+                null);
     }
 
     private RunState state(RunSpec spec) throws IOException {
@@ -244,8 +258,8 @@ class SweTest {
     }
 
     private static SweRunner.Attempt attempt(Instance i, String outcome, String error, String patch, String stderr) {
-        return new SweRunner.Attempt(new SweRunner.Prediction(i.instanceId(), "fake/gold", patch),
-                new JllmResult(outcome, null, 2, 10, JllmResult.Usage.NONE, 0.0, List.of(), 0, error), stderr, patch.length(),
+        JllmResult r = new JllmResult(outcome, null, 2, 10, JllmResult.Usage.NONE, 0.0, List.of(), 0, error);
+        return new SweRunner.Attempt(new SweRunner.Prediction(i.instanceId(), "fake/gold", patch), r, r, null, stderr, patch.length(),
                 patch.isEmpty() ? 0 : 1);
     }
 
@@ -365,12 +379,14 @@ class SweTest {
     @Test
     void costCapLeavesInstancesUnfinished() throws Exception {
         List<Instance> insts = List.of(inst("a__a-1", "p"), inst("b__b-2", "p"));
-        RunSpec spec = new RunSpec(insts.stream().map(Instance::instanceId).toList(), "d", "test", 1, null, null, null, null, 50, 1800,
-                null, 0.5, "gold", "container", RunSpec.DEFAULT_SOURCE, null, "closed", "4g", 2.0, "1g", null, null, List.of());
+        RunSpec spec = new RunSpec(insts.stream().map(Instance::instanceId).toList(), "d", "test", 1, null, null, null, "high", 50, 1800,
+                null, 0.5, "gold", "container", RunSpec.DEFAULT_SOURCE, null, "closed", "4g", 2.0, "1g", null, null, List.of(),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown");
         RunState state = state(spec);
         int code = SweRunner.execute(state, insts, state.path().getParent(), env(), 1, Map.of(), (i, t, s, e, d, p) ->
                 new SweRunner.Attempt(new SweRunner.Prediction(i.instanceId(), "m", "x"),
-                        new JllmResult("completed", null, 1, 1, JllmResult.Usage.NONE, 1.0, List.of(), 0, null), "", 1, 1), x -> { });
+                        new JllmResult("completed", null, 1, 1, JllmResult.Usage.NONE, 1.0, List.of(), 0, null),
+                        new JllmResult("completed", null, 1, 1, JllmResult.Usage.NONE, 1.0, List.of(), 0, null), null, "", 1, 1), x -> { });
         assertEquals(SweRunner.EXIT_INCOMPLETE, code);
         assertEquals(1, state.unfinished());
         assertTrue(PyJson.read(state.path()).get("report").get("capped").asBoolean());
@@ -393,8 +409,9 @@ class SweTest {
         assertThrows(SweCli.Exit.class, () -> SweCli.sizeOf(SweCli.parse(List.of("--id", "a", "--trials", "2")), true));
         assertEquals(List.of(-1, 3), toList(SweCli.sizeOf(SweCli.parse(List.of("--id", "a", "--trials", "3")), false)));
 
-        RunSpec spec = new RunSpec(List.of("a"), "d", "test", 1, "anthropic", "m", null, null, 50, 1800, null, null, null,
-                "container", RunSpec.DEFAULT_SOURCE, "n", "closed", "4g", 2.0, "1g", null, null, List.of());
+        RunSpec spec = new RunSpec(List.of("a"), "d", "test", 1, "anthropic", "m", null, "high", 50, 1800, null, null, null,
+                "container", RunSpec.DEFAULT_SOURCE, "n", "closed", "4g", 2.0, "1g", null, null, List.of(),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown");
         SweCli.Exit noKey = assertThrows(SweCli.Exit.class, () -> SweCli.checkKeys(spec, Map.of()));
         assertTrue(noKey.getMessage().contains("ANTHROPIC_API_KEY"));
         assertEquals(Map.of("ANTHROPIC_API_KEY", "k"), SweCli.checkKeys(spec, Map.of("ANTHROPIC_API_KEY", "k", "X", "y")));
@@ -405,8 +422,9 @@ class SweTest {
         assertEquals("ERROR: a resume keeps the original parameters; differing: --model; --max-turns; --id", changed.getMessage());
 
         Path prompt = Files.writeString(tmp.resolve("p.md"), "be brief");
-        RunSpec withPrompt = new RunSpec(List.of("a"), "d", "test", 1, null, null, null, null, 50, 1800, null, null, "gold",
-                "container", RunSpec.DEFAULT_SOURCE, null, "closed", "4g", 2.0, "1g", prompt.toString(), Profile.sha256(prompt), List.of());
+        RunSpec withPrompt = new RunSpec(List.of("a"), "d", "test", 1, null, null, null, "high", 50, 1800, null, null, "gold",
+                "container", RunSpec.DEFAULT_SOURCE, null, "closed", "4g", 2.0, "1g", prompt.toString(), Profile.sha256(prompt), List.of(),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown");
         SweCli.checkResume(SweCli.parse(List.of()), withPrompt);
         Files.writeString(prompt, "be verbose");
         assertTrue(assertThrows(SweCli.Exit.class, () -> SweCli.checkResume(SweCli.parse(List.of()), withPrompt)).getMessage()
@@ -425,12 +443,35 @@ class SweTest {
             assertEquals("http://h:8080/v1/models", url);
             throw new IOException("refused");
         }, (i, t, s, e, d, p) -> null, (e, l) -> null, 300, 50);
-        RunSpec spec = new RunSpec(List.of("a"), "d", "test", 1, "llamacpp", "m", "http://h:8080/v1/", null, 50, 1800, null, null,
-                null, "container", RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null, null, List.of());
+        RunSpec spec = new RunSpec(List.of("a"), "d", "test", 1, "llamacpp", "m", "http://h:8080/v1/", "high", 50, 1800, null, null,
+                null, "container", RunSpec.DEFAULT_SOURCE, null, "open", "4g", 2.0, "1g", null, null, List.of(),
+                "jllm", null, 32768, 200000, 1.0, 200000, "unknown", "unknown", "unknown");
         List<String> log = new ArrayList<>();
         SweCli.Exit e = assertThrows(SweCli.Exit.class, () -> cli.checkModelServer(spec, log::add));
         assertTrue(e.getMessage().startsWith("ERROR: the model server does not answer at http://h:8080/v1/models"));
         assertTrue(asked.get() >= 2 && log.get(0).startsWith("waiting for the model server"));
+    }
+
+    @Test
+    void anyAnswerBelow500MeansTheServerIsUp() throws Exception {
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", x -> {
+            int code = Integer.parseInt(x.getRequestURI().getPath().substring(1).split("/")[0]);
+            x.sendResponseHeaders(code, -1);
+            x.close();
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+            SweCli.ask(base + "200/models");
+            SweCli.ask(base + "401/models");
+            SweCli.ask(base + "404/models");
+            IOException loading = assertThrows(IOException.class, () -> SweCli.ask(base + "503/models"));
+            assertEquals("HTTP Error 503", loading.getMessage());
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
@@ -456,24 +497,6 @@ class SweTest {
         Files.writeString(f, "{\"instance_id\":\"x\"}\n");
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Instance.load(f, null, null));
         assertTrue(e.getMessage().contains(":1: bad instance"), e.getMessage());
-    }
-
-    @Test
-    void openCodeConfigCommandAndEvents() {
-        OpenCode.Spec spec = new OpenCode.Spec("qwen", "http://h/v1", 1000, 100, 60, "4g", 2.0, "bridge", "latest/download");
-        Map<String, String> env = OpenCode.runEnv(spec, "secret");
-        assertEquals("secret", env.get(OpenCode.KEY_ENV));
-        assertFalse(env.get("OPENCODE_CONFIG_CONTENT").contains("secret"));
-        assertTrue(env.get("OPENCODE_CONFIG_CONTENT").contains("\"apiKey\": \"{env:OPENCODE_ENDPOINT_KEY}\""));
-        assertEquals("none", OpenCode.runEnv(spec, "").get(OpenCode.KEY_ENV));
-        assertEquals("cd /testbed && /opencode/opencode run --format json -m endpoint/qwen \"$(cat /opencode/prompt.txt)\" > "
-                + "/jllm/out/opencode-events.jsonl", OpenCode.command(spec));
-        ObjectNode t = OpenCode.parseEvents("junk\n{\"part\":{\"type\":\"step-finish\",\"tokens\":{\"input\":10,\"output\":2,"
-                + "\"cache\":{\"read\":5}}}}\n{\"part\":{\"type\":\"text\"}}\n{\"part\":{\"type\":\"step-finish\",\"tokens\":{\"input\":1}}}");
-        assertEquals("{\"input\": 11, \"output\": 2, \"reasoning\": 0, \"cache_read\": 5, \"cache_creation\": 0, \"steps\": 2}",
-                PyJson.dumps(t));
-        assertEquals("https://github.com/sst/opencode/releases/download/v1.2.3/opencode-linux-x64.tar.gz",
-                OpenCode.releaseUrl("download/v1.2.3"));
     }
 
     @Test

@@ -50,7 +50,7 @@ export default {
       return legalAccept.value;
     };
     onMounted(loadLegal);
-    const onLegalRequired = () => { if (me.value) checkLegal(); };
+    const onLegalRequired = () => { if (me.value) checkLegal().catch(() => {}); };
     onMounted(() => window.addEventListener('jllm-legal-required', onLegalRequired));
     onUnmounted(() => window.removeEventListener('jllm-legal-required', onLegalRequired));
     async function onLegalAccepted() {
@@ -68,7 +68,7 @@ export default {
         fb.value = {open: false, text: '', busy: false};
       } catch (e) { toast(e.message, 'error'); fb.value.busy = false; }
     }
-    onMounted(() => { loadMaint(); maintTimer = setInterval(loadMaint, 30000); });
+    onMounted(() => { loadMaint().catch(() => {}); maintTimer = setInterval(loadMaint, 30000); });
     onUnmounted(() => clearInterval(maintTimer));
     // a default or one-time password: only the full-screen change form is reachable
     const forced = computed(() => !!(me.value && me.value.defaultPassword));

@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
 
 /**
  * The in-container script runner: GraalJS Community Edition compiled to a native image, one process per script run.
- * Speaks protocol version 1 (JSON Lines on stdin/stdout, see plugins/jllm-dockerjs/PROTOCOL.md). It is started by the
+ * Speaks protocol version 1 (JSON Lines on stdin/stdout, see libs/plugins/jllm-dockerjs/PROTOCOL.md). It is started by the
  * {@code jsrun} launcher, which applies the OS limits; this class only proposes tool calls to the server.
  * <p>
  * Semantics mirror the in-process engine of jllm-js: the code is a function body, {@code tools.<name>(args)} is
@@ -557,6 +557,7 @@ public final class JsRunner {
             try {
                 Thread.sleep(50);
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 return;
             }
             long now = System.nanoTime();

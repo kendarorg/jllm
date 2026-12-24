@@ -261,38 +261,53 @@ For an incident during the open test; all are admin only, audited, and need no r
 | Active users (E27) | `GET /api/admin/active-users?limit=100` | Every user, busiest first: `runs` in flight, `lastSeen` (last authenticated request), `limitHits` (`total`, `last`, `byKey`: every refusal by a role limit), `spendDayUsd`, `spendMonthUsd` (estimate of the cost ledger), `disabled`. `lastSeen` is kept in memory by each node and restarts empty; `limitHits` too with `jllm.cluster=memory`, while `jllm.cluster=redis` shares it over the nodes |
 | Report abuse link | `jllm.web.abuseContact` | An `https:`, `http:` or `mailto:` link, or an email address (turned into `mailto:`); anything else (for example `javascript:`) stops the start. Shown as *Report abuse* in the footer of every page, including the sign-in page, taken from the open `GET /api/auth/config` |
 
-## Two-node test
+## Multi-node test
 
-`scripts/test/cluster_nodes.py` (TEST ONLY, standard-library Python) runs two `jllm-web` nodes as host processes of
-the built jar, `node-a` and `node-b`, on the services of `deploy/compose/test/compose.cluster.yaml`: Redis, PostgreSQL
-and MinIO on loopback ports, plus the Docker host of the script's docker CLI for the sandboxes. The model is the offline
-`fake` provider, so it checks the cluster, not a model.
+`test/stack/cluster_nodes.py` (TEST ONLY, standard-library Python) runs three `jllm-web` nodes as host processes of
+the built jar, `node-a`, `node-b` and `node-c`, on the services of `test/compose/compose.cluster.yaml`: Redis,
+PostgreSQL and MinIO on loopback ports, plus the Docker host of the script's docker CLI for the sandboxes. The nodes
+reach PostgreSQL and MinIO through a TCP gate of the script, and `node-c` reaches Redis through a gate of its own: an
+outage is a cut of the gate, so the services keep their data. The model is the offline `fake` provider, so it checks
+the cluster, not a model.
 
 ```
-py scripts/test/cluster_nodes.py [--build] [--keep] [--quick] [--docker-host URL]
+py test/stack/cluster_nodes.py [--build] [--keep] [--quick] [--docker-host URL] [--report FILE]
 ```
 
 Needs docker with compose, a JDK 21 (`JLLM_JAVA`, else `JAVA_HOME`, else `java`), the PostgreSQL driver
-(`scripts/setup/fetch-sql-driver postgres`) and the packaged jar and starters (`--build` runs Maven). `DOCKER_HOST` is
+(`dist/template/fetch-sql-driver postgres`) and the packaged jar and starters (`--build` runs Maven). `DOCKER_HOST` is
 dropped unless `--docker-host` is given: the local daemon. It checks, in order:
 
 - the session of one node is valid on the other; a provider, the snapshot store (S3 on MinIO), a role and a user stored
-  on one node are in force on the other; both nodes are ready (Redis, SQL, snapshot store);
+  on one node are in force on the others; every node is ready (Redis, SQL, snapshot store);
 - 3 failed sign-ins on one node lock the login on the other, and an unlock on either frees it;
 - the runs kill switch set on one node refuses a run on the other at once;
 - a run sent to one node is streamed to its end from the other;
-- **kill mid-run**: a long run on `node-a`, `node-a` killed (no shutdown); its liveness lease expires, `node-b` takes the
-  run over (`run_failover` from `node-a`), a client that reconnects to `node-b` from its last event id catches up, and the
-  stored chat ends with the answer; `node-a` restarts under the same id;
+- **kill mid-run**: a long run on `node-a`, `node-a` killed (no shutdown); its liveness lease expires, another node takes
+  the run over (`run_failover` from `node-a`), a client that reconnects to `node-b` from its last event id catches up,
+  and the stored chat ends with the answer; `node-a` restarts under the same id;
 - **kill while holding a container**: `node-a` runs `bash` in the chat's container (step snapshot in MinIO, listed from
   `node-b`), is killed, and `node-b` reaches the same container with the file still there;
-- Redis stopped: no node is ready; Redis back: both are;
+- Redis stopped: no node is ready; Redis back: all are;
+- **PostgreSQL cut**: no node is ready; back: all are, a chat stored before is intact and a run in it finishes;
+- **snapshot store cut**: no node is ready; a sandbox run still finishes (a failed step snapshot is a warning); back:
+  all are ready and snapshots are stored again;
+- **one node cut from Redis, alive, with a run in flight** (`node-c`): `node-c` is not ready, the others stay ready,
+  another node takes the run over (`run_failover` from `node-c`) and finishes it; `node-c` is ready again once it
+  reaches Redis, the stored chat ends with the answer (one of the two saves wins, the other run ends with an error),
+  and `node-c` runs in that chat again. The tool effects of the
+  stale run on `node-c` are not fenced (see [Deployment](deployment.md#state-and-scaling)); the fake model runs no tools
+  here;
 - **sweep leader change** (skipped with `--quick`, up to 3 minutes): the node that leads the user expiry sweep is killed
-  and the leadership moves to the other;
+  and the leadership moves to another;
 - the deleted test user leaves no container.
 
-It prints `PASS`/`FAIL` per check and exits 1 on a failure, keeping the node logs. Not covered: more than two nodes, a
-load balancer in front (the script addresses each node), load.
+It prints `PASS`/`FAIL` per check and exits 1 on a failure, keeping the node logs. `--report FILE` writes the evidence
+as JSON: commit (and whether the tree was dirty), jar name and SHA-256, Docker version, every check with its time, and
+measured times (`failoverRunFinishedSeconds`, `postgresBackReadySeconds`, `partitionRunFinishedSeconds`). The workflow
+`.github/workflows/cluster-drills.yml` runs it, with the [disaster recovery drill](disaster-recovery.md), on every
+release tag and on demand, and keeps the reports as an artifact. Not covered: a load balancer in front (the script
+addresses each node), Redis high availability (Sentinel or Cluster), load.
 
 ## Gaps
 

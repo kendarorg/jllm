@@ -63,7 +63,7 @@ public final class CommandBuilder {
         Map<String, String> out = new LinkedHashMap<>();
         for (Bench.Field field : bench.fields()) {
             String value = values.get(field.key());
-            if (value == null) {
+            if (value == null || ("select".equals(field.type()) && field.required() && value.isBlank() && field.defaultValue() != null)) {
                 value = field.defaultValue() == null ? "" : field.defaultValue();
             }
             out.put(field.key(), value.strip());
@@ -127,11 +127,6 @@ public final class CommandBuilder {
                         if (!item.isEmpty() && !field.options().contains(item)) {
                             throw RunnerException.badRequest(field.label() + ": '" + item + "' is not one of " + field.options());
                         }
-                    }
-                }
-                case "preset" -> {
-                    if (!value.isEmpty() && !"none".equals(value) && !workspace.presets(field).contains(value)) {
-                        throw RunnerException.badRequest(field.label() + ": no preset '" + value + "'");
                     }
                 }
                 default -> {

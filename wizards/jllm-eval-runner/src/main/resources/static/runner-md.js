@@ -21,7 +21,7 @@
         const codes = [];
         let s = text.replace(/`([^`]+)`/g, (m, c) => {
             codes.push('<code>' + esc(c) + '</code>');
-            return '\u0000' + (codes.length - 1) + '\u0000';
+            return '\uFDD0' + (codes.length - 1) + '\uFDD0';
         });
         const links = [];
         s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, label, url) => {
@@ -35,11 +35,11 @@
                     : esc(label);
             }
             links.push(html);
-            return '\u0001' + (links.length - 1) + '\u0001';
+            return '\uFDD1' + (links.length - 1) + '\uFDD1';
         });
         s = esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-        s = s.replace(/\u0001(\d+)\u0001/g, (m, i) => links[+i]);
-        return s.replace(/\u0000(\d+)\u0000/g, (m, i) => codes[+i]);
+        s = s.replace(/\uFDD1(\d+)\uFDD1/g, (m, i) => links[+i]);
+        return s.replace(/\uFDD0(\d+)\uFDD0/g, (m, i) => codes[+i]);
     }
 
     function cells(line) {

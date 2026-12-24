@@ -125,6 +125,13 @@ class ProbesTest {
     }
 
     @Test
+    void fakeProviderPassesWithoutKeyOrNetwork() throws Exception {
+        Probes.Probe result = probes.provider(provider("{\"name\":\"fake\",\"type\":\"fake\"}"), null);
+
+        assertTrue(result.ok(), result.message());
+    }
+
+    @Test
     void mcpServerCompletesInitializeWithTheReferencedHeader() throws Exception {
         Probes.Probe result = probes.mcp(MAPPER.readTree("{\"name\":\"docs\",\"url\":\"" + base + "/mcp\","
                 + "\"headers\":{\"Authorization\":\"Bearer ${PROBE_KEY}\"}}"));

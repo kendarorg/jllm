@@ -169,7 +169,7 @@
             return () => h('div', [
                 h('h2', 'Review and apply'),
                 review.value ? h('p', { class: 'hint' }, 'Target: ' + review.value.target.description
-                    + (review.value.applied ? ' Â· the draft as it is now is applied' : '')) : null,
+                    + (review.value.applied ? ' · the draft as it is now is applied' : '')) : null,
                 sqlCard(),
                 diffCard(),
                 notesCard(),

@@ -166,7 +166,7 @@ sessions in memory (a restart signs everyone out).
 The dialect comes from the URL scheme alone. Other settings: `jllm.sql.user`, `jllm.sql.password`, `jllm.sql.pool`
 (default 10 for non-SQLite), `jllm.sql.seed` (default `true`: a new database gets admin, poweru, guest with password =
 name; combine with `jllm.web.use-real-password=true` or create users and set `seed=false`), `jllm.sql.driver-dir`.
-Details: [jllm-sql-spring-starter](../../frameworks/jllm-sql-spring-starter/README.md).
+Details: [jllm-sql-spring-starter](../../libs/frameworks/jllm-sql-spring-starter/README.md).
 
 Drivers: run `fetch-sql-driver.sh|.cmd|.ps1 <mysql|postgres>` (or `setup`). In a release zip the jar lands in `lib-ext/`;
 in a source checkout in `.downloaded-libs/<db>/<version>`. The SHA-256 is checked against a pinned manifest at download
@@ -305,6 +305,6 @@ jllm.max-turns=40
 - [ ] `web.blockLocalHost=true` and `blockExtraAddresses` for internal hosts.
 - [ ] Docker sandboxes (daemon) for the roles that need them; remote daemon over the built-in TLS (`allowInsecure=false`, `bindAddress` / `allowedClients` set); JVM runs unprivileged.
 - [ ] `permissions.deny` rules; visibility lists on every MCP/REST source.
-- [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; `jllm.cluster=redis` if several instances, with Redis made as highly available as you need, a shared snapshot store (S3 or restic) and the same `JLLM_SNAPSHOT_KEY` on every instance; `scripts/test/cluster_nodes.py` run on the build.
+- [ ] SQL store with driver fetched and verified; database credentials from `${ENV}`; `jllm.cluster=redis` if several instances, with Redis made as highly available as you need, a shared snapshot store (S3 or restic) and the same `JLLM_SNAPSHOT_KEY` on every instance; `test/stack/cluster_nodes.py` run on the build.
 - [ ] Audit store on (`jllm.audit.store`) and its retention chosen; backup and restore of database, workspaces and key tested.
 - [ ] Known gaps above reviewed and accepted.

@@ -19,6 +19,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReportsTest {
@@ -57,7 +58,7 @@ class ReportsTest {
         assertEquals(1, store("swe-bench").tasks(first).size());
         List<String> main = mainRows(tmp.resolve("eval/index.md"));
         assertEquals(2, main.size());
-        assertTrue(main.get(0).startsWith("| 2026-11-22 | swe-bench | 20261122-100000 | jllm | anthropic/claude-sonnet-5-5 | final | 1/1 |"), main.get(0));
+        assertTrue(main.get(0).startsWith("| 2026-11-22 | swe-bench | 20261122-100000 | jllm | anthropic/claude-sonnet-5-5 |  | final | 1/1 |"), main.get(0));
         assertTrue(Files.isRegularFile(tmp.resolve("eval/data/swe-bench/index.md")));
         assertTrue(Files.isRegularFile(tmp.resolve("eval/data/swe-bench/tasks.md")));
     }
@@ -156,12 +157,37 @@ class ReportsTest {
         Map<String, RunEntry> got = new Reports(fixture()).findRuns().stream()
                 .collect(Collectors.toMap(e -> e.bench() + " " + e.stamp(), Function.identity()));
         assertEquals(4, got.size());
-        assertEquals(new RunEntry("swe", "jllm", "20261214-203617", true, 2, null, 2, true, true, false), got.get("swe 20261214-203617"));
-        assertEquals(new RunEntry("swe", "jllm", "20261215-100000", true, 2, null, 1, false, false, false), got.get("swe 20261215-100000"));
-        assertEquals(new RunEntry("harness-bench", "harness-bench", "20261216-080000", true, 1, 2, 1, false, false, false),
+        assertEquals(new RunEntry("swe", "jllm", "20261214-203617", true, 2, null, 2, true, true, false, null), got.get("swe 20261214-203617"));
+        assertEquals(new RunEntry("swe", "jllm", "20261215-100000", true, 2, null, 1, false, false, false, null), got.get("swe 20261215-100000"));
+        assertEquals(new RunEntry("harness-bench", "harness-bench", "20261216-080000", true, 1, 2, 1, false, false, false, "base"),
                 got.get("harness-bench 20261216-080000"));
-        assertEquals(new RunEntry("harness-bench", "harness-bench", "20261215-092617", false, 0, null, 1, true, false, false),
+        assertEquals(new RunEntry("harness-bench", "harness-bench", "20261215-092617", false, 0, null, 1, true, false, false, "base"),
                 got.get("harness-bench 20261215-092617"));
+    }
+
+    @Test
+    void onlyAnUnfinishedRunIsDeleted() throws IOException {
+        Path res = fixture();
+        Files.writeString(res.resolve("swe/20261215-100000-total.md"), "# total\n");
+        Files.writeString(res.resolve("swe/20261215-100000-b02/partial.txt"), "x");
+        Reports r = new Reports(res);
+        List<String> files = List.of("eval/results/swe/20261215-100000-b01", "eval/results/swe/20261215-100000-b02",
+                "eval/results/swe/20261215-100000-total.md");
+        assertEquals(files, r.unfinishedFiles("swe", "20261215-100000"));
+        assertEquals(files, r.deleteUnfinished("swe", "20261215-100000"));
+        assertFalse(Files.exists(res.resolve("swe/20261215-100000-b01")));
+        assertFalse(Files.exists(res.resolve("swe/20261215-100000-total.md")));
+        assertTrue(Files.isDirectory(res.resolve("swe/20261214-203617-b01")), "other runs stay");
+        assertTrue(r.findRuns().stream().noneMatch(e -> e.stamp().equals("20261215-100000")));
+
+        // a harness-bench run: its batches and its plan folder
+        assertEquals(List.of("eval/results/harness-bench/20261216-080000", "eval/results/harness-bench/20261216-080000-b01"),
+                r.deleteUnfinished("harness-bench", "20261216-080000"));
+
+        assertThrows(IllegalStateException.class, () -> r.unfinishedFiles("swe", "20261214-203617"), "final run kept");
+        assertThrows(IllegalArgumentException.class, () -> r.unfinishedFiles("swe", "20990101-000000"));
+        assertThrows(IllegalArgumentException.class, () -> r.unfinishedFiles("..", "20261214-203617"));
+        assertThrows(IllegalArgumentException.class, () -> r.unfinishedFiles("swe", "../x"));
     }
 
     @Test
@@ -220,6 +246,7 @@ class ReportsTest {
                 - Cost: 0.1000 USD
                 - Model: anthropic/claude-sonnet-5-5
                 - Harness: jllm
+                - Thinking level: unknown
                 """), total);
         assertTrue(total.contains("\nPer batch: [20261216-080000-b01](20261216-080000-b01/summary.md), [20261216-080000-b02](20261216-080000-b02/summary.md)\n"), total);
         assertTrue(total.contains("## Statistics\n\n### All tasks\n"), total);

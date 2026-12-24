@@ -28,7 +28,7 @@
                 level: 'standard',
                 authMode: 'password',
                 oidc: { issuer: '', clientId: '', publicUrl: '' },
-                cleanup: { idleMinutes: '', retentionDays: '', keepImages: '' }
+                cleanup: { idleMinutes: '', retentionDays: '', keepImages: '', maxWorkspaceMb: '', maxImageMb: '' }
             });
             const proposal = ref('');
             const error = ref('');
@@ -55,6 +55,8 @@
                 form.cleanup.idleMinutes = data.cleanup.idleMinutes == null ? '' : data.cleanup.idleMinutes;
                 form.cleanup.retentionDays = data.cleanup.retentionDays == null ? '' : data.cleanup.retentionDays;
                 form.cleanup.keepImages = data.cleanup.keepImages == null ? '' : data.cleanup.keepImages;
+                form.cleanup.maxWorkspaceMb = data.cleanup.maxWorkspaceMb == null ? '' : data.cleanup.maxWorkspaceMb;
+                form.cleanup.maxImageMb = data.cleanup.maxImageMb == null ? '' : data.cleanup.maxImageMb;
                 commandMcp.value = data.commandMcpKept || [];
             }
 
@@ -88,7 +90,9 @@
                     cleanup: {
                         idleMinutes: toNumber(form.cleanup.idleMinutes),
                         retentionDays: toNumber(form.cleanup.retentionDays),
-                        keepImages: toNumber(form.cleanup.keepImages)
+                        keepImages: toNumber(form.cleanup.keepImages),
+                        maxWorkspaceMb: toNumber(form.cleanup.maxWorkspaceMb),
+                        maxImageMb: toNumber(form.cleanup.maxImageMb)
                     }
                 };
             }
@@ -127,12 +131,12 @@
                                             form.level = 'standard';
                                         }
                                     }
-                                    save();
+                                    save().catch(e => { error.value = e.message; });
                                 }),
                             select('Where apply writes', form.store.kind, web ? [
                                 ['directory', 'Files in a folder'],
                                 ['sql', 'SQL database (the connection is asked at apply)']
-                            ] : [['directory', 'Files in a folder']], (v) => { form.store.kind = v; save(); },
+                            ] : [['directory', 'Files in a folder']], (v) => { form.store.kind = v; save().catch(e => { error.value = e.message; }); },
                                 { hint: web ? 'The store the web server will read' : 'The command line reads files only' }),
                             form.store.kind === 'directory'
                                 ? pathField('Folder', form.store.directory, (v) => { form.store.directory = v; }, {
@@ -149,7 +153,7 @@
                     ]),
                     card('Security level', [
                         select('Main level', form.level, web ? LEVELS : LEVELS.filter(([v]) => v !== 'hardened'),
-                            (v) => { form.level = v; save(); },
+                            (v) => { form.level = v; save().catch(e => { error.value = e.message; }); },
                             { wide: true, hint: level ? level[1] : '' }),
                         form.level === 'hardened' && guide.value
                             ? h('p', { class: 'hint' }, 'Guide: ' + guide.value + ' in the jllm documentation. It also lists '
@@ -169,13 +173,21 @@
                                 { type: 'number', placeholder: 'jllm default', onChange: () => save() }),
                             field('Older backup images kept (0 = only the newest)', form.cleanup.keepImages,
                                 (v) => { form.cleanup.keepImages = v; },
-                                { type: 'number', placeholder: 'jllm default (0)', onChange: () => save() })
+                                { type: 'number', placeholder: 'jllm default (0)', onChange: () => save() }),
+                            field('Workspace backup quota, MB (0 = no limit)', form.cleanup.maxWorkspaceMb,
+                                (v) => { form.cleanup.maxWorkspaceMb = v; },
+                                { type: 'number', placeholder: 'jllm default (1024)', onChange: () => save(),
+                                    hint: 'A sandbox daemon only accepts a restore up to this size, so it always matches '
+                                        + 'what a backup is allowed to save.' }),
+                            field('Backup image quota, MB (0 = no limit)', form.cleanup.maxImageMb,
+                                (v) => { form.cleanup.maxImageMb = v; },
+                                { type: 'number', placeholder: 'jllm default (2048)', onChange: () => save() })
                         ]),
                         h('p', { class: 'hint' },
                             'These are the global Docker settings for every role. Roles cannot set their own here.')
                     ]),
                     web ? card('Authentication', [
-                        select('Auth mode', form.authMode, AUTH, (v) => { form.authMode = v; save(); },
+                        select('Auth mode', form.authMode, AUTH, (v) => { form.authMode = v; save().catch(e => { error.value = e.message; }); },
                             { wide: true, hint: 'Uniform for every user. Written to the startup command, not to the settings' }),
                         usesOidc ? h('div', { class: 'grid' }, [
                             field('Issuer', form.oidc.issuer, (v) => { form.oidc.issuer = v; },
